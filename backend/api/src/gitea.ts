@@ -67,13 +67,48 @@ export async function getRepo(fullName: string): Promise<GiteaRepo> {
   return giteaFetch<GiteaRepo>(`/repos/${fullName}`);
 }
 
+async function getTreePage(
+  fullName: string,
+  refOrSha: string,
+  page: number,
+  recursive: boolean,
+): Promise<GiteaTree> {
+  const query = recursive ? "recursive=1&per_page=1000" : "per_page=1000";
+  return giteaFetch<GiteaTree>(
+    `/repos/${fullName}/git/trees/${encodeURIComponent(refOrSha)}?${query}&page=${page}`,
+  );
+}
+
 export async function getTree(
   fullName: string,
   ref: string,
+  options: { recursive?: boolean; maxEntries?: number } = {},
 ): Promise<GiteaTree> {
-  return giteaFetch<GiteaTree>(
-    `/repos/${fullName}/git/trees/${encodeURIComponent(ref)}?recursive=1&per_page=1000`,
+  const recursive = options.recursive ?? false;
+  const maxEntries = options.maxEntries ?? 5000;
+  const first = await getTreePage(fullName, ref, 1, recursive);
+  const tree = [...first.tree];
+  let page = 1;
+
+  while (recursive && first.tree.length === 1000 && tree.length < maxEntries) {
+    page += 1;
+    if (page > 50) break;
+    const chunk = await getTreePage(fullName, first.sha, page, true);
+    tree.push(...chunk.tree);
+    if (chunk.tree.length < 1000) break;
+  }
+
+  return { sha: first.sha, tree, truncated: tree.length >= maxEntries };
+}
+
+export async function getBranchHead(
+  fullName: string,
+  branch: string,
+): Promise<string> {
+  const data = await giteaFetch<{ commit: { id: string } }>(
+    `/repos/${fullName}/branches/${encodeURIComponent(branch)}`,
   );
+  return data.commit.id;
 }
 
 export async function getFile(
@@ -127,12 +162,68 @@ export interface RepoSnapshot {
 
 export async function buildRepoSnapshot(fullName: string): Promise<RepoSnapshot> {
   const repo = await getRepo(fullName);
-  const tree = await getTree(fullName, repo.default_branch);
-  const paths = new Set(tree.tree.map((entry) => entry.path));
+  const root = await getTree(fullName, repo.default_branch, {
+    recursive: false,
+    maxEntries: 1000,
+  });
+  const commitSha = await getBranchHead(fullName, repo.default_branch);
+
+  const RELEVANT_DIRS = new Set([
+    "src",
+    "app",
+    "pages",
+    "routes",
+    "components",
+    "lib",
+    "server",
+    "api",
+    "frontend",
+    "backend",
+    "test",
+    "tests",
+    "e2e",
+  ]);
+  const relevantDirs = root.tree.filter(
+    (entry) => entry.type === "tree" && RELEVANT_DIRS.has(entry.path),
+  );
+
+  const aggregated: GiteaTreeEntry[] = [...root.tree];
+  if (relevantDirs.length) {
+    for (const dir of relevantDirs.slice(0, 12)) {
+      const sub = await getTree(fullName, dir.sha, {
+        recursive: true,
+        maxEntries: 3500,
+      });
+      for (const entry of sub.tree) {
+        aggregated.push({ ...entry, path: `${dir.path}/${entry.path}` });
+      }
+    }
+  } else {
+    const full = await getTree(fullName, repo.default_branch, {
+      recursive: true,
+      maxEntries: 6000,
+    });
+    aggregated.length = 0;
+    aggregated.push(...full.tree);
+  }
+
+  const deduped = [...new Map(aggregated.map((entry) => [entry.path, entry])).values()];
+  const paths = new Set(deduped.map((entry) => entry.path));
+
+  const keyCandidates = deduped
+    .filter(
+      (entry) =>
+        entry.type === "blob" &&
+        (KEY_FILES.includes(entry.path) ||
+          /^(frontend|backend|app|src|packages)\/(package\.json|pnpm-workspace\.yaml|vite\.config\.[tj]s|next\.config\.(js|mjs|ts)|README\.md)$/.test(
+            entry.path,
+          )),
+    )
+    .map((entry) => entry.path)
+    .slice(0, 24);
 
   const files: Record<string, string> = {};
-  for (const path of KEY_FILES) {
-    if (!paths.has(path)) continue;
+  for (const path of keyCandidates) {
     try {
       files[path] = await getFile(fullName, path, repo.default_branch);
     } catch (error) {
@@ -145,27 +236,36 @@ export async function buildRepoSnapshot(fullName: string): Promise<RepoSnapshot>
   const scripts: Record<string, string> = {};
   let packageManager: string | null = null;
 
-  if (files["package.json"]) {
-    try {
-      const pkg = JSON.parse(files["package.json"]) as {
-        scripts?: Record<string, string>;
-        dependencies?: Record<string, string>;
-        devDependencies?: Record<string, string>;
-        packageManager?: string;
-      };
-      Object.assign(scripts, pkg.scripts ?? {});
-      packageManager = pkg.packageManager?.split("@")[0] ?? null;
-      const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-      for (const name of ["react", "vue", "next", "vite", "angular", "svelte"]) {
-        if (deps[name]) techStack.add(name);
+  if (Object.keys(files).some((path) => path.endsWith("package.json"))) {
+    for (const [path, content] of Object.entries(files)) {
+      if (!path.endsWith("package.json")) continue;
+      try {
+        const pkg = JSON.parse(content) as {
+          scripts?: Record<string, string>;
+          dependencies?: Record<string, string>;
+          devDependencies?: Record<string, string>;
+          packageManager?: string;
+        };
+        Object.assign(scripts, pkg.scripts ?? {});
+        packageManager ??= pkg.packageManager?.split("@")[0] ?? null;
+        const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+        for (const name of ["react", "vue", "next", "vite", "angular", "svelte"]) {
+          if (deps[name]) techStack.add(name);
+        }
+        if (deps["@playwright/test"] || deps["playwright"]) techStack.add("playwright");
+        if (deps["vitest"]) techStack.add("vitest");
+      } catch {
+        // Ignore an invalid package.json and keep the file in the snapshot.
       }
-      if (deps["@playwright/test"]) techStack.add("playwright");
-      if (deps["vitest"]) techStack.add("vitest");
-    } catch {
-      // Ignore an invalid package.json and keep the file in the snapshot.
     }
   }
-  if (files["pnpm-workspace.yaml"]) packageManager ??= "pnpm";
+  if (Object.keys(files).some((path) => path.endsWith("pnpm-workspace.yaml"))) {
+    packageManager ??= "pnpm";
+  }
+  if (paths.has("pnpm-lock.yaml")) packageManager ??= "pnpm";
+  else if (paths.has("yarn.lock")) packageManager ??= "yarn";
+  else if (paths.has("package-lock.json")) packageManager ??= "npm";
+  else if (paths.has("bun.lockb") || paths.has("bun.lock")) packageManager ??= "bun";
 
   const routes = [...paths]
     .filter(
@@ -175,20 +275,16 @@ export async function buildRepoSnapshot(fullName: string): Promise<RepoSnapshot>
     )
     .slice(0, 100);
 
-  const topLevelDirs = [
-    ...new Set(
-      tree.tree
-        .filter((entry) => entry.type === "tree")
-        .map((entry) => entry.path.split("/")[0]!)
-        .filter(Boolean),
-    ),
-  ].slice(0, 50);
+  const topLevelDirs = root.tree
+    .filter((entry) => entry.type === "tree")
+    .map((entry) => entry.path)
+    .slice(0, 50);
 
   return {
     repoFullName: repo.full_name,
     defaultBranch: repo.default_branch,
-    commitSha: tree.sha,
-    tree: tree.tree,
+    commitSha,
+    tree: deduped,
     files,
     summary: {
       techStack: [...techStack],

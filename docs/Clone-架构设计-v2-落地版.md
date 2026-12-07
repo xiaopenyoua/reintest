@@ -39,7 +39,7 @@
 
 官方 SDK 文档：`https://docs.pi.dev/latest/sdk`。
 
-**用法**：安装到 `apps/agent`，用 `createAgentSession()` 在进程内跑；不实现 `DurableTransport`，不自己写 agent loop。会话持久化交给 `SessionManager`；需要“人工确认”的动作由业务工具返回 pending 结果，确认后通过 `session.prompt()` 把结果发回会话。只有硬性策略拒绝（越权工具、非法阶段）才用扩展 `tool_call` 的 `{ block: true, reason, terminate: true }`。
+**用法**：安装到 `backend/agent`，用 `createAgentSession()` 在进程内跑；不实现 `DurableTransport`，不自己写 agent loop。会话持久化交给 `SessionManager`；需要“人工确认”的动作由业务工具返回 pending 结果，确认后通过 `session.prompt()` 把结果发回会话。只有硬性策略拒绝（越权工具、非法阶段）才用扩展 `tool_call` 的 `{ block: true, reason, terminate: true }`。
 
 > 旧结论更正：`@mariozechner/pi-agent` 不是目标包；`DurableTransport`/`GatedTool`/`replaceMessages()` 那一套全部删除。
 
@@ -72,7 +72,7 @@
 | 编辑器/图 | CodeMirror 6（YAML/代码/diff）+ React Flow（Map/DAG） | Monaco 按需懒加载 |
 | 实时 | **SSE（fetch + ReadableStream）** | 不用 EventSource；`Last-Event-ID`/seq 续传 |
 | API | **Node 22 + Fastify + TypeBox + OpenAPI 3.1** | TypeBox 与 pi-ai Tool 同源 |
-| Agent | **`@earendil-works/pi-coding-agent@1.8.0`** | SDK 嵌入 `apps/agent`；`createAgentSession` + `SessionManager` + `customTools` + 内联扩展 |
+| Agent | **`@earendil-works/pi-coding-agent@1.8.0`** | SDK 嵌入 `backend/agent`；`createAgentSession` + `SessionManager` + `customTools` + 内联扩展 |
 | 自动化 | **Midscene Test（`@midscene/test`）** | YAML `aiAct/aiAssert`；底层 Playwright；DeepSeek vision |
 | 数据库 | **Postgres 17 + Drizzle ORM + `pg`** | `reintest_db_local` 已创建；Alpha 单库 |
 | 代码仓 | **Gitea only** | 服务端 token；API/克隆；自签名证书 |
@@ -189,6 +189,7 @@ setInterval(() => keycloak.updateToken(30).catch(() => keycloak.login()), 20_000
 - API client 统一加 `Authorization: Bearer ${keycloak.token}`。
 - 401 → `keycloak.login()`；403 → 无权限页。
 - 登出：`keycloak.logout({ redirectUri: location.origin })`。
+- **HTTP origin 的 Web Crypto 坑**：`keycloak-js` 内部调用 `crypto.randomUUID()`，浏览器只在 secure context（HTTPS/localhost）暴露它；当前 web 是 `http://172.30.2.108:36013`，会报 `Web Crypto API is not available`。前端在 keycloak 初始化前用 `crypto.getRandomValues()` polyfill `crypto.randomUUID`（`frontend/src/crypto-polyfill.ts`）。`pkceMethod` 保持 `false`，避免使用 `crypto.subtle`；长期方案是给 web 配 HTTPS 并同步更新 Keycloak redirect。
 - 用户信息：`keycloak.tokenParsed`（sub/email/name/preferred_username）；角色：
   - `realm_access.roles`
   - `resource_access['reintest'].roles`
@@ -375,37 +376,36 @@ psql -h 10.36.240.3 -p 30452 -U postgres -d postgres \
 
 ## 6. React 前端设计（Vite SPA）
 
-### 6.1 目录
+### 6.1 目录（已落地）
 
 ```
-apps/web/
+frontend/
   src/
-    app/            # Router, providers, layout
-    auth/           # keycloak-js, AuthProvider, RequireAuth
-    api/            # fetch client, SSE hook, query keys
-    features/
-      projects/
-      chat/
-      exploration/
-      plan/
-      test-cases/
-      runs/
-      settings/
-    components/     # shadcn/ui, CodeMirror, React Flow, VirtualList
-    stores/         # Zustand (UI state, draft)
+    main.tsx            # Keycloak 初始化 / preview 入口
+    App.tsx             # Router + 布局
+    app-data.tsx        # me/projects/sessions 数据上下文
+    keycloak.ts         # keycloak-js + Bearer fetch
+    crypto-polyfill.ts  # HTTP origin 的 randomUUID polyfill
+    components/
+      Sidebar.tsx       # 深色侧栏（All Projects / Project 两种模式）
+      Composer.tsx      # 聊天输入卡
+    pages/
+      ProjectsPage.tsx  # All Projects（实拍复刻）
+      NewProjectPage.tsx# What should we test?
+      ProjectPage.tsx   # 项目聊天 + Setup/Plan 右栏
+    data/mock.ts        # preview/静态数据
+    styles.css          # 1:1 设计 token 与布局
 ```
 
-### 6.2 路由
+UI 规格与实拍对照见 `docs/parity/ui-spec.md`；功能对齐矩阵见 `docs/测试平台功能对齐矩阵.md`。
+
+### 6.2 路由（已落地）
 
 ```
-/login                      # 可选：自有登录页；或 keycloak.login()
-/                           # 重定向到默认 workspace
-/w/:workspaceId/projects
-/w/:workspaceId/projects/:projectId/agent/:sessionId
-/w/:workspaceId/projects/:projectId/plan
-/w/:workspaceId/projects/:projectId/test-cases
-/w/:workspaceId/projects/:projectId/runs/:runId
-/w/:workspaceId/settings
+/                                      # All Projects
+/projects/new                          # New Project 对话入口
+/projects/:projectId                   # 项目页（新会话 + Setup/Plan）
+/projects/:projectId/sessions/:id      # 已有会话 + Plan 审阅
 ```
 
 ### 6.3 关键组件
@@ -445,7 +445,7 @@ apps/web/
 ```
 
 - `pi-coding-agent` 自带 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 1.8.0；不要单独装旧 `@mariozechner/*`。
-- 用 **SDK**：`createAgentSession()` 在 `apps/agent` 进程内创建会话。不用 CLI，也不用 RPC。
+- 用 **SDK**：`createAgentSession()` 在 `backend/agent` 进程内创建会话。不用 CLI，也不用 RPC。
 - SDK 会话默认不加载 CLI 的 `codemode`/`tool_search`/MCP 内置扩展；我们也不要这些。
 - 封装在 `packages/agent`；业务代码只依赖 `AgentService`，不直接 import Pi。
 
@@ -920,11 +920,16 @@ const result = await runTestProject({
 
 ### 11.1 已完成 / 待确认
 
-1. **数据库**：`reintest_db_local` 已创建（Postgres 17.6，空库）。✅
-2. **Keycloak client**：`reintest` 是 public；Root URL `http://172.30.2.108:36013/`；Valid Redirect URIs `http://172.30.2.108:36013/*`；Web Origins `http://172.30.2.108:36013`。✅ web 固定跑该 origin。
-3. **LLM**：`http://10.36.240.2:7001/v1` 已验证（models/tool calling/vision）。✅
-4. **Gitea**：`https://gitea.xa.rdev.tech/` API 已验证（token 是 admin；自签名证书）。建议换成只读服务账号 token。
-5. **Midscene**：`@midscene/test` 1.19 + `@midscene/web` + Playwright 已安装并跑通；`model verify` 4/4、TodoMVC 2/2、`summary.json`/HTML report 均正常。pnpm 12 需 `allowBuilds` 放行 `esbuild`。
+1. **数据库**：`reintest_db_local` 已创建；Drizzle 22 张表迁移已应用。✅
+2. **Keycloak client**：`reintest` 是 public；Root URL `http://172.30.2.108:36013/`；Valid Redirect URIs `http://172.30.2.108:36013/*`；Web Origins `http://172.30.2.108:36013`。✅ web 固定跑该 origin；HTTP origin 需 `crypto.randomUUID` polyfill（已加）。
+3. **LLM**：`http://10.36.240.2:7001/v1` 已验证（models/tool calling/vision）；Pi SDK smoke 已通过（`echo` 工具 + `agent_settled`）；Agent worker 已实测一次 `agent.run`：pg-boss 消费 → Pi 会话 → 10 条 `session_events` → `pi_session_file` 回写。✅
+4. **Gitea**：`https://gitea.xa.rdev.tech/` API 已验证；仓库树/关键文件/路由摘要可生成（自签名证书，服务端 token）。✅
+5. **Midscene**：`@midscene/test` 1.19 + `@midscene/web` + Playwright 已安装并跑通；`model verify` 4/4、TodoMVC 2/2、`summary.json`/HTML report 均正常。pnpm 12 需 `allowBuilds` 放行 `esbuild`/`protobufjs`。
+6. **Monorepo**：`frontend/` 与 `backend/{api,agent,runner,db}` 已分离；`pnpm -r typecheck` 全绿；API `/health` 通过，未认证 `/v1/me` 返回 401。✅
+7. **Web 登录**：已用测试账号完成 Keycloak 登录；`/v1/me` 200、`/v1/projects` 200；浏览器侧 SSE 可回放会话事件。✅
+8. **API 端口**：已按你的要求改为 `36023`。✅
+9. **真实链路实测**：登录 → 建项目 `example.com`（201）→ 关联 Gitea `test-group1/branch-flow-test`（201，repo_snapshots 落库）→ 建会话（201）→ 发消息（202）→ Agent worker 跑 `echo` → SSE 收到事件。✅
+10. **待办**：pending action 确认/恢复、plan IR/proposal、runner 接到 pg-boss、执行结果页、Secret 卡片。
 
 ### 11.2 `.env`（本地，不提交）
 
@@ -954,7 +959,7 @@ ARTIFACT_DIR=/data/reintest/artifacts
 ```yaml
 services:
   web:
-    build: ./apps/web
+    build: ./frontend
     ports: ["36013:80"]
     environment:
       VITE_KEYCLOAK_URL: http://192.168.81.104:30617/auth/
@@ -962,15 +967,15 @@ services:
       VITE_KEYCLOAK_CLIENT_ID: reintest
   api:
     build: .
-    command: node dist/apps/api/main.js
+    command: node dist/backend/api/main.js
     environment: [WORKER_ROLE=api, DATABASE_URL, KEYCLOAK_*, SECRET_MASTER_KEY, GITEA_*]
-    ports: ["3000:3000"]
+    ports: ["36023:36023"]
   agent:
     build: .
-    command: node dist/apps/agent/main.js
+    command: node dist/backend/agent/main.js
     environment: [WORKER_ROLE=agent, DATABASE_URL, LLM_*, GITEA_*]
   runner:
-    build: ./apps/runner   # mcr.microsoft.com/playwright + Node + @midscene/test
+    build: ./backend/runner   # mcr.microsoft.com/playwright + Node + @midscene/test
     command: node dist/main.js
     environment: [WORKER_ROLE=runner, DATABASE_URL, ARTIFACT_DIR, MIDSCENE_*, TS_STORAGE_STATE]
     volumes: ["reintest-artifacts:/data/reintest/artifacts"]
@@ -1001,7 +1006,7 @@ volumes:
 
 | 决策 | 结论 |
 |---|---|
-| Agent 用法 | 作为 SDK 嵌入 `apps/agent`；`createAgentSession` + `SessionManager`；不写 DurableTransport；确认类动作由业务工具返回 pending，确认后 `session.prompt()` 发回结果 |
+| Agent 用法 | 作为 SDK 嵌入 `backend/agent`；`createAgentSession` + `SessionManager`；不写 DurableTransport；确认类动作由业务工具返回 pending，确认后 `session.prompt()` 发回结果 |
 | 前端 | Vite + React 19 SPA；不用 Next.js（Keycloak SPA 足够，省 SSR 复杂度） |
 | 认证 | Keycloak OIDC + PKCE；应用 `memberships` 管权限，Keycloak 只做身份 |
 | 自动化 | Midscene Test（`@midscene/test`）+ Playwright/Chromium；YAML `aiAct/aiAssert`；DeepSeek vision |
@@ -1025,10 +1030,11 @@ volumes:
 
 ## 14. 下一步（可以直接开始）
 
-1. ✅ `reintest_db_local` 已创建；下一步跑第一版 Drizzle 迁移。
-2. 搭 monorepo：`apps/web`（Vite+React+Keycloak）、`apps/api`（Fastify+jose）、`apps/agent`（`@earendil-works/pi-coding-agent` + `SessionManager`）、`apps/runner`（Midscene Test + Playwright）。
-3. 写 20 条 Pi SDK 契约测试（会话恢复、streaming steer/followUp、多 toolCall、gated 同批写拦截、confirm/reject、崩溃恢复、secret redaction）。
-4. 打通“Keycloak 登录 → 创建项目 → 关联 Gitea 仓库 → 对话 → Ready to create → confirm → 项目落库”。
-5. 写 3 条 golden Midscene YAML（登录/CRUD/断言），跑 `midscene-test model verify` + `runTestProject`，验证 DeepSeek vision/成本/报告。
+1. ✅ `reintest_db_local` 已创建；首版 Drizzle 迁移已应用（22 张表）。
+2. ✅ monorepo 已搭：`frontend`（Vite+React+Keycloak）、`backend/api`（Fastify+jose）、`backend/agent`（Pi SDK + `SessionManager`）、`backend/runner`（Midscene Test + Playwright）、`backend/db`。
+3. ✅ Pi SDK smoke 已通过；下一步补 20 条契约测试（会话恢复、streaming steer/followUp、多 toolCall、gated 同批写拦截、confirm/reject、崩溃恢复、secret redaction）。
+4. 打通“Keycloak 登录 → 创建项目 → 关联 Gitea 仓库 → 对话/SSE → Ready to create → confirm → 项目落库”。登录需要你的测试账号完成一次回调验证。
+5. ✅ Midscene TodoMVC 2/2 已通过；下一步把 runner 接到 pg-boss，并写 3 条 golden YAML（登录/CRUD/断言）。
+6. 新增：`session_events` + SSE、pending action 确认/恢复、plan IR/proposal/diff/apply、执行结果页。
 
-> Keycloak redirect/Web Origin、Gitea token、Midscene DeepSeek 适配都已确认，不再阻塞。下一步直接搭 monorepo，并把 web 固定跑在 `http://172.30.2.108:36013`。
+> 已经按你的要求改成前后端分离：`frontend/` 与 `backend/*` 独立构建/部署；web 固定 `http://172.30.2.108:36013`，API `:36023`。

@@ -10,12 +10,13 @@ function required(name: string): string {
 
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
-  port: Number(process.env.API_PORT ?? 3000),
+  port: Number(process.env.API_PORT ?? 36023),
   webOrigin: required("WEB_ORIGIN"),
   databaseUrl: required("DATABASE_URL"),
   keycloakUrl: required("KEYCLOAK_URL").replace(/\/$/, ""),
   keycloakRealm: required("KEYCLOAK_REALM"),
   keycloakClientId: required("KEYCLOAK_CLIENT_ID"),
+  llmModel: process.env.LLM_MODEL ?? "DeepSeek-V4.1-Flash-1017",
   giteaBaseUrl: (process.env.GITEA_BASE_URL ?? "").replace(/\/$/, ""),
   giteaToken: process.env.GITEA_TOKEN ?? "",
   giteaTlsInsecure: process.env.GITEA_TLS_INSECURE === "true",

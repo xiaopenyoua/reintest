@@ -10,7 +10,7 @@ export interface MeResponse {
     avatarUrl: string | null;
   };
   workspaces: Array<{
-    id: string;
+    workspaceId: string;
     name: string;
     role: MembershipRole;
   }>;
@@ -75,6 +75,31 @@ export interface PendingActionSummary {
   error: string | null;
   createdAt: string;
   expiresAt: string | null;
+}
+
+export interface SessionSummary {
+  id: string;
+  projectId: string | null;
+  title: string | null;
+  status: string;
+  lastSeq: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSessionRequest {
+  title?: string;
+}
+
+export interface SendMessageRequest {
+  text: string;
+}
+
+export interface SessionEvent {
+  seq: number;
+  type: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
 }
 
 export const PENDING_RESULT_MARKER = "[[reintest:pending_result]]";

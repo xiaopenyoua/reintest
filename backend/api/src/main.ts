@@ -1,10 +1,12 @@
-import Fastify from "fastify";
+import Fastify, { type FastifyError } from "fastify";
 import cors from "@fastify/cors";
 import { env } from "./env.js";
 import { db, pool } from "./db.js";
 import { requireAuth } from "./auth.js";
 import { projectRoutes } from "./routes/projects.js";
 import { giteaRoutes } from "./routes/gitea.js";
+import { sessionRoutes } from "./routes/sessions.js";
+import { startQueue, stopQueue } from "./queue.js";
 import { sql } from "drizzle-orm";
 
 const app = Fastify({
@@ -49,8 +51,9 @@ app.get("/v1/me", async (request) => {
 
 await app.register(projectRoutes);
 await app.register(giteaRoutes);
+await app.register(sessionRoutes);
 
-app.setErrorHandler((error, request, reply) => {
+app.setErrorHandler((error: FastifyError, request, reply) => {
   request.log.error({ err: error }, "request failed");
   if (reply.sent) return;
   const status = error.statusCode ?? 500;
@@ -62,6 +65,7 @@ app.setErrorHandler((error, request, reply) => {
 
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, "shutting down");
+  await stopQueue();
   await app.close();
   await pool.end();
   process.exit(0);
@@ -70,4 +74,5 @@ const shutdown = async (signal: string) => {
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
+await startQueue();
 await app.listen({ host: "0.0.0.0", port: env.port });

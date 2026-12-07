@@ -1,0 +1,16 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "reintest": {
+      "baseUrl": "http://10.36.240.2:7001/v1",
+      "api": "openai-completions",
+      "apiKey": "${LLM_API_KEY}",
+      "models": [
+        {
+          "id": "DeepSeek-V4.1-Flash-1017",
+          "name": "DeepSeek V4.1 Flash"
+        }
+      ]
+    }
+  }
+}

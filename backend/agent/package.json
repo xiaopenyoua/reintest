@@ -1,0 +1,25 @@
+{
+  "name": "@reintest/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "smoke": "tsx src/smoke.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@reintest/db": "workspace:*",
+    "@reintest/shared": "workspace:*",
+    "dotenv": "18.0.10",
+    "drizzle-orm": "0.45.4",
+    "pg-boss": "12.41.0",
+    "typebox": "1.4.8"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

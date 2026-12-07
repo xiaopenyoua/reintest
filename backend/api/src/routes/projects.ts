@@ -6,9 +6,12 @@ import {
   memberships,
   projects,
   repoSnapshots,
-  type ProjectStatus,
 } from "@reintest/db";
-import type { CreateProjectRequest, ProjectSummary } from "@reintest/shared";
+import type {
+  CreateProjectRequest,
+  ProjectStatus,
+  ProjectSummary,
+} from "@reintest/shared";
 import { db } from "../db.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { buildRepoSnapshot } from "../gitea.js";

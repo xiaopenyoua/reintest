@@ -1,0 +1,20 @@
+import { config } from "dotenv";
+import { fileURLToPath } from "node:url";
+
+config({ path: "../../.env" });
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing required env: ${name}`);
+  return value;
+}
+
+export const env = {
+  nodeEnv: process.env.NODE_ENV ?? "development",
+  databaseUrl: required("DATABASE_URL"),
+  llmApiKey: required("LLM_API_KEY"),
+  llmModel: process.env.LLM_MODEL ?? "DeepSeek-V4.1-Flash-1017",
+  modelsPath: fileURLToPath(new URL("../config/models.json", import.meta.url)),
+  agentDir: fileURLToPath(new URL("../config/pi-agent", import.meta.url)),
+  sessionDir: process.env.SESSION_DIR ?? "./data/sessions",
+} as const;
