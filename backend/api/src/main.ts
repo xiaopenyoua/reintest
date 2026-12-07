@@ -1,0 +1,73 @@
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+import { env } from "./env.js";
+import { db, pool } from "./db.js";
+import { requireAuth } from "./auth.js";
+import { projectRoutes } from "./routes/projects.js";
+import { giteaRoutes } from "./routes/gitea.js";
+import { sql } from "drizzle-orm";
+
+const app = Fastify({
+  logger: {
+    level: env.nodeEnv === "production" ? "info" : "debug",
+    redact: {
+      paths: [
+        "req.headers.authorization",
+        "request.headers.authorization",
+        "headers.authorization",
+        "*.token",
+        "*.apiKey",
+      ],
+      censor: "[redacted]",
+    },
+  },
+});
+
+await app.register(cors, {
+  origin: env.webOrigin,
+  allowedHeaders: ["Authorization", "Content-Type", "Last-Event-ID"],
+  methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+});
+
+app.get("/health", async () => {
+  await db.execute(sql`select 1`);
+  return { ok: true };
+});
+
+app.addHook("preHandler", async (request, reply) => {
+  if (request.url.startsWith("/health")) return;
+  await requireAuth(request, reply);
+});
+
+app.get("/v1/me", async (request) => {
+  const auth = request.auth!;
+  return {
+    user: auth.user,
+    workspaces: auth.workspaces,
+  };
+});
+
+await app.register(projectRoutes);
+await app.register(giteaRoutes);
+
+app.setErrorHandler((error, request, reply) => {
+  request.log.error({ err: error }, "request failed");
+  if (reply.sent) return;
+  const status = error.statusCode ?? 500;
+  reply.code(status).send({
+    error: status >= 500 ? "internal_error" : error.code ?? "request_error",
+    message: status >= 500 ? undefined : error.message,
+  });
+});
+
+const shutdown = async (signal: string) => {
+  app.log.info({ signal }, "shutting down");
+  await app.close();
+  await pool.end();
+  process.exit(0);
+};
+
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+await app.listen({ host: "0.0.0.0", port: env.port });
