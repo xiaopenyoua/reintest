@@ -1,11 +1,13 @@
 import { PgBoss } from "pg-boss";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import {
   agentSessions,
+  pendingActions,
   projects,
   repoSnapshots,
   sessionEvents,
 } from "@reintest/db";
+import { PENDING_RESULT_MARKER } from "@reintest/shared";
 import { db, pool } from "./db.js";
 import { env } from "./env.js";
 import { createReintestSession } from "./session.js";
@@ -13,9 +15,13 @@ import { createReintestSession } from "./session.js";
 interface AgentRunJob {
   sessionId: string;
   text: string;
+  kind?: string;
 }
 
 const QUEUE = "agent.run";
+const CONTROL_QUEUE = "agent.control";
+
+const runningSessions = new Map<string, { abort: () => Promise<void> }>();
 
 async function appendEvent(
   sessionId: string,
@@ -68,6 +74,38 @@ function summarizeMessage(message: unknown): Record<string, unknown> {
   return { role: value.role, content, usage: value.usage };
 }
 
+function summarizeToolResult(result: unknown): string {
+  if (!result || typeof result !== "object") return "";
+  const content = (result as { content?: unknown }).content;
+  if (!Array.isArray(content)) return "";
+  const text = content
+    .map((part) => {
+      if (part && typeof part === "object" && "text" in part) {
+        return String((part as { text: unknown }).text ?? "");
+      }
+      return "";
+    })
+    .join("\n")
+    .trim();
+  return text.length > 1200 ? `${text.slice(0, 1200)}…` : text;
+}
+
+function summarizeToolArgs(toolName: string, args: unknown): string {
+  if (args === null || args === undefined) return "";
+  if (toolName === "run_specialist" && typeof args === "object") {
+    const value = args as Record<string, unknown>;
+    return `${String(value.role ?? "specialist")}: ${String(value.task ?? "").slice(0, 240)}`;
+  }
+  if (!/^(read_web_page|browser_|gitea_|get_repo_summary)/.test(toolName)) return "";
+  if (typeof args === "string") return args.slice(0, 300);
+  if (typeof args !== "object") return "";
+  const value = args as Record<string, unknown>;
+  for (const key of ["url", "target", "query", "path", "fullName"]) {
+    if (typeof value[key] === "string") return String(value[key]).slice(0, 300);
+  }
+  return "";
+}
+
 async function repoContextFor(projectId: string | null): Promise<string> {
   if (!projectId) return "";
   const rows = await db
@@ -105,6 +143,10 @@ async function withSessionLock<T>(
 
 async function handleAgentRun(job: AgentRunJob): Promise<void> {
   await withSessionLock(job.sessionId, async () => {
+    const isPendingResult =
+      job.kind === "pending_result" ||
+      job.text.startsWith(PENDING_RESULT_MARKER);
+
     const rows = await db
       .select({
         session: agentSessions,
@@ -124,7 +166,19 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       .set({ status: "running", updatedAt: new Date() })
       .where(eq(agentSessions.id, job.sessionId));
 
-    await appendEvent(job.sessionId, "run_started", { text: job.text });
+    await appendEvent(job.sessionId, "run_started", {
+      kind: isPendingResult ? "pending_result" : "user_message",
+      text: job.text,
+    });
+
+    if (isPendingResult) {
+      await appendEvent(
+        job.sessionId,
+        "pending_result",
+        { text: job.text },
+        "system",
+      );
+    }
 
     const repoContext = await repoContextFor(row.projectId);
     const projectContext = row.projectName
@@ -135,7 +189,9 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
     const session = await createReintestSession({
       sessionFile: row.session.piSessionFile ?? undefined,
       systemPromptSuffix: suffix || undefined,
+      sessionId: job.sessionId,
     });
+    runningSessions.set(job.sessionId, session);
 
     const unsubscribe = session.subscribe(async (event) => {
       try {
@@ -149,6 +205,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
             await appendEvent(job.sessionId, "tool_start", {
               toolCallId: event.toolCallId,
               toolName: event.toolName,
+              args: summarizeToolArgs(event.toolName, event.args),
             });
             break;
           case "tool_execution_end":
@@ -156,6 +213,8 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
               toolCallId: event.toolCallId,
               toolName: event.toolName,
               isError: event.isError,
+              durationMs: event.durationMs ?? null,
+              detail: summarizeToolResult(event.result),
             });
             break;
           case "agent_settled":
@@ -180,7 +239,45 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
           updatedAt: new Date(),
         })
         .where(eq(agentSessions.id, job.sessionId));
-      await appendEvent(job.sessionId, "run_finished", { stopReason: "completed" });
+      const waiting = await db
+        .select()
+        .from(pendingActions)
+        .where(
+          and(
+            eq(pendingActions.sessionId, job.sessionId),
+            eq(pendingActions.status, "proposed"),
+          ),
+        )
+        .limit(1);
+
+      if (waiting[0]) {
+        await appendEvent(job.sessionId, "run_finished", {
+          stopReason: "requires_action",
+        });
+        await appendEvent(
+          job.sessionId,
+          "pending_created",
+          {
+            id: waiting[0].id,
+            sessionId: waiting[0].sessionId,
+            toolName: waiting[0].toolName,
+            kind: waiting[0].kind,
+            status: waiting[0].status,
+            args: waiting[0].args,
+            display: waiting[0].display,
+            result: waiting[0].result,
+            error: waiting[0].error,
+            version: waiting[0].version,
+            createdAt: waiting[0].createdAt.toISOString(),
+            expiresAt: waiting[0].expiresAt?.toISOString() ?? null,
+          },
+          "system",
+        );
+      } else {
+        await appendEvent(job.sessionId, "run_finished", {
+          stopReason: "completed",
+        });
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await db
@@ -193,6 +290,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       });
       throw error;
     } finally {
+      runningSessions.delete(job.sessionId);
       unsubscribe();
       await session.dispose();
     }
@@ -211,6 +309,21 @@ boss.on("error", (error: Error) => {
 
 await boss.start();
 await boss.createQueue(QUEUE);
+await boss.createQueue(CONTROL_QUEUE);
+await boss.work<{ sessionId: string; action: string }>(CONTROL_QUEUE, async (jobs) => {
+  for (const job of jobs) {
+    if (job.data.action !== "abort") continue;
+    const running = runningSessions.get(job.data.sessionId);
+    if (!running) continue;
+    try {
+      await running.abort();
+      console.log("[agent] aborted", job.data.sessionId);
+    } catch (error) {
+      console.error("[agent] abort failed", error);
+    }
+  }
+});
+
 await boss.work<AgentRunJob>(QUEUE, async (jobs) => {
   for (const job of jobs) {
     console.log("[agent] run", job.id, job.data.sessionId);

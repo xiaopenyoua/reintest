@@ -17,6 +17,8 @@ export const env = {
   keycloakRealm: required("KEYCLOAK_REALM"),
   keycloakClientId: required("KEYCLOAK_CLIENT_ID"),
   llmModel: process.env.LLM_MODEL ?? "DeepSeek-V4.1-Flash-1017",
+  llmBaseUrl: process.env.LLM_BASE_URL ?? "",
+  llmApiKey: process.env.LLM_API_KEY ?? "",
   giteaBaseUrl: (process.env.GITEA_BASE_URL ?? "").replace(/\/$/, ""),
   giteaToken: process.env.GITEA_TOKEN ?? "",
   giteaTlsInsecure: process.env.GITEA_TLS_INSECURE === "true",

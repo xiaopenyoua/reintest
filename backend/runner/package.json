@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "tsx src/main.ts",
-    "smoke": "tsx src/smoke.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@midscene/test": "1.19.0",
-    "@midscene/web": "1.19.0",
+    "@reintest/db": "workspace:*",
     "dotenv": "18.0.10",
+    "drizzle-orm": "0.45.4",
+    "pg-boss": "12.41.0",
     "playwright": "1.65.2"
   },
   "devDependencies": {

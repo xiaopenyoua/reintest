@@ -1,0 +1,334 @@
+import { spawn } from "node:child_process";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
+import { PgBoss } from "pg-boss";
+import { and, eq, sql } from "drizzle-orm";
+import {
+  artifacts,
+  executionCaseResults,
+  executionTouches,
+  executions,
+  resultSteps,
+} from "@reintest/db";
+import { db, pool } from "./db.js";
+import { env } from "./env.js";
+import {
+  AuthSetupError,
+  loadTestAccountForExecution,
+  loginAndCaptureStorageState,
+} from "./auth.js";
+
+interface ExecutionRunJob {
+  executionId: string;
+  caseResultId: string;
+  projectId: string;
+  caseKey: string;
+  baseUrl: string;
+  runSettings?: Record<string, unknown> | null;
+  steps: Array<{ type: string; description: string }>;
+}
+
+interface EngineEvent {
+  type: string;
+  phase?: string;
+  stepIndex?: number;
+  plannedType?: string;
+  description?: string;
+  status?: string;
+  actualAction?: string;
+  durationMs?: number;
+  pageUrl?: string;
+  pageTitle?: string;
+  screenshotPath?: string;
+  htmlPath?: string;
+  error?: string;
+  seq?: number;
+  action?: string;
+  elementMeta?: Record<string, unknown> | null;
+  failureSignature?: string;
+  failureClass?: string;
+  failureError?: string;
+  failureCause?: string;
+  failureFixPrompt?: string;
+  videoPath?: string;
+}
+
+const here = dirname(fileURLToPath(import.meta.url));
+const runnerRoot = resolve(here, "..");
+const enginePath = resolve(runnerRoot, "engine", "run_case.py");
+const resultRoot = resolve(runnerRoot, "midscene_run", "executions");
+
+async function upsertStep(
+  caseResultId: string,
+  stepIndex: number,
+  values: Partial<typeof resultSteps.$inferInsert>,
+): Promise<void> {
+  const [existing] = await db
+    .select({ id: resultSteps.id })
+    .from(resultSteps)
+    .where(
+      and(
+        eq(resultSteps.caseResultId, caseResultId),
+        eq(resultSteps.stepIndex, stepIndex),
+      ),
+    )
+    .limit(1);
+  if (existing) {
+    await db.update(resultSteps).set(values).where(eq(resultSteps.id, existing.id));
+  } else {
+    await db.insert(resultSteps).values({
+      caseResultId,
+      stepIndex,
+      status: values.status ?? "running",
+      ...values,
+    });
+  }
+}
+
+async function handleJob(job: ExecutionRunJob): Promise<void> {
+  const caseDir = resolve(resultRoot, job.executionId, job.caseResultId);
+  const outputDir = resolve(caseDir, "engine");
+  const storageStatePath = resolve(caseDir, "storage-state.json");
+  let status: "passed" | "failed" = "failed";
+  const resultHolder: { finish: EngineEvent | null } = { finish: null };
+  let failureSignature: string | null = null;
+  let failureClass: string | null = null;
+  let failureError: string | null = null;
+  let failureCause: string | null = null;
+  let failureFixPrompt: string | null = null;
+  let authFailure: string | null = null;
+
+  try {
+    await rm(caseDir, { recursive: true, force: true });
+    await mkdir(outputDir, { recursive: true });
+    await db.delete(resultSteps).where(eq(resultSteps.caseResultId, job.caseResultId));
+    await db
+      .delete(executionTouches)
+      .where(eq(executionTouches.caseResultId, job.caseResultId));
+    await db
+      .update(executionCaseResults)
+      .set({ status: "running", failureSignature: null, failureClass: null })
+      .where(eq(executionCaseResults.id, job.caseResultId));
+    await db
+      .update(executions)
+      .set({ status: "running", updatedAt: new Date() })
+      .where(eq(executions.id, job.executionId));
+
+    const account = await loadTestAccountForExecution(job.executionId, job.projectId);
+    if (account) {
+      const storageState = await loginAndCaptureStorageState(account);
+      await writeFile(storageStatePath, JSON.stringify(storageState), "utf8");
+    }
+
+    const payload = JSON.stringify({
+      executionId: job.executionId,
+      caseResultId: job.caseResultId,
+      projectId: job.projectId,
+      caseKey: job.caseKey,
+      caseName: job.caseKey,
+      baseUrl: job.baseUrl,
+      steps: job.steps,
+      outputDir,
+      storageStatePath: account ? storageStatePath : null,
+    });
+
+    const child = spawn("python3", [enginePath], {
+      env: {
+        ...process.env,
+        PYTHONUNBUFFERED: "1",
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.stdin.write(payload);
+    child.stdin.end();
+
+    const timeout = setTimeout(() => {
+      console.error(`[runner] case ${job.caseKey} timed out, killing engine`);
+      child.kill("SIGKILL");
+    }, 15 * 60 * 1000);
+
+    const stderrLines: string[] = [];
+    createInterface({ input: child.stderr }).on("line", (line) => {
+      stderrLines.push(line);
+      if (stderrLines.length > 50) stderrLines.shift();
+      console.error(`[runner] engine ${job.caseKey}: ${line}`);
+    });
+
+    let dbChain: Promise<void> = Promise.resolve();
+    const enqueueDb = (task: () => Promise<void>) => {
+      dbChain = dbChain.then(task).catch((error) => {
+        console.error("[runner] db write failed", error);
+      });
+    };
+
+    await new Promise<void>((resolvePromise) => {
+      let buffer = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        buffer += chunk.toString("utf8");
+        let newline = buffer.indexOf("\n");
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf("\n");
+          if (!line) continue;
+          let event: EngineEvent;
+          try {
+            event = JSON.parse(line) as EngineEvent;
+          } catch {
+            console.error(`[runner] engine non-json: ${line.slice(0, 200)}`);
+            continue;
+          }
+          if (event.type === "start") {
+            continue;
+          }
+          if (event.type === "touch" && typeof event.seq === "number") {
+            enqueueDb(async () => {
+              await db.insert(executionTouches).values({
+                caseResultId: job.caseResultId,
+                seq: event.seq!,
+                pageUrl: event.pageUrl ?? null,
+                pageTitle: event.pageTitle ?? null,
+                action: event.action ?? null,
+                elementMeta: event.elementMeta ?? null,
+                screenshotPath: event.screenshotPath ?? null,
+              });
+            });
+            continue;
+          }
+          if (event.type === "step" && typeof event.stepIndex === "number") {
+            if (event.phase === "start") {
+              enqueueDb(() =>
+                upsertStep(job.caseResultId, event.stepIndex!, {
+                  plannedType: event.plannedType ?? null,
+                  actualAction: event.actualAction ?? null,
+                  status: "running",
+                }),
+              );
+            } else {
+              enqueueDb(() =>
+                upsertStep(job.caseResultId, event.stepIndex!, {
+                  plannedType: event.plannedType ?? null,
+                  actualAction: event.actualAction ?? null,
+                  status: event.status ?? "failed",
+                  durationMs: event.durationMs ?? null,
+                  pageUrl: event.pageUrl ?? null,
+                  pageTitle: event.pageTitle ?? null,
+                  screenshotPath: event.screenshotPath ?? null,
+                  htmlPath: event.htmlPath ?? null,
+                }),
+              );
+            }
+            continue;
+          }
+          if (event.type === "finish") {
+            resultHolder.finish = event;
+          }
+        }
+      });
+      child.on("close", () => resolvePromise());
+    });
+    clearTimeout(timeout);
+
+    const finish = resultHolder.finish;
+    if (finish) {
+      status = finish.status === "passed" ? "passed" : "failed";
+      failureSignature = finish.failureSignature ?? null;
+      failureClass = finish.failureClass ?? null;
+      failureError = finish.failureError ?? null;
+      failureCause = finish.failureCause ?? null;
+      failureFixPrompt = finish.failureFixPrompt ?? null;
+      if (finish.videoPath) {
+        const info = await db
+          .insert(artifacts)
+          .values({
+            kind: "video",
+            path: finish.videoPath,
+            mime: "video/webm",
+            executionId: job.executionId,
+            resultId: job.caseResultId,
+          })
+          .returning();
+        void info;
+      }
+    } else {
+      failureSignature = "运行器异常退出";
+      failureClass = "environment_issue";
+    }
+  } catch (error) {
+    if (error instanceof AuthSetupError) {
+      authFailure = error.message;
+      failureSignature = authFailure;
+      failureClass = "environment_issue";
+    } else {
+      console.error(`[runner] case ${job.caseKey} failed`, error);
+      failureSignature = error instanceof Error ? error.message : String(error);
+      failureClass = "environment_issue";
+    }
+  } finally {
+    await rm(storageStatePath, { force: true }).catch(() => undefined);
+  }
+
+  await db
+    .update(executionCaseResults)
+    .set({
+      status,
+      failureClass: status === "failed" ? failureClass : null,
+      failureSignature: status === "failed" ? failureSignature : null,
+      failureError: status === "failed" ? failureError : null,
+      failureCause: status === "failed" ? failureCause : null,
+      failureFixPrompt: status === "failed" ? failureFixPrompt : null,
+      updatedAt: new Date(),
+    })
+    .where(eq(executionCaseResults.id, job.caseResultId));
+
+  const [updated] = await db
+    .update(executions)
+    .set({
+      completedCount: sql`${executions.completedCount} + 1`,
+      updatedAt: new Date(),
+    })
+    .where(eq(executions.id, job.executionId))
+    .returning();
+
+  if (updated) {
+    const nextStatus =
+      updated.completedCount >= updated.expectedCount ? "completed" : "running";
+    await db
+      .update(executions)
+      .set({ status: nextStatus, updatedAt: new Date() })
+      .where(eq(executions.id, job.executionId));
+  }
+
+  console.log(
+    `[runner] ${job.caseKey} -> ${status}; execution ${job.executionId} ${updated?.status ?? "unknown"}`,
+    resultHolder.finish?.videoPath ?? "",
+  );
+}
+
+const boss = new PgBoss({
+  connectionString: env.databaseUrl,
+  schema: "pgboss",
+  useListenNotify: true,
+});
+boss.on("error", (error: Error) => console.error("[runner] pg-boss error", error));
+
+await boss.start();
+await boss.createQueue("execution.run");
+await boss.work<ExecutionRunJob>("execution.run", async (jobs) => {
+  for (const job of jobs) {
+    console.log("[runner] job", job.id, job.data.caseKey);
+    await handleJob(job.data);
+  }
+});
+console.log("[runner] worker ready, queue: execution.run");
+
+const shutdown = async (signal: string) => {
+  console.log("[runner] shutting down", signal);
+  await boss.stop({ graceful: true });
+  await pool.end();
+  process.exit(0);
+};
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));

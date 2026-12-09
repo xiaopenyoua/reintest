@@ -11,6 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const membershipRole = pgEnum("membership_role", [
   "owner",
@@ -52,6 +53,7 @@ export const artifactKind = pgEnum("artifact_kind", [
   "log",
   "yaml",
   "json",
+  "video",
 ]);
 
 const timestamps = {
@@ -105,6 +107,7 @@ export const projects = pgTable(
     type: text("type").notNull().default("frontend"),
     status: projectStatus("status").notNull().default("draft"),
     instructions: text("instructions"),
+    settings: jsonb("settings").$type<Record<string, unknown>>().default({}).notNull(),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     ...timestamps,
   },
@@ -243,6 +246,9 @@ export const pendingActions = pgTable(
   },
   (t) => [
     uniqueIndex("pending_actions_session_tool_uq").on(t.sessionId, t.toolCallId),
+    uniqueIndex("pending_actions_one_proposed_uq")
+      .on(t.sessionId)
+      .where(sql`"status" = 'proposed'`),
     index("pending_actions_session_status_idx").on(t.sessionId, t.status),
   ],
 );
@@ -323,6 +329,9 @@ export const testCases = pgTable(
     description: text("description"),
     priority: text("priority"),
     categorySlug: text("category_slug"),
+    runSettings: jsonb("run_settings").$type<Record<string, unknown>>(),
+    generatedCode: text("generated_code"),
+    codeGeneratedAt: timestamp("code_generated_at", { withTimezone: true }),
     isIntegration: boolean("is_integration").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -361,9 +370,16 @@ export const executions = pgTable(
     completedCount: integer("completed_count").notNull().default(0),
     stats: jsonb("stats").$type<Record<string, unknown>>(),
     idempotencyKey: text("idempotency_key"),
+    runSource: text("run_source").notNull().default("manual"),
+    scheduleId: uuid("schedule_id"),
+    scheduleRunId: uuid("schedule_run_id"),
+    testListId: uuid("test_list_id"),
     ...timestamps,
   },
-  (t) => [index("executions_project_idx").on(t.projectId)],
+  (t) => [
+    index("executions_project_idx").on(t.projectId),
+    index("executions_test_list_idx").on(t.testListId),
+  ],
 );
 
 export const executionCaseResults = pgTable(
@@ -379,6 +395,9 @@ export const executionCaseResults = pgTable(
     status: caseStatus("status").notNull().default("pending"),
     failureClass: text("failure_class"),
     failureSignature: text("failure_signature"),
+    failureError: text("failure_error"),
+    failureCause: text("failure_cause"),
+    failureFixPrompt: text("failure_fix_prompt"),
     ...timestamps,
   },
   (t) => [uniqueIndex("execution_case_results_exec_case_uq").on(t.executionId, t.caseKey)],
@@ -397,9 +416,29 @@ export const resultSteps = pgTable(
     status: text("status").notNull().default("pending"),
     screenshotPath: text("screenshot_path"),
     htmlPath: text("html_path"),
+    pageUrl: text("page_url"),
+    pageTitle: text("page_title"),
     durationMs: integer("duration_ms"),
   },
   (t) => [index("result_steps_case_idx").on(t.caseResultId)],
+);
+
+export const executionTouches = pgTable(
+  "execution_touches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    caseResultId: uuid("case_result_id")
+      .notNull()
+      .references(() => executionCaseResults.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    pageUrl: text("page_url"),
+    pageTitle: text("page_title"),
+    action: text("action"),
+    elementMeta: jsonb("element_meta").$type<Record<string, unknown>>(),
+    screenshotPath: text("screenshot_path"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("execution_touches_case_idx").on(t.caseResultId)],
 );
 
 export const artifacts = pgTable(
@@ -437,4 +476,113 @@ export const auditEvents = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("audit_events_workspace_idx").on(t.workspaceId)],
+);
+
+export const testLists = pgTable(
+  "test_lists",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [index("test_lists_workspace_idx").on(t.workspaceId)],
+);
+
+export const testListItems = pgTable(
+  "test_list_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    listId: uuid("list_id")
+      .notNull()
+      .references(() => testLists.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    caseKey: text("case_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("test_list_items_uq").on(t.listId, t.projectId, t.caseKey),
+    index("test_list_items_list_idx").on(t.listId),
+  ],
+);
+
+export const testListProjectEnvironments = pgTable(
+  "test_list_project_environments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    listId: uuid("list_id")
+      .notNull()
+      .references(() => testLists.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    environmentId: uuid("environment_id").references(() => environments.id, {
+      onDelete: "set null",
+    }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("test_list_project_env_uq").on(t.listId, t.projectId),
+    index("test_list_project_env_list_idx").on(t.listId),
+  ],
+);
+
+export const schedules = pgTable(
+  "schedules",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    targetType: text("target_type").notNull().default("list"),
+    targetId: uuid("target_id").notNull(),
+    environmentName: text("environment_name").notNull().default("default"),
+    cadence: text("cadence").notNull().default("daily"),
+    hour: integer("hour").notNull().default(9),
+    minute: integer("minute").notNull().default(0),
+    weekday: integer("weekday").notNull().default(1),
+    timezone: text("timezone").notNull().default("Asia/Shanghai"),
+    autoPauseAfter: integer("auto_pause_after").notNull().default(0),
+    consecutiveZeroPass: integer("consecutive_zero_pass").notNull().default(0),
+    autoPauseArmedAt: timestamp("auto_pause_armed_at", { withTimezone: true }),
+    recipients: text("recipients").array().notNull().default(sql`'{}'::text[]`),
+    lastEvaluatedRunId: uuid("last_evaluated_run_id"),
+    enabled: boolean("enabled").notNull().default(true),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [index("schedules_workspace_idx").on(t.workspaceId)],
+);
+
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    prefix: text("prefix").notNull(),
+    keyHash: text("key_hash").notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("api_keys_hash_uq").on(t.keyHash),
+    index("api_keys_workspace_idx").on(t.workspaceId),
+  ],
 );

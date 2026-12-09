@@ -1,6 +1,23 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
-const ALLOWED = new Set(["echo", "create_project"]);
+const ALLOWED = new Set([
+  "echo",
+  "create_project",
+  "AskUserQuestion",
+  "control_panel",
+  "get_project_context",
+  "get_run_context",
+  "propose_test_plan",
+  "read_web_page",
+  "browser_open",
+  "browser_click",
+  "browser_read",
+  "gitea_tree",
+  "gitea_read_file",
+  "gitea_search_code",
+  "get_repo_summary",
+  "run_specialist",
+]);
 
 export const policyExtension: ExtensionFactory = (pi) => {
   pi.on("tool_call", async (event) => {

@@ -1,0 +1,1 @@
+ALTER TABLE "execution_touches" ADD COLUMN IF NOT EXISTS "element_meta" jsonb;

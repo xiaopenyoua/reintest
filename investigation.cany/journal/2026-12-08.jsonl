@@ -1,0 +1,31 @@
+{"caller":"ui","duration_ms":11,"kind":"tool_call","ok":true,"params":{"confirm":true,"project":"/Volumes/ssd/projects-work/reintest"},"time":"2026-12-08T02:01:39Z","tool":"project_delete","ts":1796695299}
+{"caller":"ui","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:01:39Z","tool":"project_pins_list","ts":1796695299}
+{"caller":"ui","duration_ms":658860,"error":"The download broke off: Peer disconnected","error_code":"engine_missing","kind":"tool_call","ok":false,"params":{"engine":"ghidra"},"time":"2026-12-08T02:12:49Z","tool":"engines_install","ts":1796695969}
+{"caller":"ui","duration_ms":382654,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:12:49Z","tool":"project_pins_list","ts":1796695969}
+{"caller":"ui","duration_ms":499178,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:12:49Z","tool":"project_pins_list","ts":1796695969}
+{"caller":"ui","duration_ms":32,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:15:57Z","tool":"project_pins_list","ts":1796696157}
+{"caller":"ui","duration_ms":5012,"error":"Couldn't download https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip: io: unexpected end of file","error_code":"engine_missing","kind":"tool_call","ok":false,"params":{"engine":"ghidra"},"time":"2026-12-08T02:16:11Z","tool":"engines_install","ts":1796696171}
+{"caller":"ui","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:16:19Z","tool":"project_pins_list","ts":1796696179}
+{"caller":"ui","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:16:21Z","tool":"project_pins_list","ts":1796696181}
+{"caller":"ui","duration_ms":155610,"kind":"tool_call","ok":true,"params":{"engine":"ghidra"},"time":"2026-12-08T02:18:56Z","tool":"engines_install","ts":1796696336}
+{"caller":"ui","duration_ms":2,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:19:17Z","tool":"project_pins_list","ts":1796696357}
+{"caller":"ui","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:19:47Z","tool":"project_pins_list","ts":1796696387}
+{"caller":"ui","duration_ms":6,"kind":"tool_call","ok":true,"params":{"path":"/Volumes/ssd/projects-work/reintest"},"time":"2026-12-08T02:19:49Z","tool":"core_target_open","ts":1796696389}
+{"caller":"ui","duration_ms":26,"error":"A folder is not native machine code.","error_code":"not_supported","kind":"tool_call","ok":false,"params":{"limit":2000,"offset":0},"time":"2026-12-08T02:19:49Z","tool":"native_functions_list","ts":1796696389}
+{"caller":"ui","duration_ms":1,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:19:49Z","tool":"project_pins_list","ts":1796696389}
+{"caller":"ui","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T02:20:45Z","tool":"project_pins_list","ts":1796696445}
+{"caller":"ui","duration_ms":0,"error":"A folder is not native machine code.","error_code":"not_supported","kind":"tool_call","ok":false,"params":{"limit":2000,"offset":0},"time":"2026-12-08T02:20:50Z","tool":"native_strings_browse","ts":1796696450}
+{"caller":"ui","duration_ms":2,"error":"A folder is not native machine code.","error_code":"not_supported","kind":"tool_call","ok":false,"params":{"limit":2000,"offset":0},"time":"2026-12-08T02:20:51Z","tool":"native_named_addresses_list","ts":1796696451}
+{"caller":"ui","duration_ms":0,"error":"A folder is not native machine code.","error_code":"not_supported","kind":"tool_call","ok":false,"params":{},"time":"2026-12-08T02:20:51Z","tool":"native_sections_list","ts":1796696451}
+{"caller":"ui","duration_ms":0,"error":"A folder is not native machine code.","error_code":"not_supported","kind":"tool_call","ok":false,"params":{},"time":"2026-12-08T02:20:52Z","tool":"apple_objc_classes_list","ts":1796696452}
+{"caller":"ui","duration_ms":9953,"evidence_id":"ev_33d3e3b1d048457898ff9032182b14f535a1b7e52a0537803b5c1c83364078d9","kind":"tool_call","ok":true,"params":{"input_path":"/Volumes/ssd/projects-work/reintest","limit":2000,"offset":0},"time":"2026-12-08T02:21:02Z","tool":"js_app_map","ts":1796696462}
+{"caller":"ui","duration_ms":1652,"error":"Not a readable PE file: the file is malformed (no MZ signature)","error_code":"not_supported","kind":"tool_call","ok":false,"params":{},"time":"2026-12-08T02:21:02Z","tool":"native_pe_resources_list","ts":1796696462}
+{"caller":"ui","duration_ms":6,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T03:04:58Z","tool":"project_pins_list","ts":1796699098}
+{"caller":"ui","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T03:05:13Z","tool":"project_pins_list","ts":1796699113}
+{"caller":"ui","duration_ms":5,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T04:09:49Z","tool":"project_pins_list","ts":1796702989}
+{"caller":"ui","duration_ms":34,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T04:20:05Z","tool":"project_pins_list","ts":1796703605}
+{"caller":"ui","duration_ms":1,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T04:20:19Z","tool":"project_pins_list","ts":1796703619}
+{"caller":"ui","duration_ms":2,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T04:21:41Z","tool":"project_pins_list","ts":1796703701}
+{"caller":"ui","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T04:21:49Z","tool":"project_pins_list","ts":1796703709}
+{"caller":"ui","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T04:22:53Z","tool":"project_pins_list","ts":1796703773}
+{"caller":"ui","duration_ms":18,"kind":"tool_call","ok":true,"params":{},"time":"2026-12-08T04:22:53Z","tool":"project_pins_list","ts":1796703773}

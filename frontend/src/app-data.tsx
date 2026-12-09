@@ -1,17 +1,31 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { MeResponse, ProjectSummary } from "@reintest/shared";
+import type { MeResponse, PendingKind, ProjectSummary } from "@reintest/shared";
 import { authFetch } from "./keycloak";
 import { mockProjects, mockSessions, toProjectRow, type ProjectRow, type SessionRow } from "./data/mock";
 
+const WORKSPACE_KEY = "reintest:workspace";
+
 export interface AppDataValue {
   me: MeResponse | null;
+  workspaces: Array<{ workspaceId: string; name: string; role: string }>;
+  activeWorkspaceId: string | null;
+  setActiveWorkspace: (workspaceId: string) => void;
+  reloadMe: () => Promise<void>;
   projects: ProjectSummary[];
   projectRows: ProjectRow[];
   sessions: SessionRow[];
+  pendingBySession: Record<string, { projectId?: string; kind: PendingKind }>;
+  pendingByProject: Record<string, PendingKind>;
   loading: boolean;
   error: string | null;
   isPreview: boolean;
   reloadProjects: () => Promise<void>;
+  setSessions: (sessions: SessionRow[]) => void;
+  setSessionPending: (
+    sessionId: string,
+    projectId: string | undefined,
+    kind: PendingKind | null,
+  ) => void;
 }
 
 const AppDataContext = createContext<AppDataValue | null>(null);
@@ -31,10 +45,69 @@ export function AppDataProvider({
 }) {
   const [me, setMe] = useState<MeResponse | null>(initial?.me ?? null);
   const [projects, setProjects] = useState<ProjectSummary[]>(initial?.projects ?? []);
+  const [projectSessions, setProjectSessions] = useState<SessionRow[]>([]);
+  const [pendingBySession, setPendingBySession] = useState<
+    Record<string, { projectId?: string; kind: PendingKind }>
+  >({});
   const [loading, setLoading] = useState(!initial);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(WORKSPACE_KEY);
+    } catch {
+      return null;
+    }
+  });
   const [error, setError] = useState<string | null>(null);
 
-  const workspaceId = me?.workspaces[0]?.workspaceId;
+  const setSessionPending = useCallback(
+    (sessionId: string, projectId: string | undefined, kind: PendingKind | null) => {
+      setPendingBySession((previous) => {
+        const next = { ...previous };
+        if (!kind) delete next[sessionId];
+        else next[sessionId] = { projectId, kind };
+        return next;
+      });
+    },
+    [],
+  );
+
+  const pendingByProject = useMemo(() => {
+    const map: Record<string, PendingKind> = {};
+    for (const entry of Object.values(pendingBySession)) {
+      if (entry.projectId) map[entry.projectId] = entry.kind;
+    }
+    return map;
+  }, [pendingBySession]);
+
+  const workspaces = useMemo(
+    () =>
+      (me?.workspaces ?? []).map((workspace) => ({
+        workspaceId: workspace.workspaceId,
+        name: workspace.name,
+        role: String(workspace.role ?? "member"),
+      })),
+    [me],
+  );
+
+  const workspaceId = useMemo(() => {
+    const stored = workspaces.find((workspace) => workspace.workspaceId === activeWorkspaceId);
+    return stored?.workspaceId ?? workspaces[0]?.workspaceId;
+  }, [workspaces, activeWorkspaceId]);
+
+  const setActiveWorkspace = useCallback((next: string) => {
+    setActiveWorkspaceId(next);
+    try {
+      localStorage.setItem(WORKSPACE_KEY, next);
+    } catch {
+      // ignore storage failures
+    }
+  }, []);
+
+  const reloadMe = useCallback(async () => {
+    const response = await authFetch("/api/v1/me");
+    if (!response.ok) return;
+    setMe((await response.json()) as MeResponse);
+  }, []);
 
   const reloadProjects = useCallback(async () => {
     if (!workspaceId) return;
@@ -53,7 +126,10 @@ export function AppDataProvider({
         if (!response.ok) throw new Error(`加载用户失败: ${response.status}`);
         const data = (await response.json()) as MeResponse;
         setMe(data);
-        const wsId = data.workspaces[0]?.workspaceId;
+        const stored = activeWorkspaceId;
+        const wsId =
+          data.workspaces.find((workspace) => workspace.workspaceId === stored)?.workspaceId ??
+          data.workspaces[0]?.workspaceId;
         if (wsId) {
           const projectResponse = await authFetch(
             `/api/v1/projects?workspaceId=${encodeURIComponent(wsId)}`,
@@ -71,6 +147,13 @@ export function AppDataProvider({
     })();
   }, [initial]);
 
+  useEffect(() => {
+    if (initial || !workspaceId) return;
+    void reloadProjects().catch((err) => {
+      setError(err instanceof Error ? err.message : String(err));
+    });
+  }, [initial, workspaceId, reloadProjects]);
+
   const projectRows = useMemo(
     () =>
       initial
@@ -81,13 +164,21 @@ export function AppDataProvider({
 
   const value: AppDataValue = {
     me,
+    workspaces,
+    activeWorkspaceId: workspaceId ?? null,
+    setActiveWorkspace,
+    reloadMe,
     projects,
     projectRows,
-    sessions: initial ? mockSessions : [],
+    sessions: initial ? mockSessions : projectSessions,
+    pendingBySession,
+    pendingByProject,
     loading,
     error,
     isPreview: Boolean(initial),
     reloadProjects,
+    setSessions: setProjectSessions,
+    setSessionPending,
   };
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

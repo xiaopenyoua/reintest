@@ -127,3 +127,10 @@
 - 交互：点击外部或 Esc 关闭；Log Out 在最后一项，点后走 Keycloak logout，回到统一登录页。
 - 复刻边界：保留菜单结构与 Log Out 交互；因本期不做计费，去掉 “Free plan / Upgrade Workspace Plan”。
 - 我们的实现：`frontend/src/components/Sidebar.tsx` 的 `user-area` / `user-menu`；截图 `docs/parity/screenshots/clone-user-menu.png`。
+
+## 中文文案与右侧 panel 顶栏（本轮）
+
+- 本项目是中文产品：静态 UI 文案统一中文；品牌 Reintest 保留英文；模型名保留。
+- Agent 系统提示要求默认用简体中文回复；历史英文消息不回溯翻译。
+- 右侧 panel 顶栏：左侧 `设置 / 探索 / 计划` + `+`，图标用 LayoutGrid/Compass/ListTree；右侧 `展开面板 / 收起面板` 两个独立按钮；panel 收起时整个 workspace panel 隐藏，并出现悬浮“打开面板”按钮。
+- 计划态摘要使用中文：`N 条测试 + N 条来自本次会话`、`N 条测试 · 新用例`、`N 步`、`仅应用`、`应用并运行 N 条测试`。

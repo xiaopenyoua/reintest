@@ -6,8 +6,25 @@ import { requireAuth } from "./auth.js";
 import { projectRoutes } from "./routes/projects.js";
 import { giteaRoutes } from "./routes/gitea.js";
 import { sessionRoutes } from "./routes/sessions.js";
-import { startQueue, stopQueue } from "./queue.js";
+import { executionRoutes } from "./routes/executions.js";
+import { pendingRoutes } from "./routes/pending.js";
+import { workspaceRoutes } from "./routes/workspaces.js";
+import { testListRoutes } from "./routes/test-lists.js";
+import { scheduleRoutes, tickSchedules } from "./routes/schedules.js";
+import { apiKeyRoutes } from "./routes/api-keys.js";
+import { uploadRoutes } from "./routes/uploads.js";
+import { registerScheduleTick, startQueue, stopQueue } from "./queue.js";
 import { sql } from "drizzle-orm";
+
+process.on("uncaughtException", (error) => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/Connection terminated|ECONNRESET|connection timeout/i.test(message)) {
+    console.error("[api] transient database connection error", message);
+    return;
+  }
+  console.error("[api] uncaught exception", error);
+  process.exit(1);
+});
 
 const app = Fastify({
   logger: {
@@ -17,6 +34,8 @@ const app = Fastify({
         "req.headers.authorization",
         "request.headers.authorization",
         "headers.authorization",
+        "headers.x-api-key",
+        "req.headers.x-api-key",
         "*.token",
         "*.apiKey",
       ],
@@ -27,17 +46,25 @@ const app = Fastify({
 
 await app.register(cors, {
   origin: env.webOrigin,
-  allowedHeaders: ["Authorization", "Content-Type", "Last-Event-ID"],
+  allowedHeaders: [
+      "Authorization",
+      "Content-Type",
+      "Last-Event-ID",
+      "Idempotency-Key",
+      "X-API-Key",
+    ],
   methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
 });
 
-app.get("/health", async () => {
+const healthHandler = async () => {
   await db.execute(sql`select 1`);
   return { ok: true };
-});
+};
+app.get("/health", healthHandler);
+app.get("/v1/health", healthHandler);
 
 app.addHook("preHandler", async (request, reply) => {
-  if (request.url.startsWith("/health")) return;
+  if (request.url.startsWith("/health") || request.url.startsWith("/v1/health")) return;
   await requireAuth(request, reply);
 });
 
@@ -52,6 +79,13 @@ app.get("/v1/me", async (request) => {
 await app.register(projectRoutes);
 await app.register(giteaRoutes);
 await app.register(sessionRoutes);
+await app.register(executionRoutes);
+await app.register(pendingRoutes);
+await app.register(workspaceRoutes);
+await app.register(testListRoutes);
+await app.register(scheduleRoutes);
+await app.register(apiKeyRoutes);
+await app.register(uploadRoutes);
 
 app.setErrorHandler((error: FastifyError, request, reply) => {
   request.log.error({ err: error }, "request failed");
@@ -75,4 +109,7 @@ process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
 await startQueue();
+await registerScheduleTick(async () => {
+  await tickSchedules();
+});
 await app.listen({ host: "0.0.0.0", port: env.port });

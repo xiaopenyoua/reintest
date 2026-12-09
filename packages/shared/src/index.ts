@@ -23,8 +23,15 @@ export interface ProjectSummary {
   type: string;
   status: ProjectStatus;
   instructions: string | null;
+  settings?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  source?: string;
+  creatorName?: string | null;
+  latestPassed?: number;
+  latestFailed?: number;
+  latestTotal?: number;
+  lastRunAt?: string | null;
 }
 
 export interface CreateProjectRequest {
@@ -73,8 +80,46 @@ export interface PendingActionSummary {
   display: Record<string, unknown> | null;
   result: Record<string, unknown> | null;
   error: string | null;
+  version?: number;
   createdAt: string;
   expiresAt: string | null;
+}
+
+export interface PendingActionDetail extends PendingActionSummary {
+  projectId: string | null;
+  toolCallId: string;
+}
+
+export interface PendingActionResult {
+  pendingAction: PendingActionSummary;
+  resumed: boolean;
+}
+
+export interface ConfirmPendingRequest {
+  overrides?: {
+    name?: string;
+    type?: string;
+    baseUrl?: string;
+    environmentName?: string;
+  };
+}
+
+export interface ConfirmPendingResponse extends PendingActionResult {
+  project: ProjectSummary;
+  environment: {
+    id: string;
+    name: string;
+    baseUrl: string;
+  };
+}
+
+export interface RejectPendingRequest {
+  reason?: string;
+}
+
+export interface AnswerPendingRequest {
+  answers: Record<string, string | string[]>;
+  freeText?: Record<string, string>;
 }
 
 export interface SessionSummary {
@@ -89,6 +134,17 @@ export interface SessionSummary {
 
 export interface CreateSessionRequest {
   title?: string;
+}
+
+export interface CreateDraftSessionRequest {
+  workspaceId?: string;
+  title?: string;
+}
+
+export interface CreateDraftSessionResponse {
+  session: SessionSummary;
+  projectId: string;
+  draft: true;
 }
 
 export interface SendMessageRequest {

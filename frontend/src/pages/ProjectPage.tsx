@@ -1,115 +1,3963 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Info, PanelRightClose, PanelRightOpen, Plus, X } from "lucide-react";
-import type { GiteaRepoSummary, SessionEvent } from "@reintest/shared";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  Code2,
+  Compass,
+  ExternalLink,
+  Filter,
+  Globe2,
+  ImageOff,
+  Info,
+  LayoutGrid,
+  Link2,
+  ListTree,
+  Loader2,
+  Maximize2,
+  MoreHorizontal,
+  PanelRightClose,
+  PanelRightOpen,
+  Pencil,
+  SlidersHorizontal,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import type {
+  GiteaRepoSummary,
+  PendingActionSummary,
+  ProjectSummary,
+  SessionEvent,
+} from "@reintest/shared";
 import { authFetch } from "../keycloak";
+import { useAppData } from "../app-data";
 import { Composer } from "../components/Composer";
-import type { PlanGroup, SessionRow } from "../data/mock";
+import { SLASH_COMMANDS } from "../commands";
+import { PendingCard } from "../components/PendingCard";
+import { MarkdownText } from "../components/MarkdownText";
+import { buildPlaywrightCode } from "../playwright-code";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { usePendingAction } from "../usePendingAction";
+import {
+  RunMap,
+  RunTestsPanel,
+  RunPageInspector,
+  RunElementInspector,
+  type ExecutionDetail,
+} from "./RunsPage";
+import {
+  pendingTitle,
+  readQuestions,
+  readQuestionsFromArgs,
+  toOverrides,
+  type AnswerPayload,
+  type ConfirmOverrides,
+  type PendingQuestion,
+} from "../pending";
+import { mockQuestionPending, type PlanGroup, type SessionRow } from "../data/mock";
 
 interface ProjectPageProps {
   projectId?: string;
+  sessionId?: string;
+  project?: ProjectSummary;
   projectName: string;
   mode: "new" | "session";
+  isPreview?: boolean;
   session?: SessionRow;
   events?: SessionEvent[];
   plan: PlanGroup[];
-  onSend: (text: string) => void;
+  onSend: (text: string) => Promise<boolean> | boolean | void;
   onApply?: () => void;
 }
 
-function SetupPanel({
-  projectName,
+interface ComposerAttachment {
+  id: string;
+  name: string;
+  path: string;
+}
+
+interface OptimisticSend {
+  id: string;
+  raw: string;
+  fullText: string;
+  attachments: ComposerAttachment[];
+  status: "sending" | "sent" | "failed";
+}
+
+interface SetupPanelProps {
+  projectId?: string;
+  projectName: string;
+  project?: ProjectSummary;
+  pending: PendingActionSummary | null;
+  overrides: ConfirmOverrides;
+  onOverrideChange: (field: keyof ConfirmOverrides, value: string) => void;
+  environment: { id?: string; name: string; baseUrl: string } | null;
+  environments?: Array<{ id?: string; name: string; baseUrl: string }>;
+  repoSummary: Record<string, unknown> | null;
+  environmentCount?: number;
+  onAddCode: () => void;
+  onManageSettings?: (tab: "general" | "environment") => void;
+  onConfirm: () => void;
+  onReject: () => void;
+  busy: boolean;
+}
+
+function SourcesPanel({
   repoSummary,
   onAddCode,
+  onPlan,
 }: {
-  projectName: string;
   repoSummary: Record<string, unknown> | null;
   onAddCode: () => void;
+  onPlan: () => void;
 }) {
   return (
-    <div className="panel-body">
-      <div className="panel-summary">
-        <span>1 environment · 0 of 2 sources</span>
-        <Info size={14} />
+    <div className="panel-body sources-body">
+      <div className="sources-toolbar">
+        <input className="setup-input sources-search" placeholder="搜索来源" />
+        <button type="button" className="secondary-button" onClick={onPlan}>
+          规划测试
+        </button>
+        <button type="button" className="primary-button" onClick={onAddCode}>
+          添加来源
+        </button>
       </div>
 
       <section className="setup-section">
         <div className="section-head">
-          <button className="section-title">Properties <ChevronDown size={14} /></button>
-          <button className="text-button">Manage</button>
+          <button className="section-title">代码 <ChevronDown size={14} /></button>
         </div>
-        <div className="setup-card">
-          <div className="setup-row">
-            <span className="row-icon">◈</span>
-            <span className="row-label">Name</span>
-            <span className="row-value">{projectName}</span>
-          </div>
-          <div className="setup-row">
-            <span className="row-icon">▣</span>
-            <span className="row-label">Type</span>
-            <span className="row-value">Frontend</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="setup-section">
-        <div className="section-head">
-          <button className="section-title">Environments 1 <ChevronDown size={14} /></button>
-          <button className="text-button">Manage</button>
-        </div>
-        <div className="setup-card">
-          <div className="env-row">
-            <span className="env-icon">◎</span>
-            <div className="env-text">
-              <strong>default</strong>
-              <span>https://example.com/</span>
-              <span className="env-account"><i /> No test account</span>
+        <p className="sources-desc">Agent 编写测试时读取的仓库。</p>
+        {repoSummary ? (
+          <div className="setup-card context-card">
+            <div className="context-row">
+              <span className="row-icon">⌘</span>
+              <div className="context-text">
+                <strong>{String(repoSummary.repoFullName ?? "Gitea 仓库")}</strong>
+                <span>已连接</span>
+              </div>
+              <button className="secondary-button" onClick={onAddCode}>
+                更换
+              </button>
             </div>
-            <button className="secondary-button">Add Test Account</button>
-            <ChevronRight size={16} className="muted-icon" />
           </div>
-        </div>
-      </section>
-
-      <section className="setup-section">
-        <div className="section-head">
-          <button className="section-title">Context <ChevronDown size={14} /></button>
-        </div>
-        <div className="context-tabs">
-          <button className="context-tab active">Sources <span>0 of 2</span></button>
-          <button className="context-tab">Test Files <span>0</span></button>
-          <button className="context-tab">Outputs <span>1</span></button>
-        </div>
-        <div className="setup-card context-card">
-          <div className="context-row">
-            <span className="row-icon">⌘</span>
-            <div className="context-text">
-              <strong>Code</strong>
-              <span>
-                {repoSummary
-                  ? `${String(repoSummary.repoFullName ?? "Gitea repository")} · ${Array.isArray(repoSummary.techStack) ? repoSummary.techStack.join(", ") : "linked"}`
-                  : "None yet. Give the agent a Git repository, like gitea.xa.rdev.tech/you/app"}
-              </span>
-            </div>
-            <button className="secondary-button" onClick={onAddCode}>
-              {repoSummary ? "Change" : "Add"}
+        ) : (
+          <div className="sources-empty">
+            <span>还没有连接代码</span>
+            <button type="button" className="secondary-button" onClick={onAddCode}>
+              连接
             </button>
           </div>
-          <div className="context-row">
-            <span className="row-icon">▤</span>
-            <div className="context-text">
-              <strong>Docs</strong>
-              <span>None yet. Attach PRDs or specs</span>
-            </div>
-            <button className="secondary-button">Attach</button>
-          </div>
+        )}
+      </section>
+
+      <section className="setup-section">
+        <div className="section-head">
+          <button className="section-title">文档 <ChevronDown size={14} /></button>
         </div>
-        <button className="text-button manage-sources">Manage Sources</button>
+        <p className="sources-desc">Agent 读取的产品文档，例如 PRD 和规格。</p>
+        <div className="sources-empty">
+          <span>还没有连接文档</span>
+          <button type="button" className="secondary-button">
+            上传文档
+          </button>
+        </div>
       </section>
     </div>
   );
 }
 
-function PlanPanel({ plan }: { plan: PlanGroup[] }) {
+interface PanelRunRow {
+  id: string;
+  environmentName?: string;
+  runSource?: string;
+  status: string;
+  passed: number;
+  failed: number;
+  total: number;
+  createdAt: string;
+}
+
+const RUN_STATUS_LABEL: Record<string, string> = {
+  dispatching: "排队中",
+  running: "运行中",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+function runTimeAgo(value: string): string {
+  const diff = Date.now() - new Date(value).getTime();
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  return `${Math.floor(diff / 86_400_000)} 天前`;
+}
+
+function RunsPanel({
+  projectId,
+  onOpenRun,
+}: {
+  projectId?: string;
+  onOpenRun: (runId: string, createdAt: string) => void;
+}) {
+  const [rows, setRows] = useState<PanelRunRow[]>([]);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState("all");
+  const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const filterRef = useRef<HTMLDivElement | null>(null);
+
+  const load = useCallback(async () => {
+    if (!projectId) return;
+    const response = await authFetch(`/api/v1/projects/${projectId}/executions`);
+    if (response.ok) setRows((await response.json()) as PanelRunRow[]);
+  }, [projectId]);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 3000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [filterOpen]);
+
+  const rerun = async (runId: string, failedOnly: boolean) => {
+    setBusy(runId);
+    try {
+      const response = await authFetch(`/api/v1/executions/${runId}/rerun`, {
+        method: "POST",
+        body: JSON.stringify({ failedOnly }),
+      });
+      if (response.ok) {
+        const created = (await response.json()) as { executionId: string };
+        await load();
+        onOpenRun(created.executionId, new Date().toISOString());
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const sourceLabel = (source?: string) =>
+    source === "schedule" ? "排期" : source === "api" ? "API" : "手动";
+
+  const visible = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    return [...rows]
+      .filter((row) => {
+        if (statusFilter === "completed" && row.status !== "completed") return false;
+        if (statusFilter === "failed" && row.failed === 0) return false;
+        if (statusFilter === "running" && row.status !== "running") return false;
+        if (sourceFilter !== "all") {
+          const source = row.runSource ?? "manual";
+          if (source !== sourceFilter) return false;
+        }
+        if (!text) return true;
+        return (
+          row.id.includes(text) ||
+          runTimeAgo(row.createdAt).includes(text) ||
+          (row.environmentName ?? "default").toLowerCase().includes(text) ||
+          sourceLabel(row.runSource).includes(text)
+        );
+      })
+      .sort((left, right) =>
+        sortDir === "desc"
+          ? right.createdAt.localeCompare(left.createdAt)
+          : left.createdAt.localeCompare(right.createdAt),
+      );
+  }, [rows, query, statusFilter, sourceFilter, sortDir]);
+
+  const activeFilters =
+    (statusFilter !== "all" ? 1 : 0) + (sourceFilter !== "all" ? 1 : 0);
+  const latestId = rows[0]?.id;
+
+  return (
+    <div className="panel-body runs-panel">
+      <PanelPageSummary
+        info={
+          <InfoTip title="关于测试运行">
+            每次运行都是一次独立快照；这里展示运行来源、环境、结果，可以直接重跑失败用例或全部用例。
+          </InfoTip>
+        }
+      >
+        {rows.length
+          ? `${rows.length} 次运行 · 最近一次 ${runTimeAgo(rows[0]!.createdAt)}`
+          : "还没有运行"}
+      </PanelPageSummary>
+
+      <div className="runs-panel-toolbar">
+        <label className="runs-search-box">
+          <Search size={15} />
+          <input
+            placeholder="搜索运行"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <div className="panel-page-menu" ref={filterRef} style={{ flex: "0 0 auto" }}>
+          <button
+            type="button"
+            className="filter-button"
+            aria-expanded={filterOpen}
+            onClick={() => setFilterOpen((value) => !value)}
+          >
+            <Filter size={15} />
+            {activeFilters ? `筛选 (${activeFilters})` : "筛选"}
+          </button>
+          {filterOpen && (
+            <div className="page-menu page-menu-right" style={{ width: 230 }}>
+              <label className="settings-field">
+                <span>结果</span>
+                <select
+                  className="setup-input"
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value)}
+                >
+                  <option value="all">全部结果</option>
+                  <option value="completed">已完成</option>
+                  <option value="failed">有失败</option>
+                  <option value="running">运行中</option>
+                </select>
+              </label>
+              <label className="settings-field">
+                <span>发起者</span>
+                <select
+                  className="setup-input"
+                  value={sourceFilter}
+                  onChange={(event) => setSourceFilter(event.target.value)}
+                >
+                  <option value="all">全部来源</option>
+                  <option value="manual">手动</option>
+                  <option value="schedule">排期</option>
+                  <option value="api">API</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setStatusFilter("all");
+                  setSourceFilter("all");
+                }}
+              >
+                重置筛选
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="runs-table">
+        <div className="runs-table-head">
+          <button
+            type="button"
+            className="runs-sort-button"
+            onClick={() => setSortDir((value) => (value === "desc" ? "asc" : "desc"))}
+          >
+            运行
+            {sortDir === "desc" ? <ArrowDown size={12} /> : <ArrowUp size={12} />}
+          </button>
+          <span>环境</span>
+          <span>结果</span>
+          <span>发起者</span>
+          <span />
+        </div>
+        {visible.map((row) => (
+          <div className="runs-row" key={row.id}>
+            <button
+              type="button"
+              className="runs-run-cell"
+              onClick={() => onOpenRun(row.id, row.createdAt)}
+            >
+              <span className="runs-run-main">
+                <strong>
+                  {new Date(row.createdAt).toLocaleString("zh-CN", {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </strong>
+                {row.id === latestId && <span className="latest-pill">最新</span>}
+              </span>
+              <span className="muted">{runTimeAgo(row.createdAt)}</span>
+            </button>
+            <span className="env-chip">{row.environmentName ?? "default"}</span>
+            <span className="runs-result">
+              <span className="result-chip result-pass">
+                <CheckCircle2 size={11} /> {row.passed}
+              </span>
+              <span className="result-chip result-fail">
+                <X size={11} /> {row.failed}
+              </span>
+              {row.total > 0 && (
+                <span className="muted">
+                  {row.passed} / {row.total} 通过
+                </span>
+              )}
+            </span>
+            <span className="runs-started">
+              <Play size={12} />
+              {sourceLabel(row.runSource)}
+              {row.status === "running" && <span className="badge badge-outline">运行中</span>}
+            </span>
+            <div className="runs-row-actions">
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy === row.id || !row.failed}
+                onClick={() => void rerun(row.id, true)}
+              >
+                重跑失败
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy === row.id}
+                onClick={() => void rerun(row.id, false)}
+              >
+                重跑全部
+              </button>
+            </div>
+          </div>
+        ))}
+        {!visible.length && (
+          <div className="explore-empty">
+            {rows.length ? "没有匹配的运行。" : "应用计划并运行后，这里会显示每一次运行。"}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RunPanel({
+  runId,
+  onOpenCase,
+}: {
+  runId: string;
+  onOpenCase: (caseKey: string, title: string) => void;
+}) {
+  const navigate = useNavigate();
+  const [detail, setDetail] = useState<ExecutionDetail | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<"map" | "list">("map");
+  const [hoverCaseKey, setHoverCaseKey] = useState<string | null>(null);
+  const [selectedPage, setSelectedPage] = useState<string | null>(null);
+  const [selectedElement, setSelectedElement] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedPage(null);
+    setSelectedElement(null);
+  }, [runId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      const response = await authFetch(`/api/v1/executions/${runId}`);
+      if (!response.ok || cancelled) return;
+      setDetail((await response.json()) as ExecutionDetail);
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [runId]);
+
+  const passed = detail?.cases.filter((item) => item.status === "passed").length ?? 0;
+  const failed = detail?.cases.filter((item) => item.status === "failed").length ?? 0;
+  const blocked = detail?.cases.filter((item) => item.status === "skipped").length ?? 0;
+  const total = detail?.cases.length ?? 0;
+  const running =
+    detail?.execution.status === "dispatching" || detail?.execution.status === "running";
+
+  const rerun = async (failedOnly: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const response = await authFetch(`/api/v1/executions/${runId}/rerun`, {
+        method: "POST",
+        body: JSON.stringify({ failedOnly }),
+      });
+      if (!response.ok || !detail) return;
+      const created = (await response.json()) as { executionId: string };
+      navigate(`/projects/${detail.execution.projectId}/runs/${created.executionId}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel-body run-tab-panel">
+      <div className="panel-summary">
+        <span>
+          {detail
+            ? `${detail.execution.runSource === "schedule" ? "排期" : detail.execution.runSource === "api" ? "API" : "手动"} · 环境 ${detail.execution.environmentName || "default"} · ${runTimeAgo(detail.execution.createdAt)}`
+            : "加载中…"}
+        </span>
+        <InfoTip title="关于这次运行">
+          下面的结果只属于本次运行，不是每条测试的最新结果。地图展示测试访问过的页面、用例路径与实时截图。
+        </InfoTip>
+      </div>
+      <p className="run-intro">
+        {detail
+          ? `Reintest 运行了 ${total} 条测试，${passed} 条通过${failed ? `，${failed} 条需要你处理` : ""}${blocked ? `，${blocked} 条阻塞` : ""}。`
+          : ""}
+      </p>
+      <div className="run-metrics-inline">
+        <span className="run-metric-rate">
+          <strong>{total ? Math.round((passed / total) * 100) : 0}%</strong> 通过率
+        </span>
+        <span className="run-metric-chip metric-pass">{passed} 通过</span>
+        <span className="run-metric-chip metric-fail">{failed} 失败</span>
+        <span className="run-metric-chip metric-blocked">{blocked} 阻塞</span>
+        <span className="run-metric-chip metric-total">{total} 总数</span>
+      </div>
+
+      {failed > 0 && (
+        <div className="run-failure-card">
+          <div>
+            <strong>{failed} 条用例失败</strong>
+            <span className="muted">重跑失败用例通常能在几秒内确认是不是偶发问题。</span>
+          </div>
+          <div className="run-failure-actions">
+            <button className="secondary-button" disabled={busy} onClick={() => void rerun(true)}>
+              重跑失败用例
+            </button>
+            <button className="secondary-button" disabled={busy} onClick={() => void rerun(false)}>
+              重跑全部
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="run-view-tabs run-tab-view-tabs" role="tablist">
+        <button
+          role="tab"
+          aria-selected={view === "list"}
+          className={`run-view-tab ${view === "list" ? "active" : ""}`}
+          onClick={() => setView("list")}
+        >
+          列表视图
+        </button>
+        <button
+          role="tab"
+          aria-selected={view === "map"}
+          className={`run-view-tab ${view === "map" ? "active" : ""}`}
+          onClick={() => setView("map")}
+        >
+          地图视图
+        </button>
+      </div>
+
+      {detail ? (
+        view === "map" ? (
+          <div className="run-live-layout">
+            <RunMap
+              runId={runId}
+              cases={detail.cases}
+              running={running}
+              highlightCaseKey={hoverCaseKey}
+              highlightElement={
+                selectedPage && selectedElement
+                  ? { page: selectedPage, action: selectedElement }
+                  : null
+              }
+              focusPage={selectedPage}
+              onNodeClick={(page) => {
+                setSelectedElement(null);
+                setSelectedPage(page);
+              }}
+            />
+            {selectedPage ? (
+              selectedElement ? (
+                <RunElementInspector
+                  runId={runId}
+                  page={selectedPage}
+                  action={selectedElement}
+                  cases={detail.cases}
+                  onBack={() => setSelectedElement(null)}
+                  onSelectPage={(page) => {
+                    setSelectedElement(null);
+                    setSelectedPage(page);
+                  }}
+                  onOpenCase={(caseId) => {
+                    const item = detail.cases.find((row) => row.id === caseId);
+                    if (item) onOpenCase(item.caseKey, item.title ?? item.caseKey);
+                  }}
+                />
+              ) : (
+                <RunPageInspector
+                  runId={runId}
+                  page={selectedPage}
+                  cases={detail.cases}
+                  onBack={() => setSelectedPage(null)}
+                  onSelectElement={setSelectedElement}
+                  onSelectPage={(page) => {
+                    setSelectedElement(null);
+                    setSelectedPage(page);
+                  }}
+                  onOpenCase={(caseId) => {
+                    const item = detail.cases.find((row) => row.id === caseId);
+                    if (item) onOpenCase(item.caseKey, item.title ?? item.caseKey);
+                  }}
+                />
+              )
+            ) : (
+              <RunTestsPanel
+                runId={runId}
+                cases={detail.cases}
+                onHoverCase={setHoverCaseKey}
+                onOpenCase={(caseId) => {
+                  const item = detail.cases.find((row) => row.id === caseId);
+                  if (item) onOpenCase(item.caseKey, item.title ?? item.caseKey);
+                }}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="run-case-list-view">
+            {detail.cases.map((item) => (
+              <button
+                type="button"
+                className="run-case-group-row"
+                key={item.id}
+                onClick={() => onOpenCase(item.caseKey, item.title ?? item.caseKey)}
+              >
+                <span className={`badge ${item.status === "failed" ? "badge-fail" : item.status === "passed" ? "badge-pass" : "badge-muted"}`}>
+                  {item.status === "failed"
+                    ? "失败"
+                    : item.status === "passed"
+                      ? "通过"
+                      : item.status === "skipped"
+                        ? "阻塞"
+                        : item.status}
+                </span>
+                <span className="run-case-group-title">{item.title ?? item.caseKey}</span>
+                <span className="muted">{item.steps?.length ?? 0} 步</span>
+              </button>
+            ))}
+          </div>
+        )
+      ) : (
+        <div className="run-map-empty live">
+          <span className="run-live-dot" /> 正在加载运行详情…
+        </div>
+      )}
+
+    </div>
+  );
+}
+
+interface PanelPageState {
+  id: string;
+  kind:
+    | "sources"
+    | "runs"
+    | "run"
+    | "testCases"
+    | "testCase"
+    | "insights"
+    | "activity"
+    | "settings";
+  runId?: string;
+  caseKey?: string;
+  settingsTab?: "general" | "environment" | "behavior" | "testFiles" | "notifications";
+  label?: string;
+}
+
+interface ProjectCaseRow {
+  caseKey: string;
+  title: string;
+  description?: string | null;
+  priority: string | null;
+  categorySlug: string | null;
+  categoryName?: string | null;
+  steps?: Array<{ type: string; description: string }>;
+  runSettings?: {
+    stepTimeoutMs?: number | null;
+    device?: string | null;
+  } | null;
+  status: string;
+  statusAt?: string | null;
+}
+
+const CASE_STATUS_LABEL: Record<string, string> = {
+  passed: "通过",
+  success: "通过",
+  succeeded: "通过",
+  failed: "失败",
+  error: "失败",
+  pending: "待运行",
+  running: "运行中",
+  skipped: "阻塞",
+  blocked: "阻塞",
+  not_run: "未运行",
+};
+
+function caseBadge(status: string): string {
+  if (status === "passed" || status === "success" || status === "succeeded") {
+    return "badge badge-pass";
+  }
+  if (status === "failed" || status === "error") return "badge badge-fail";
+  if (status === "skipped" || status === "blocked") return "badge badge-warn";
+  if (status === "not_run") return "badge badge-muted";
+  return "badge badge-outline";
+}
+
+function InfoTip({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="panel-page-menu" style={{ marginLeft: "auto" }}>
+      <button
+        type="button"
+        className="icon-button ghost"
+        title={title}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Info size={14} />
+      </button>
+      {open && (
+        <div className="page-menu page-menu-right" style={{ width: 280, zIndex: 60 }}>
+          <div style={{ padding: "6px 8px", fontSize: 12, lineHeight: 1.5 }}>
+            <strong style={{ display: "block", marginBottom: 4 }}>{title}</strong>
+            {children}
+          </div>
+        </div>
+      )}
+    </span>
+  );
+}
+
+function PanelPageSummary({
+  children,
+  info,
+}: {
+  children: ReactNode;
+  info?: ReactNode;
+}) {
+  return (
+    <div className="panel-summary panel-page-summary">
+      <div className="panel-page-nav">
+        <button type="button" className="icon-button ghost" disabled title="后退">
+          <ChevronLeft size={14} />
+        </button>
+        <button type="button" className="icon-button ghost" disabled title="前进">
+          <ChevronRight size={14} />
+        </button>
+      </div>
+      <span className="panel-summary-text">{children}</span>
+      {info}
+      <button
+        type="button"
+        className="icon-button ghost panel-copy-icon"
+        title="复制此页链接"
+        aria-label="复制此页链接"
+        onClick={() =>
+          void navigator.clipboard?.writeText(window.location.href).catch(() => undefined)
+        }
+      >
+        <Link2 size={14} />
+      </button>
+    </div>
+  );
+}
+
+function ProjectSettingsPanel({
+  projectId,
+  projectName,
+  onRenamed,
+  initialTab,
+  onEnvironmentsChanged,
+}: {
+  projectId?: string;
+  projectName: string;
+  onRenamed: (name: string) => void;
+  initialTab?: "general" | "environment" | "behavior" | "testFiles" | "notifications";
+  onEnvironmentsChanged?: () => void;
+}) {
+  const data = useAppData();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<
+    "general" | "environment" | "behavior" | "testFiles" | "notifications"
+  >(initialTab ?? "general");
+  const [behavior, setBehavior] = useState({
+    autoRunOnApply: false,
+    retries: 0,
+    reuseSession: true,
+  });
+  const [notifyRunFinished, setNotifyRunFinished] = useState(true);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [name, setName] = useState(projectName);
+  const [saving, setSaving] = useState(false);
+  const [environments, setEnvironments] = useState<
+    Array<{ id: string; name: string; baseUrl: string }>
+  >([]);
+  const [envName, setEnvName] = useState("");
+  const [envUrl, setEnvUrl] = useState("");
+
+  useEffect(() => {
+    setName(projectName);
+  }, [projectName]);
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    void (async () => {
+      const response = await authFetch(`/api/v1/projects/${projectId}`);
+      if (cancelled || !response.ok) return;
+      const body = (await response.json()) as {
+        settings?: Record<string, unknown> | null;
+      };
+      const settings = body.settings ?? {};
+      setBehavior({
+        autoRunOnApply: Boolean(settings.autoRunOnApply),
+        retries: Number(settings.retries ?? 0),
+        reuseSession: settings.reuseSession !== false,
+      });
+      setNotifyRunFinished(settings.notifyRunFinished !== false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  const saveSettings = async (patch: Record<string, unknown>) => {
+    if (!projectId || settingsSaving) return;
+    setSettingsSaving(true);
+    try {
+      await authFetch(`/api/v1/projects/${projectId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ settings: patch }),
+      });
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
+
+  const loadEnvironments = useCallback(async () => {
+    if (!projectId) return;
+    const response = await authFetch(`/api/v1/projects/${projectId}/environments`);
+    if (response.ok) {
+      setEnvironments(
+        (await response.json()) as Array<{ id: string; name: string; baseUrl: string }>,
+      );
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadEnvironments();
+  }, [loadEnvironments]);
+
+  const saveName = async () => {
+    if (!projectId || !name.trim() || name === projectName || saving) return;
+    setSaving(true);
+    try {
+      const response = await authFetch(`/api/v1/projects/${projectId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      if (response.ok) {
+        onRenamed(name.trim());
+        await data.reloadProjects().catch(() => undefined);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const addEnvironment = async () => {
+    if (!projectId || !envName.trim()) return;
+    await authFetch(`/api/v1/projects/${projectId}/environments`, {
+      method: "POST",
+      body: JSON.stringify({ name: envName.trim(), baseUrl: envUrl.trim() }),
+    });
+    setEnvName("");
+    setEnvUrl("");
+    await loadEnvironments();
+    onEnvironmentsChanged?.();
+  };
+
+  const removeEnvironment = async (id: string) => {
+    if (!projectId || !window.confirm("确定删除这个环境吗？")) return;
+    await authFetch(`/api/v1/projects/${projectId}/environments/${id}`, {
+      method: "DELETE",
+    });
+    await loadEnvironments();
+    onEnvironmentsChanged?.();
+  };
+
+  const deleteProject = async () => {
+    if (!projectId) return;
+    if (!window.confirm("确定删除这个项目吗？此操作不可撤销。")) return;
+    const response = await authFetch(`/api/v1/projects/${projectId}`, { method: "DELETE" });
+    if (response.ok) {
+      await data.reloadProjects().catch(() => undefined);
+      navigate("/projects");
+    }
+  };
+
+  return (
+    <div className="panel-body project-settings">
+      <div className="project-settings-tabs" role="tablist">
+        <button
+          role="tab"
+          aria-selected={tab === "general"}
+          className={`test-cases-tab ${tab === "general" ? "active" : ""}`}
+          onClick={() => setTab("general")}
+        >
+          常规
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "environment"}
+          className={`test-cases-tab ${tab === "environment" ? "active" : ""}`}
+          onClick={() => setTab("environment")}
+        >
+          环境
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "behavior"}
+          className={`test-cases-tab ${tab === "behavior" ? "active" : ""}`}
+          onClick={() => setTab("behavior")}
+        >
+          运行行为
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "testFiles"}
+          className={`test-cases-tab ${tab === "testFiles" ? "active" : ""}`}
+          onClick={() => setTab("testFiles")}
+        >
+          测试文件
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "notifications"}
+          className={`test-cases-tab ${tab === "notifications" ? "active" : ""}`}
+          onClick={() => setTab("notifications")}
+        >
+          通知
+        </button>
+      </div>
+
+      {tab === "behavior" && (
+        <section className="settings-card">
+          <label className="settings-toggle-row">
+            <span>
+              <strong>应用计划后自动运行</strong>
+              <span className="muted">计划应用后立即开始一次测试运行，不用再点运行。</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={behavior.autoRunOnApply}
+              onChange={(event) => {
+                const next = { ...behavior, autoRunOnApply: event.target.checked };
+                setBehavior(next);
+                void saveSettings({ autoRunOnApply: next.autoRunOnApply });
+              }}
+            />
+          </label>
+          <label className="settings-toggle-row">
+            <span>
+              <strong>复用浏览器会话</strong>
+              <span className="muted">同一个运行里的用例共用浏览器上下文，速度更快。</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={behavior.reuseSession}
+              onChange={(event) => {
+                const next = { ...behavior, reuseSession: event.target.checked };
+                setBehavior(next);
+                void saveSettings({ reuseSession: next.reuseSession });
+              }}
+            />
+          </label>
+          <label className="settings-field">
+            <span>失败重试次数</span>
+            <select
+              className="setup-input"
+              value={behavior.retries}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                setBehavior({ ...behavior, retries: value });
+                void saveSettings({ retries: value });
+              }}
+            >
+              <option value={0}>不重试</option>
+              <option value={1}>重试 1 次</option>
+              <option value={2}>重试 2 次</option>
+            </select>
+          </label>
+        </section>
+      )}
+
+      {tab === "testFiles" && (
+        <section className="settings-card">
+          <div className="settings-field">
+            <span>测试文件</span>
+            <p className="muted">
+              应用计划后，用例会作为可执行的操作/断言步骤保存；Runner 在 Playwright Chromium
+              中实时执行，截图、HTML 快照与运行视频会保存到该次运行目录。
+            </p>
+          </div>
+          <div className="settings-field">
+            <span>生成位置</span>
+            <code className="settings-code">backend/runner/midscene_run/executions/</code>
+          </div>
+        </section>
+      )}
+
+      {tab === "notifications" && (
+        <section className="settings-card">
+          <label className="settings-toggle-row">
+            <span>
+              <strong>运行完成提醒</strong>
+              <span className="muted">运行结束时，在应用内提醒你通过和失败的用例数。</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={notifyRunFinished}
+              onChange={(event) => {
+                setNotifyRunFinished(event.target.checked);
+                void saveSettings({ notifyRunFinished: event.target.checked });
+              }}
+            />
+          </label>
+          <p className="muted settings-note">
+            工单系统与聊天工具集成暂未开放；当前提醒只出现在应用内。
+          </p>
+        </section>
+      )}
+
+      {tab === "general" && (
+        <>
+          <section className="settings-card">
+            <div className="settings-field">
+              <span>项目名称</span>
+              <div className="settings-inline">
+                <input
+                  className="setup-input"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <button
+                  className="primary-button"
+                  disabled={saving || !name.trim() || name === projectName}
+                  onClick={() => void saveName()}
+                >
+                  {saving ? "保存中…" : "保存"}
+                </button>
+              </div>
+            </div>
+          </section>
+          <section className="settings-card danger-card">
+            <div className="settings-card-head">
+              <strong>删除项目</strong>
+              <span className="badge badge-fail">危险操作</span>
+            </div>
+            <p className="muted">删除后项目下的会话、计划与运行记录都会一并删除，且不可恢复。</p>
+            <button className="danger-button" onClick={() => void deleteProject()}>
+              删除项目
+            </button>
+          </section>
+        </>
+      )}
+
+      {tab === "environment" && (
+        <>
+          <section className="settings-card">
+            <div className="settings-card-head">
+              <strong>{environments.length} 个环境</strong>
+            </div>
+            <div className="panel-list">
+              {environments.map((environment) => (
+                <div className="panel-list-row static" key={environment.id}>
+                  <span className="panel-list-main">
+                    <span className="badge badge-outline">{environment.name}</span>
+                    <span className="panel-list-title">{environment.baseUrl || "还没有地址"}</span>
+                  </span>
+                  <button
+                    className="text-button"
+                    onClick={() => void removeEnvironment(environment.id)}
+                  >
+                    删除
+                  </button>
+                </div>
+              ))}
+              {!environments.length && (
+                <div className="explore-empty">还没有环境。添加一个后，运行会使用它的地址。</div>
+              )}
+            </div>
+            <div className="settings-inline">
+              <input
+                className="setup-input"
+                placeholder="环境名称，例如 default"
+                value={envName}
+                onChange={(event) => setEnvName(event.target.value)}
+              />
+              <input
+                className="setup-input"
+                placeholder="https://example.com/"
+                value={envUrl}
+                onChange={(event) => setEnvUrl(event.target.value)}
+              />
+              <button
+                className="primary-button"
+                disabled={!envName.trim()}
+                onClick={() => void addEnvironment()}
+              >
+                添加环境
+              </button>
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+interface ProjectActivityItem {
+  id: string;
+  kind: "run" | "session" | "audit";
+  title: string;
+  detail?: string;
+  at: string;
+}
+
+const ACTIVITY_PAGE_SIZE = 20;
+
+function ProjectActivityPanel({ projectId }: { projectId?: string }) {
+  const [items, setItems] = useState<ProjectActivityItem[]>([]);
+  const [visibleCount, setVisibleCount] = useState(ACTIVITY_PAGE_SIZE);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setVisibleCount(ACTIVITY_PAGE_SIZE);
+    void (async () => {
+      const [runResponse, sessionResponse, auditResponse] = await Promise.all([
+        authFetch(`/api/v1/projects/${projectId}/executions?limit=200`),
+        authFetch(`/api/v1/projects/${projectId}/sessions`),
+        authFetch(`/api/v1/projects/${projectId}/audit`),
+      ]);
+      if (cancelled) return;
+      const merged = new Map<string, ProjectActivityItem>();
+      if (runResponse.ok) {
+        const runs = (await runResponse.json()) as Array<{
+          id: string;
+          status: string;
+          passed?: number;
+          failed?: number;
+          total?: number;
+          createdAt: string;
+        }>;
+        const statusLabel: Record<string, string> = {
+          dispatching: "派发中",
+          running: "运行中",
+          completed: "已完成",
+          failed: "失败",
+          cancelled: "已取消",
+        };
+        for (const run of runs) {
+          const failed = run.failed ?? 0;
+          const passed = run.passed ?? 0;
+          const total = run.total ?? 0;
+          const segments = total
+            ? [
+                `${passed} 通过`,
+                failed ? `${failed} 失败` : "",
+              ].filter(Boolean).join(" · ")
+            : "";
+          merged.set(`run:${run.id}`, {
+            id: `run:${run.id}`,
+            kind: "run",
+            title: "运行测试",
+            detail: `${statusLabel[run.status] ?? run.status}${segments ? ` · ${segments}` : ""}`,
+            at: run.createdAt,
+          });
+        }
+      }
+      if (sessionResponse.ok) {
+        const sessions = (await sessionResponse.json()) as Array<{
+          id: string;
+          title: string | null;
+          createdAt: string;
+        }>;
+        for (const session of sessions) {
+          merged.set(`session:${session.id}`, {
+            id: `session:${session.id}`,
+            kind: "session",
+            title: session.title ?? "新会话",
+            at: session.createdAt,
+          });
+        }
+      }
+      if (auditResponse.ok) {
+        const audit = (await auditResponse.json()) as Array<{
+          id: string;
+          action: string;
+          metadata?: { name?: string } | null;
+          actor: string;
+          createdAt: string;
+        }>;
+        const titles: Record<string, string> = {
+          "project.updated": "更新了项目",
+          "environment.created": "添加了环境",
+          "environment.deleted": "删除了环境",
+          "environment.account_saved": "保存了测试账号",
+          "environment.account_removed": "移除了测试账号",
+          "plan.applied": "应用了测试计划",
+          "plan.edited": "编辑了测试计划",
+          "plan.usecase_added": "添加了用例集",
+          "plan.rejected": "拒绝了测试计划",
+          "test_case.updated": "编辑了测试用例",
+          "test_case.created": "新建了测试用例",
+          "test_case.deleted": "删除了测试用例",
+        };
+        for (const entry of audit) {
+          merged.set(`audit:${entry.id}`, {
+            id: `audit:${entry.id}`,
+            kind: "audit",
+            title: titles[entry.action] ?? entry.action,
+            detail: [entry.actor, entry.metadata?.name].filter(Boolean).join(" · "),
+            at: entry.createdAt,
+          });
+        }
+      }
+      const sorted = [...merged.values()].sort((a, b) => b.at.localeCompare(a.at));
+      if (cancelled) return;
+      setItems(sorted);
+      setLoading(false);
+    })().catch(() => {
+      if (!cancelled) {
+        setError("加载项目动态失败");
+        setLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  const visibleItems = items.slice(0, visibleCount);
+  const hasMore = visibleCount < items.length;
+
+  return (
+    <div className="panel-body">
+      <div className="panel-summary">
+        <span>
+          {items.length} 条动态
+          {hasMore ? ` · 已显示 ${visibleItems.length}` : ""}
+        </span>
+        <Info size={14} />
+      </div>
+      {error && <div className="global-error">{error}</div>}
+      <div className="panel-list">
+        {visibleItems.map((item) => (
+          <div className="panel-list-row static" key={item.id}>
+            <span className="panel-list-main">
+              <span className={`badge ${item.kind === "run" ? "badge-outline" : "badge-muted"}`}>
+                {item.kind === "run" ? "运行" : item.kind === "audit" ? "操作" : "会话"}
+              </span>
+              <span className="panel-list-title">{item.title}</span>
+            </span>
+            <span className="panel-list-meta">
+              {item.detail ? `${item.detail} · ` : ""}
+              {new Date(item.at).toLocaleString("zh-CN")}
+            </span>
+          </div>
+        ))}
+        {!items.length && !loading && (
+          <div className="explore-empty">这个项目还没有活动和会话。</div>
+        )}
+        {loading && <div className="explore-empty">正在加载活动……</div>}
+      </div>
+      {hasMore && (
+        <div className="load-more-row">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setVisibleCount((count) => count + ACTIVITY_PAGE_SIZE)}
+          >
+            加载更多
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InsightsPanel({ projectId }: { projectId?: string }) {
+  const navigate = useNavigate();
+  const [runs, setRuns] = useState<
+    Array<{ id: string; status: string; passed: number; failed: number; total: number; createdAt: string }>
+  >([]);
+  const [cases, setCases] = useState<ProjectCaseRow[]>([]);
+  const [coverageTab, setCoverageTab] = useState<"all" | "covered" | "planned" | "gap">(
+    "all",
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!projectId) return;
+    const [runResponse, caseResponse] = await Promise.all([
+      authFetch(`/api/v1/projects/${projectId}/executions`),
+      authFetch(`/api/v1/projects/${projectId}/test-cases`),
+    ]);
+    if (runResponse.ok) {
+      setRuns(((await runResponse.json()) as typeof runs).slice(0, 12).reverse());
+    }
+    if (caseResponse.ok) {
+      const body = (await caseResponse.json()) as { cases: ProjectCaseRow[] };
+      setCases(body.cases ?? []);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const totalPassed = runs.reduce((sum, run) => sum + run.passed, 0);
+  const totalCases = runs.reduce((sum, run) => sum + run.total, 0);
+  const overallRate = totalCases ? Math.round((totalPassed / totalCases) * 100) : 0;
+  const failures = cases.filter((item) => item.status === "failed");
+  const passedCases = cases.filter((item) => item.status === "passed").length;
+  const latestRun = runs[runs.length - 1];
+  const latestFailedRun = [...runs].reverse().find((run) => run.failed > 0);
+  const maxTotal = Math.max(1, ...runs.map((run) => run.total));
+  const plannedCount = cases.filter((item) => (item.steps?.length ?? 0) === 0).length;
+  const coveredCount = cases.filter((item) => item.status !== "not_run").length;
+  const latestRate = coveredCount
+    ? Math.round((passedCases / coveredCount) * 100)
+    : 0;
+
+  const groups = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; items: ProjectCaseRow[] }
+    >();
+    for (const item of cases) {
+      const key = item.categorySlug ?? "default";
+      const bucket = map.get(key) ?? {
+        name: item.categoryName ?? item.categorySlug ?? "默认用例集",
+        items: [],
+      };
+      bucket.items.push(item);
+      map.set(key, bucket);
+    }
+    return [...map.entries()];
+  }, [cases]);
+
+  const visibleGroups = groups.filter(([, group]) => {
+    if (coverageTab === "covered") {
+      return group.items.some((item) => item.status !== "not_run");
+    }
+    if (coverageTab === "planned") {
+      return group.items.some((item) => (item.steps?.length ?? 0) === 0);
+    }
+    if (coverageTab === "gap") {
+      return group.items.every((item) => (item.steps?.length ?? 0) === 0);
+    }
+    return true;
+  });
+
+  const rerunFailed = async () => {
+    if (!projectId || !failures.length || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/test-cases/run`,
+        {
+          method: "POST",
+          body: JSON.stringify({ caseKeys: failures.map((item) => item.caseKey) }),
+        },
+      );
+      if (!response.ok) {
+        setError(`重跑失败：${response.status}`);
+        return;
+      }
+      const body = (await response.json()) as {
+        execution: { executionId: string } | null;
+      };
+      if (body.execution) {
+        navigate(`/projects/${projectId}/runs/${body.execution.executionId}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel-body insights-panel">
+      <PanelPageSummary
+        info={
+          <InfoTip title="关于洞察">
+            洞察汇总最近运行的整体通过率、待修复问题与用例集覆盖情况。所有数字都来自已执行的运行，
+            不是估算值。
+          </InfoTip>
+        }
+      >
+        {latestRate}% 通过{latestRun ? ` · ${failures.length} 条待修复` : ""}
+      </PanelPageSummary>
+
+      {error && <div className="global-error">{error}</div>}
+
+      <section className="insights-card insights-next">
+        <div>
+          <strong>下一步</strong>
+          <p>
+            已运行 {coveredCount} / {cases.length} 条测试，{passedCases} 条通过
+            {failures.length ? `，${failures.length} 条需要你处理` : "，没有失败用例"}。
+          </p>
+          {latestFailedRun && (
+            <p className="muted">
+              最近一次有失败的运行：{new Date(latestFailedRun.createdAt).toLocaleString("zh-CN")}
+            </p>
+          )}
+        </div>
+        <div className="insights-next-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={!latestFailedRun}
+            onClick={() => {
+              if (latestFailedRun) {
+                navigate(`/projects/${projectId}/runs/${latestFailedRun.id}`);
+              }
+            }}
+          >
+            查看失败运行
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={!failures.length || busy}
+            onClick={() => void rerunFailed()}
+          >
+            {busy ? "正在重跑…" : `重跑 ${failures.length} 条失败用例`}
+          </button>
+        </div>
+      </section>
+
+      <div className="insights-metrics">
+        {[
+          { label: "通过率", value: `${latestRate}%`, hint: `${passedCases} / ${coveredCount} 条已运行测试` },
+          { label: "待修复问题", value: String(failures.length), hint: "最近一次状态的失败用例" },
+          { label: "已修复", value: "0", hint: "Agent 自动修复的次数" },
+          { label: "回归", value: "0", hint: "先通过后失败的用例" },
+        ].map((metric) => (
+          <section className="insights-metric" key={metric.label}>
+            <span className="muted">{metric.label}</span>
+            <strong>{metric.value}</strong>
+            <span className="muted">{metric.hint}</span>
+          </section>
+        ))}
+      </div>
+
+      <section className="insights-card">
+        <div className="insights-card-head">
+          <strong>通过率趋势</strong>
+          <span className="muted">最近 {runs.length} 次运行</span>
+        </div>
+        {runs.length ? (
+          <div className="insights-bars">
+            {runs.map((run) => {
+              const height = Math.max(6, Math.round((run.total / maxTotal) * 64));
+              const passedHeight = run.total
+                ? Math.round((run.passed / run.total) * height)
+                : 0;
+              return (
+                <button
+                  type="button"
+                  className="insights-bar"
+                  key={run.id}
+                  title={`${run.passed}/${run.total} 通过`}
+                  onClick={() => navigate(`/projects/${projectId}/runs/${run.id}`)}
+                >
+                  <div className="insights-bar-track" style={{ height }}>
+                    <span
+                      className="insights-bar-pass"
+                      style={{ height: passedHeight }}
+                    />
+                  </div>
+                  <span className="insights-bar-label">
+                    {new Date(run.createdAt).toLocaleDateString("zh-CN", {
+                      month: "numeric",
+                      day: "numeric",
+                    })}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="explore-empty">还没有运行。应用并运行计划后，这里会显示通过率趋势。</div>
+        )}
+      </section>
+
+      <section className="insights-card">
+        <div className="insights-card-head">
+          <strong>待修复问题</strong>
+          <span className="muted">{failures.length} 条</span>
+        </div>
+        {failures.length ? (
+          <div className="insights-failures">
+            {failures.map((item) => (
+              <button
+                type="button"
+                className="insights-failure"
+                key={item.caseKey}
+                onClick={() => navigate(`/projects/${projectId}/runs`)}
+              >
+                <code>{item.caseKey}</code>
+                <span>{item.title}</span>
+                <span className="badge badge-fail">{item.priority ?? "—"}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="explore-empty">最近一次运行没有失败用例。</div>
+        )}
+      </section>
+
+      <section className="insights-card">
+        <div className="insights-card-head">
+          <strong>用例集覆盖</strong>
+          <span className="muted">
+            {groups.length} 个用例集 · {cases.length} 条测试
+          </span>
+        </div>
+        <div className="insights-coverage-summary">
+          <span>通过 {passedCases}</span>
+          <span>失败 {failures.length}</span>
+          <span>未运行 {cases.length - coveredCount}</span>
+          <span>计划中 {plannedCount}</span>
+        </div>
+        <div className="test-cases-tabs insights-tabs" role="tablist">
+          {[
+            { key: "all", label: `全部 ${groups.length}` },
+            { key: "covered", label: `已覆盖 ${coveredCount}` },
+            { key: "planned", label: `计划中 ${plannedCount}` },
+            { key: "gap", label: "缺口" },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              role="tab"
+              aria-selected={coverageTab === tab.key}
+              className={`test-cases-tab ${coverageTab === tab.key ? "active" : ""}`}
+              onClick={() => setCoverageTab(tab.key as typeof coverageTab)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <table className="insights-table">
+          <thead>
+            <tr>
+              <th>用例集</th>
+              <th>最新结果</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleGroups.map(([key, group]) => {
+              const passed = group.items.filter((item) => item.status === "passed").length;
+              const failed = group.items.filter((item) => item.status === "failed").length;
+              const rate = group.items.length
+                ? Math.round((passed / group.items.length) * 100)
+                : 0;
+              return (
+                <tr key={key}>
+                  <td>
+                    <strong>{group.name}</strong>
+                    <span className="muted">
+                      {group.items.length} 条测试 · {Math.round((group.items.length / Math.max(1, cases.length)) * 100)}%
+                    </span>
+                  </td>
+                  <td>
+                    {group.items.length
+                      ? `${group.items.length} 条 · ${passed} 通过 · ${failed} 失败 · ${rate}% 通过率`
+                      : "还没有用例"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!visibleGroups.length && (
+          <div className="explore-empty">
+            {coverageTab === "gap" ? "没有发现未生成步骤的用例集。" : "没有匹配的用例集。"}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function TestCasePanel({
+  projectId,
+  caseKey,
+  onDeleted,
+  onOpenRun,
+}: {
+  projectId?: string;
+  caseKey: string;
+  onDeleted: () => void;
+  onOpenRun: (runId: string, createdAt: string) => void;
+}) {
+  const navigate = useNavigate();
+  const data = useAppData();
+  const [item, setItem] = useState<ProjectCaseRow | null>(null);
+  const [environments, setEnvironments] = useState<
+    Array<{ name: string; baseUrl?: string }>
+  >([]);
+  const [envName, setEnvName] = useState("default");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [lists, setLists] = useState<Array<{ id: string; name: string }>>([]);
+  const [selectedListId, setSelectedListId] = useState("");
+  const [newListName, setNewListName] = useState("");
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [priority, setPriority] = useState("Medium");
+  const [goal, setGoal] = useState("");
+  const [steps, setSteps] = useState<
+    Array<{ type: "action" | "assertion"; description: string }>
+  >([]);
+  const [editingStep, setEditingStep] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [runSettings, setRunSettings] = useState<{
+    stepTimeoutMs?: number | null;
+    device?: string | null;
+  } | null>(null);
+  const [runSettingsOpen, setRunSettingsOpen] = useState(false);
+  const [stepTimeout, setStepTimeout] = useState("");
+  const [device, setDevice] = useState("inherit");
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [codeGeneratedAt, setCodeGeneratedAt] = useState<string | null>(null);
+  const [codeLoading, setCodeLoading] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"preview" | "runlog" | "code" | "history">("preview");
+  const [latest, setLatest] = useState<{
+    runId: string;
+    createdAt: string;
+    resultId: string;
+    status: string;
+    failureSignature: string | null;
+    failureError: string | null;
+    failureCause: string | null;
+    failureFixPrompt: string | null;
+    steps: Array<{
+      plannedType: string | null;
+      actualAction: string | null;
+      status: string;
+      durationMs: number | null;
+    }>;
+    artifacts: Array<{ id: string; kind: string; resultId?: string | null }>;
+  } | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoError, setVideoError] = useState(false);
+  const [videoStepIndex, setVideoStepIndex] = useState(0);
+  const [history, setHistory] = useState<
+    Array<{
+      id: string;
+      status: string;
+      passed: number;
+      failed: number;
+      total: number;
+      createdAt: string;
+      caseStatus: string | null;
+    }>
+  >([]);
+
+  const load = useCallback(async () => {
+    if (!projectId) return;
+    const [caseResponse, runResponse, envResponse] = await Promise.all([
+      authFetch(`/api/v1/projects/${projectId}/test-cases`),
+      authFetch(`/api/v1/projects/${projectId}/executions?limit=10`),
+      authFetch(`/api/v1/projects/${projectId}/environments`),
+    ]);
+    if (envResponse.ok) {
+      const rows = (await envResponse.json()) as Array<{ name: string }>;
+      setEnvironments(rows);
+      setEnvName((current) => rows[0]?.name ?? current);
+    }
+    let found: ProjectCaseRow | null = null;
+    if (caseResponse.ok) {
+      const body = (await caseResponse.json()) as { cases: ProjectCaseRow[] };
+      found = (body.cases ?? []).find((row) => row.caseKey === caseKey) ?? null;
+      if (found) {
+        setItem(found);
+        setTitle(found.title);
+        setPriority(found.priority ?? "Medium");
+        setGoal(found.description ?? "");
+        setRunSettings(found.runSettings ?? null);
+        setStepTimeout(
+          found.runSettings?.stepTimeoutMs ? String(found.runSettings.stepTimeoutMs) : "",
+        );
+        setDevice(found.runSettings?.device ?? "inherit");
+        setGeneratedCode(null);
+        setCodeGeneratedAt(null);
+        setCodeError(null);
+        setSteps(
+          (found.steps ?? []).map((step) => ({
+            type: step.type === "assertion" ? "assertion" : "action",
+            description: step.description,
+          })),
+        );
+        setEditingStep(null);
+      }
+    }
+    if (runResponse.ok) {
+      const runRows = (await runResponse.json()) as Array<{
+        id: string;
+        status: string;
+        passed?: number;
+        failed?: number;
+        total?: number;
+        createdAt: string;
+      }>;
+      const details = await Promise.all(
+        runRows.slice(0, 10).map(async (run) => {
+          const response = await authFetch(`/api/v1/executions/${run.id}`);
+          if (!response.ok) return { run, detail: null };
+          return {
+            run,
+            detail: (await response.json()) as {
+              cases: Array<{
+                id: string;
+                caseKey: string;
+                status: string;
+                failureSignature: string | null;
+                failureError?: string | null;
+                failureCause?: string | null;
+                failureFixPrompt?: string | null;
+                steps: Array<{
+                  plannedType: string | null;
+                  actualAction: string | null;
+                  status: string;
+                  durationMs: number | null;
+                }>;
+              }>;
+              artifacts?: Array<{
+                id: string;
+                kind: string;
+                resultId?: string | null;
+              }>;
+            },
+          };
+        }),
+      );
+      setHistory(
+        details.map(({ run, detail }) => {
+          const matched = detail?.cases.find((row) => row.caseKey === caseKey);
+          return {
+            id: run.id,
+            status: run.status,
+            passed: run.passed ?? 0,
+            failed: run.failed ?? 0,
+            total: run.total ?? 0,
+            createdAt: run.createdAt,
+            caseStatus: matched?.status ?? null,
+          };
+        }),
+      );
+      const latestEntry = details.find(({ detail }) =>
+        detail?.cases.some((row) => row.caseKey === caseKey),
+      );
+      const latestDetail = latestEntry?.detail;
+      const matched = latestDetail?.cases.find((row) => row.caseKey === caseKey);
+      setLatest(
+        matched && latestEntry
+          ? {
+              runId: latestEntry.run.id,
+              createdAt: latestEntry.run.createdAt,
+              resultId: matched.id,
+              status: matched.status,
+              failureSignature: matched.failureSignature,
+              failureError: matched.failureError ?? null,
+              failureCause: matched.failureCause ?? null,
+              failureFixPrompt: matched.failureFixPrompt ?? null,
+              steps: matched.steps,
+              artifacts: latestDetail?.artifacts ?? [],
+            }
+          : null,
+      );
+    }
+  }, [projectId, caseKey]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (tab !== "code" || generatedCode || codeLoading || codeError || !projectId) return;
+    void generateCode(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, generatedCode, codeLoading, codeError, projectId, caseKey]);
+
+  useEffect(() => {
+    const artifact = latest?.artifacts.find(
+      (entry) => entry.kind === "video" && entry.resultId === latest.resultId,
+    );
+    if (!artifact || !latest) {
+      setVideoUrl(null);
+      setVideoError(false);
+      return;
+    }
+    let objectUrl: string | null = null;
+    let cancelled = false;
+    setVideoError(false);
+    void (async () => {
+      const response = await authFetch(
+        `/api/v1/executions/${latest.runId}/artifacts/${artifact.id}`,
+      );
+      if (cancelled) return;
+      if (!response.ok) {
+        setVideoError(true);
+        return;
+      }
+      objectUrl = URL.createObjectURL(await response.blob());
+      setVideoUrl(objectUrl);
+    })();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [latest]);
+
+  const save = async () => {
+    if (!projectId || !item || saving) return;
+    setSaving(true);
+    try {
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            title: title.trim() || item.title,
+            priority,
+            description: goal,
+            steps: steps
+              .map((step) => ({
+                type: step.type,
+                description: step.description.trim(),
+              }))
+              .filter((step) => step.description),
+          }),
+        },
+      );
+      if (response.ok) await load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const run = async () => {
+    if (!projectId) return;
+    const response = await authFetch(
+      `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/run`,
+      {
+        method: "POST",
+        body: JSON.stringify({ environmentName: envName }),
+      },
+    );
+    if (!response.ok) return;
+    const body = (await response.json()) as {
+      execution: { executionId: string } | null;
+    };
+    if (body.execution) onOpenRun(body.execution.executionId, new Date().toISOString());
+  };
+
+  const remove = async () => {
+    if (!projectId) return;
+    if (!window.confirm(`确定删除用例「${item?.title ?? caseKey}」吗？`)) return;
+    const response = await authFetch(
+      `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}`,
+      { method: "DELETE" },
+    );
+    if (response.ok) onDeleted();
+  };
+
+  const openPicker = async () => {
+    const workspaceId = data.activeWorkspaceId;
+    if (!workspaceId) return;
+    const response = await authFetch(
+      `/api/v1/test-lists?workspaceId=${encodeURIComponent(workspaceId)}`,
+    );
+    if (!response.ok) return;
+    const rows = (await response.json()) as Array<{ id: string; name: string }>;
+    setLists(rows);
+    setSelectedListId(rows[0]?.id ?? "");
+    setNewListName("");
+    setPickerOpen(true);
+  };
+
+  const addToExistingList = async () => {
+    if (!projectId || !selectedListId || pickerBusy) return;
+    setPickerBusy(true);
+    try {
+      const response = await authFetch(`/api/v1/test-lists/${selectedListId}/items`, {
+        method: "POST",
+        body: JSON.stringify({ items: [{ projectId, caseKey }] }),
+      });
+      if (response.ok) {
+        setMessage("已加入测试列表");
+        setPickerOpen(false);
+      }
+    } finally {
+      setPickerBusy(false);
+    }
+  };
+
+  const createListWithCase = async () => {
+    const workspaceId = data.activeWorkspaceId;
+    const name = newListName.trim();
+    if (!workspaceId || !projectId || !name || pickerBusy) return;
+    setPickerBusy(true);
+    try {
+      const response = await authFetch("/api/v1/test-lists", {
+        method: "POST",
+        body: JSON.stringify({
+          workspaceId,
+          name,
+          items: [{ projectId, caseKey }],
+        }),
+      });
+      if (response.ok) {
+        setMessage(`已创建列表「${name}」并加入该用例`);
+        setPickerOpen(false);
+      }
+    } finally {
+      setPickerBusy(false);
+    }
+  };
+
+  const generateCode = async (force = false) => {
+    if (!projectId || codeLoading) return;
+    setCodeLoading(true);
+    setCodeError(null);
+    try {
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/code`,
+        {
+          method: "POST",
+          body: JSON.stringify({ force }),
+        },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { message?: string };
+        setCodeError(body.message ?? `生成失败：${response.status}`);
+        return;
+      }
+      const body = (await response.json()) as { code: string; generatedAt: string | null };
+      setGeneratedCode(body.code);
+      setCodeGeneratedAt(body.generatedAt);
+    } catch (error) {
+      setCodeError(error instanceof Error ? error.message : "生成失败");
+    } finally {
+      setCodeLoading(false);
+    }
+  };
+
+  const saveRunSettings = async () => {
+    if (!projectId || settingsSaving) return;
+    setSettingsSaving(true);
+    try {
+      const settings = {
+        stepTimeoutMs: stepTimeout.trim() ? Number(stepTimeout) : null,
+        device,
+      };
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ runSettings: settings }),
+        },
+      );
+      if (!response.ok) return;
+      setRunSettings(settings);
+      setRunSettingsOpen(false);
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
+
+  return (
+    <div className="panel-body test-case-page">
+      <div className="test-case-page-head">
+        <div>
+          <div className="test-case-page-meta">
+            <code className="muted">{caseKey}</code>
+            <span className={caseBadge(latest?.status ?? item?.status ?? "not_run")}>
+              {CASE_STATUS_LABEL[latest?.status ?? item?.status ?? "not_run"] ??
+                latest?.status ??
+                item?.status ??
+                "未运行"}
+            </span>
+          </div>
+          <input
+            className="setup-input test-case-page-title"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        </div>
+        <div className="test-case-page-actions">
+          {environments.length > 1 && (
+            <select
+              className="setup-input"
+              value={envName}
+              title="运行环境"
+              onChange={(event) => setEnvName(event.target.value)}
+            >
+              {environments.map((environment) => (
+                <option key={environment.name} value={environment.name}>
+                  {environment.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button className="secondary-button" onClick={() => void openPicker()}>
+            加入测试列表
+          </button>
+          <div className="panel-page-menu run-settings-menu">
+            <button
+              type="button"
+              className="icon-button ghost"
+              title="运行设置"
+              aria-label="运行设置"
+              aria-expanded={runSettingsOpen}
+              onClick={() => setRunSettingsOpen((value) => !value)}
+            >
+              <SlidersHorizontal size={15} />
+            </button>
+            {runSettingsOpen && (
+              <div className="page-menu page-menu-right run-settings-popover">
+                <div className="run-settings-head">
+                  <strong>运行设置</strong>
+                  <span className="muted">这次运行如何执行。保存在这里，与测试计划分开。</span>
+                </div>
+                <label className="run-settings-row">
+                  <span>Step timeout</span>
+                  <div className="run-settings-input">
+                    <input
+                      className="setup-input"
+                      inputMode="numeric"
+                      placeholder="Default"
+                      value={stepTimeout}
+                      onChange={(event) => setStepTimeout(event.target.value)}
+                    />
+                    <span className="muted">ms</span>
+                  </div>
+                </label>
+                <label className="run-settings-row">
+                  <span>Device</span>
+                  <select
+                    className="setup-input"
+                    value={device}
+                    onChange={(event) => setDevice(event.target.value)}
+                  >
+                    <option value="inherit">Inherit from project (默认 1280 × 800)</option>
+                    <option value="desktop">Desktop (1920 × 1080)</option>
+                    <option value="laptop">Laptop (1440 × 900)</option>
+                    <option value="mobile">Mobile (390 × 844)</option>
+                  </select>
+                </label>
+                <div className="run-settings-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setRunSettingsOpen(false)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={settingsSaving}
+                    onClick={() => void saveRunSettings()}
+                  >
+                    {settingsSaving ? "保存中…" : "保存"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          <button className="primary-button" onClick={() => void run()}>
+            运行此用例
+          </button>
+          <button className="secondary-button" disabled={saving} onClick={() => void save()}>
+            {saving ? "保存中…" : "保存"}
+          </button>
+        </div>
+      </div>
+
+      {message && <div className="inline-notice">{message}</div>}
+
+      <div className="test-case-detail-layout">
+        <aside className="test-case-plan-pane">
+          <div className="test-case-plan-head">
+            <strong>测试计划</strong>
+            <span className="muted">{steps.length} 步 · 点击一行编辑</span>
+            <select
+              className="setup-input test-case-plan-priority"
+              value={priority}
+              title="优先级"
+              onChange={(event) => setPriority(event.target.value)}
+            >
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+            </select>
+          </div>
+      <label className="settings-field">
+        <span>目标</span>
+        <textarea
+          className="setup-input test-case-goal"
+          rows={3}
+          placeholder="这个用例通过时，什么必须为真？"
+          value={goal}
+          onChange={(event) => setGoal(event.target.value)}
+        />
+      </label>
+
+      <div className="test-case-steps-head">
+        <span>步骤</span>
+        <button
+          className="secondary-button"
+          onClick={() => {
+            setSteps((prev) => [...prev, { type: "action", description: "" }]);
+            setEditingStep(steps.length);
+          }}
+        >
+          <Plus size={13} /> 添加步骤
+        </button>
+      </div>
+      <div className="test-case-steps">
+        {steps.map((step, index) => {
+          const editing = editingStep === index;
+          return (
+            <div
+              className={`test-case-step-row ${editing ? "is-editing" : "is-readonly"}`}
+              key={`${index}-${step.type}`}
+              onClick={editing ? undefined : () => setEditingStep(index)}
+            >
+              <span className="plan-step-index">{index + 1}</span>
+              {editing ? (
+                <>
+                  <select
+                    className="setup-input test-case-step-type"
+                    value={step.type}
+                    onChange={(event) =>
+                      setSteps((prev) =>
+                        prev.map((entry, entryIndex) =>
+                          entryIndex === index
+                            ? {
+                                ...entry,
+                                type: event.target.value as "action" | "assertion",
+                              }
+                            : entry,
+                        ),
+                      )
+                    }
+                  >
+                    <option value="action">操作</option>
+                    <option value="assertion">断言</option>
+                  </select>
+                  <textarea
+                    className="setup-input test-case-step-text"
+                    rows={2}
+                    value={step.description}
+                    onChange={(event) =>
+                      setSteps((prev) =>
+                        prev.map((entry, entryIndex) =>
+                          entryIndex === index
+                            ? { ...entry, description: event.target.value }
+                            : entry,
+                        ),
+                      )
+                    }
+                  />
+                  <div className="test-case-step-actions">
+                    <button
+                      className="icon-button ghost"
+                      title="上移步骤"
+                      disabled={index === 0}
+                      onClick={() => {
+                        setSteps((prev) => {
+                          if (index === 0) return prev;
+                          const next = [...prev];
+                          [next[index - 1], next[index]] = [
+                            next[index]!,
+                            next[index - 1]!,
+                          ];
+                          return next;
+                        });
+                        setEditingStep(null);
+                      }}
+                    >
+                      <ArrowUp size={13} />
+                    </button>
+                    <button
+                      className="icon-button ghost"
+                      title="下移步骤"
+                      disabled={index === steps.length - 1}
+                      onClick={() => {
+                        setSteps((prev) => {
+                          if (index >= prev.length - 1) return prev;
+                          const next = [...prev];
+                          [next[index], next[index + 1]] = [
+                            next[index + 1]!,
+                            next[index]!,
+                          ];
+                          return next;
+                        });
+                        setEditingStep(null);
+                      }}
+                    >
+                      <ArrowDown size={13} />
+                    </button>
+                    <button
+                      className="icon-button ghost"
+                      title="删除步骤"
+                      onClick={() => {
+                        setSteps((prev) => prev.filter((_, i) => i !== index));
+                        setEditingStep(null);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setEditingStep(null)}
+                    >
+                      完成
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`plan-step-icon ${step.type === "assertion" ? "assert" : "action"}`}
+                    aria-hidden="true"
+                  >
+                    {step.type === "assertion" ? "⚑" : "✻"}
+                  </span>
+                  <span className="test-case-step-text-read">
+                    {step.description || "未填写步骤内容"}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-button ghost"
+                    title="编辑步骤"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setEditingStep(index);
+                    }}
+                  >
+                    <Pencil size={13} />
+                  </button>
+                </>
+              )}
+            </div>
+          );
+        })}
+        {!steps.length && <div className="muted test-case-steps-empty">还没有步骤。</div>}
+      </div>
+        </aside>
+
+        <section className="test-case-run-pane">
+      <div className="run-view-tabs test-case-page-tabs" role="tablist">
+        {[
+          { key: "preview", label: "预览" },
+          ...(latest
+            ? [
+                { key: "runlog", label: "运行日志" },
+                { key: "code", label: "代码" },
+              ]
+            : []),
+          { key: "history", label: `历史 ${history.length}` },
+        ].map((entry) => (
+          <button
+            key={entry.key}
+            role="tab"
+            aria-selected={tab === entry.key}
+            className={`run-view-tab ${tab === entry.key ? "active" : ""}`}
+            onClick={() => setTab(entry.key as typeof tab)}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "preview" && (
+        <div className="test-case-preview">
+          {latest ? (
+            <>
+              <div className="run-summary-row">
+                <span className={caseBadge(latest.status)}>
+                  {CASE_STATUS_LABEL[latest.status] ?? latest.status}
+                </span>
+                <span className="muted">
+                  {new Date(latest.createdAt).toLocaleString("zh-CN")} · {envName}
+                </span>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => navigate(`/projects/${projectId}/runs/${latest.runId}`)}
+                >
+                  查看完整运行
+                </button>
+              </div>
+              {videoUrl ? (
+                <div className="test-case-video-wrap">
+                  <video
+                    src={videoUrl}
+                    controls
+                    className="case-report-video-player"
+                    onTimeUpdate={(event) => {
+                      const time = event.currentTarget.currentTime * 1000;
+                      let cumulative = 0;
+                      let index = 0;
+                      for (const [stepIndex, step] of latest.steps.entries()) {
+                        cumulative += Math.max(0, step.durationMs ?? 0);
+                        if (time <= cumulative) {
+                          index = stepIndex;
+                          break;
+                        }
+                        index = stepIndex;
+                      }
+                      setVideoStepIndex(index);
+                    }}
+                  />
+                  {latest.steps[videoStepIndex] && (
+                    <span className="test-case-step-hud">
+                      #{videoStepIndex + 1} / {latest.steps.length}{" "}
+                      {latest.steps[videoStepIndex]?.actualAction ?? ""}
+                    </span>
+                  )}
+                  {latest.steps.length > 0 && (
+                    <span className="test-case-step-counter">
+                      {videoStepIndex + 1} / {latest.steps.length}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="test-case-preview-fallback">
+                  {videoError
+                    ? "运行录像加载失败。"
+                    : latest.artifacts.some(
+                        (entry) =>
+                          entry.kind === "video" && entry.resultId === latest.resultId,
+                      )
+                      ? "正在加载运行录像…"
+                      : latest.status === "passed"
+                        ? "用例已通过，没有检测到错误。"
+                        : "该用例没有录制视频。"}
+                </div>
+              )}
+              {latest.status === "passed" && (
+                <div className="test-case-pass-banner">
+                  <CheckCircle2 size={15} />
+                  <strong>测试通过</strong>
+                  <span>没有检测到错误。</span>
+                </div>
+              )}
+              {latest.status === "failed" && (
+                <div className="case-report-errors">
+                  {(latest.failureSignature || latest.failureError) && (
+                    <section>
+                      <h4>Error</h4>
+                      <p>{latest.failureError || latest.failureSignature}</p>
+                    </section>
+                  )}
+                  {latest.failureCause && (
+                    <section>
+                      <h4>Cause</h4>
+                      <p>{latest.failureCause}</p>
+                    </section>
+                  )}
+                  {latest.failureFixPrompt && (
+                    <section>
+                      <h4>Fix</h4>
+                      <p>{latest.failureFixPrompt}</p>
+                    </section>
+                  )}
+                  {latest.failureFixPrompt && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() =>
+                        void navigator.clipboard
+                          ?.writeText(latest.failureFixPrompt ?? "")
+                          .catch(() => undefined)
+                      }
+                    >
+                      复制修复提示
+                    </button>
+                  )}
+                </div>
+              )}
+              <p className="muted">
+                这个用例有 {steps.length} 个步骤；每一步的实际动作可以在「运行日志」里查看。
+              </p>
+            </>
+          ) : (
+            <div className="test-case-preview-empty">
+              <span className="test-case-preview-art">▶</span>
+              <strong>还没有运行</strong>
+              <p>运行这个测试后，这里会逐步展示执行过程。</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "runlog" && (
+        <div className="test-case-runlog">
+          {latest?.steps.length ? (
+            latest.steps.map((step, index) => (
+              <div className="test-case-runlog-row" key={index}>
+                <span className="plan-step-index">{index + 1}</span>
+                <span className={caseBadge(step.status)}>
+                  {CASE_STATUS_LABEL[step.status] ?? step.status}
+                </span>
+                <span className="test-case-runlog-text">
+                  {step.actualAction ?? "（没有记录实际动作）"}
+                </span>
+                {step.durationMs ? (
+                  <span className="muted">{Math.round(step.durationMs)} ms</span>
+                ) : null}
+              </div>
+            ))
+          ) : (
+            <div className="explore-empty">还没有运行日志。</div>
+          )}
+        </div>
+      )}
+
+      {tab === "code" && (
+        <>
+          <div className="test-case-code-bar">
+            <p className="muted test-case-code-note">
+              {generatedCode
+                ? codeGeneratedAt
+                  ? `根据测试计划与最近运行证据生成 · ${new Date(codeGeneratedAt).toLocaleString("zh-CN")}`
+                  : "根据测试计划与最近运行证据生成"
+                : "根据测试计划与最近运行证据生成可执行 Playwright 脚本。"}
+            </p>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={codeLoading}
+              onClick={() => void generateCode(true)}
+            >
+              {codeLoading ? "生成中…" : generatedCode ? "重新生成" : "生成脚本"}
+            </button>
+            {generatedCode && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() =>
+                  void navigator.clipboard?.writeText(generatedCode).catch(() => undefined)
+                }
+              >
+                复制代码
+              </button>
+            )}
+          </div>
+          {codeError && <div className="global-error">生成失败：{codeError}</div>}
+          {codeLoading ? (
+            <div className="test-case-code-loading">
+              <span className="run-live-dot" /> 正在根据计划与运行证据生成脚本…
+            </div>
+          ) : (
+            <pre className="test-case-code">
+              {generatedCode ??
+                buildPlaywrightCode(
+                  title,
+                  caseKey,
+                  goal,
+                  steps,
+                  environments.find((environment) => environment.name === envName)?.baseUrl ?? "",
+                )}
+            </pre>
+          )}
+        </>
+      )}
+
+      {tab === "history" && (
+        <div className="test-case-history">
+          {history.length ? (
+            history.map((entry) => (
+              <div className="panel-list-row static" key={entry.id}>
+                <span className="panel-list-main">
+                  <span className={caseBadge(entry.caseStatus ?? "not_run")}>
+                    {CASE_STATUS_LABEL[entry.caseStatus ?? "not_run"] ??
+                      entry.caseStatus ??
+                      "未运行"}
+                  </span>
+                  <span className="panel-list-title">
+                    {new Date(entry.createdAt).toLocaleString("zh-CN")}
+                  </span>
+                </span>
+                <span className="panel-list-meta">
+                  {entry.passed} 通过 · {entry.failed} 失败 · {entry.total} 条
+                  <button
+                    className="text-button"
+                    onClick={() => navigate(`/projects/${projectId}/runs/${entry.id}`)}
+                  >
+                    查看
+                  </button>
+                </span>
+              </div>
+            ))
+          ) : (
+            <div className="explore-empty">这个用例还没有运行历史。</div>
+          )}
+        </div>
+      )}
+
+        </section>
+      </div>
+
+      <div className="test-case-page-footer">
+        <button className="text-button danger-text" onClick={() => void remove()}>
+          删除用例
+        </button>
+      </div>
+
+      {pickerOpen && (
+        <div className="modal-backdrop" onClick={() => setPickerOpen(false)}>
+          <div
+            className="repo-modal workspace-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <strong>加入测试列表</strong>
+            </div>
+            <div className="workspace-modal-body">
+              <label className="settings-field">
+                <span>现有列表</span>
+                <select
+                  className="setup-input"
+                  value={selectedListId}
+                  onChange={(event) => setSelectedListId(event.target.value)}
+                >
+                  {lists.map((list) => (
+                    <option key={list.id} value={list.id}>
+                      {list.name}
+                    </option>
+                  ))}
+                  {!lists.length && <option value="">还没有测试列表</option>}
+                </select>
+              </label>
+              <div className="modal-actions">
+                <button className="secondary-button" onClick={() => setPickerOpen(false)}>
+                  取消
+                </button>
+                <button
+                  className="primary-button"
+                  disabled={pickerBusy || !selectedListId}
+                  onClick={() => void addToExistingList()}
+                >
+                  加入
+                </button>
+              </div>
+              <div className="settings-field">
+                <span>或新建一个列表</span>
+                <div className="settings-inline">
+                  <input
+                    className="setup-input"
+                    placeholder="列表名称"
+                    value={newListName}
+                    onChange={(event) => setNewListName(event.target.value)}
+                  />
+                  <button
+                    className="secondary-button"
+                    disabled={pickerBusy || !newListName.trim()}
+                    onClick={() => void createListWithCase()}
+                  >
+                    新建并加入
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TestCasesPanel({
+  projectId,
+  onEditPlan,
+  onRunAll,
+  onAddTests,
+  onOpenCase,
+  onOpenRun,
+  running,
+}: {
+  projectId?: string;
+  onEditPlan: () => void;
+  onRunAll: () => void;
+  onAddTests?: () => void;
+  onOpenCase: (caseKey: string, title: string) => void;
+  onOpenRun: (runId: string, createdAt: string) => void;
+  running: boolean;
+}) {
+  const navigate = useNavigate();
+  const [cases, setCases] = useState<ProjectCaseRow[]>([]);
+  const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [statusTab, setStatusTab] = useState("all");
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [sortKey, setSortKey] = useState<"caseKey" | "status" | "name" | "priority">("caseKey");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [priorityFilter, setPriorityFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterRef = useRef<HTMLDivElement | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [editing, setEditing] = useState<ProjectCaseRow | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editPriority, setEditPriority] = useState("Medium");
+  const [editDescription, setEditDescription] = useState("");
+  const [editSteps, setEditSteps] = useState<
+    Array<{ type: "action" | "assertion"; description: string }>
+  >([]);
+  const [saving, setSaving] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    void (async () => {
+      const response = await authFetch(`/api/v1/projects/${projectId}/test-cases`);
+      if (!response.ok || cancelled) return;
+      const body = (await response.json()) as {
+        cases: ProjectCaseRow[];
+        lastRunAt: string | null;
+      };
+      setCases(body.cases ?? []);
+      setLastRunAt(body.lastRunAt ?? null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, running, refresh]);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [filterOpen]);
+
+  const openCreate = () => {
+    const blank: ProjectCaseRow = {
+      caseKey: "",
+      title: "",
+      priority: "Medium",
+      categorySlug: null,
+      status: "not_run",
+      steps: [],
+    };
+    setEditing(blank);
+    setEditTitle("");
+    setEditPriority("Medium");
+    setEditDescription("");
+    setEditSteps([]);
+  };
+
+  const openEdit = (item: ProjectCaseRow) => {
+    setEditing(item);
+    setEditTitle(item.title);
+    setEditPriority(item.priority ?? "Medium");
+    setEditDescription(item.description ?? "");
+    setEditSteps(
+      (item.steps ?? []).map((step) => ({
+        type: step.type === "assertion" ? "assertion" : "action",
+        description: step.description,
+      })),
+    );
+  };
+
+  const saveEdit = async () => {
+    if (!projectId || !editing || saving) return;
+    const payload = {
+      title: editTitle.trim() || editing.title,
+      priority: editPriority,
+      description: editDescription,
+      steps: editSteps
+        .map((step) => ({
+          type: step.type,
+          description: step.description.trim(),
+        }))
+        .filter((step) => step.description),
+    };
+    if (!payload.title) return;
+    setSaving(true);
+    try {
+      const creating = !editing.caseKey;
+      const response = await authFetch(
+        creating
+          ? `/api/v1/projects/${projectId}/test-cases`
+          : `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(editing.caseKey)}`,
+        {
+          method: creating ? "POST" : "PATCH",
+          body: JSON.stringify(payload),
+        },
+      );
+      if (!response.ok) return;
+      setEditing(null);
+      setRefresh((value) => value + 1);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runCase = async () => {
+    if (!projectId || !editing) return;
+    const response = await authFetch(
+      `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(editing.caseKey)}/run`,
+      { method: "POST" },
+    );
+    if (!response.ok) return;
+    const body = (await response.json()) as {
+      execution: { executionId: string } | null;
+    };
+    if (body.execution) onOpenRun(body.execution.executionId, new Date().toISOString());
+  };
+
+  const deleteCase = async () => {
+    if (!projectId || !editing) return;
+    if (!window.confirm(`确定删除用例「${editing.title}」吗？`)) return;
+    const response = await authFetch(
+      `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(editing.caseKey)}`,
+      { method: "DELETE" },
+    );
+    if (!response.ok) return;
+    setEditing(null);
+    setRefresh((value) => value + 1);
+  };
+
+  const counts = useMemo(() => {
+    const passed = cases.filter((item) => item.status === "passed").length;
+    const failed = cases.filter((item) => item.status === "failed").length;
+    const planned = cases.filter((item) => (item.steps?.length ?? 0) === 0).length;
+    const running = cases.filter((item) => item.status === "running").length;
+    const blocked = cases.filter(
+      (item) => item.status === "skipped" || item.status === "blocked",
+    ).length;
+    const generated = cases.filter(
+      (item) =>
+        (item.steps?.length ?? 0) > 0 &&
+        (item.status === "not_run" || item.status === "pending"),
+    ).length;
+    return { passed, failed, planned, running, blocked, generated };
+  }, [cases]);
+
+  const filtered = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    return cases.filter((item) => {
+      if (statusTab === "planned" && (item.steps?.length ?? 0) > 0) return false;
+      if (
+        statusTab === "generated" &&
+        ((item.steps?.length ?? 0) === 0 ||
+          (item.status !== "not_run" && item.status !== "pending"))
+      ) {
+        return false;
+      }
+      if (statusTab === "running" && item.status !== "running") return false;
+      if (statusTab === "passed" && item.status !== "passed") return false;
+      if (statusTab === "failed" && item.status !== "failed") return false;
+      if (
+        statusTab === "blocked" &&
+        item.status !== "skipped" &&
+        item.status !== "blocked"
+      ) {
+        return false;
+      }
+      if (priorityFilter !== "all" && (item.priority ?? "") !== priorityFilter) return false;
+      if (categoryFilter !== "all" && (item.categorySlug ?? "default") !== categoryFilter) {
+        return false;
+      }
+      if (!text) return true;
+      return (
+        item.title.toLowerCase().includes(text) || item.caseKey.toLowerCase().includes(text)
+      );
+    });
+  }, [cases, query, statusTab, priorityFilter, categoryFilter]);
+
+  const sorted = useMemo(() => {
+    const direction = sortDir === "asc" ? 1 : -1;
+    const statusRank: Record<string, number> = {
+      not_run: 0,
+      pending: 0,
+      running: 1,
+      passed: 2,
+      failed: 3,
+      skipped: 4,
+      blocked: 4,
+    };
+    const priorityRank: Record<string, number> = { High: 0, Medium: 1, Low: 2 };
+    const value = (item: ProjectCaseRow) => {
+      if (sortKey === "caseKey") return item.caseKey;
+      if (sortKey === "status") return statusRank[item.status] ?? 9;
+      if (sortKey === "priority") return priorityRank[item.priority ?? ""] ?? 9;
+      return item.title.toLowerCase();
+    };
+    return [...filtered].sort((a, b) => {
+      const left = value(a);
+      const right = value(b);
+      const result =
+        typeof left === "number" && typeof right === "number"
+          ? left - right
+          : String(left).localeCompare(String(right), "zh-CN", { numeric: true });
+      return result * direction;
+    });
+  }, [filtered, sortKey, sortDir]);
+
+  const toggleSort = (key: typeof sortKey) => {
+    if (sortKey === key) {
+      setSortDir((value) => (value === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir("asc");
+    }
+  };
+
+  const activeFilterCount =
+    (priorityFilter !== "all" ? 1 : 0) + (categoryFilter !== "all" ? 1 : 0);
+
+  const selectedKeys = filtered
+    .filter((item) => selected[item.caseKey])
+    .map((item) => item.caseKey);
+
+  const runSelected = async () => {
+    if (!projectId || !selectedKeys.length) return;
+    const response = await authFetch(`/api/v1/projects/${projectId}/test-cases/run`, {
+      method: "POST",
+      body: JSON.stringify({ caseKeys: selectedKeys }),
+    });
+    if (!response.ok) return;
+    const body = (await response.json()) as {
+      execution: { executionId: string } | null;
+    };
+    if (body.execution) onOpenRun(body.execution.executionId, new Date().toISOString());
+  };
+
+  const groups = useMemo(() => {
+    const map = new Map<string, ProjectCaseRow[]>();
+    for (const item of sorted) {
+      const key = item.categorySlug ?? "default";
+      const bucket = map.get(key) ?? [];
+      bucket.push(item);
+      map.set(key, bucket);
+    }
+    return [...map.entries()];
+  }, [sorted]);
+
+  return (
+    <div className="panel-body test-cases-panel">
+      <PanelPageSummary
+        info={
+          <InfoTip title="关于测试用例">
+            测试用例按用例集分组展示。「计划中」表示还没有生成步骤，「已生成」表示已有步骤但尚未运行。
+            点击表头可按 ID、状态、名称、优先级升序或降序排序；筛选可以按优先级和用例集收窄列表。
+          </InfoTip>
+        }
+      >
+        {cases.length} 条用例
+        {counts.failed ? ` · ${counts.failed} 条失败` : ""}
+        {lastRunAt ? ` · 最近运行 ${new Date(lastRunAt).toLocaleString("zh-CN")}` : " · 未运行"}
+      </PanelPageSummary>
+
+      <div className="test-cases-toolbar">
+        <input
+          className="setup-input"
+          placeholder="搜索用例"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <div className="panel-page-menu" ref={filterRef} style={{ flex: "0 0 auto" }}>
+          <button
+            type="button"
+            className="secondary-button"
+            aria-expanded={filterOpen}
+            onClick={() => setFilterOpen((value) => !value)}
+          >
+            筛选{activeFilterCount ? ` (${activeFilterCount})` : ""}
+          </button>
+          {filterOpen && (
+            <div className="page-menu page-menu-right" style={{ width: 240 }}>
+              <label className="settings-field">
+                <span>优先级</span>
+                <select
+                  className="setup-input"
+                  value={priorityFilter}
+                  onChange={(event) => setPriorityFilter(event.target.value)}
+                >
+                  <option value="all">全部优先级</option>
+                  <option value="High">P0 / High</option>
+                  <option value="Medium">P1 / Medium</option>
+                  <option value="Low">P2 / Low</option>
+                </select>
+              </label>
+              <label className="settings-field">
+                <span>用例集</span>
+                <select
+                  className="setup-input"
+                  value={categoryFilter}
+                  onChange={(event) => setCategoryFilter(event.target.value)}
+                >
+                  <option value="all">全部用例集</option>
+                  {[
+                    ...new Map(
+                      cases.map((item) => [
+                        item.categorySlug ?? "default",
+                        item.categoryName ?? item.categorySlug ?? "default",
+                      ]),
+                    ).entries(),
+                  ].map(([slug, name]) => (
+                    <option key={slug} value={slug}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setPriorityFilter("all");
+                  setCategoryFilter("all");
+                }}
+              >
+                重置筛选
+              </button>
+            </div>
+          )}
+        </div>
+        <button type="button" className="secondary-button" onClick={onEditPlan}>
+          编辑测试计划
+        </button>
+        <button type="button" className="secondary-button" onClick={openCreate}>
+          添加测试
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={!onAddTests}
+          onClick={onAddTests}
+        >
+          添加更多测试
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={!selectedKeys.length}
+          onClick={() => void runSelected()}
+        >
+          运行选中 {selectedKeys.length}
+        </button>
+        <button
+          type="button"
+          className="primary-button"
+          disabled={!cases.length}
+          onClick={onRunAll}
+        >
+          全部运行 {cases.length}
+        </button>
+      </div>
+
+      <div className="test-cases-select-row">
+        <label className="test-cases-select-all">
+          <input
+            type="checkbox"
+            checked={filtered.length > 0 && selectedKeys.length === filtered.length}
+            onChange={(event) => {
+              if (event.target.checked) {
+                setSelected(
+                  Object.fromEntries(filtered.map((item) => [item.caseKey, true])),
+                );
+              } else {
+                setSelected({});
+              }
+            }}
+          />
+          全选当前筛选（{filtered.length}）
+        </label>
+        <button
+          type="button"
+          className="text-button"
+          onClick={() =>
+            setCollapsed(
+              Object.fromEntries(
+                [...new Set(cases.map((item) => item.categorySlug ?? "default"))].map(
+                  (slug) => [slug, true],
+                ),
+              ),
+            )
+          }
+        >
+          收起全部
+        </button>
+      </div>
+
+      <div className="test-cases-tabs" role="tablist">
+        {[
+          { key: "all", label: `全部 ${cases.length}` },
+          { key: "planned", label: `计划中 ${counts.planned}` },
+          { key: "generated", label: `已生成 ${counts.generated}` },
+          { key: "running", label: `运行中 ${counts.running}` },
+          { key: "passed", label: `通过 ${counts.passed}` },
+          { key: "failed", label: `失败 ${counts.failed}` },
+          { key: "blocked", label: `阻塞 ${counts.blocked}` },
+        ].map((tab) => (
+          <button
+            key={tab.key}
+            role="tab"
+            aria-selected={statusTab === tab.key}
+            className={`test-cases-tab ${statusTab === tab.key ? "active" : ""}`}
+            onClick={() => setStatusTab(tab.key as typeof statusTab)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div
+        className="test-cases-row"
+        style={{ border: "1px solid transparent", background: "transparent", padding: "2px 10px" }}
+      >
+        <span style={{ width: 13, flex: "0 0 13px" }} />
+        {(
+          [
+            { key: "caseKey", label: "ID", style: { minWidth: 120, textAlign: "left" as const } },
+            { key: "status", label: "状态", style: { minWidth: 56, textAlign: "left" as const } },
+            { key: "name", label: "用例", style: { flex: 1, textAlign: "left" as const } },
+            { key: "priority", label: "优先级", style: { minWidth: 72, textAlign: "left" as const } },
+          ] as const
+        ).map((column) => (
+          <button
+            key={column.key}
+            type="button"
+            className="text-button"
+            style={column.style}
+            onClick={() => toggleSort(column.key)}
+          >
+            {column.label}
+            {sortKey === column.key &&
+              (sortDir === "asc" ? (
+                <ArrowUp size={11} style={{ marginLeft: 3 }} />
+              ) : (
+                <ArrowDown size={11} style={{ marginLeft: 3 }} />
+              ))}
+          </button>
+        ))}
+        <span style={{ width: 22, flex: "0 0 22px" }} />
+      </div>
+
+      {groups.map(([category, rows]) => {
+        const passed = rows.filter((item) => item.status === "passed").length;
+        const isCollapsed = Boolean(collapsed[category]);
+        const groupSelected = rows.every((item) => selected[item.caseKey]);
+        return (
+          <section className="test-cases-group" key={category}>
+            <div className="test-cases-group-head">
+              <input
+                type="checkbox"
+                aria-label={`选择 ${category} 中全部用例`}
+                checked={rows.length > 0 && groupSelected}
+                onChange={() =>
+                  setSelected((previous) => {
+                    const next = { ...previous };
+                    for (const item of rows) next[item.caseKey] = !groupSelected;
+                    return next;
+                  })
+                }
+              />
+              <button
+                type="button"
+                className="test-cases-group-toggle"
+                onClick={() =>
+                  setCollapsed((prev) => ({ ...prev, [category]: !prev[category] }))
+                }
+              >
+                <ChevronDown size={13} className={isCollapsed ? undefined : "chevron-open"} />
+                <strong>{category}</strong>
+                <span className="muted">
+                  {rows.length} 条用例 · {passed === rows.length && rows.length > 0 ? "全部通过" : `${passed} 通过`}
+                </span>
+              </button>
+            </div>
+            {!isCollapsed && (
+              <div className="test-cases-rows">
+                {rows.map((item) => (
+                  <div className="test-cases-row" key={item.caseKey}>
+                    <input
+                      type="checkbox"
+                      aria-label={`选择 ${item.title}`}
+                      checked={Boolean(selected[item.caseKey])}
+                      onChange={(event) =>
+                        setSelected((prev) => ({
+                          ...prev,
+                          [item.caseKey]: event.target.checked,
+                        }))
+                      }
+                    />
+                    <code>{item.caseKey}</code>
+                    <span className="test-cases-status">
+                      <span className={caseBadge(item.status)}>
+                        {CASE_STATUS_LABEL[item.status] ?? item.status}
+                      </span>
+                      {item.statusAt && (
+                        <span className="muted">{runTimeAgo(item.statusAt)}</span>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="test-cases-title test-cases-title-btn"
+                      onClick={() => onOpenCase(item.caseKey, item.title)}
+                    >
+                      {item.title}
+                    </button>
+                    <span className="test-cases-priority">{item.priority ?? "—"}</span>
+                    <button
+                      type="button"
+                      className="icon-button ghost"
+                      title="编辑用例"
+                      onClick={() => openEdit(item)}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
+
+      {!groups.length && (
+        <div className="explore-empty">
+          {cases.length ? "没有匹配的用例。" : "还没有测试计划。先在对话里让 Agent 生成计划并应用。"}
+        </div>
+      )}
+
+      {editing && (
+        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+          <div
+            className="repo-modal test-case-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <strong>{editing.caseKey ? "编辑测试用例" : "新建测试用例"}</strong>
+              {editing.caseKey && <code className="muted">{editing.caseKey}</code>}
+            </div>
+            <div className="test-case-body">
+              <label className="settings-field">
+                <span>标题</span>
+                <input
+                  className="setup-input"
+                  value={editTitle}
+                  onChange={(event) => setEditTitle(event.target.value)}
+                />
+              </label>
+              <label className="settings-field">
+                <span>优先级</span>
+                <select
+                  className="setup-input"
+                  value={editPriority}
+                  onChange={(event) => setEditPriority(event.target.value)}
+                >
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+              </label>
+              <label className="settings-field">
+                <span>目标</span>
+                <textarea
+                  className="setup-input test-case-goal"
+                  rows={3}
+                  placeholder="这个用例通过时，什么必须为真？"
+                  value={editDescription}
+                  onChange={(event) => setEditDescription(event.target.value)}
+                />
+              </label>
+
+              <div className="test-case-steps-head">
+                <span>步骤 · 点击一行编辑</span>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() =>
+                    setEditSteps((prev) => [
+                      ...prev,
+                      { type: "action", description: "" },
+                    ])
+                  }
+                >
+                  <Plus size={13} /> 添加步骤
+                </button>
+              </div>
+              <div className="test-case-steps">
+                {editSteps.map((step, index) => (
+                  <div className="test-case-step-row" key={`${index}-${step.type}`}>
+                    <span className="plan-step-index">{index + 1}</span>
+                    <select
+                      className="setup-input test-case-step-type"
+                      value={step.type}
+                      onChange={(event) =>
+                        setEditSteps((prev) =>
+                          prev.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? {
+                                  ...item,
+                                  type: event.target.value as "action" | "assertion",
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    >
+                      <option value="action">操作</option>
+                      <option value="assertion">断言</option>
+                    </select>
+                    <textarea
+                      className="setup-input test-case-step-text"
+                      rows={2}
+                      placeholder="Agent 在这里要做什么？"
+                      value={step.description}
+                      onChange={(event) =>
+                        setEditSteps((prev) =>
+                          prev.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? { ...item, description: event.target.value }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    <div className="test-case-step-actions">
+                      <button
+                        type="button"
+                        className="icon-button ghost"
+                        title="上移步骤"
+                        disabled={index === 0}
+                        onClick={() =>
+                          setEditSteps((prev) => {
+                            if (index === 0) return prev;
+                            const next = [...prev];
+                            [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
+                            return next;
+                          })
+                        }
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button ghost"
+                        title="下移步骤"
+                        disabled={index === editSteps.length - 1}
+                        onClick={() =>
+                          setEditSteps((prev) => {
+                            if (index >= prev.length - 1) return prev;
+                            const next = [...prev];
+                            [next[index], next[index + 1]] = [next[index + 1]!, next[index]!];
+                            return next;
+                          })
+                        }
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button ghost"
+                        title="在此后插入步骤"
+                        onClick={() =>
+                          setEditSteps((prev) => [
+                            ...prev.slice(0, index + 1),
+                            { type: "action", description: "" },
+                            ...prev.slice(index + 1),
+                          ])
+                        }
+                      >
+                        <Plus size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button ghost"
+                        title="删除步骤"
+                        onClick={() =>
+                          setEditSteps((prev) =>
+                            prev.filter((_, itemIndex) => itemIndex !== index),
+                          )
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {!editSteps.length && (
+                  <div className="muted test-case-steps-empty">还没有步骤。</div>
+                )}
+              </div>
+            </div>
+            <div className="modal-actions">
+              {editing.caseKey && (
+                <button className="text-button danger-text" onClick={() => void deleteCase()}>
+                  删除用例
+                </button>
+              )}
+              <span className="modal-actions-spacer" />
+              {editing.caseKey && (
+                <button className="secondary-button" onClick={() => void runCase()}>
+                  运行此用例
+                </button>
+              )}
+              <button className="secondary-button" onClick={() => setEditing(null)}>
+                取消
+              </button>
+              <button
+                className="primary-button"
+                disabled={saving || !editTitle.trim()}
+                onClick={() => void saveEdit()}
+              >
+                {saving ? "保存中…" : "保存"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SetupPanel({
+  projectId,
+  projectName,
+  onManageSettings,
+  project,
+  pending,
+  overrides,
+  onOverrideChange,
+  environment,
+  environments,
+  repoSummary,
+  environmentCount,
+  onAddCode,
+  onConfirm,
+  onReject,
+  busy,
+}: SetupPanelProps) {
+  const proposed = pending?.kind === "confirm" && pending.status === "proposed";
+  const draft = project?.status === "draft" && !proposed;
+  const [contextTab, setContextTab] = useState<"sources" | "testFiles" | "outputs">("sources");
+  const [accounts, setAccounts] = useState<
+    Record<string, { username: string; last4: string | null } | null>
+  >({});
+  const [accountEnvId, setAccountEnvId] = useState<string | null>(null);
+  const [accountUser, setAccountUser] = useState("");
+  const [accountPass, setAccountPass] = useState("");
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [testFiles, setTestFiles] = useState<ProjectCaseRow[]>([]);
+  const [outputs, setOutputs] = useState<{
+    execution: {
+      id: string;
+      status: string;
+      runSource: string | null;
+      environmentName: string;
+      total: number;
+      passed: number;
+      failed: number;
+      blocked: number;
+      createdAt: string;
+    } | null;
+    artifacts: Array<{ id: string; kind: string; path: string; mime: string | null }>;
+  }>({ execution: null, artifacts: [] });
+
+  const environmentList = useMemo(() => {
+    if (proposed) return [];
+    if (environments && environments.length) return environments;
+    return environment ? [environment] : [];
+  }, [proposed, environments, environment]);
+
+  const testFileGroups = useMemo(() => {
+    const map = new Map<string, { name: string; count: number }>();
+    for (const item of testFiles) {
+      const key = item.categorySlug ?? "default";
+      const group = map.get(key) ?? {
+        name: item.categoryName ?? item.categorySlug ?? "默认用例集",
+        count: 0,
+      };
+      group.count += 1;
+      map.set(key, group);
+    }
+    return [...map.entries()];
+  }, [testFiles]);
+
+  useEffect(() => {
+    if (!projectId) {
+      setAccounts({});
+      return;
+    }
+    const ids = environmentList
+      .map((item) => item.id)
+      .filter((id): id is string => Boolean(id));
+    if (!ids.length) {
+      setAccounts({});
+      return;
+    }
+    let cancelled = false;
+    void Promise.all(
+      ids.map(async (environmentId) => {
+        const response = await authFetch(
+          `/api/v1/projects/${projectId}/environments/${environmentId}/account`,
+        );
+        if (!response.ok) return [environmentId, null] as const;
+        const body = (await response.json()) as {
+          username: string | null;
+          last4: string | null;
+        };
+        return [
+          environmentId,
+          body.username ? { username: body.username, last4: body.last4 } : null,
+        ] as const;
+      }),
+    ).then((entries) => {
+      if (!cancelled) setAccounts(Object.fromEntries(entries));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, environmentList]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    void (async () => {
+      const [filesResponse, outputsResponse] = await Promise.all([
+        authFetch(`/api/v1/projects/${projectId}/test-cases`),
+        authFetch(`/api/v1/projects/${projectId}/outputs`),
+      ]);
+      if (cancelled) return;
+      if (filesResponse.ok) {
+        const body = (await filesResponse.json()) as { cases?: ProjectCaseRow[] };
+        setTestFiles(body.cases ?? []);
+      }
+      if (outputsResponse.ok) {
+        setOutputs(
+          (await outputsResponse.json()) as {
+            execution: typeof outputs.execution;
+            artifacts: typeof outputs.artifacts;
+          },
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  const saveAccount = async () => {
+    if (!projectId || !accountEnvId || accountBusy) return;
+    if (!accountUser.trim() || !accountPass) {
+      setAccountError("请填写用户名和密码");
+      return;
+    }
+    setAccountBusy(true);
+    setAccountError(null);
+    try {
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/environments/${accountEnvId}/account`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ username: accountUser, password: accountPass }),
+        },
+      );
+      if (!response.ok) {
+        setAccountError(`保存失败：${response.status}`);
+        return;
+      }
+      const body = (await response.json()) as {
+        username: string;
+        last4: string | null;
+      };
+      setAccounts((previous) => ({ ...previous, [accountEnvId]: body }));
+      setAccountEnvId(null);
+      setAccountPass("");
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+
+  const removeAccount = async (environmentId: string) => {
+    if (!projectId) return;
+    if (!window.confirm("确定移除这个测试账号吗？")) return;
+    const response = await authFetch(
+      `/api/v1/projects/${projectId}/environments/${environmentId}/account`,
+      { method: "DELETE" },
+    );
+    if (response.ok) {
+      setAccounts((previous) => ({ ...previous, [environmentId]: null }));
+    }
+  };
+
+  const openOutputArtifact = async (artifactId: string) => {
+    if (!outputs.execution) return;
+    const response = await authFetch(
+      `/api/v1/executions/${outputs.execution.id}/artifacts/${artifactId}`,
+    );
+    if (!response.ok) return;
+    const blob = await response.blob();
+    window.open(URL.createObjectURL(blob), "_blank");
+  };
+
+  if (draft) {
+    return (
+      <div className="panel-body">
+        <div className="panel-summary">
+          <span>暂无项目</span>
+          <Info size={14} />
+        </div>
+        <div className="empty-panel">
+          Agent 会在对话里提出项目；确认前，名称、类型和环境会显示在这里。
+        </div>
+      </div>
+    );
+  }
+
+  const name = proposed ? (overrides.name ?? "") : (project?.name ?? projectName);
+  const type = proposed ? (overrides.type ?? "frontend") : (project?.type ?? "frontend");
+  const environmentName = proposed
+    ? (overrides.environmentName ?? "Default")
+    : (environment?.name ?? "Default");
+  const baseUrl = proposed ? (overrides.baseUrl ?? "") : (environment?.baseUrl ?? "");
+  const accountEnvironment =
+    environmentList.find((item) => item.id === accountEnvId) ?? null;
+
+  return (
+    <div className="panel-body">
+      <div className="setup-summary-row">
+        <div className="setup-summary-text">
+          <div className="panel-summary">
+            <span>
+              {proposed
+                ? `${name || "项目"} · 待创建`
+                : `${environmentList.length || environmentCount || 1} 个环境 · ${repoSummary ? 1 : 0} of 2 sources`}
+            </span>
+            <InfoTip title="关于项目设置">
+              每个环境都有自己的地址与测试账号。没有测试账号时只会测试公开页面；
+              测试文件按用例集展示，产出会链接到最近一次运行。
+            </InfoTip>
+          </div>
+          {proposed && (
+            <p className="setup-summary-hint">没有测试账号时，只会测试公开页面。</p>
+          )}
+        </div>
+        {proposed && (
+          <div className="setup-proposal-actions">
+            <button className="secondary-button" disabled={busy} onClick={onReject}>
+              暂不
+            </button>
+            <button className="primary-button" disabled={busy} onClick={onConfirm}>
+              创建项目
+            </button>
+          </div>
+        )}
+      </div>
+
+      <section className="setup-section">
+        <div className="section-head">
+          <button className="section-title">属性 <ChevronDown size={14} /></button>
+          <button className="text-button" onClick={() => onManageSettings?.("general")}>管理</button>
+        </div>
+        <div className="setup-card">
+          <div className="setup-row">
+            <span className="row-icon">◈</span>
+            <span className="row-label">名称</span>
+            {proposed ? (
+              <input
+                className="setup-input"
+                value={overrides.name ?? ""}
+                placeholder="项目名称"
+                onChange={(event) => onOverrideChange("name", event.target.value)}
+              />
+            ) : (
+              <span className="row-value">{name}</span>
+            )}
+          </div>
+          <div className="setup-row">
+            <span className="row-icon">▣</span>
+            <span className="row-label">类型</span>
+            {proposed ? (
+              <div className="type-tabs" role="tablist" aria-label="类型">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={type === "frontend"}
+                  className={`type-tab ${type === "frontend" ? "active" : ""}`}
+                  onClick={() => onOverrideChange("type", "frontend")}
+                >
+                  前端
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={type === "backend"}
+                  className={`type-tab ${type === "backend" ? "active" : ""}`}
+                  onClick={() => onOverrideChange("type", "backend")}
+                >
+                  后端
+                </button>
+              </div>
+            ) : (
+              <span className="row-value">
+                {type === "frontend" ? "前端" : "后端"}
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="setup-section">
+        <div className="section-head">
+          <button className="section-title">
+            环境 {environmentList.length || environmentCount || 1} <ChevronDown size={14} />
+          </button>
+          <button className="text-button" onClick={() => onManageSettings?.("environment")}>管理</button>
+        </div>
+        <div className="setup-card">
+          {proposed ? (
+            <div className="env-row">
+              <span className="env-icon">◎</span>
+              <div className="env-text">
+                <span className="env-line">
+                  <strong>{environmentName}</strong>
+                  <span className="env-pill">本次会话</span>
+                </span>
+                <span>{baseUrl || "还没有环境地址"}</span>
+                <span className="env-account">
+                  <i />
+                  No test account
+                </span>
+              </div>
+              <button className="secondary-button" disabled>
+                添加测试账号
+              </button>
+              <ChevronRight size={16} className="muted-icon" />
+            </div>
+          ) : environmentList.length ? (
+            environmentList.map((item) => {
+              const environmentAccount = item.id ? accounts[item.id] : null;
+              return (
+                <div className="env-row" key={item.id ?? item.name}>
+                  <span className="env-icon">◎</span>
+                  <div className="env-text">
+                    <span className="env-line">
+                      <strong>{item.name}</strong>
+                    </span>
+                    <span>{item.baseUrl || "还没有环境地址"}</span>
+                    <span className="env-account">
+                      <i />
+                      {environmentAccount
+                        ? `${environmentAccount.username} · ••••${environmentAccount.last4 ?? ""}`
+                        : "No test account"}
+                    </span>
+                  </div>
+                  <button
+                    className="secondary-button"
+                    disabled={!projectId || !item.id}
+                    onClick={() => {
+                      setAccountEnvId(item.id ?? null);
+                      setAccountUser(environmentAccount?.username ?? "");
+                      setAccountPass("");
+                      setAccountError(null);
+                    }}
+                  >
+                    {environmentAccount ? "更新测试账号" : "添加测试账号"}
+                  </button>
+                  {environmentAccount && item.id && (
+                    <button
+                      className="text-button danger-text"
+                      onClick={() => void removeAccount(item.id!)}
+                    >
+                      移除
+                    </button>
+                  )}
+                  <ChevronRight size={16} className="muted-icon" />
+                </div>
+              );
+            })
+          ) : (
+            <div className="context-empty">还没有环境。创建项目时会生成默认环境。</div>
+          )}
+        </div>
+      </section>
+
+      <section className="setup-section">
+        <div className="section-head">
+          <button className="section-title">上下文 <ChevronDown size={14} /></button>
+        </div>
+        <div className="context-tabs">
+          <button
+            className={`context-tab ${contextTab === "sources" ? "active" : ""}`}
+            onClick={() => setContextTab("sources")}
+          >
+            来源 <span>0 of 2</span>
+          </button>
+          <button
+            className={`context-tab ${contextTab === "testFiles" ? "active" : ""}`}
+            onClick={() => setContextTab("testFiles")}
+          >
+            测试文件 <span>{testFiles.length}</span>
+          </button>
+          <button
+            className={`context-tab ${contextTab === "outputs" ? "active" : ""}`}
+            onClick={() => setContextTab("outputs")}
+          >
+            产出 <span>{outputs.execution ? outputs.artifacts.length : 0}</span>
+          </button>
+        </div>
+        {contextTab === "testFiles" ? (
+          <div className="setup-card context-card">
+            {testFiles.length ? (
+              <>
+                <div className="context-row">
+                  <span className="row-icon">▤</span>
+                  <div className="context-text">
+                    <strong>{testFiles.length} 条测试用例</strong>
+                    <span>{testFileGroups.length} 个用例集</span>
+                  </div>
+                </div>
+                {testFileGroups.map(([key, group]) => (
+                  <div className="context-row" key={key}>
+                    <span className="row-icon">▤</span>
+                    <div className="context-text">
+                      <strong>{group.name}</strong>
+                      <span>{group.count} 条用例</span>
+                    </div>
+                  </div>
+                ))}
+              </>
+            ) : (
+              <div className="context-empty">还没有测试文件。Agent 生成的用例文件会显示在这里。</div>
+            )}
+          </div>
+        ) : contextTab === "outputs" ? (
+          <div className="setup-card context-card">
+            {outputs.execution ? (
+              <>
+                <div className="context-row">
+                  <span className="row-icon">▤</span>
+                  <div className="context-text">
+                    <strong>
+                      最近一次运行 · {outputs.execution.passed} 通过
+                      {outputs.execution.failed
+                        ? `, ${outputs.execution.failed} 失败`
+                        : ""}
+                      {outputs.execution.blocked
+                        ? `, ${outputs.execution.blocked} 阻塞`
+                        : ""}
+                    </strong>
+                    <span>
+                      {new Date(outputs.execution.createdAt).toLocaleString("zh-CN")} ·
+                      环境 {outputs.execution.environmentName}
+                    </span>
+                  </div>
+                  <a
+                    className="secondary-button"
+                    href={`/projects/${projectId}/runs/${outputs.execution.id}`}
+                  >
+                    查看运行
+                  </a>
+                </div>
+                {outputs.artifacts.length ? (
+                  outputs.artifacts.map((item) => (
+                    <div className="context-row" key={item.id}>
+                      <span className="row-icon">▤</span>
+                      <div className="context-text">
+                        <strong>{item.kind}</strong>
+                        <span>{item.path.split("/").pop() ?? item.path}</span>
+                      </div>
+                      <button
+                        className="secondary-button"
+                        onClick={() => void openOutputArtifact(item.id)}
+                      >
+                        打开
+                      </button>
+                    </div>
+                  ))
+                ) : (
+                  <div className="context-empty">这次运行没有产物。</div>
+                )}
+              </>
+            ) : (
+              <div className="context-empty">
+                还没有产出。运行结束后生成的报告与产物会显示在这里。
+              </div>
+            )}
+          </div>
+        ) : (
+        <div className="setup-card context-card">
+          <div className="context-row">
+            <span className="row-icon">⌘</span>
+            <div className="context-text">
+              <strong>代码</strong>
+              <span>
+                {repoSummary
+                  ? `${String(repoSummary.repoFullName ?? "Gitea 仓库")} · ${Array.isArray(repoSummary.techStack) ? repoSummary.techStack.join(", ") : "linked"}`
+                  : "None yet. Give the agent a Git repository, like gitea.xa.rdev.tech/you/app"}
+              </span>
+            </div>
+            <button className="secondary-button" onClick={onAddCode}>
+              {repoSummary ? "更换" : "添加"}
+            </button>
+          </div>
+          <div className="context-row">
+            <span className="row-icon">▤</span>
+            <div className="context-text">
+              <strong>文档</strong>
+              <span>暂无。附加 PRD 或规格</span>
+            </div>
+            <button className="secondary-button">附加</button>
+          </div>
+        </div>
+        )}
+        <button className="text-button manage-sources">管理来源</button>
+      </section>
+      {accountEnvId && (
+        <div className="modal-backdrop" onClick={() => setAccountEnvId(null)}>
+          <div
+            className="repo-modal workspace-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <strong>
+                测试账号
+                {accountEnvironment ? ` · ${accountEnvironment.name}` : ""}
+              </strong>
+            </div>
+            <div className="workspace-modal-body">
+              <label className="settings-field">
+                <span>用户名</span>
+                <input
+                  className="setup-input"
+                  value={accountUser}
+                  onChange={(event) => setAccountUser(event.target.value)}
+                />
+              </label>
+              <label className="settings-field">
+                <span>密码</span>
+                <input
+                  className="setup-input"
+                  type="password"
+                  value={accountPass}
+                  autoComplete="new-password"
+                  onChange={(event) => setAccountPass(event.target.value)}
+                />
+              </label>
+              <p className="muted" style={{ fontSize: 11.5 }}>
+                凭据只保存在服务端，使用 AES-256-GCM 加密；页面只显示用户名和密码后四位。
+              </p>
+              {accountError && <div className="global-error">{accountError}</div>}
+              <div className="modal-actions">
+                <button className="secondary-button" onClick={() => setAccountEnvId(null)}>
+                  取消
+                </button>
+                <button
+                  className="primary-button"
+                  disabled={accountBusy}
+                  onClick={() => void saveAccount()}
+                >
+                  {accountBusy ? "保存中…" : "保存"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlanPanel({
+  plan,
+  planVersionId,
+  onApply,
+  onPlan,
+  status,
+  diff,
+  onChanged,
+  onOpenCase,
+  projectId,
+}: {
+  plan: PlanGroup[];
+  projectId?: string;
+  planVersionId: string | null;
+  onApply?: (run: boolean, caseKeys?: string[]) => void;
+  onPlan?: () => void;
+  status?: string | null;
+  diff?: { added: number; changed: number; removed: number; unchanged: number } | null;
+  onChanged?: () => void;
+  onOpenCase?: (caseKey: string, title: string) => void;
+}) {
+  const [editMode, setEditMode] = useState(false);
+  const showSelection = status === "proposed" || status == null || editMode;
   const [checked, setChecked] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const group of plan) {
@@ -118,98 +3966,1602 @@ function PlanPanel({ plan }: { plan: PlanGroup[] }) {
     }
     return initial;
   });
+  const [openCases, setOpenCases] = useState<Record<string, boolean>>({});
+  const [addOpen, setAddOpen] = useState<"test" | "usecase" | null>(null);
+  const [addTitle, setAddTitle] = useState("");
+  const [addPriority, setAddPriority] = useState("Medium");
+  const [addGoal, setAddGoal] = useState("");
+  const [addCategory, setAddCategory] = useState("");
+  const [categoryName, setCategoryName] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorTab, setEditorTab] = useState<"form" | "yaml">("form");
+  const [draft, setDraft] = useState<PlanGroup[]>([]);
+  const [yamlText, setYamlText] = useState("");
+  const [editorSaving, setEditorSaving] = useState(false);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [removedCaseKeys, setRemovedCaseKeys] = useState<string[]>([]);
+  const [editorBaseline, setEditorBaseline] = useState("");
+  const [expandedCases, setExpandedCases] = useState<Record<string, boolean>>({});
+  const [openEditorMenu, setOpenEditorMenu] = useState<number | null>(null);
+  const [groupMenuKey, setGroupMenuKey] = useState<string | null>(null);
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
+  const groupMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!groupMenuKey) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (groupMenuRef.current && !groupMenuRef.current.contains(event.target as Node)) {
+        setGroupMenuKey(null);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [groupMenuKey]);
+
+  useEffect(() => {
+    setChecked((previous) => {
+      const next = { ...previous };
+      for (const group of plan) {
+        if (next[group.title] === undefined) next[group.title] = true;
+        for (const item of group.cases) {
+          if (next[item.key] === undefined) next[item.key] = true;
+        }
+      }
+      return next;
+    });
+  }, [plan]);
 
   const total = plan.reduce((sum, group) => sum + group.cases.length, 0);
-  const allChecked = plan.every(
-    (group) => checked[group.title] && group.cases.every((item) => checked[item.key]),
-  );
+  const selectedKeys = plan
+    .flatMap((group) => group.cases)
+    .filter((item) => checked[item.key])
+    .map((item) => item.key);
+  const selectedTotal = selectedKeys.length;
+
+  if (total === 0) {
+    return (
+      <div className="panel-body plan-body">
+        <div className="panel-summary">
+          <span>未编写</span>
+          <InfoTip title="关于测试计划">
+            测试计划在应用前只是提案；应用后才会写入项目并参与运行。每条用例包含目标与步骤，
+            可以展开查看，也可以在编辑器中用 Form 或 YAML 批量修改。
+          </InfoTip>
+        </div>
+        <div className="plan-empty">
+          <ClipboardList size={44} className="plan-empty-art" />
+          <strong>还没有测试计划</strong>
+          <p>
+            Agent 读取应用后会把计划写在这里。
+            <br />
+            在你应用之前，Reintest 上不会有任何变化。
+          </p>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={!onPlan}
+            onClick={onPlan}
+          >
+            规划测试
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const openAdd = (mode: "test" | "usecase", categorySlug?: string) => {
+    setAddOpen(mode);
+    setAddTitle("");
+    setAddPriority("Medium");
+    setAddGoal("");
+    setAddCategory(categorySlug ?? plan[0]?.slug ?? "");
+    setCategoryName("");
+    setAddError(null);
+  };
+
+  const createTest = async () => {
+    if (!projectId || !addTitle.trim() || adding) return;
+    setAdding(true);
+    setAddError(null);
+    try {
+      const response = await authFetch(`/api/v1/projects/${projectId}/test-cases`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: addTitle.trim(),
+          priority: addPriority,
+          description: addGoal,
+          categorySlug: addCategory || null,
+          steps: [],
+        }),
+      });
+      if (!response.ok) {
+        setAddError(`创建失败：${response.status}`);
+        return;
+      }
+      setAddOpen(null);
+      onChanged?.();
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const planToYaml = (groups: PlanGroup[]) => {
+    const header = [
+      "# Reintest test plan",
+      "#",
+      "# How to edit:",
+      '# - Change a test case by editing its "name", "description", "priority" or "steps".',
+      '# - Add a test case anywhere; leave out "id" (or use a new one).',
+      '# - Move a test case by placing it under another use case.',
+      '# - Add a use case with a new "useCase" block; "slug" is optional.',
+      '# - Remove a test case or a whole use case by deleting it from this file.',
+      '# - Steps: a plain line is an action, "assert: ..." checks the expected result.',
+      "#",
+      "# Save when you are done to apply your changes.",
+      "# ----------------------------------------------------------------------------",
+      "",
+    ].join("\n");
+    const body = stringifyYaml(
+      {
+        useCases: groups.map((group) => ({
+        useCase: group.title,
+        slug: group.slug,
+        testCases: group.cases.map((item) => ({
+          id: item.key,
+          priority:
+            ({
+              P0: "High",
+              P1: "Medium",
+              P2: "Low",
+              高: "High",
+              中: "Medium",
+              低: "Low",
+            } as Record<string, string>)[item.priority] ?? item.priority,
+          name: item.title,
+          description: item.goal ?? "",
+          steps: (item.stepList ?? []).map((step) =>
+            step.type === "assertion"
+              ? `assert: ${step.description}`
+              : step.description,
+          ),
+        })),
+        })),
+      },
+      { lineWidth: 0 },
+    );
+    return `${header}${body}`;
+  };
+
+  const yamlToPlan = (text: string): PlanGroup[] => {
+    const parsed = parseYaml(text) as unknown;
+    const asList = (value: unknown): unknown[] => {
+      if (Array.isArray(value)) return value;
+      if (value && typeof value === "object") return [value];
+      return [];
+    };
+    const rawGroups = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>).useCases !== undefined
+          ? asList((parsed as Record<string, unknown>).useCases)
+          : (parsed as Record<string, unknown>).useCase !== undefined
+            ? asList((parsed as Record<string, unknown>).useCase)
+            : (parsed as Record<string, unknown>).testCases !== undefined
+              ? [
+                  {
+                    name: (parsed as Record<string, unknown>).name,
+                    id: (parsed as Record<string, unknown>).id,
+                    cases: (parsed as Record<string, unknown>).testCases,
+                  },
+                ]
+              : []
+        : [];
+    if (!rawGroups.length) {
+      throw new Error("YAML 里至少需要一个 useCases 或 useCase");
+    }
+
+    const parseStep = (raw: unknown): { type: "action" | "assertion"; description: string } => {
+      if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        const assertion = /^(assert|assertion|断言)\s*[:：]\s*(.*)$/i.exec(trimmed);
+        if (assertion) {
+          return {
+            type: "assertion",
+            description: assertion[2] || trimmed,
+          };
+        }
+        return { type: "action", description: trimmed };
+      }
+      if (raw && typeof raw === "object") {
+        const step = raw as Record<string, unknown>;
+        const type = String(step.type ?? (step.assert ? "assertion" : "action"));
+        return {
+          type: type === "assertion" ? "assertion" : "action",
+          description: String(step.description ?? step.text ?? step.assert ?? ""),
+        };
+      }
+      return { type: "action", description: "" };
+    };
+
+    return rawGroups.map((rawGroup, groupIndex) => {
+      const useCase = (rawGroup ?? {}) as Record<string, unknown>;
+      const rawCases = asList(useCase.cases ?? useCase.testCases);
+      return {
+        title: String(useCase.title ?? useCase.name ?? `用例集 ${groupIndex + 1}`),
+        slug: String(
+          useCase.slug ??
+            useCase.id ??
+            `usecase-${crypto.randomUUID().slice(0, 8)}`,
+        ),
+        isNew: true,
+        cases: rawCases.map((rawCase, caseIndex) => {
+          const item = (rawCase ?? {}) as Record<string, unknown>;
+          const rawPriority = String(item.priority ?? item.severity ?? "Medium");
+          const aliases: Record<string, "High" | "Medium" | "Low"> = {
+            P0: "High",
+            P1: "Medium",
+            P2: "Low",
+            high: "High",
+            medium: "Medium",
+            low: "Low",
+            高: "High",
+            中: "Medium",
+            低: "Low",
+          };
+          const priority = aliases[rawPriority] ?? "Medium";
+          const rawSteps = item.steps;
+          const stepList = (
+            typeof rawSteps === "string"
+              ? rawSteps.split(/\r?\n/)
+              : asList(rawSteps)
+          )
+            .map(parseStep)
+            .filter((step) => step.description);
+          return {
+            key: String(
+              item.key ??
+                item.id ??
+                `case-${crypto.randomUUID().slice(0, 8)}`,
+            ),
+            title: String(item.title ?? item.name ?? `测试 ${caseIndex + 1}`),
+            priority,
+            steps: stepList.length,
+            isNew: true,
+            goal:
+              (item.goal ?? item.description)
+                ? String(item.goal ?? item.description)
+                : undefined,
+            stepList,
+          };
+        }),
+      };
+    });
+  };
+
+  const openEditor = () => {
+    const copy = plan.map((group) => ({
+      ...group,
+      cases: group.cases.map((item) => ({
+        ...item,
+        stepList: (item.stepList ?? []).map((step) => ({ ...step })),
+      })),
+    }));
+    setDraft(copy);
+    setYamlText(planToYaml(copy));
+    setEditorTab("form");
+    setEditorError(null);
+    setRemovedCaseKeys([]);
+    setEditorBaseline(planToYaml(copy));
+    const firstKey = copy[0]?.cases[0]?.key;
+    setExpandedCases(firstKey ? { [firstKey]: true } : {});
+    setEditorOpen(true);
+  };
+
+  const patchCase = (groupIndex: number, caseIndex: number, patch: Partial<PlanGroup["cases"][number]>) => {
+    setDraft((previous) =>
+      previous.map((group, gIndex) =>
+        gIndex === groupIndex
+          ? {
+              ...group,
+              cases: group.cases.map((item, cIndex) =>
+                cIndex === caseIndex ? { ...item, ...patch } : item,
+              ),
+            }
+          : group,
+      ),
+    );
+  };
+
+  const addTestCase = (groupIndex: number) => {
+    const key = `case-${crypto.randomUUID().slice(0, 8)}`;
+    setExpandedCases((previous) => ({ ...previous, [key]: true }));
+    setDraft((previous) =>
+      previous.map((group, gIndex) =>
+        gIndex === groupIndex
+          ? {
+              ...group,
+              cases: [
+                ...group.cases,
+                {
+                  key,
+                  title: "新测试",
+                  priority: "Medium" as const,
+                  steps: 0,
+                  isNew: true,
+                  goal: "",
+                  stepList: [],
+                },
+              ],
+            }
+          : group,
+      ),
+    );
+  };
+
+  const removeTestCase = (groupIndex: number, caseIndex: number) => {
+    setDraft((previous) =>
+      previous.map((group, gIndex) =>
+        gIndex === groupIndex
+          ? { ...group, cases: group.cases.filter((_, cIndex) => cIndex !== caseIndex) }
+          : group,
+      ),
+    );
+    const removed = draft[groupIndex]?.cases[caseIndex];
+    if (removed) setRemovedCaseKeys((keys) => [...keys, removed.key]);
+  };
+
+  const addUseCaseGroup = () => {
+    setDraft((previous) => [
+      ...previous,
+      {
+        title: "新用例集",
+        slug: `usecase-${crypto.randomUUID().slice(0, 8)}`,
+        isNew: true,
+        cases: [],
+      },
+    ]);
+  };
+
+  const persistGroups = async (groups: PlanGroup[], removed: string[] = []) => {
+    if (!projectId || !planVersionId || groupBusy) return false;
+    setGroupBusy(true);
+    setGroupError(null);
+    try {
+      const response = await authFetch(`/api/v1/projects/${projectId}/plan/edits`, {
+        method: "POST",
+        body: JSON.stringify({
+          planVersionId,
+          categories: groups.map((group) => ({
+            slug: group.slug ?? `usecase-${group.title}`,
+            name: group.title,
+          })),
+          cases: groups.flatMap((group) =>
+            group.cases.map((item) => ({
+              caseKey: item.key,
+              title: item.title,
+              priority: item.priority,
+              description: item.goal ?? "",
+              categorySlug: group.slug ?? null,
+              steps: (item.stepList ?? []).map((step) => ({
+                type: step.type,
+                description: step.description,
+              })),
+            })),
+          ),
+          removedCaseKeys: removed,
+        }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        setGroupError(body.error ?? `操作失败：${response.status}`);
+        return false;
+      }
+      onChanged?.();
+      return true;
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
+  const renameGroup = async (group: PlanGroup) => {
+    const value = renameValue.trim();
+    if (!value || value === group.title) {
+      setRenamingKey(null);
+      return;
+    }
+    const groupKey = group.slug ?? group.title;
+    const next = plan.map((item) =>
+      (item.slug ?? item.title) === groupKey ? { ...item, title: value } : item,
+    );
+    if (await persistGroups(next)) {
+      setRenamingKey(null);
+    }
+  };
+
+  const deleteGroup = async (group: PlanGroup) => {
+    if (!window.confirm(`删除用例集「${group.title}」及其中的 ${group.cases.length} 条测试吗？`)) {
+      return;
+    }
+    const groupKey = group.slug ?? group.title;
+    const next = plan.filter((item) => (item.slug ?? item.title) !== groupKey);
+    const removed = group.cases.map((item) => item.key);
+    if (await persistGroups(next, removed)) setGroupMenuKey(null);
+  };
+
+  const saveEditor = async () => {
+    if (!projectId || editorSaving) return;
+    let groups = draft;
+    if (editorTab === "yaml") {
+      try {
+        groups = yamlToPlan(yamlText);
+        setDraft(groups);
+      } catch (error) {
+        setEditorError(error instanceof Error ? error.message : "YAML 解析失败");
+        return;
+      }
+    }
+    if (groups.some((group) => !group.title.trim())) {
+      setEditorError("用例集名称不能为空");
+      return;
+    }
+    if (groups.some((group) => group.cases.some((item) => !item.title.trim()))) {
+      setEditorError("测试名称不能为空");
+      return;
+    }
+    const keys = groups.flatMap((group) => group.cases.map((item) => item.key));
+    if (new Set(keys).size !== keys.length) {
+      setEditorError("测试 key 重复，请检查 YAML");
+      return;
+    }
+    if (!planVersionId) {
+      setEditorError("当前计划版本不可编辑，请刷新后重试");
+      return;
+    }
+    setEditorSaving(true);
+    setEditorError(null);
+    try {
+      const response = await authFetch(`/api/v1/projects/${projectId}/plan/edits`, {
+        method: "POST",
+        body: JSON.stringify({
+          planVersionId,
+          categories: groups.map((group) => ({
+            slug: group.slug ?? `usecase-${group.title}`,
+            name: group.title,
+          })),
+          cases: groups.flatMap((group) =>
+            group.cases.map((item) => ({
+              caseKey: item.key,
+              title: item.title,
+              priority: item.priority,
+              description: item.goal ?? "",
+              categorySlug: group.slug ?? null,
+              steps: (item.stepList ?? []).map((step) => ({
+                type: step.type,
+                description: step.description,
+              })),
+            })),
+          ),
+          removedCaseKeys,
+        }),
+      });
+      if (!response.ok) {
+        if (response.status === 409) {
+          setEditorError("计划已被更新，请刷新后重试");
+          onChanged?.();
+          return;
+        }
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        setEditorError(body.error ?? `保存失败：${response.status}`);
+        return;
+      }
+      setEditorOpen(false);
+      onChanged?.();
+    } finally {
+      setEditorSaving(false);
+    }
+  };
+
+  const createUseCase = async () => {
+    if (!projectId || !categoryName.trim() || adding) return;
+    setAdding(true);
+    setAddError(null);
+    try {
+      const response = await authFetch(`/api/v1/projects/${projectId}/plan/categories`, {
+        method: "POST",
+        body: JSON.stringify({ name: categoryName.trim() }),
+      });
+      if (!response.ok) {
+        setAddError(`创建失败：${response.status}`);
+        return;
+      }
+      setAddOpen(null);
+      onChanged?.();
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  if (editorOpen) {
+    return (
+      <div className="panel-body plan-editor">
+        <div className="plan-editor-summary">
+          <span>
+            {draft.reduce((sum, group) => sum + group.cases.length, 0)} 条测试 ·{" "}
+            {draft.length} 个用例集
+          </span>
+          <InfoTip title="关于测试计划">
+            编辑后点击保存才会写入项目；Form 和 YAML 是同一份计划数据的两种视图。
+            步骤中普通行是操作，`assert:` 开头是断言。
+          </InfoTip>
+        </div>
+        <div className="plan-editor-bar">
+          <div className="run-view-tabs" role="tablist" aria-label="编辑方式">
+            <button
+              role="tab"
+              aria-selected={editorTab === "form"}
+              className={`run-view-tab ${editorTab === "form" ? "active" : ""}`}
+              onClick={() => {
+                if (editorTab === "yaml") {
+                  try {
+                    setDraft(yamlToPlan(yamlText));
+                  } catch (error) {
+                    setEditorError(
+                      error instanceof Error ? error.message : "YAML 解析失败",
+                    );
+                    return;
+                  }
+                }
+                setEditorError(null);
+                setEditorTab("form");
+              }}
+            >
+              Form
+            </button>
+            <button
+              role="tab"
+              aria-selected={editorTab === "yaml"}
+              className={`run-view-tab ${editorTab === "yaml" ? "active" : ""}`}
+              onClick={() => {
+                setYamlText(planToYaml(draft));
+                setEditorTab("yaml");
+              }}
+            >
+              YAML
+            </button>
+          </div>
+          <div className="plan-editor-actions">
+            <button
+              className="secondary-button"
+              disabled={editorSaving}
+              onClick={() => {
+                const current = editorTab === "yaml" ? yamlText : planToYaml(draft);
+                if (current !== editorBaseline && !window.confirm("放弃未保存的修改？")) {
+                  return;
+                }
+                setEditorOpen(false);
+              }}
+            >
+              取消
+            </button>
+            <button
+              className="primary-button"
+              disabled={
+                editorSaving ||
+                (editorTab === "yaml" ? yamlText : planToYaml(draft)) === editorBaseline
+              }
+              onClick={() => void saveEditor()}
+            >
+              {editorSaving ? "保存中…" : "保存"}
+            </button>
+          </div>
+        </div>
+
+        {editorError && <div className="global-error">{editorError}</div>}
+
+        {editorTab === "yaml" ? (
+          <textarea
+            className="setup-input plan-yaml"
+            value={yamlText}
+            spellCheck={false}
+            onChange={(event) => setYamlText(event.target.value)}
+          />
+        ) : (
+          <div className="plan-editor-groups">
+            {draft.map((group, groupIndex) => (
+              <section className="plan-editor-group" key={group.slug ?? groupIndex}>
+                <div className="plan-editor-group-head">
+                  <input
+                    className="setup-input plan-editor-group-name"
+                    value={group.title}
+                    onChange={(event) =>
+                      setDraft((previous) =>
+                        previous.map((item, index) =>
+                          index === groupIndex
+                            ? { ...item, title: event.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                  />
+                  <span className="muted">
+                    {group.cases.length} 条测试 · {group.isNew ? "新增" : "已有"}
+                  </span>
+                  <div className="row-menu-wrap">
+                    <button
+                      className="icon-button ghost"
+                      title="用例集操作"
+                      onClick={() =>
+                        setOpenEditorMenu(openEditorMenu === groupIndex ? null : groupIndex)
+                      }
+                    >
+                      <MoreHorizontal size={15} />
+                    </button>
+                    {openEditorMenu === groupIndex && (
+                      <div className="row-menu" role="menu">
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenEditorMenu(null);
+                            addTestCase(groupIndex);
+                          }}
+                        >
+                          <Plus size={13} /> 添加测试
+                        </button>
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenEditorMenu(null);
+                            document
+                              .querySelectorAll<HTMLInputElement>(".plan-editor-group-name")
+                              [groupIndex]?.focus();
+                          }}
+                        >
+                          重命名用例集
+                        </button>
+                        <button
+                          className="danger"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenEditorMenu(null);
+                            if (
+                              !window.confirm(
+                                `删除用例集「${group.title}」及其中的测试吗？`,
+                              )
+                            ) {
+                              return;
+                            }
+                            setDraft((previous) =>
+                              previous.filter((_, index) => index !== groupIndex),
+                            );
+                          }}
+                        >
+                          <Trash2 size={13} /> 删除用例集
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="plan-editor-cases">
+                  {group.cases.map((item, caseIndex) => {
+                    const expanded = expandedCases[item.key] === true;
+                    const stepList = item.stepList ?? [];
+                    return (
+                      <div className={`plan-editor-case ${expanded ? "expanded" : ""}`} key={item.key}>
+                        <button
+                          type="button"
+                          className="plan-editor-case-head"
+                          onClick={() =>
+                            setExpandedCases((previous) => ({
+                              ...previous,
+                              [item.key]: !expanded,
+                            }))
+                          }
+                        >
+                          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          <span className={`priority priority-${item.priority.toLowerCase()}`} />
+                          <strong className="plan-editor-case-title">
+                            {item.title || "未命名测试"}
+                          </strong>
+                          <span className="muted">{stepList.length || item.steps || 0} 步</span>
+                        </button>
+                        {expanded && (
+                          <div className="plan-editor-case-body">
+                            <label className="plan-editor-field">
+                              <span>Priority</span>
+                              <select
+                                className="setup-input"
+                                value={item.priority}
+                                onChange={(event) =>
+                                  patchCase(groupIndex, caseIndex, {
+                                    priority: event.target.value as "High" | "Medium" | "Low",
+                                  })
+                                }
+                              >
+                                <option value="High">High</option>
+                                <option value="Medium">Medium</option>
+                                <option value="Low">Low</option>
+                              </select>
+                            </label>
+                            <label className="plan-editor-field">
+                              <span>Name</span>
+                              <input
+                                className="setup-input"
+                                value={item.title}
+                                placeholder="测试名称"
+                                onChange={(event) =>
+                                  patchCase(groupIndex, caseIndex, { title: event.target.value })
+                                }
+                              />
+                            </label>
+                            <label className="plan-editor-field plan-editor-field-block">
+                              <span>Goal</span>
+                              <textarea
+                                className="setup-input plan-editor-goal"
+                                rows={3}
+                                placeholder="这个测试通过时必须为真"
+                                value={item.goal ?? ""}
+                                onChange={(event) =>
+                                  patchCase(groupIndex, caseIndex, { goal: event.target.value })
+                                }
+                              />
+                            </label>
+                            <div className="plan-editor-steps">
+                              {stepList.map((step, stepIndex) => (
+                                <div className="plan-editor-step" key={stepIndex}>
+                                  <button
+                                    type="button"
+                                    className={`plan-step-icon ${step.type === "assertion" ? "assert" : "action"}`}
+                                    title={
+                                      step.type === "assertion"
+                                        ? "断言（点击改为操作）"
+                                        : "操作（点击改为断言）"
+                                    }
+                                    onClick={() => {
+                                      const next = [...stepList];
+                                      next[stepIndex] = {
+                                        ...step,
+                                        type:
+                                          step.type === "assertion" ? "action" : "assertion",
+                                      };
+                                      patchCase(groupIndex, caseIndex, {
+                                        stepList: next,
+                                        steps: next.length,
+                                      });
+                                    }}
+                                  >
+                                    {step.type === "assertion" ? "⚑" : "✻"}
+                                  </button>
+                                  <input
+                                    className="setup-input plan-editor-step-input"
+                                    value={step.description}
+                                    placeholder="步骤描述"
+                                    onChange={(event) => {
+                                      const next = [...stepList];
+                                      next[stepIndex] = {
+                                        ...step,
+                                        description: event.target.value,
+                                      };
+                                      patchCase(groupIndex, caseIndex, {
+                                        stepList: next,
+                                        steps: next.length,
+                                      });
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="icon-button ghost"
+                                    title="删除步骤"
+                                    onClick={() => {
+                                      const next = stepList.filter(
+                                        (_, index) => index !== stepIndex,
+                                      );
+                                      patchCase(groupIndex, caseIndex, {
+                                        stepList: next,
+                                        steps: next.length,
+                                      });
+                                    }}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                className="text-button plan-editor-add-step"
+                                onClick={() => {
+                                  const next = [
+                                    ...stepList,
+                                    { type: "action" as const, description: "" },
+                                  ];
+                                  patchCase(groupIndex, caseIndex, {
+                                    stepList: next,
+                                    steps: next.length,
+                                  });
+                                }}
+                              >
+                                <Plus size={12} /> Add Step
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              className="text-button danger-text plan-editor-delete-test"
+                              onClick={() => removeTestCase(groupIndex, caseIndex)}
+                            >
+                              <Trash2 size={12} /> Delete Test
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <button
+                  className="secondary-button plan-editor-add"
+                  onClick={() => addTestCase(groupIndex)}
+                >
+                  <Plus size={13} /> 添加测试
+                </button>
+              </section>
+            ))}
+            <button className="secondary-button plan-editor-add" onClick={addUseCaseGroup}>
+              <Plus size={13} /> 添加用例集
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="panel-body plan-body">
       <div className="plan-toolbar">
-        <span className="plan-count">{total} tests <span className="blue">+ {total} from this session</span></span>
+        <span className="plan-count">
+          {total} 条测试
+          {showSelection ? (
+            <span className="blue"> · +{total} 条来自本次会话</span>
+          ) : (
+            <span className="muted"> · {plan.length} 个用例集</span>
+          )}
+        </span>
+        {diff && showSelection && (
+          <span className="plan-diff-summary">
+            <span className="diff-added">+{diff.added} 新增</span>
+            <span className="diff-changed">~{diff.changed} 修改</span>
+            <span className="diff-removed">−{diff.removed} 删除</span>
+            <span className="muted">{diff.unchanged} 未变</span>
+          </span>
+        )}
         <div className="plan-actions">
-          <button className="secondary-button">Apply Only</button>
-          <button className="primary-button">Apply and Run {total} Tests <ChevronDown size={14} /></button>
-          <button className="icon-button bordered">⋯</button>
+          <InfoTip title="关于测试计划">
+            应用前这里是提案，勾选后才会写入项目。应用后每条用例都带有目标与步骤；
+            用例集右上角的菜单可以重命名、删除或继续添加测试。
+          </InfoTip>
+          {showSelection ? (
+            <>
+              <button
+                className="secondary-button"
+                disabled={!planVersionId || selectedTotal === 0}
+                onClick={() => onApply?.(false, selectedKeys)}
+              >
+                仅应用
+              </button>
+              <button
+                className="primary-button"
+                disabled={!planVersionId || selectedTotal === 0}
+                onClick={() => onApply?.(true, selectedKeys)}
+              >
+                应用并运行 {selectedTotal} 条测试 <ChevronDown size={14} />
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="secondary-button" onClick={() => setEditMode(true)}>
+                选择要应用的用例
+              </button>
+              {status === "applied" && (
+                <>
+                  <button className="secondary-button" onClick={openEditor}>
+                    编辑测试计划
+                  </button>
+                  <button className="secondary-button" onClick={() => openAdd("test")}>
+                    添加测试
+                  </button>
+                  <button
+                    className="secondary-button"
+                    onClick={() => openAdd("usecase")}
+                  >
+                    添加用例集
+                  </button>
+                </>
+              )}
+              <button
+                className="primary-button"
+                disabled={!planVersionId}
+                onClick={() => onApply?.(true)}
+              >
+                运行 {total} 条测试
+              </button>
+            </>
+          )}
         </div>
       </div>
 
+      {groupError && <div className="global-error">{groupError}</div>}
+
       <div className="plan-tree">
-        <div className="plan-group">
-          <label className="plan-group-head">
-            <input
-              type="checkbox"
-              checked={allChecked}
-              onChange={(event) => {
-                const value = event.target.checked;
-                const next: Record<string, boolean> = {};
-                for (const group of plan) {
-                  next[group.title] = value;
-                  for (const item of group.cases) next[item.key] = value;
-                }
-                setChecked(next);
-              }}
-            />
-            <span className="plan-group-name">Homepage</span>
-            <span className="muted">{total} tests · New use case</span>
-            <span className="new-pill">New use case</span>
-          </label>
-          <div className="plan-cases">
-            {plan.flatMap((group) =>
-              group.cases.map((item) => (
-                <label key={item.key} className={`plan-case ${checked[item.key] ? "selected" : ""}`}>
+        {plan.map((group) => {
+          const groupChecked = group.cases.every((item) => checked[item.key]);
+          const groupKey = group.slug ?? group.title;
+          const canManage = status === "applied" && !showSelection;
+          return (
+            <div className="plan-group" key={groupKey}>
+              <div className="plan-group-head">
+                {showSelection && (
                   <input
                     type="checkbox"
-                    checked={!!checked[item.key]}
-                    onChange={(event) =>
-                      setChecked((prev) => ({ ...prev, [item.key]: event.target.checked }))
-                    }
+                    checked={groupChecked}
+                    onChange={(event) => {
+                      const value = event.target.checked;
+                      setChecked((previous) => {
+                        const next = { ...previous, [group.title]: value };
+                        for (const item of group.cases) next[item.key] = value;
+                        return next;
+                      });
+                    }}
                   />
-                  <span className={`priority priority-${item.priority.toLowerCase()}`} />
-                  <span className="case-title">{item.title}</span>
-                  {item.isNew && <span className="new-pill">New</span>}
-                  <span className="case-steps">{item.steps} steps</span>
-                  <ChevronDown size={14} className="muted-icon" />
+                )}
+                {renamingKey === groupKey ? (
+                  <>
+                    <input
+                      className="setup-input plan-editor-group-name"
+                      autoFocus
+                      value={renameValue}
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void renameGroup(group);
+                        if (event.key === "Escape") setRenamingKey(null);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={groupBusy}
+                      onClick={() => void renameGroup(group)}
+                    >
+                      保存
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setRenamingKey(null)}
+                    >
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="plan-group-name">{group.title}</span>
+                    <span className="muted">{group.cases.length} 条测试</span>
+                    {showSelection && group.cases.filter((item) => item.isNew).length > 0 && (
+                      <span className="plan-group-delta">
+                        · +{group.cases.filter((item) => item.isNew).length}
+                      </span>
+                    )}
+                    {showSelection && group.isNew && <span className="new-pill">新用例</span>}
+                  </>
+                )}
+                {canManage && (
+                  <div
+                    ref={groupMenuKey === groupKey ? groupMenuRef : undefined}
+                    style={{ position: "relative", marginLeft: "auto" }}
+                  >
+                    <button
+                      type="button"
+                      className="icon-button ghost"
+                      title="用例集操作"
+                      aria-expanded={groupMenuKey === groupKey}
+                      onClick={() =>
+                        setGroupMenuKey((value) => (value === groupKey ? null : groupKey))
+                      }
+                    >
+                      ⋯
+                    </button>
+                    {groupMenuKey === groupKey && (
+                      <div className="page-menu page-menu-right" style={{ width: 150 }}>
+                        <button
+                          type="button"
+                          className="page-menu-item"
+                          onClick={() => {
+                            setRenamingKey(groupKey);
+                            setRenameValue(group.title);
+                            setGroupMenuKey(null);
+                          }}
+                        >
+                          <strong>重命名</strong>
+                        </button>
+                        <button
+                          type="button"
+                          className="page-menu-item"
+                          onClick={() => {
+                            setGroupMenuKey(null);
+                            openAdd("test", group.slug);
+                          }}
+                        >
+                          <strong>添加测试</strong>
+                        </button>
+                        <button
+                          type="button"
+                          className="page-menu-item"
+                          disabled={groupBusy}
+                          onClick={() => void deleteGroup(group)}
+                        >
+                          <strong>删除用例集</strong>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="plan-cases">
+                {group.cases.map((item) => {
+                  const expanded = Boolean(openCases[item.key]);
+                  const hasDetail = Boolean(item.goal || item.stepList?.length);
+                  return (
+                    <div key={item.key} className="plan-case-block">
+                      <div className={`plan-case ${showSelection && checked[item.key] ? "selected" : ""}`}>
+                        {showSelection && (
+                          <input
+                            type="checkbox"
+                            checked={!!checked[item.key]}
+                            onChange={(event) =>
+                              setChecked((prev) => ({ ...prev, [item.key]: event.target.checked }))
+                            }
+                          />
+                        )}
+                        <button
+                          type="button"
+                          className="plan-case-main"
+                          aria-expanded={expanded}
+                          disabled={!hasDetail}
+                          onClick={() =>
+                            setOpenCases((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                          }
+                        >
+                          <span className={`priority priority-${item.priority.toLowerCase()}`} />
+                          <span className="case-title">{item.title}</span>
+                          {showSelection && item.isNew && <span className="new-pill">新</span>}
+                          {item.change === "added" && <span className="plan-change added">新增</span>}
+                          {item.change === "changed" && <span className="plan-change changed">修改</span>}
+                          <span className="case-steps">{item.steps} 步</span>
+                          {hasDetail && (
+                            <ChevronDown
+                              size={14}
+                              className={`muted-icon ${expanded ? "case-chevron-open" : ""}`}
+                            />
+                          )}
+                        </button>
+                        {status === "applied" && !showSelection && onOpenCase && (
+                          <button
+                            type="button"
+                            className="icon-button ghost"
+                            title="编辑用例"
+                            onClick={() => onOpenCase(item.key, item.title)}
+                          >
+                            <Pencil size={12} />
+                          </button>
+                        )}
+                      </div>
+                      {expanded && hasDetail && (
+                        <div className="plan-case-detail">
+                          {item.goal && (
+                            <div className="plan-detail-row">
+                              <span className="plan-detail-label">目标</span>
+                              <p className="plan-detail-text">{item.goal}</p>
+                            </div>
+                          )}
+                          {item.stepList && item.stepList.length > 0 && (
+                            <div className="plan-detail-row">
+                              <span className="plan-detail-label">步骤</span>
+                              <ol className="plan-detail-steps">
+                                {item.stepList.map((step, index) => (
+                                  <li key={`${item.key}-${index}`}>
+                                    <span className="plan-step-index">{index + 1}</span>
+                                    <span
+                                      className={`plan-step-icon ${step.type === "assertion" ? "assert" : "action"}`}
+                                      aria-hidden="true"
+                                    >
+                                      {step.type === "assertion" ? "⚑" : "✻"}
+                                    </span>
+                                    <span className="plan-step-text">{step.description}</span>
+                                  </li>
+                                ))}
+                              </ol>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {addOpen && (
+        <div className="modal-backdrop" onClick={() => setAddOpen(null)}>
+          <div
+            className="repo-modal workspace-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <strong>{addOpen === "test" ? "添加测试" : "添加用例集"}</strong>
+            </div>
+            <div className="workspace-modal-body">
+              {addOpen === "test" ? (
+                <>
+                  <label className="settings-field">
+                    <span>名称</span>
+                    <input
+                      className="setup-input"
+                      value={addTitle}
+                      placeholder="这条测试验证什么"
+                      onChange={(event) => setAddTitle(event.target.value)}
+                    />
+                  </label>
+                  <label className="settings-field">
+                    <span>用例集</span>
+                    <select
+                      className="setup-input"
+                      value={addCategory}
+                      onChange={(event) => setAddCategory(event.target.value)}
+                    >
+                      {plan
+                        .filter((group) => group.slug)
+                        .map((group) => (
+                          <option key={group.slug} value={group.slug}>
+                            {group.title}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="settings-field">
+                    <span>优先级</span>
+                    <select
+                      className="setup-input"
+                      value={addPriority}
+                      onChange={(event) => setAddPriority(event.target.value)}
+                    >
+                      <option value="High">High</option>
+                      <option value="Medium">Medium</option>
+                      <option value="Low">Low</option>
+                    </select>
+                  </label>
+                  <label className="settings-field">
+                    <span>目标</span>
+                    <textarea
+                      className="setup-input"
+                      rows={3}
+                      value={addGoal}
+                      onChange={(event) => setAddGoal(event.target.value)}
+                    />
+                  </label>
+                </>
+              ) : (
+                <label className="settings-field">
+                  <span>用例集名称</span>
+                  <input
+                    className="setup-input"
+                    value={categoryName}
+                    placeholder="例如：结算流程"
+                    onChange={(event) => setCategoryName(event.target.value)}
+                  />
                 </label>
-              )),
-            )}
+              )}
+              {addError && <div className="global-error">{addError}</div>}
+              <div className="modal-actions">
+                <button className="secondary-button" onClick={() => setAddOpen(null)}>
+                  取消
+                </button>
+                <button
+                  className="primary-button"
+                  disabled={
+                    adding ||
+                    (addOpen === "test" ? !addTitle.trim() : !categoryName.trim())
+                  }
+                  onClick={() =>
+                    void (addOpen === "test" ? createTest() : createUseCase())
+                  }
+                >
+                  {adding ? "创建中…" : "创建"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
 
-function SuggestedCards() {
+interface BrowserStepView {
+  id: string;
+  title: string;
+  status: string;
+  pageUrl?: string;
+  screenshot?: string;
+  error?: string;
+  detail?: string;
+  durationMs?: number;
+}
+
+interface PageReadView {
+  url: string;
+  title?: string;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function pathOf(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return url;
+  }
+}
+
+function explorationData(events: SessionEvent[]) {
+  const stepMap = new Map<string, BrowserStepView>();
+  const reads: PageReadView[] = [];
+  const readSeen = new Set<string>();
+  const opened: string[] = [];
+  const openedSeen = new Set<string>();
+  let filesRead = 0;
+  let filesWritten = 0;
+
+  for (const event of events) {
+    if (event.type === "browser_step") {
+      const payload = event.payload as Record<string, unknown>;
+      const id = String(payload.id ?? `step-${event.seq}`);
+      const previous = stepMap.get(id);
+      stepMap.set(id, {
+        id,
+        title: String(payload.title ?? previous?.title ?? "浏览器步骤"),
+        status: String(payload.status ?? previous?.status ?? "running"),
+        pageUrl: typeof payload.pageUrl === "string" ? payload.pageUrl : previous?.pageUrl,
+        screenshot:
+          typeof payload.screenshot === "string" ? payload.screenshot : previous?.screenshot,
+        error: typeof payload.error === "string" ? payload.error : previous?.error,
+        detail: typeof payload.detail === "string" ? payload.detail : previous?.detail,
+        durationMs:
+          typeof payload.durationMs === "number" ? payload.durationMs : previous?.durationMs,
+      });
+      if (typeof payload.pageUrl === "string" && !openedSeen.has(payload.pageUrl)) {
+        openedSeen.add(payload.pageUrl);
+        opened.push(payload.pageUrl);
+      }
+    }
+    if (event.type === "browser_page") {
+      const payload = event.payload as Record<string, unknown>;
+      const url = typeof payload.url === "string" ? payload.url : "";
+      if (url && !openedSeen.has(url)) {
+        openedSeen.add(url);
+        opened.push(url);
+      }
+    }
+    if (event.type === "web_page_read") {
+      const payload = event.payload as Record<string, unknown>;
+      const url = typeof payload.url === "string" ? payload.url : "";
+      if (url && !readSeen.has(url)) {
+        readSeen.add(url);
+        reads.push({ url, title: typeof payload.title === "string" ? payload.title : undefined });
+      }
+    }
+    if (event.type === "tool_end") {
+      const toolName = String(event.payload.toolName ?? "");
+      if (/^(gitea_|get_repo_summary|read_file)/.test(toolName) && !event.payload.isError) {
+        filesRead += 1;
+      }
+      if (/^write_file/.test(toolName) && !event.payload.isError) {
+        filesWritten += 1;
+      }
+    }
+  }
+
+  const steps = [...stepMap.values()];
+  const active = steps.some((step) => step.status === "running");
+  const current = [...steps].reverse().find((step) => step.status === "running") ?? steps.at(-1);
+  const currentUrl =
+    [...opened].reverse()[0] ??
+    [...steps].reverse().find((step) => step.pageUrl)?.pageUrl ??
+    "";
+  const screenshot = [...steps].reverse().find((step) => step.screenshot)?.screenshot;
+  return { steps, reads, opened, filesRead, filesWritten, active, current, currentUrl, screenshot };
+}
+
+function AuthImage({
+  sessionId,
+  file,
+  alt,
+}: {
+  sessionId: string;
+  file: string;
+  alt: string;
+}) {
+  const [source, setSource] = useState<string | null>(null);
+  useEffect(() => {
+    let objectUrl: string | null = null;
+    let cancelled = false;
+    void (async () => {
+      const response = await authFetch(
+        `/api/v1/sessions/${sessionId}/exploration/${encodeURIComponent(file)}`,
+      );
+      if (!response.ok || cancelled) return;
+      const blob = await response.blob();
+      if (cancelled) return;
+      objectUrl = URL.createObjectURL(blob);
+      setSource(objectUrl);
+    })();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [sessionId, file]);
+  if (!source) {
+    return (
+      <div className="browser-image-loading">
+        <Loader2 size={18} className="spin" /> 正在加载页面截图…
+      </div>
+    );
+  }
+  return <img className="browser-image" src={source} alt={alt} />;
+}
+
+function ExplorationPanel({
+  events,
+  sessionId,
+  repoSummary,
+  onAddCode,
+  isPreview,
+}: {
+  events: SessionEvent[];
+  sessionId?: string;
+  repoSummary: Record<string, unknown> | null;
+  onAddCode: () => void;
+  isPreview: boolean;
+}) {
+  const data = explorationData(events);
+  const hasActivity =
+    data.steps.length > 0 ||
+    data.reads.length > 0 ||
+    data.opened.length > 0 ||
+    data.filesWritten > 0;
+
+  return (
+    <div className="panel-body exploration-body">
+      <div className="panel-summary">
+        <span>
+          {!hasActivity
+            ? "尚未打开"
+            : [
+                data.steps.length ? `${data.steps.length} 步` : "",
+                data.reads.length ? `${data.reads.length} 页读取` : "",
+                data.filesRead ? `${data.filesRead} 个文件读取` : "",
+                data.filesWritten ? `${data.filesWritten} 个文件写入` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+        </span>
+        <Info size={14} />
+      </div>
+
+      <div className="browser-frame">
+        <div className="browser-bar">
+          <span className="browser-dots">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="browser-address">
+            {data.currentUrl
+              ? `${hostOf(data.currentUrl)}${pathOf(data.currentUrl)}`
+              : "about:blank"}
+          </span>
+          <span className={`browser-state ${data.active ? "active" : ""}`}>
+            {data.active ? "运行中" : data.currentUrl ? "已关闭" : "未打开"}
+          </span>
+        </div>
+        <div className="browser-canvas">
+          {data.screenshot && sessionId && !isPreview ? (
+            <AuthImage
+              sessionId={sessionId}
+              file={data.screenshot}
+              alt={data.current?.title ?? "浏览器截图"}
+            />
+          ) : data.active ? (
+            <div className="browser-skeleton" aria-label="正在打开页面">
+              <span className="skeleton-line long" />
+              <span className="skeleton-line" />
+              <span className="skeleton-line short" />
+              <div className="skeleton-cards">
+                <span />
+                <span />
+                <span />
+              </div>
+            </div>
+          ) : data.currentUrl ? (
+            <div className="browser-empty">
+              <span className="browser-closed-chip">
+                <ImageOff size={13} /> 浏览器已关闭
+              </span>
+            </div>
+          ) : (
+            <div className="browser-empty">
+              <Globe2 size={22} />
+              <span>当 Agent 打开应用时，浏览器会在这里实时显示。</span>
+            </div>
+          )}
+        </div>
+        <div className="browser-caption">
+          <span className={`step-state ${data.current?.status ?? "idle"}`}>
+            {data.current?.status === "error" ? (
+              <AlertCircle size={13} />
+            ) : data.current?.status === "running" ? (
+              <Loader2 size={13} className="spin" />
+            ) : (
+              <CheckCircle2 size={13} />
+            )}
+          </span>
+          <span className="browser-caption-text">
+            {data.current?.title ??
+              (data.currentUrl ? "浏览器已关闭" : "等待 Agent 打开应用")}
+          </span>
+          {data.active && <Loader2 size={13} className="spin muted-icon" />}
+        </div>
+      </div>
+
+      {data.opened.length > 0 && (
+        <section className="explore-section">
+          <div className="explore-section-head">
+            <h4>已打开页面</h4>
+            {data.opened[0] && <span>{hostOf(data.opened[0])}</span>}
+          </div>
+          <div className="explore-list">
+            {data.opened.map((url) => (
+              <div className="explore-row" key={url}>
+                <Globe2 size={14} />
+                <span className="explore-path">{pathOf(url)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="explore-section">
+        <div className="explore-section-head">
+          <h4>已读取页面</h4>
+          <span>以文本方式在浏览器外获取</span>
+        </div>
+        {data.reads.length ? (
+          <div className="explore-list">
+            {data.reads.map((page) => (
+              <div className="explore-row" key={page.url}>
+                <Globe2 size={14} />
+                <span className="explore-path">
+                  {hostOf(page.url)} {pathOf(page.url)}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="explore-empty">还没有读取页面。给 Agent 一个 URL 后，它读过的页面会显示在这里。</div>
+        )}
+      </section>
+
+      <section className="explore-section">
+        <div className="explore-section-head">
+          <h4>代码</h4>
+        </div>
+        {repoSummary ? (
+          <div className="explore-code">
+            <Code2 size={14} />
+            <div>
+              <strong>{String(repoSummary.repoFullName ?? "Gitea 仓库")}</strong>
+              <span>Agent 读取过的代码会显示在这里。</span>
+            </div>
+          </div>
+        ) : (
+          <div className="explore-code-empty">
+            <span>还没有关联仓库。在对话中给 Agent 一个 Gitea 仓库，它读过的代码会显示在这里。</span>
+            <button className="secondary-button" onClick={onAddCode}>
+              添加
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function SuggestedCards({
+  failed = 0,
+  caseCount = 0,
+  hasRepo = false,
+  onSend,
+}: {
+  failed?: number;
+  caseCount?: number;
+  hasRepo?: boolean;
+  onSend?: (text: string) => void;
+}) {
   return (
     <div className="suggested">
-      <div className="suggested-head">Suggested</div>
+      <div className="suggested-head">建议</div>
       <div className="suggested-cards">
-        <button className="suggested-card">
-          <div className="suggested-art art-learn">
-            <span className="art-line" />
-            <span className="art-line short" />
-            <span className="art-tag">/setup</span>
-          </div>
-          <strong>Learn the app</strong>
-          <span>Writes the brief</span>
-        </button>
-        <button className="suggested-card">
+        {failed > 0 ? (
+          <button
+            className="suggested-card"
+            onClick={() =>
+              onSend?.("帮我分析一下最近的失败用例，判断是产品问题还是用例问题")
+            }
+          >
+            <div className="suggested-art art-plan">
+              <span className="art-line" />
+              <span className="art-tag">/failures</span>
+            </div>
+            <strong>处理 {failed} 条失败</strong>
+            <span>分析原因与下一步</span>
+          </button>
+        ) : (
+          <button
+            className="suggested-card"
+            onClick={() => onSend?.("帮我了解这个应用，生成一份项目简介")}
+          >
+            <div className="suggested-art art-learn">
+              <span className="art-line" />
+              <span className="art-line short" />
+              <span className="art-tag">/setup</span>
+            </div>
+            <strong>了解应用</strong>
+            <span>生成项目简介</span>
+          </button>
+        )}
+        <button
+          className="suggested-card"
+          onClick={() => onSend?.("帮我为这个项目规划测试")}
+        >
           <div className="suggested-art art-plan">
             <span className="art-line" />
             <span className="art-tag">/plan</span>
           </div>
-          <strong>Plan the first tests</strong>
-          <span>0 tests</span>
+          <strong>{caseCount ? "扩充测试计划" : "制定首批测试"}</strong>
+          <span>{caseCount} 条测试</span>
         </button>
-        <button className="suggested-card">
+        <button
+          className="suggested-card"
+          onClick={() =>
+            onSend?.("帮我看看这个应用的代码，结合实现补充更准确的测试用例")
+          }
+        >
           <div className="suggested-art art-code">
             <span className="art-line" />
-            <span className="art-tag">Add GitHub Repo</span>
+            <span className="art-tag">添加 Git 仓库</span>
           </div>
-          <strong>Read the code</strong>
-          <span>0 of 2 sources</span>
+          <strong>{hasRepo ? "更新代码来源" : "阅读代码"}</strong>
+          <span>0/2 个来源</span>
         </button>
       </div>
     </div>
@@ -223,7 +5575,7 @@ function SessionTranscript({ session }: { session?: SessionRow }) {
 
       <div className="step-card">
         <details open>
-          <summary>Finished in 1 step <ChevronDown size={14} /></summary>
+          <summary>1 步完成 <ChevronDown size={14} /></summary>
           <div className="qa-line">https://example.com 是公开页面，我按“无需登录”来建项目，可以吗？</div>
           <div className="qa-answer">无需登录 <span>(Recommended)</span></div>
           <div className="qa-line">“正常”的标准按哪种来判断？</div>
@@ -238,17 +5590,17 @@ function SessionTranscript({ session }: { session?: SessionRow }) {
 
       <div className="step-card row-between">
         <details open>
-          <summary>Finished in 18 steps <ChevronDown size={14} /></summary>
+          <summary>18 步完成 <ChevronDown size={14} /></summary>
           <div className="qa-line">首页已没有“More information”链接，现在唯一的链接是“Learn more”（指向 IANA 的 Example Domains 页面）。测试用例怎么写？</div>
           <div className="qa-answer">改测 Learn more <span>(Recommended)</span></div>
         </details>
-        <button className="text-button">View Browser</button>
+        <button className="text-button">查看浏览器</button>
       </div>
 
       <div className="waiting-card">
         <div className="waiting-head">
           <span className="waiting-icon">◷</span>
-          <strong>Waiting for you · 5 steps</strong>
+          <strong>等待你 · 5 步</strong>
           <ChevronDown size={14} />
         </div>
         <div className="waiting-inner">
@@ -263,8 +5615,8 @@ function SessionTranscript({ session }: { session?: SessionRow }) {
         <div className="waiting-ok">
           <span className="ok-icon">✓</span>
           <div>
-            <strong>Saving test cases to Reintest</strong>
-            <div className="muted small">Waiting for your OK</div>
+            <strong>正在将测试用例保存到 Reintest</strong>
+            <div className="muted small">等待你的确认</div>
           </div>
           <ChevronDown size={14} />
         </div>
@@ -273,12 +5625,12 @@ function SessionTranscript({ session }: { session?: SessionRow }) {
       <div className="plan-change-card">
         <div className="plan-change-title">✳ 2 changes to the Test Plan</div>
         <div className="plan-change-sub">
-          From this session’s agent. Your tests stay as they are until you apply.
+          来自本次会话的 Agent。在你应用之前，现有测试保持不变。
         </div>
         <div className="plan-change-actions">
-          <button className="secondary-button">Review Changes</button>
-          <button className="secondary-button">Reject</button>
-          <button className="primary-button">Apply and Run 2 Tests</button>
+          <button className="secondary-button">查看变更</button>
+          <button className="secondary-button">拒绝</button>
+          <button className="primary-button">应用并运行 2 条测试</button>
           <button className="icon-button bordered">⌄</button>
         </div>
       </div>
@@ -307,17 +5659,441 @@ function textFromEvent(event: SessionEvent): string {
   return "";
 }
 
-function RealTranscript({ events }: { events: SessionEvent[] }) {
-  if (!events.length) {
-    return <div className="transcript real"><div className="empty-panel">Session started. Waiting for the agent…</div></div>;
+interface TranscriptNotice {
+  id: string;
+  text: string;
+  href?: string;
+  label?: string;
+}
+
+function PendingWaitingBlock({ pending }: { pending: PendingActionSummary }) {
+  const isQuestion = pending.kind === "question";
+  const questionCount = isQuestion ? readQuestions(pending).length : 0;
+  return (
+    <div className="waiting-card">
+      <div className="waiting-head">
+        <span className="waiting-icon">◷</span>
+        <strong>等待你 · 1 步</strong>
+        <ChevronDown size={14} />
+      </div>
+      <div className="waiting-inner">
+        <details open>
+          <summary>
+            {isQuestion
+              ? `正在询问你 ${questionCount} 个问题`
+              : pendingTitle(pending)}
+            <ChevronDown size={14} />
+          </summary>
+          <div className="task-line">
+            {isQuestion ? "等待你的回答" : "等待你的确认"}
+          </div>
+        </details>
+      </div>
+      <div className="waiting-ok">
+        <span className="ok-icon">✓</span>
+        <div>
+          <strong>{isQuestion ? "等待你的回答" : "准备就绪"}</strong>
+          <div className="muted small">上方卡片正在等待你的决定。</div>
+        </div>
+        <ChevronDown size={14} />
+      </div>
+    </div>
+  );
+}
+
+interface ToolStepView {
+  id: string;
+  name: string;
+  title: string;
+  status: "running" | "done" | "error";
+  args?: string;
+  detail?: string;
+  durationMs?: number;
+}
+
+const TOOL_TITLES: Record<string, string> = {
+  read_web_page: "读取网页",
+  create_project: "创建项目",
+  propose_test_plan: "生成测试计划",
+  run_specialist: "调用子 Agent",
+  control_panel: "切换右侧面板",
+  get_repo_summary: "读取代码",
+  gitea_tree: "读取代码",
+  gitea_read_file: "读取代码",
+  gitea_search_code: "读取代码",
+  read_file: "读取文件",
+  write_file: "写入文件",
+};
+
+function toolTitle(name: string): string {
+  return TOOL_TITLES[name] ?? "运行命令";
+}
+
+function collectToolSteps(events: SessionEvent[]): ToolStepView[] {
+  const map = new Map<string, ToolStepView>();
+  for (const event of events) {
+    if (event.type !== "tool_start" && event.type !== "tool_end") continue;
+    const name = String(event.payload.toolName ?? "");
+    if (isBrowserTool(name)) continue;
+    const id = String(event.payload.toolCallId ?? `tool-${event.seq}`);
+    const previous = map.get(id);
+    const isEnd = event.type === "tool_end";
+    map.set(id, {
+      id,
+      name,
+      title: toolTitle(name),
+      status: isEnd
+        ? event.payload.isError
+          ? "error"
+          : "done"
+        : previous?.status ?? "running",
+      args:
+        typeof event.payload.args === "string"
+          ? event.payload.args
+          : previous?.args,
+      detail:
+        isEnd && typeof event.payload.detail === "string"
+          ? event.payload.detail
+          : previous?.detail,
+      durationMs:
+        typeof event.payload.durationMs === "number"
+          ? event.payload.durationMs
+          : previous?.durationMs,
+    });
+  }
+  return [...map.values()];
+}
+
+function StepIcon({ status }: { status: string }) {
+  if (status === "error") return <AlertCircle size={13} className="step-error" />;
+  if (status === "running") return <Loader2 size={13} className="spin step-running" />;
+  return <CheckCircle2 size={13} className="step-done" />;
+}
+
+function StepRow({
+  status,
+  title,
+  meta,
+  detail,
+  note,
+}: {
+  status: string;
+  title: string;
+  meta?: string;
+  detail?: string;
+  note?: string;
+}) {
+  const body = detail?.trim();
+  if (!body) {
+    return (
+      <div className="agent-step-row">
+        <StepIcon status={status} />
+        <span className="agent-step-title">{title}</span>
+        {meta && <span className="agent-step-url">{meta}</span>}
+        {note && <span className="agent-step-note">{note}</span>}
+      </div>
+    );
   }
   return (
-    <div className="transcript real">
+    <details className="agent-step-expandable">
+      <summary className="agent-step-row">
+        <StepIcon status={status} />
+        <span className="agent-step-title">{title}</span>
+        {meta && <span className="agent-step-url">{meta}</span>}
+        <ChevronDown size={12} className="agent-step-chevron" />
+      </summary>
+      <pre className="agent-step-detail">{body}</pre>
+    </details>
+  );
+}
+
+function AgentStepsCard({
+  browserSteps,
+  steps,
+  waiting,
+  onViewBrowser,
+}: {
+  browserSteps: BrowserStepView[];
+  steps: ToolStepView[];
+  waiting: boolean;
+  onViewBrowser: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const running =
+    waiting ||
+    browserSteps.some((step) => step.status === "running") ||
+    steps.some((step) => step.status === "running");
+  const total = browserSteps.length + steps.length;
+  const lastFailed = [...steps, ...browserSteps].at(-1)?.status === "error";
+  const activeStep =
+    [...steps, ...browserSteps].find((step) => step.status === "running") ?? undefined;
+
+  const [now, setNow] = useState(() => Date.now());
+  const startedRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  if (activeStep && !startedRef.current.has(activeStep.id)) {
+    startedRef.current.set(activeStep.id, Date.now());
+  }
+  const activeStarted = activeStep ? startedRef.current.get(activeStep.id) : undefined;
+  const elapsed =
+    activeStarted !== undefined ? Math.max(0, Math.round((now - activeStarted) / 1000)) : 0;
+
+  const filesRead = steps.filter(
+    (step) =>
+      /^(gitea_|get_repo_summary|read_file)/.test(step.name) &&
+      step.status === "done",
+  ).length;
+  const planUpdates = steps.filter(
+    (step) => step.name === "propose_test_plan" && step.status === "done",
+  ).length;
+  const pagesRead =
+    new Set(browserSteps.map((step) => step.pageUrl).filter(Boolean)).size +
+    steps.filter((step) => step.name === "read_web_page" && step.status === "done").length;
+  const progress = [
+    filesRead ? `读取 ${filesRead} 文件` : "",
+    planUpdates ? `生成 ${planUpdates} 次计划` : "",
+    pagesRead ? `读取 ${pagesRead} 页面` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const headText = running
+    ? `${
+        waiting
+          ? `等待你 · ${total} 步`
+          : activeStep
+            ? `执行中 · ${activeStep.title} … ${elapsed}s · ${total} 步`
+            : `执行中 · ${total} 步`
+      }${progress ? ` · ${progress}` : ""}`
+    : `${lastFailed ? "已完成（最后一步未成功）" : "已完成"} ${total} 步`;
+
+  return (
+    <div className="agent-steps">
+      <div className="agent-steps-head">
+        <button
+          type="button"
+          className="agent-steps-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span>{headText}</span>
+          <ChevronDown size={13} className={open ? "chevron-open" : undefined} />
+        </button>
+        <span className="agent-steps-tools">
+          {running && <Loader2 size={13} className="spin" />}
+          {browserSteps.length > 0 && (
+            <button type="button" className="text-button" onClick={onViewBrowser}>
+              查看浏览器
+            </button>
+          )}
+        </span>
+      </div>
+
+      {open && (
+        <div className="agent-steps-body">
+          {steps.length > 0 && (
+            <details className="agent-group">
+              <summary>
+                <span className="agent-group-label">{steps.length} 个其他步骤</span>
+                <ChevronDown size={13} />
+              </summary>
+              <div className="agent-step-list">
+                {steps.map((step) => (
+                  <StepRow
+                    key={step.id}
+                    status={step.status}
+                    title={step.title}
+                    meta={step.args}
+                    detail={step.detail}
+                    note={step.status === "error" ? "未成功，Agent 继续执行" : undefined}
+                  />
+                ))}
+              </div>
+            </details>
+          )}
+
+          {browserSteps.length > 0 && (
+            <details className="agent-group">
+              <summary>
+                <span className="agent-group-label">
+                  浏览器 · {browserSteps.length} 个浏览器步骤
+                </span>
+                <ChevronDown size={13} />
+              </summary>
+              <div className="agent-step-list">
+                {browserSteps.map((step) => (
+                  <StepRow
+                    key={step.id}
+                    status={step.status}
+                    title={step.title}
+                    meta={step.pageUrl ? pathOf(step.pageUrl) : undefined}
+                    detail={step.detail ?? step.error}
+                    note={step.status === "error" ? "未成功，Agent 继续执行" : undefined}
+                  />
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function isBrowserTool(name: string): boolean {
+  return name === "browser_open" || name === "browser_click" || name === "browser_read";
+}
+
+function AnsweredCard({
+  questions,
+  answers,
+  freeText,
+}: {
+  questions: PendingQuestion[];
+  answers: Record<string, string | string[]>;
+  freeText: Record<string, string>;
+}) {
+  return (
+    <div className="answer-card">
+      {questions.map((question) => {
+        const raw =
+          freeText[question.id]?.trim() || answers[question.id];
+        const value = Array.isArray(raw) ? raw.join("、") : raw;
+        return (
+          <div className="answer-row" key={question.id}>
+            <div className="answer-question">{question.question}</div>
+            <div className="answer-value">{value || "（未回答）"}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function CreatedProjectCard({ name, baseUrl }: { name: string; baseUrl?: string }) {
+  return (
+    <div className="created-card">
+      <span className="created-icon">◈</span>
+      <div className="created-body">
+        <strong>已创建 {name}</strong>
+        {baseUrl && <span>{`${hostOf(baseUrl)}${pathOf(baseUrl)}`}</span>}
+      </div>
+    </div>
+  );
+}
+
+interface TranscriptTurn {
+  key: number;
+  events: SessionEvent[];
+}
+
+function groupTurns(events: SessionEvent[]): TranscriptTurn[] {
+  const turns: TranscriptTurn[] = [];
+  let current: TranscriptTurn | null = null;
+  for (const event of events) {
+    if (!current || event.type === "user_message" || event.type === "run_started") {
+      current = { key: turns.length + 1, events: [] };
+      turns.push(current);
+    }
+    current.events.push(event);
+  }
+  return turns;
+}
+
+function RealTranscript({
+  events,
+  pending,
+  notices,
+  optimistic,
+  onRetry,
+  onViewBrowser,
+}: {
+  events: SessionEvent[];
+  pending: PendingActionSummary | null;
+  notices: TranscriptNotice[];
+  optimistic: OptimisticSend[];
+  onRetry: (item: OptimisticSend) => void;
+  onViewBrowser: () => void;
+}) {
+  const navigate = useNavigate();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+
+  const scrollToBottom = (smooth = true) => {
+    const node = scrollRef.current;
+    if (!node) return;
+    node.scrollTo({ top: node.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    setAtBottom(true);
+  };
+
+  useEffect(() => {
+    if (atBottom) {
+      const node = scrollRef.current;
+      if (node) node.scrollTop = node.scrollHeight;
+    }
+  }, [events.length, notices.length, optimistic.length, atBottom]);
+
+  const seenUserTexts = new Set(
+    events.filter((event) => event.type === "user_message").map(textFromEvent),
+  );
+  const visibleOptimistic = optimistic.filter(
+    (item) => item.status === "failed" || !seenUserTexts.has(item.fullText),
+  );
+
+  if (!events.length && !pending && notices.length === 0 && visibleOptimistic.length === 0) {
+    return <div className="transcript real"><div className="empty-panel">会话已开始，等待 Agent……</div></div>;
+  }
+  const turns = groupTurns(events);
+  const turnBySeq = new Map<number, number>();
+  const turnData = new Map<number, { browserSteps: BrowserStepView[]; steps: ToolStepView[] }>();
+  for (const turn of turns) {
+    for (const event of turn.events) turnBySeq.set(event.seq, turn.key);
+    turnData.set(turn.key, {
+      browserSteps: explorationData(turn.events).steps,
+      steps: collectToolSteps(turn.events),
+    });
+  }
+  const lastTurnKey = turns.at(-1)?.key;
+  const renderedTurns = new Set<number>();
+  return (
+    <div
+      className="transcript real"
+      ref={scrollRef}
+      onScroll={(event) => {
+        const node = event.currentTarget;
+        const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
+        setAtBottom(distance < 48);
+      }}
+    >
       {events.map((event) => {
+        if (
+          event.type === "browser_step" ||
+          event.type === "tool_start" ||
+          event.type === "tool_end"
+        ) {
+          const turnKey = turnBySeq.get(event.seq);
+          if (turnKey === undefined || renderedTurns.has(turnKey)) return null;
+          const data = turnData.get(turnKey);
+          if (!data || (!data.browserSteps.length && !data.steps.length)) return null;
+          renderedTurns.add(turnKey);
+          return (
+            <AgentStepsCard
+              key={`agent-steps-${turnKey}`}
+              browserSteps={data.browserSteps}
+              steps={data.steps}
+              waiting={Boolean(pending) && turnKey === lastTurnKey}
+              onViewBrowser={onViewBrowser}
+            />
+          );
+        }
         if (event.type === "user_message") {
           return (
             <div key={event.seq} className="msg msg-user">
-              <div className="msg-role">You</div>
+              <div className="msg-role">你</div>
               <div className="msg-body">{textFromEvent(event)}</div>
             </div>
           );
@@ -328,51 +6104,876 @@ function RealTranscript({ events }: { events: SessionEvent[] }) {
           if (!text || role !== "assistant") return null;
           return (
             <div key={event.seq} className={`msg ${role === "assistant" ? "msg-assistant" : "msg-user"}`}>
-              <div className="msg-role">{role === "assistant" ? "Reintest" : "You"}</div>
-              <div className="msg-body">{text}</div>
-            </div>
-          );
-        }
-        if (event.type === "tool_start") {
-          return (
-            <div key={event.seq} className="tool-card">
-              <div className="tool-card-title"><span className="tiny-glyph">⚙</span> Running {String(event.payload.toolName ?? "tool")}…</div>
-            </div>
-          );
-        }
-        if (event.type === "tool_end") {
-          return (
-            <div key={event.seq} className="tool-card">
-              <div className="tool-card-title">
-                <span className="tiny-glyph">✓</span> {String(event.payload.toolName ?? "tool")} {event.payload.isError ? "failed" : "completed"}
+              <div className="msg-role">{role === "assistant" ? "Reintest" : "你"}</div>
+              <div className="msg-body">
+                {role === "assistant" ? <MarkdownText text={text} /> : text}
               </div>
             </div>
           );
         }
-        if (event.type === "run_started" || event.type === "run_finished") {
-          return (
-            <div key={event.seq} className="event-line">
-              {event.type === "run_started" ? "Agent started" : `Agent ${String(event.payload.stopReason ?? "finished")}`}
-            </div>
-          );
+        if (event.type === "pending_result") {
+          const decision = String(event.payload.decision ?? "");
+          const result = event.payload.result as
+            | {
+                answers?: Record<string, string | string[]>;
+                freeText?: Record<string, string>;
+                appliedArgs?: Record<string, unknown>;
+              }
+            | undefined;
+          if (decision === "answered") {
+            const questions = readQuestionsFromArgs(event.payload.questions);
+            if (!questions.length) return null;
+            return (
+              <AnsweredCard
+                key={event.seq}
+                questions={questions}
+                answers={result?.answers ?? {}}
+                freeText={result?.freeText ?? {}}
+              />
+            );
+          }
+          if (decision === "confirmed") {
+            const applied = result?.appliedArgs ?? {};
+            const name = typeof applied.name === "string" ? applied.name : "";
+            if (!name) return null;
+            return (
+              <CreatedProjectCard
+                key={event.seq}
+                name={name}
+                baseUrl={typeof applied.baseUrl === "string" ? applied.baseUrl : undefined}
+              />
+            );
+          }
+          return null;
+        }
+        if (event.type === "run_started") return null;
+        if (event.type === "run_finished") {
+          if (event.payload.stopReason === "error") {
+            return (
+              <div key={event.seq} className="run-error-card">
+                <strong>Agent 运行出错</strong>
+                <span>{String(event.payload.error ?? "未知错误")}</span>
+              </div>
+            );
+          }
+          return null;
         }
         return null;
       })}
+      {visibleOptimistic.map((item) => (
+        <div key={item.id} className="msg msg-user">
+          <div className="msg-role">
+            你
+            {item.status === "sending"
+              ? " · 发送中…"
+              : item.status === "failed"
+                ? " · 发送失败"
+                : ""}
+          </div>
+          <div className="msg-body">{item.raw}</div>
+          {item.status === "failed" && (
+            <button type="button" className="text-button" onClick={() => onRetry(item)}>
+              重试
+            </button>
+          )}
+        </div>
+      ))}
+      {notices.map((notice) => (
+        <div key={notice.id} className="tool-card transcript-notice">
+          <div className="tool-card-title">
+            <span className="tiny-glyph">✓</span> {notice.text}
+          </div>
+          {notice.href && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => navigate(notice.href!)}
+            >
+              {notice.label ?? "查看"}
+            </button>
+          )}
+        </div>
+      ))}
+      {pending && <PendingWaitingBlock pending={pending} />}
+      {!atBottom && (
+        <button
+          type="button"
+          className="jump-latest"
+          onClick={() => scrollToBottom()}
+        >
+          跳到最新 ↓
+        </button>
+      )}
     </div>
   );
 }
 
-export function ProjectPage({ projectId, projectName, mode, session, events = [], plan, onSend, onApply }: ProjectPageProps) {
-  const [panelTab, setPanelTab] = useState<"setup" | "exploration" | "plan">(
-    mode === "session" ? "plan" : "setup",
-  );
+export function ProjectPage({
+  projectId,
+  sessionId,
+  project,
+  projectName,
+  mode,
+  isPreview = false,
+  session,
+  events = [],
+  plan,
+  onSend,
+  onApply,
+}: ProjectPageProps) {
+  const data = useAppData();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [pages, setPages] = useState<PanelPageState[]>([]);
+  const [pagesReady, setPagesReady] = useState(false);
+  const [activePage, setActivePage] = useState<string | null>(null);
+  const requestedTab = searchParams.get("tab");  const initialTab =
+    requestedTab === "setup" || requestedTab === "exploration" || requestedTab === "plan"
+      ? requestedTab
+      : "setup";
+  const [panelTab, setPanelTab] = useState<"setup" | "exploration" | "plan">(initialTab);
   const [value, setValue] = useState("");
-  const [collapsed, setCollapsed] = useState(false);
+  const [agentModel, setAgentModel] = useState("");
+  const [composerAttachments, setComposerAttachments] = useState<ComposerAttachment[]>([]);
+  const [optimisticSends, setOptimisticSends] = useState<OptimisticSend[]>([]);
+  const [sendFailure, setSendFailure] = useState<{
+    raw: string;
+    attachments: ComposerAttachment[];
+  } | null>(null);
+
+  const uploadAttachment = async (file: File) => {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] ?? "" : dataUrl;
+      const response = await authFetch("/api/v1/uploads", {
+        method: "POST",
+        body: JSON.stringify({ name: file.name, mimeType: file.type, data: base64 }),
+      });
+      if (!response.ok) {
+        setToast({ id: `upload-${Date.now()}`, text: `上传失败：${response.status}` });
+        return;
+      }
+      const created = (await response.json()) as { id: string; name: string; path: string };
+      setComposerAttachments((prev) => [...prev, created]);
+    } catch {
+      setToast({ id: `upload-${Date.now()}`, text: "上传失败，请重试" });
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const response = await authFetch("/api/v1/agent/model");
+      if (cancelled || !response.ok) return;
+      const body = (await response.json()) as { model?: string };
+      if (body.model) setAgentModel(body.model);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const withAttachments = (text: string, attachments: ComposerAttachment[]) =>
+    attachments.length
+      ? `${text}\n\n附件：\n${attachments
+          .map((item) => `- ${item.name}（${item.path}）`)
+          .join("\n")}`
+      : text;
+  const [collapsed, setCollapsed] = useState(
+    () => mode === "session" && !searchParams.get("page"),
+  );
+  const [chatWidth, setChatWidth] = useState(() => {
+    const saved = Number(window.localStorage.getItem("reintest:chatWidth"));
+    return Number.isFinite(saved) && saved >= 380 ? saved : 545;
+  });
+  const [pageMenuOpen, setPageMenuOpen] = useState(false);
+  const pageMenuRef = useRef<HTMLDivElement | null>(null);
   const [repoPickerOpen, setRepoPickerOpen] = useState(false);
   const [repos, setRepos] = useState<GiteaRepoSummary[]>([]);
   const [repoBusy, setRepoBusy] = useState(false);
   const [repoSummary, setRepoSummary] = useState<Record<string, unknown> | null>(null);
   const [repoError, setRepoError] = useState<string | null>(null);
+
+  useEffect(() => {
+    window.localStorage.setItem("reintest:chatWidth", String(Math.round(chatWidth)));
+  }, [chatWidth]);
+
+  const startChatResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = chatWidth;
+    const onMove = (move: PointerEvent) => {
+      const maxWidth = Math.max(420, window.innerWidth - 480);
+      const next = Math.min(Math.max(380, startWidth + move.clientX - startX), maxWidth);
+      setChatWidth(next);
+    };
+    const onUp = () => {
+      document.body.classList.remove("resizing-columns");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    document.body.classList.add("resizing-columns");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+  const [previewPending, setPreviewPending] = useState<PendingActionSummary | null>(
+    mockQuestionPending,
+  );
+  const [notices, setNotices] = useState<TranscriptNotice[]>([]);
+  const [overrides, setOverrides] = useState<ConfirmOverrides>({});
+  const [environment, setEnvironment] = useState<{
+    id?: string;
+    name: string;
+    baseUrl: string;
+  } | null>(isPreview ? { name: "Default", baseUrl: "https://example.com/" } : null);
+  const [environments, setEnvironments] = useState<
+    Array<{ id?: string; name: string; baseUrl: string }>
+  >(isPreview ? [{ name: "Default", baseUrl: "https://example.com/" }] : []);
+  const [environmentCount, setEnvironmentCount] = useState(0);
+  const [environmentRefresh, setEnvironmentRefresh] = useState(0);
+  const [confirmedProject, setConfirmedProject] = useState<ProjectSummary | null>(null);
+  const [realPlan, setRealPlan] = useState<PlanGroup[]>([]);
+  const [realPlanVersionId, setRealPlanVersionId] = useState<string | null>(null);
+  const [realPlanStatus, setRealPlanStatus] = useState<string | null>(null);
+  const [realPlanDiff, setRealPlanDiff] = useState<{
+    added: number;
+    changed: number;
+    removed: number;
+    unchanged: number;
+  } | null>(null);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    id: string;
+    text: string;
+    href?: string;
+    label?: string;
+  } | null>(null);
+  const [planRefresh, setPlanRefresh] = useState(0);
+  const [dismissedPlanVersions, setDismissedPlanVersions] = useState<string[]>([]);
+  const panelSeqRef = useRef(0);
+
+  const openPage = useCallback((page: PanelPageState) => {
+    setPages((previous) =>
+      previous.some((item) => item.id === page.id) ? previous : [...previous, page],
+    );
+    setActivePage(page.id);
+    setCollapsed(false);
+  }, []);
+
+  const closePage = (id: string) => {
+    setPages((previous) => previous.filter((item) => item.id !== id));
+    setActivePage((current) => (current === id ? null : current));
+    const param = searchParams.get("page");
+    if (param && (id === param || (param === "run" && id.startsWith("run:")))) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("page");
+      next.delete("runId");
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const pageLabel = (page: PanelPageState): string => {
+    if (page.kind === "sources") return "来源";
+    if (page.kind === "runs") return "测试运行";
+    if (page.kind === "testCases") return "测试用例";
+    if (page.kind === "insights") return "洞察";
+    if (page.kind === "activity") return "活动日志";
+    if (page.kind === "settings") return "设置";
+    return page.label ?? "运行";
+  };
+
+  useEffect(() => {
+    if (!projectId) {
+      setPagesReady(true);
+      return;
+    }
+    try {
+      const raw = sessionStorage.getItem(`reintest:pages:${projectId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PanelPageState[];
+        if (Array.isArray(parsed) && parsed.length) {
+          setPages(parsed);
+          setActivePage(parsed[0]!.id);
+        }
+      }
+    } catch {
+      // ignore malformed state
+    }
+    setPagesReady(true);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 9000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!projectId || !pagesReady) return;
+    try {
+      sessionStorage.setItem(`reintest:pages:${projectId}`, JSON.stringify(pages));
+    } catch {
+      // ignore storage failures
+    }
+  }, [pages, projectId, pagesReady]);
+
+  useEffect(() => {
+    const param = searchParams.get("page");
+    const runParam = searchParams.get("runId");
+    if (param === "sources") openPage({ id: "sources", kind: "sources" });
+    else if (param === "runs") openPage({ id: "runs", kind: "runs" });
+    else if (param === "testCases") openPage({ id: "testCases", kind: "testCases" });
+    else if (param === "insights") openPage({ id: "insights", kind: "insights" });
+    else if (param === "activity") openPage({ id: "activity", kind: "activity" });
+    else if (param === "settings") openPage({ id: "settings", kind: "settings" });
+    else if (param === "run" && runParam)
+      openPage({ id: `run:${runParam}`, kind: "run", runId: runParam, label: "运行" });
+  }, [searchParams, openPage]);
+
+  const renderActivePage = () => {
+    const page = pages.find((item) => item.id === activePage);
+    if (!page) return null;
+    if (page.kind === "sources") {
+      return (
+        <SourcesPanel
+          repoSummary={repoSummary}
+          onAddCode={() => void openRepoPicker()}
+          onPlan={() => onSend("帮我为这个项目规划测试")}
+        />
+      );
+    }
+    if (page.kind === "settings") {
+      return (
+        <ProjectSettingsPanel
+          projectId={projectId}
+          projectName={projectName}
+          initialTab={page.settingsTab}
+          onEnvironmentsChanged={() => setEnvironmentRefresh((value) => value + 1)}
+          onRenamed={() => {
+            /* 名称通过 data.reloadProjects 刷新 */
+          }}
+        />
+      );
+    }
+    if (page.kind === "activity") {
+      return <ProjectActivityPanel projectId={projectId} />;
+    }
+    if (page.kind === "insights") {
+      return <InsightsPanel projectId={projectId} />;
+    }
+    if (page.kind === "testCases") {
+      return (
+        <TestCasesPanel
+          projectId={projectId}
+          running={applyBusy}
+          onOpenRun={(runId, createdAt) =>
+            openPage({
+              id: `run:${runId}`,
+              kind: "run",
+              runId,
+              label: `运行 · ${new Date(createdAt).toLocaleTimeString("zh-CN", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}`,
+            })
+          }
+          onEditPlan={() => {
+            setActivePage(null);
+            setPanelTab("plan");
+          }}
+          onRunAll={() => void handleApplyPlan(true)}
+          onAddTests={() =>
+            onSend("请为这个项目补充更多测试用例，覆盖还没测到的关键路径和边界情况")
+          }
+          onOpenCase={(caseKey, title) =>
+            openPage({
+              id: `case:${caseKey}`,
+              kind: "testCase",
+              caseKey,
+              label: title,
+            })
+          }
+        />
+      );
+    }
+    if (page.kind === "testCase" && page.caseKey) {
+      return (
+        <TestCasePanel
+          projectId={projectId}
+          caseKey={page.caseKey}
+          onDeleted={() => closePage(page.id)}
+          onOpenRun={(runId, createdAt) =>
+            openPage({
+              id: `run:${runId}`,
+              kind: "run",
+              runId,
+              label: `运行 · ${new Date(createdAt).toLocaleTimeString("zh-CN", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}`,
+            })
+          }
+        />
+      );
+    }
+    if (page.kind === "runs") {
+      return (
+        <RunsPanel
+          projectId={projectId}
+          onOpenRun={(runId, createdAt) =>
+            openPage({
+              id: `run:${runId}`,
+              kind: "run",
+              runId,
+              label: `运行 · ${new Date(createdAt).toLocaleTimeString("zh-CN", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}`,
+            })
+          }
+        />
+      );
+    }
+    return page.runId ? (
+      <RunPanel
+        runId={page.runId}
+        onOpenCase={(caseKey, title) =>
+          openPage({
+            id: `case:${caseKey}`,
+            kind: "testCase",
+            caseKey,
+            label: title,
+          })
+        }
+      />
+    ) : null;
+  };
+
+  const isRealSession = !isPreview && mode === "session" && Boolean(sessionId);
+
+  const submitMessage = async (raw: string, attachments: ComposerAttachment[]) => {
+    const fullText = withAttachments(raw, attachments);
+    const optimisticId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    if (isRealSession) {
+      setOptimisticSends((previous) => [
+        ...previous,
+        { id: optimisticId, raw, fullText, attachments, status: "sending" },
+      ]);
+    }
+    let ok = false;
+    try {
+      const result = await onSend(fullText);
+      ok = result !== false;
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      if (isRealSession) {
+        setOptimisticSends((previous) =>
+          previous.map((item) =>
+            item.id === optimisticId ? { ...item, status: "failed" } : item,
+          ),
+        );
+      }
+      setSendFailure({ raw, attachments });
+      setValue(raw);
+      setComposerAttachments(attachments);
+      return;
+    }
+    setSendFailure(null);
+    if (isRealSession) {
+      setOptimisticSends((previous) =>
+        previous.map((item) =>
+          item.id === optimisticId ? { ...item, status: "sent" } : item,
+        ),
+      );
+    }
+  };
+
+  const retrySend = (target?: { raw: string; attachments: ComposerAttachment[] }) => {
+    const pending = target ?? sendFailure;
+    if (!pending) return;
+    const { raw, attachments } = pending;
+    const fullText = withAttachments(raw, attachments);
+    setOptimisticSends((previous) =>
+      previous.filter(
+        (item) => !(item.status === "failed" && item.fullText === fullText),
+      ),
+    );
+    setSendFailure(null);
+    setValue((current) => (current.trim() === raw ? "" : current));
+    setComposerAttachments((current) =>
+      current.length === attachments.length &&
+      current.every((item, index) => item.id === attachments[index]?.id)
+        ? []
+        : current,
+    );
+    void submitMessage(raw, attachments);
+  };
+
+  useEffect(() => {
+    if (!optimisticSends.length) return;
+    const seen = new Set(
+      events.filter((event) => event.type === "user_message").map(textFromEvent),
+    );
+    setOptimisticSends((previous) => {
+      const next = previous.filter(
+        (item) => item.status === "failed" || !seen.has(item.fullText),
+      );
+      return next.length === previous.length ? previous : next;
+    });
+  }, [events, optimisticSends.length]);
+  const isRunning = useMemo(() => {
+    let running = false;
+    for (const event of events) {
+      if (event.type === "run_started") running = true;
+      else if (event.type === "run_finished") running = false;
+    }
+    return running;
+  }, [events]);
+
+  const stopRun = useCallback(async () => {
+    if (!sessionId || isPreview) return;
+    await authFetch(`/api/v1/sessions/${sessionId}/abort`, { method: "POST" }).catch(
+      () => undefined,
+    );
+  }, [sessionId, isPreview]);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") void stopRun();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isRunning, stopRun]);
+  const pendingState = usePendingAction(isRealSession ? sessionId : undefined, events);
+  const activePending = isPreview ? previewPending : pendingState.pending;
+  const proposed = activePending?.status === "proposed";
+  const confirmPending = proposed && activePending?.kind !== "question" ? activePending : null;
+  const questionPending = proposed && activePending?.kind === "question" ? activePending : null;
+
+  useEffect(() => {
+    if (!pageMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (pageMenuRef.current && !pageMenuRef.current.contains(event.target as Node)) {
+        setPageMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPageMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [pageMenuOpen]);
+
+  useEffect(() => {
+    if (activePending && activePending.kind !== "question" && activePending.status === "proposed") {
+      setOverrides(toOverrides(activePending));
+    }
+  }, [activePending]);
+
+  useEffect(() => {
+    if (isPreview || !sessionId) return;
+    data.setSessionPending(
+      sessionId,
+      projectId,
+      activePending?.status === "proposed" ? activePending.kind : null,
+    );
+    return () => data.setSessionPending(sessionId, projectId, null);
+  }, [isPreview, sessionId, projectId, activePending, data.setSessionPending]);
+
+  const planEventSeq =
+    events.filter((event) => event.type === "panel_state").at(-1)?.seq ?? 0;
+
+  useEffect(() => {
+    if (isPreview || !projectId) return;
+    void (async () => {
+      const response = await authFetch(`/api/v1/projects/${projectId}/plan`);
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        planVersionId?: string | null;
+        status?: string | null;
+        strategy?: { categories?: Array<{ slug: string; name: string }> } | null;
+        diff?: {
+          added: number;
+          changed: number;
+          removed: number;
+          unchanged: number;
+        } | null;
+        cases?: Array<{
+          categorySlug?: string | null;
+          caseKey: string;
+          title: string;
+          priority?: string | null;
+          description?: string | null;
+          change?: "added" | "changed" | "unchanged" | null;
+          steps?: Array<{ type: string; description: string }>;
+        }>;
+      };
+      setRealPlanVersionId(data.planVersionId ?? null);
+      setRealPlanStatus(data.status ?? null);
+      setRealPlanDiff(data.diff ?? null);
+      const names = new Map<string, string>();
+      for (const category of data.strategy?.categories ?? []) {
+        names.set(category.slug, category.name);
+      }
+      const groups = new Map<string, PlanGroup>();
+      for (const category of data.strategy?.categories ?? []) {
+        groups.set(category.slug, {
+          title: category.name,
+          slug: category.slug,
+          cases: [],
+          isNew: true,
+        });
+      }
+      for (const testCase of data.cases ?? []) {
+        const slug = testCase.categorySlug ?? "plan";
+        const group =
+          groups.get(slug) ??
+          { title: names.get(slug) ?? slug, slug, cases: [], isNew: true };
+        const priority = (testCase.priority ?? "Medium") as PlanGroup["cases"][number]["priority"];
+        group.cases.push({
+          key: testCase.caseKey,
+          title: testCase.title,
+          priority,
+          steps: testCase.steps?.length ?? 0,
+          isNew: true,
+          goal: testCase.description ?? undefined,
+          stepList: testCase.steps,
+          change: testCase.change ?? undefined,
+        });
+        groups.set(slug, group);
+      }
+      setRealPlan([...groups.values()]);
+    })();
+  }, [projectId, isPreview, planEventSeq, planRefresh]);
+
+  useEffect(() => {
+    const last = [...events].reverse().find((event) => event.type === "panel_state");
+    if (!last || last.seq <= panelSeqRef.current) return;
+    panelSeqRef.current = last.seq;
+    const tab = last.payload.tab;
+    if (tab === "setup" || tab === "exploration" || tab === "plan") {
+      setPanelTab(tab);
+    }
+    if (last.payload.expanded === false) setCollapsed(true);
+    if (last.payload.expanded === true) setCollapsed(false);
+  }, [events]);
+
+  const displayPlan = isPreview ? plan : realPlan;
+
+  const watchExecution = (executionId: string) => {
+    const noticeId = `run-${executionId}`;
+    setNotices((prev) => [
+      ...prev.filter((item) => item.id !== noticeId),
+      { id: noticeId, text: "测试运行已开始…" },
+    ]);
+    const tick = async (): Promise<boolean> => {
+      const response = await authFetch(`/api/v1/executions/${executionId}`);
+      if (!response.ok) return false;
+      const body = (await response.json()) as {
+        execution: { status: string };
+        cases: Array<{ status: string }>;
+      };
+      if (body.execution.status !== "completed" && body.execution.status !== "failed") {
+        return false;
+      }
+      const passed = body.cases.filter((item) => item.status === "passed").length;
+      const failed = body.cases.filter((item) => item.status === "failed").length;
+      setNotices((prev) =>
+        prev.map((item) =>
+          item.id === noticeId
+            ? {
+                ...item,
+                text: `运行完成 · ${passed} 通过${failed ? ` · ${failed} 失败` : ""}`,
+                href: `/projects/${projectId}/runs/${executionId}`,
+                label: "查看运行",
+              }
+            : item,
+        ),
+      );
+      return true;
+    };
+    void tick();
+    const timer = window.setInterval(() => {
+      void tick().then((done) => {
+        if (done) window.clearInterval(timer);
+      });
+    }, 4000);
+  };
+
+  const handleApplyPlan = async (
+    run: boolean,
+    versionId = realPlanVersionId,
+    caseKeys?: string[],
+  ) => {
+    if (!projectId || !versionId || applyBusy) return;
+    setApplyBusy(true);
+    try {
+      const response = await authFetch(`/api/v1/projects/${projectId}/plan/apply`, {
+        method: "POST",
+        body: JSON.stringify({
+          planVersionId: versionId,
+          run,
+          ...(caseKeys?.length ? { caseKeys } : {}),
+        }),
+      });
+      if (!response.ok) {
+        let detail = String(response.status);
+        try {
+          const body = (await response.json()) as { error?: string };
+          if (body.error) detail = body.error;
+        } catch {
+          // keep status code
+        }
+        setToast({
+          id: `apply-error-${Date.now()}`,
+          text: `应用计划失败：${detail}`,
+        });
+        return;
+      }
+      const data = (await response.json()) as {
+        executionId?: string | null;
+        cases?: Array<{ caseKey: string }>;
+      };
+      setToast({
+        id: `apply-${Date.now()}`,
+        text: data.executionId ? "计划已应用，测试开始运行" : "计划已应用",
+        href: data.executionId
+          ? `/projects/${projectId}/runs/${data.executionId}`
+          : undefined,
+        label: "查看运行",
+      });
+      if (data.executionId) {
+        watchExecution(data.executionId);
+        openPage({
+          id: `run:${data.executionId}`,
+          kind: "run",
+          runId: data.executionId,
+          label: `运行 · ${new Date().toLocaleTimeString("zh-CN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}`,
+        });
+      } else {
+        const count = data.cases?.length ?? 0;
+        setNotices((prev) => [
+          ...prev,
+          {
+            id: `plan-${Date.now()}`,
+            text: `已保存 ${count} 条测试用例，Agent 正在总结…`,
+            href: `/projects/${projectId}?tab=plan`,
+            label: "查看计划",
+          },
+        ]);
+      }
+      setDismissedPlanVersions((previous) =>
+        previous.includes(versionId) ? previous : [...previous, versionId],
+      );
+      setPlanRefresh((value) => value + 1);
+      window.dispatchEvent(new Event("reintest:project-updated"));
+      if (sessionId && !isPreview) {
+        void authFetch(`/api/v1/sessions/${sessionId}/internal-message`, {
+          method: "POST",
+          body: JSON.stringify({
+            text: data.executionId
+              ? "测试计划已应用并开始运行。运行结束后请根据结果分析失败原因并给出下一步建议。"
+              : "测试计划已应用（尚未运行）。请基于本次会话已有的真实探索证据，用中文直接总结，不要重复调用工具：1）你手动验证过的关键事实；2）需要用户确认的注意事项；3）已应用的测试计划（按用例集列出用例名与优先级）；4）按用户要求没有覆盖的内容；5）下一步可以做什么。",
+          }),
+        }).catch(() => undefined);
+      }
+    } finally {
+      setApplyBusy(false);
+    }
+  };
+
+  const updateOverride = (field: keyof ConfirmOverrides, next: string) => {
+    setOverrides((previous) => ({ ...previous, [field]: next }));
+  };
+
+  const handleConfirm = async () => {
+    if (isPreview) {
+      setPreviewPending(null);
+      return;
+    }
+    const response = await pendingState.confirm(overrides);
+    if (!response) return;
+    setEnvironment(response.environment);
+    if (response.environment) {
+      const created = response.environment;
+      setEnvironments((previous) => {
+        const index = previous.findIndex(
+          (item) =>
+            (created.id && item.id === created.id) || item.name === created.name,
+        );
+        if (index === -1) return [...previous, created];
+        const next = [...previous];
+        next[index] = created;
+        return next;
+      });
+    }
+    setConfirmedProject(response.project);
+    setOverrides({});
+    void data.reloadProjects().catch(() => {});
+  };
+
+  const handleReject = async () => {
+    if (isPreview) {
+      setPreviewPending(null);
+      return;
+    }
+    const response = await pendingState.reject();
+    if (!response) return;
+    setNotices((previous) => [
+      ...previous,
+      { id: `rejected-${response.pendingAction.id}`, text: "项目创建已拒绝" },
+    ]);
+  };
+
+  const handleAnswer = async (payload: AnswerPayload) => {
+    if (isPreview) {
+      setPreviewPending(null);
+      return;
+    }
+    const response = await pendingState.answer(payload);
+    if (!response) return;
+  };
+
+  useEffect(() => {
+    setConfirmedProject(null);
+    setEnvironment(isPreview ? { name: "Default", baseUrl: "https://example.com/" } : null);
+    setEnvironments(
+      isPreview ? [{ name: "Default", baseUrl: "https://example.com/" }] : [],
+    );
+  }, [projectId, isPreview]);
+
+  useEffect(() => {
+    if (!projectId || isPreview) return;
+    void (async () => {
+      const response = await authFetch(`/api/v1/projects/${projectId}/environments`);
+      if (!response.ok) return;
+      const rows = (await response.json()) as Array<{
+        id: string;
+        name: string;
+        baseUrl: string;
+      }>;
+      setEnvironmentCount(rows.length);
+      setEnvironments(rows);
+      if (rows[0])
+        setEnvironment({ id: rows[0].id, name: rows[0].name, baseUrl: rows[0].baseUrl });
+    })();
+  }, [projectId, isPreview, environmentRefresh]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -421,44 +7022,304 @@ export function ProjectPage({ projectId, projectName, mode, session, events = []
   };
 
   useEffect(() => {
-    setPanelTab(mode === "session" ? "plan" : "setup");
-  }, [mode]);
+    setPanelTab(initialTab);
+  }, [mode, requestedTab]);
+
+  const latestProposal = [...events]
+    .reverse()
+    .find((event) => event.type === "plan_proposal");
+  const proposalPayload = latestProposal?.payload as
+    | { planVersionId?: string; total?: number; version?: number }
+    | undefined;
+  const activePlanProposal =
+    proposalPayload?.planVersionId &&
+    (realPlanStatus === "proposed" || isPreview) &&
+    !dismissedPlanVersions.includes(proposalPayload.planVersionId)
+      ? {
+          planVersionId: proposalPayload.planVersionId,
+          total: Number(proposalPayload.total ?? 0),
+          version: Number(proposalPayload.version ?? 0),
+        }
+      : null;
+
+  const rejectPlan = async (planVersionId: string) => {
+    if (!projectId) return;
+    await authFetch(`/api/v1/projects/${projectId}/plan/reject`, {
+      method: "POST",
+      body: JSON.stringify({ planVersionId }),
+    });
+    setDismissedPlanVersions((previous) =>
+      previous.includes(planVersionId) ? previous : [...previous, planVersionId],
+    );
+    setPlanRefresh((value) => value + 1);
+    setToast({ id: `reject-${Date.now()}`, text: "已拒绝计划变更" });
+    if (sessionId && !isPreview) {
+      void authFetch(`/api/v1/sessions/${sessionId}/internal-message`, {
+        method: "POST",
+        body: JSON.stringify({
+          text: "我拒绝了这次计划变更。请说明你打算如何调整计划，等待我的进一步指示。",
+        }),
+      }).catch(() => undefined);
+    }
+  };
+
+  const sessionTitle =
+    data.sessions.find((item) => item.id === sessionId)?.title ||
+    (() => {
+      const first = events.find((event) => event.type === "user_message");
+      return first ? textFromEvent(first).slice(0, 120) : "新会话";
+    })();
+  const chatStatus =
+    activePending && activePending.status === "proposed"
+      ? activePending.kind === "question"
+        ? "等待你的回答"
+        : "项目待创建"
+      : activePlanProposal
+        ? `${activePlanProposal.total} 个计划变更待审`
+        : isRunning
+          ? "运行中"
+          : (() => {
+              const row = data.projectRows.find((item) => item.id === projectId);
+              if (!row?.latestTotal) return "新会话";
+              return `${row.latestPassed ?? 0} 通过 · ${row.latestFailed ?? 0} 失败`;
+            })();
 
   return (
-    <div className={`project-main ${collapsed ? "panel-collapsed" : ""} ${mode === "session" ? "session-mode" : ""}`}>
+    <div
+      className={`project-main ${collapsed ? "panel-collapsed" : ""} ${mode === "session" ? "session-mode" : ""}`}
+      style={{ "--chat-width": `${Math.round(chatWidth)}px` } as CSSProperties}
+    >
       <div className="chat-column">
+        {mode === "session" && (
+          <div className="chat-session-header">
+            <span className="chat-session-title">{sessionTitle}</span>
+            <div className="chat-session-actions">
+              <span
+                className={`chat-session-status ${activePending?.kind !== "question" && activePending?.status === "proposed" ? "ready" : ""}`}
+              >
+                <span className="chat-status-dot" />
+                {chatStatus}
+              </span>
+              <button
+                type="button"
+                className="icon-button ghost"
+                title={collapsed ? "打开面板" : "收起面板"}
+                aria-label={collapsed ? "打开面板" : "收起面板"}
+                onClick={() => setCollapsed((value) => !value)}
+              >
+                {collapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="project-title">
           <span className="project-glyph large">◈</span>
-          <h1>{projectName}</h1>
-          <span className="muted">No tests yet</span>
+          <h1>
+            {sessionId
+              ? data.sessions.find((item) => item.id === sessionId)?.title ?? projectName
+              : projectName}
+          </h1>
+          <span className={`project-status ${activePlanProposal || activePending || isRunning ? "active" : ""}`}>
+            {activePlanProposal
+              ? `${activePlanProposal.total} 个计划变更待审`
+              : activePending
+                ? "等待你的回答"
+                : isRunning
+                  ? "运行中"
+                  : (() => {
+                      const row = data.projectRows.find((item) => item.id === projectId);
+                      if (!row?.latestTotal) return "未运行";
+                      return `${row.latestPassed ?? 0} 通过 · ${row.latestFailed ?? 0} 失败 · ${row.latestTotal} 条用例`;
+                    })()}
+          </span>
+          {mode === "session" && (
+            <button
+              className="text-button project-new"
+              onClick={() => navigate(`/projects/${projectId}`)}
+            >
+              新建
+            </button>
+          )}
         </div>
+
+        {sendFailure && (
+          <div className="global-error" role="alert">
+            <span>消息发送失败，请重试。</span>
+            <button type="button" className="text-button" onClick={() => retrySend()}>
+              重试
+            </button>
+          </div>
+        )}
 
         {mode === "new" ? (
           <>
             <Composer
-              placeholder="Ask the agent to test something, like the checkout flow"
+              placeholder="让 Agent 测试一些内容，例如结算流程"
+              commands={SLASH_COMMANDS}
+              onAttach={(kind) => {
+                if (kind === "code") void openRepoPicker();
+                else setToast({ id: `attach-${Date.now()}`, text: "该附件类型暂未开放" });
+              }}
               value={value}
               onChange={setValue}
+              model={agentModel || undefined}
+              attachments={composerAttachments}
+              onUploadFile={(file) => void uploadAttachment(file)}
+              onRemoveAttachment={(id) =>
+                setComposerAttachments((prev) => prev.filter((item) => item.id !== id))
+              }
               onSend={() => {
-                if (value.trim()) onSend(value.trim());
+                if (!value.trim()) return;
+                const text = value.trim();
+                const attachments = composerAttachments;
+                setComposerAttachments([]);
+                setValue("");
+                void submitMessage(text, attachments);
               }}
             />
-            <SuggestedCards />
+            <SuggestedCards
+              failed={
+                data.projectRows.find((item) => item.id === projectId)?.latestFailed ?? 0
+              }
+              caseCount={
+                data.projectRows.find((item) => item.id === projectId)?.latestTotal ?? 0
+              }
+              hasRepo={Boolean(
+                data.projectRows.find((item) => item.id === projectId)?.type &&
+                  data.projectRows.find((item) => item.id === projectId)?.type !== "—",
+              )}
+              onSend={onSend}
+            />
           </>
         ) : (
           <>
-            {session ? <SessionTranscript session={session} /> : <RealTranscript events={events} />}
+            {session ? (
+              <SessionTranscript session={session} />
+            ) : (
+              <RealTranscript
+                events={events}
+                pending={activePending}
+                notices={notices}
+                optimistic={optimisticSends}
+                onRetry={(item) =>
+                  retrySend({ raw: item.raw, attachments: item.attachments })
+                }
+                onViewBrowser={() => {
+                  setPanelTab("exploration");
+                  setCollapsed(false);
+                }}
+              />
+            )}
+            {activePlanProposal && (
+              <div className="plan-change-card chat-plan-card">
+                <div className="plan-change-title">✳ {activePlanProposal.total} 条测试变更待应用</div>
+                <div className="plan-change-sub">
+                  来自本次会话的 Agent。应用前现有测试保持不变。
+                </div>
+                <div className="plan-change-actions">
+                  <button
+                    className="secondary-button"
+                    onClick={() => {
+                      setPanelTab("plan");
+                      setCollapsed(false);
+                    }}
+                  >
+                    查看变更
+                  </button>
+                  <button
+                    className="secondary-button"
+                    onClick={() => void rejectPlan(activePlanProposal.planVersionId)}
+                  >
+                    拒绝
+                  </button>
+                  <button
+                    className="secondary-button"
+                    onClick={() => void handleApplyPlan(false, activePlanProposal.planVersionId)}
+                  >
+                    仅应用
+                  </button>
+                  <button
+                    className="primary-button"
+                    onClick={() => void handleApplyPlan(true, activePlanProposal.planVersionId)}
+                  >
+                    应用并运行 {activePlanProposal.total} 条测试
+                  </button>
+                </div>
+              </div>
+            )}
+            {activePending && (
+              <div className="pending-dock">
+                <PendingCard
+                  onActiveQuestion={(questionId) => setActiveQuestionId(questionId)}
+                  pending={activePending}
+                  busy={isPreview ? false : pendingState.busy}
+                  error={isPreview ? null : pendingState.error}
+                  overrides={overrides}
+                  onReview={() => setPanelTab("setup")}
+                  onConfirm={() => void handleConfirm()}
+                  onReject={() => void handleReject()}
+                  onAnswer={(payload) => void handleAnswer(payload)}
+                />
+              </div>
+            )}
+            {isRunning && !isPreview && (
+              <div className="run-stop-bar">
+                <span className="run-stop-hint">Agent 正在运行</span>
+                <button type="button" className="text-button run-stop" onClick={() => void stopRun()}>
+                  Esc 停止
+                </button>
+              </div>
+            )}
             <div className="composer-disabled-wrap">
               <Composer
-                placeholder={session ? "Answer the card above the box first" : "Ask the agent to continue…"}
-                disabled={Boolean(session)}
+                placeholder={
+                  activePlanProposal
+                    ? "请先处理上方的测试计划变更"
+                    : confirmPending
+                      ? "请先回答上方卡片"
+                      : questionPending
+                        ? "输入你的回答"
+                        : pendingState.resuming
+                          ? "Agent 正在继续……"
+                          : "让 Agent 继续……"
+                }
+                running={isRunning}
+                onStop={() => void stopRun()}
+                commands={SLASH_COMMANDS}
+                onAttach={(kind) => {
+                  if (kind === "code") void openRepoPicker();
+                  else setToast({ id: `attach-${Date.now()}`, text: "该附件类型暂未开放" });
+                }}
+                disabled={
+                  Boolean(confirmPending) ||
+                  Boolean(activePlanProposal) ||
+                  (!isPreview && pendingState.resuming && !isRunning)
+                }
+                sendDisabled={!isPreview && (pendingState.busy || pendingState.resuming)}
                 value={value}
                 onChange={setValue}
+                model={agentModel || undefined}
+                attachments={composerAttachments}
+                onUploadFile={(file) => void uploadAttachment(file)}
+                onRemoveAttachment={(id) =>
+                  setComposerAttachments((prev) => prev.filter((item) => item.id !== id))
+                }
                 onSend={() => {
-                  if (value.trim()) {
-                    onSend(value.trim());
-                    setValue("");
+                  const text = value.trim();
+                  if (!text) return;
+                  if (questionPending) {
+                    const questionId =
+                      activeQuestionId ?? readQuestions(questionPending)[0]?.id;
+                    if (questionId) {
+                      void handleAnswer({ answers: {}, freeText: { [questionId]: text } });
+                      setValue("");
+                      return;
+                    }
                   }
+                  const attachments = composerAttachments;
+                  setComposerAttachments([]);
+                  setValue("");
+                  void submitMessage(text, attachments);
                 }}
               />
             </div>
@@ -466,45 +7327,300 @@ export function ProjectPage({ projectId, projectName, mode, session, events = []
         )}
       </div>
 
+      {!collapsed && (
+        <div
+          className="panel-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整对话与右侧面板宽度"
+          onPointerDown={startChatResize}
+        />
+      )}
+
       <div className="workspace-panel">
         <div className="panel-topbar">
           <div className="panel-tabs">
-            <button className={`panel-tab ${panelTab === "setup" ? "active" : ""}`} onClick={() => setPanelTab("setup")}>⊞ Setup</button>
-            <button className={`panel-tab ${panelTab === "exploration" ? "active" : ""}`} onClick={() => setPanelTab("exploration")}>◎ Exploration</button>
-            <button className={`panel-tab ${panelTab === "plan" ? "active" : ""}`} onClick={() => setPanelTab("plan")}>
-              ⌁ Plan {plan.length > 0 && <span className="tab-count">+{plan.reduce((n, g) => n + g.cases.length, 0)}</span>}
+            <button
+              className={`panel-tab icon-only ${panelTab === "setup" && !activePage ? "active" : ""}`}
+              title="设置"
+              aria-label="设置"
+              onClick={() => {
+                setActivePage(null);
+                setPanelTab("setup");
+              }}
+            >
+              <LayoutGrid size={15} />
             </button>
-            <button className="panel-tab add-tab"><Plus size={14} /></button>
+            <button
+              className={`panel-tab icon-only ${panelTab === "exploration" && !activePage ? "active" : ""}`}
+              title={isRunning ? "探索，Agent 正在这里工作" : "探索"}
+              aria-label="探索"
+              onClick={() => {
+                setActivePage(null);
+                setPanelTab("exploration");
+              }}
+            >
+              <Compass size={15} />
+              {isRunning && <span className="tab-live-dot" />}
+            </button>
+            <button
+              className={`panel-tab icon-only ${panelTab === "plan" && !activePage ? "active" : ""}`}
+              title="计划"
+              aria-label="计划"
+              onClick={() => {
+                setActivePage(null);
+                setPanelTab("plan");
+              }}
+            >
+              <ListTree size={15} />
+              {displayPlan.length > 0 && realPlanStatus === "proposed" && (
+                <span className="tab-count">
+                  +{displayPlan.reduce((n, g) => n + g.cases.length, 0)}
+                </span>
+              )}
+            </button>
+            <span className="panel-tabs-divider" />
+            <div className="panel-tabs-scroll">
+            {pages.map((page) => (
+              <span
+                key={page.id}
+                className={`panel-page-tab ${activePage === page.id ? "active" : ""}`}
+              >
+                <button
+                  type="button"
+                  className="panel-page-label"
+                  role="tab"
+                  aria-selected={activePage === page.id}
+                  onClick={() => setActivePage(page.id)}
+                >
+                  {pageLabel(page)}
+                </button>
+                <button
+                  type="button"
+                  className="panel-page-close"
+                  aria-label={`关闭 ${pageLabel(page)}`}
+                  onClick={() => closePage(page.id)}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+            </div>
+            <div className="panel-page-menu" ref={pageMenuRef}>
+              <button
+                className={`panel-tab add-tab ${pageMenuOpen ? "active" : ""}`}
+                title="打开页面"
+                aria-label="打开页面"
+                aria-expanded={pageMenuOpen}
+                onClick={() => setPageMenuOpen((open) => !open)}
+              >
+                <Plus size={14} />
+              </button>
+              {pageMenuOpen && (
+                <div className="page-menu page-menu-right" role="menu">
+                  {[
+                    {
+                      key: "sources",
+                      label: "来源",
+                      hint: "Agent 理解你的应用所读的内容。来源越好，测试越好。",
+                      run: () => {
+                        const next = new URLSearchParams(searchParams);
+                        next.set("page", "sources");
+                        setSearchParams(next, { replace: true });
+                      },
+                    },
+                    {
+                      key: "testCases",
+                      label: "测试用例",
+                      hint: "按使用场景分组的所有测试，以及它们的最新结果。",
+                      run: () => {
+                        openPage({ id: "testCases", kind: "testCases" });
+                        const next = new URLSearchParams(searchParams);
+                        next.set("page", "testCases");
+                        setSearchParams(next, { replace: true });
+                      },
+                    },
+                    {
+                      key: "testRuns",
+                      label: "测试运行",
+                      hint: "历史运行。打开一次查看结果或重新运行。",
+                      run: () => {
+                        openPage({ id: "runs", kind: "runs" });
+                        const next = new URLSearchParams(searchParams);
+                        next.set("page", "runs");
+                        setSearchParams(next, { replace: true });
+                      },
+                    },
+                    {
+                      key: "insights",
+                      label: "洞察",
+                      hint: "这个项目的测试进行得如何，以及下一步该做什么。",
+                      run: () => {
+                        openPage({ id: "insights", kind: "insights" });
+                        const next = new URLSearchParams(searchParams);
+                        next.set("page", "insights");
+                        setSearchParams(next, { replace: true });
+                      },
+                    },
+                  ].map((item) => (
+                    <button
+                      key={item.key}
+                      role="menuitem"
+                      className="page-menu-item"
+                      onClick={() => {
+                        item.run();
+                        setPageMenuOpen(false);
+                      }}
+                    >
+                      <strong>{item.label}</strong>
+                      <span>{item.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
           <div className="panel-tools">
-            <button className="icon-button ghost" title="Expand panel">
-              {collapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+            <button className="icon-button ghost" title="展开面板" onClick={() => setCollapsed(false)}>
+              <Maximize2 size={15} />
             </button>
-            <button className="icon-button ghost" onClick={() => setCollapsed((v) => !v)} title="Toggle panel">
-              {collapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+            <button className="icon-button ghost" title="收起面板" onClick={() => setCollapsed(true)}>
+              <PanelRightClose size={15} />
             </button>
           </div>
         </div>
 
+        {activePage &&
+          !["runs", "testCases", "insights"].includes(activePage) && (
+          <div className="panel-page-chrome">
+            <div className="panel-page-nav">
+              <button type="button" className="icon-button ghost" disabled title="后退">
+                <ChevronLeft size={14} />
+              </button>
+              <button type="button" className="icon-button ghost" disabled title="前进">
+                <ChevronRight size={14} />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="text-button panel-page-copy"
+              onClick={() =>
+                void navigator.clipboard?.writeText(window.location.href).catch(() => undefined)
+              }
+            >
+              复制此页链接
+            </button>
+          </div>
+        )}
+
+        {activePage ? (
+          renderActivePage()
+        ) : (
+        <>
         {panelTab === "setup" && (
-          <SetupPanel projectName={projectName} repoSummary={repoSummary} onAddCode={() => void openRepoPicker()} />
+          <SetupPanel
+            projectId={projectId}
+            projectName={projectName}
+            project={confirmedProject ?? project}
+            pending={activePending}
+            overrides={overrides}
+            onOverrideChange={updateOverride}
+            environment={environment}
+            environments={environments}
+            repoSummary={repoSummary}
+            environmentCount={environmentCount}
+            onManageSettings={(tab) =>
+              openPage({
+                id: `settings:${tab}`,
+                kind: "settings",
+                settingsTab: tab,
+                label: "设置",
+              })
+            }
+            onAddCode={() => void openRepoPicker()}
+            onConfirm={() => void handleConfirm()}
+            onReject={() => void handleReject()}
+            busy={isPreview ? false : pendingState.busy}
+          />
         )}
         {panelTab === "exploration" && (
-          <div className="panel-body empty-panel">No exploration yet. Ask the agent to learn the app.</div>
+          <ExplorationPanel
+            events={events}
+            sessionId={sessionId}
+            repoSummary={repoSummary}
+            onAddCode={() => void openRepoPicker()}
+            isPreview={isPreview}
+          />
         )}
-        {panelTab === "plan" && <PlanPanel plan={plan} />}
+        {panelTab === "plan" && (
+          <PlanPanel
+            plan={displayPlan}
+            planVersionId={isPreview ? null : realPlanVersionId}
+            status={isPreview ? "proposed" : realPlanStatus}
+            diff={isPreview ? null : realPlanDiff}
+            projectId={projectId}
+            onChanged={() => setPlanRefresh((value) => value + 1)}
+            onOpenCase={(caseKey, title) =>
+              openPage({
+                id: `case:${caseKey}`,
+                kind: "testCase",
+                caseKey,
+                label: title,
+              })
+            }
+            onApply={(run, keys) => void handleApplyPlan(run, realPlanVersionId, keys)}
+            onPlan={
+              activePending
+                ? undefined
+                : () => {
+                    onSend("帮我为这个项目规划测试");
+                  }
+            }
+          />
+        )}
+        </>
+        )}
       </div>
+
+      {collapsed && mode !== "session" && (
+        <button className="panel-reopen" onClick={() => setCollapsed(false)} title="打开面板">
+          <PanelRightOpen size={16} /> Panel
+        </button>
+      )}
+
+      {toast && (
+        <div className="app-toast" role="status">
+          <span className="app-toast-text">{toast.text}</span>
+          {toast.href && (
+            <button
+              type="button"
+              className="text-button app-toast-action"
+              onClick={() => navigate(toast.href!)}
+            >
+              {toast.label ?? "查看"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-button ghost"
+            aria-label="关闭提示"
+            onClick={() => setToast(null)}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
       {repoPickerOpen && (
         <div className="modal-backdrop" onClick={() => setRepoPickerOpen(false)}>
           <div className="repo-modal" onClick={(event) => event.stopPropagation()}>
             <div className="modal-head">
-              <strong>Add code from Gitea</strong>
+              <strong>从 Gitea 添加代码</strong>
               <button className="icon-button" onClick={() => setRepoPickerOpen(false)}>
                 <X size={16} />
               </button>
             </div>
-            {repoBusy && <div className="modal-empty">Loading repositories…</div>}
+            {repoBusy && <div className="modal-empty">正在加载仓库……</div>}
             {repoError && <div className="modal-error">{repoError}</div>}
             {!repoBusy && !repoError && (
               <div className="repo-list">
@@ -514,7 +7630,7 @@ export function ProjectPage({ projectId, projectName, mode, session, events = []
                     <span className="repo-meta">{repo.defaultBranch}{repo.private ? " · private" : ""}</span>
                   </button>
                 ))}
-                {!repos.length && <div className="modal-empty">No repositories found.</div>}
+                {!repos.length && <div className="modal-empty">没有找到仓库。</div>}
               </div>
             )}
           </div>

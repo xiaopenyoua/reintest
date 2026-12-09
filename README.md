@@ -9,7 +9,7 @@ frontend/            React 19 + Vite + Keycloak SPA（只依赖 HTTP API）
 backend/
   api/               Fastify + TypeBox + Drizzle + SSE
   agent/             @earendil-works/pi-coding-agent 1.8 会话运行时
-  runner/            Midscene Test + Playwright 执行器
+  runner/            Playwright + LLM Agent 执行器（Python 引擎）
   db/                Drizzle schema / migrations（仅后端）
 packages/
   shared/            前后端共享的纯类型/常量（不含服务端实现）
@@ -28,7 +28,7 @@ docs/
 
 ## 当前状态
 
-- 已打通：Keycloak 真实登录、API JWT/JWKS、项目 CRUD、Gitea 仓库快照/关联、Pi SDK smoke、Agent worker（pg-boss `agent.run` + 事件落库）、会话 SSE 回放、Midscene runner smoke（2/2）。
+- 已打通：Keycloak 真实登录、API JWT/JWKS、项目 CRUD、Gitea 仓库快照/关联、Pi SDK smoke、Agent worker（pg-boss `agent.run` + 事件落库）、会话 SSE 回放、Playwright+LLM runner（实时步骤/HTML 快照/视频/报告）。
 - 前端已按实拍复刻 4 个页面：All Projects、New Project、Project Setup、Session+Plan；品牌 **Reintest**，不复制计费促销块。开发时可访问 `http://172.30.2.108:36013/?preview=1` 查看无登录 UI。
 - 未完成：pending action 确认/恢复、plan IR/proposal/diff/apply、execution 编排与 Run 页、Secret 卡片。详见 `docs/测试平台功能对齐矩阵.md`。
 

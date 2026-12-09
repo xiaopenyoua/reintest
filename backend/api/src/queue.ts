@@ -2,10 +2,24 @@ import { PgBoss } from "pg-boss";
 import { env } from "./env.js";
 
 export const AGENT_RUN_QUEUE = "agent.run";
+export const SCHEDULE_TICK_QUEUE = "schedule.tick";
+export const AGENT_CONTROL_QUEUE = "agent.control";
+export const EXECUTION_RUN_QUEUE = "execution.run";
+
+export interface ExecutionRunJob {
+  executionId: string;
+  caseResultId: string;
+  projectId: string;
+  caseKey: string;
+  baseUrl: string;
+  runSettings?: Record<string, unknown> | null;
+  steps: Array<{ type: string; description: string }>;
+}
 
 export interface AgentRunJob {
   sessionId: string;
   text: string;
+  kind?: "user_message" | "pending_result" | "internal";
 }
 
 const boss = new PgBoss({
@@ -34,8 +48,36 @@ export async function sendAgentRun(job: AgentRunJob): Promise<string | null> {
   });
 }
 
+export async function sendExecutionRun(
+  job: ExecutionRunJob,
+): Promise<string | null> {
+  return boss.send(EXECUTION_RUN_QUEUE, job, {
+    retryLimit: 1,
+    retryDelay: 2,
+    expireInSeconds: 900,
+  });
+}
+
 export async function stopQueue(): Promise<void> {
   if (!started) return;
   await boss.stop({ graceful: true });
   started = false;
+}
+
+export async function registerScheduleTick(
+  handler: () => Promise<void>,
+): Promise<void> {
+  await boss.work(SCHEDULE_TICK_QUEUE, async () => {
+    await handler();
+  });
+  await boss.createQueue(SCHEDULE_TICK_QUEUE, { policy: "exclusive" });
+  // pg-boss stores the cron in its schedule table; re-registering is idempotent.
+  await boss.schedule(SCHEDULE_TICK_QUEUE, "* * * * *");
+}
+
+export async function sendAgentControl(job: {
+  sessionId: string;
+  action: "abort";
+}): Promise<string | null> {
+  return boss.send(AGENT_CONTROL_QUEUE, job, { retryLimit: 1 });
 }

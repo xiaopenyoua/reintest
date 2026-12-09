@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Reintest 文档</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; font-family: Inter, system-ui, -apple-system, "Noto Sans SC", sans-serif; color: #18181b; background: #fbfbfc; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  p.lead { color: #5d636b; margin: 0 0 32px; }
+  h2 { font-size: 16px; margin: 32px 0 10px; }
+  ul { padding-left: 20px; color: #34383d; line-height: 1.75; }
+  code { background: #f1f1f3; border-radius: 4px; padding: 1px 5px; font-size: 12.5px; }
+  a { color: #2563eb; }
+  .card { border: 1px solid #e6e6e8; background: #fff; border-radius: 12px; padding: 18px 20px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Reintest 文档</h1>
+  <p class="lead">用 Agent 为你的 Web 应用规划、运行和分析测试。</p>
+
+  <h2>快速开始</h2>
+  <div class="card">
+    <ul>
+      <li>在首页点击「新建项目」，把应用地址交给 Agent。</li>
+      <li>Agent 会探索页面并提出问题，确认后用「创建项目」生成项目。</li>
+      <li>在「计划」面板审阅用例，勾选需要的用例后点「应用并运行」。</li>
+      <li>运行结束后在「测试运行」里查看失败原因、截图与步骤。</li>
+    </ul>
+  </div>
+
+  <h2>首页与新手清单</h2>
+  <div class="card">
+    <ul>
+      <li>「最近更新」卡片可以用左右箭头滚动，查看更早的发布说明。</li>
+      <li>「开始使用」卡片右侧的「选项」菜单可以打开完整文档，或隐藏/显示新手清单。</li>
+      <li>项目页侧栏的「新手清单」可展开四项任务与完成进度；隐藏后可在首页「选项」菜单重新显示。</li>
+    </ul>
+  </div>
+
+  <h2>测试列表与排期</h2>
+  <div class="card">
+    <ul>
+      <li>测试列表可以把多个项目的用例攒在一起运行。</li>
+      <li>排期支持按小时、每天或每周自动运行，时区按排期单独设置。</li>
+      <li>列表与排期都使用真实运行结果，可在运行历史里回看。</li>
+    </ul>
+  </div>
+
+  <h2>编辑测试用例</h2>
+  <div class="card">
+    <ul>
+      <li>在「测试用例」页点击用例标题，可以编辑标题、优先级、目标和步骤。</li>
+      <li>步骤支持操作/断言切换、插入、删除和调整顺序。</li>
+      <li>保存后可单独运行该用例，或删除不再需要的用例。</li>
+    </ul>
+  </div>
+
+  <h2>代码来源</h2>
+  <div class="card">
+    <ul>
+      <li>支持关联 Gitea 仓库，Agent 会读取代码作为写用例的上下文。</li>
+      <li>来源显示在项目页「来源」面板，可随时更换。</li>
+    </ul>
+  </div>
+
+  <p style="margin-top:40px;color:#8a8f98;font-size:12px">
+    自托管 Alpha 版本 · <a href="/">返回应用</a>
+  </p>
+</main>
+</body>
+</html>

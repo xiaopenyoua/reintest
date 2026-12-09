@@ -11,11 +11,15 @@
   },
   "dependencies": {
     "@reintest/shared": "workspace:*",
+    "@xyflow/react": "^13.0.3",
     "keycloak-js": "26.2.5",
     "lucide-react": "1.88.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router-dom": "7.18.7"
+    "react-markdown": "^10.1.0",
+    "react-router-dom": "7.18.7",
+    "remark-gfm": "^4.0.1",
+    "yaml": "2.9.0"
   },
   "devDependencies": {
     "@types/react": "19.3.3",

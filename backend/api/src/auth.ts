@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { and, eq } from "drizzle-orm";
-import { memberships, users, workspaces } from "@reintest/db";
+import { apiKeys, memberships, users, workspaces } from "@reintest/db";
 import { db } from "./db.js";
 import { env } from "./env.js";
 
@@ -111,10 +112,76 @@ export async function loadAuthContext(payload: JWTPayload): Promise<AuthContext>
   return { user, workspaces: rows };
 }
 
+export function hashApiKey(key: string): string {
+  return createHash("sha256").update(key).digest("hex");
+}
+
+async function loadApiKeyContext(rawKey: string): Promise<AuthContext | null> {
+  const [row] = await db
+    .select()
+    .from(apiKeys)
+    .where(eq(apiKeys.keyHash, hashApiKey(rawKey)))
+    .limit(1);
+  if (!row) return null;
+  if (row.revokedAt) return null;
+  if (row.expiresAt && row.expiresAt.getTime() < Date.now()) return null;
+
+  const [user] = await db.select().from(users).where(eq(users.id, row.userId)).limit(1);
+  if (!user) return null;
+
+  await db
+    .update(apiKeys)
+    .set({ lastUsedAt: new Date() })
+    .where(eq(apiKeys.id, row.id));
+
+  const rows = await db
+    .select({
+      workspaceId: memberships.workspaceId,
+      name: workspaces.name,
+      role: memberships.role,
+    })
+    .from(memberships)
+    .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
+    .where(
+      and(
+        eq(memberships.userId, user.id),
+        eq(memberships.workspaceId, row.workspaceId),
+      ),
+    );
+
+  if (!rows.length) return null;
+
+  return {
+    user: {
+      id: user.id,
+      keycloakSub: user.keycloakSub,
+      email: user.email,
+      name: user.name,
+      avatarUrl: user.avatarUrl,
+    },
+    workspaces: rows,
+  };
+}
+
 export async function requireAuth(
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<void> {
+  const apiKeyHeader = request.headers["x-api-key"];
+  if (typeof apiKeyHeader === "string" && apiKeyHeader.trim()) {
+    try {
+      const context = await loadApiKeyContext(apiKeyHeader.trim());
+      if (context) {
+        request.auth = context;
+        return;
+      }
+    } catch (error) {
+      request.log.warn({ err: error }, "api key verification failed");
+    }
+    await reply.code(401).send({ error: "invalid_api_key" });
+    return;
+  }
+
   const header = request.headers.authorization;
   if (!header?.startsWith("Bearer ")) {
     await reply.code(401).send({ error: "missing_bearer_token" });

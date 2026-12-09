@@ -1,4 +1,8 @@
 import type { FastifyInstance } from "fastify";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
 import {
@@ -8,13 +12,21 @@ import {
   sessionEvents,
 } from "@reintest/db";
 import type {
+  CreateDraftSessionRequest,
+  CreateDraftSessionResponse,
   CreateSessionRequest,
   SendMessageRequest,
   SessionSummary,
 } from "@reintest/shared";
 import { db } from "../db.js";
+import { env } from "../env.js";
 import { requireWorkspaceRole } from "../auth.js";
-import { sendAgentRun } from "../queue.js";
+import { sendAgentControl, sendAgentRun } from "../queue.js";
+
+const CreateDraftSessionBody = Type.Object({
+  workspaceId: Type.Optional(Type.String({ format: "uuid" })),
+  title: Type.Optional(Type.String({ maxLength: 200 })),
+});
 
 const CreateSessionBody = Type.Object({
   title: Type.Optional(Type.String({ maxLength: 200 })),
@@ -56,6 +68,62 @@ async function findSessionForUser(
 }
 
 export async function sessionRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/v1/agent/model", async () => ({ model: env.llmModel }));
+  // Session-first New Project entry. Creates a visible draft project plus the
+  // session in one transaction; nothing is status='created' until confirm.
+  app.post(
+    "/v1/sessions",
+    { schema: { body: CreateDraftSessionBody } },
+    async (request, reply) => {
+      const auth = request.auth!;
+      const body = request.body as CreateDraftSessionRequest;
+      const workspaceId = body.workspaceId ?? auth.workspaces[0]?.workspaceId;
+      if (!workspaceId) return reply.code(400).send({ error: "no_workspace" });
+
+      const membership = requireWorkspaceRole(auth, workspaceId, [
+        "owner",
+        "admin",
+        "member",
+      ]);
+      if (!membership) return reply.code(403).send({ error: "forbidden" });
+
+      const created = await db.transaction(async (tx) => {
+        const [project] = await tx
+          .insert(projects)
+          .values({
+            workspaceId,
+            name: "New project",
+            type: "frontend",
+            status: "draft",
+            createdBy: auth.user.id,
+          })
+          .returning();
+        if (!project) throw new Error("Failed to create draft project");
+
+        const [session] = await tx
+          .insert(agentSessions)
+          .values({
+            workspaceId,
+            projectId: project.id,
+            userId: auth.user.id,
+            title: body.title ?? "New session",
+            status: "idle",
+          })
+          .returning();
+        if (!session) throw new Error("Failed to create session");
+
+        return { project, session };
+      });
+
+      const response: CreateDraftSessionResponse = {
+        session: toSummary(created.session),
+        projectId: created.project.id,
+        draft: true,
+      };
+      return reply.code(201).send(response);
+    },
+  );
+
   app.post(
     "/v1/projects/:projectId/sessions",
     { schema: { body: CreateSessionBody } },
@@ -120,6 +188,28 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     const session = await findSessionForUser(sessionId, auth.user.id);
     if (!session) return reply.code(404).send({ error: "not_found" });
     return toSummary(session);
+  });
+
+  app.post("/v1/sessions/:sessionId/internal-message", async (request, reply) => {
+    const auth = request.auth!;
+    const { sessionId } = request.params as { sessionId: string };
+    const body = request.body as { text?: string };
+    if (!body?.text || body.text.length > 4000) {
+      return reply.code(400).send({ error: "invalid_text" });
+    }
+    const session = await findSessionForUser(sessionId, auth.user.id);
+    if (!session) return reply.code(404).send({ error: "not_found" });
+    await sendAgentRun({ sessionId, text: body.text, kind: "internal" });
+    return { ok: true };
+  });
+
+  app.post("/v1/sessions/:sessionId/abort", async (request, reply) => {
+    const auth = request.auth!;
+    const { sessionId } = request.params as { sessionId: string };
+    const session = await findSessionForUser(sessionId, auth.user.id);
+    if (!session) return reply.code(404).send({ error: "not_found" });
+    await sendAgentControl({ sessionId, action: "abort" });
+    return { ok: true };
   });
 
   app.post(
@@ -262,4 +352,34 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     request.raw.on("close", cleanup);
     await flush();
   });
+
+  app.get(
+    "/v1/sessions/:sessionId/exploration/:fileName",
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { sessionId, fileName } = request.params as {
+        sessionId: string;
+        fileName: string;
+      };
+      const session = await findSessionForUser(sessionId, auth.user.id);
+      if (!session) return reply.code(404).send({ error: "not_found" });
+      if (!/^[A-Za-z0-9._-]+\.(png|jpe?g|webp)$/i.test(fileName)) {
+        return reply.code(400).send({ error: "invalid_file" });
+      }
+      const root = fileURLToPath(
+        new URL("../../../agent/data/exploration", import.meta.url),
+      );
+      const filePath = join(root, sessionId, fileName);
+      try {
+        const info = await stat(filePath);
+        if (!info.isFile()) return reply.code(404).send({ error: "not_found" });
+      } catch {
+        return reply.code(404).send({ error: "not_found" });
+      }
+      reply.header("cache-control", "private, max-age=300");
+      return reply
+        .type(fileName.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg")
+        .send(createReadStream(filePath));
+    },
+  );
 }

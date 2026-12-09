@@ -405,3 +405,273 @@ GET    /v1/gitea/repos
 - 架构：`docs/Clone-架构设计-v2-落地版.md`（§3 认证、§4 Gitea、§5 Postgres、§6 前端、§7 Pi SDK、§8 Midscene、§9 编排）。
 - 竞品：`docs/TestSprite-竞品拆解.md`（§2 功能地图、§3 领域模型、§4.3 API、§4.4 事件）、`docs/TestSprite-一页摘要.md`。
 - 代码：`backend/api/src/{main,auth,db,gitea,env}.ts`、`backend/api/src/routes/{projects,gitea}.ts`、`backend/db/src/{schema,client}.ts`、`backend/db/migrations/0000_warm_cerebro.sql`、`backend/agent/src/{session,tools,policy,smoke,main}.ts`、`backend/runner/src/main.ts`、`frontend/src/{App,keycloak,main}.tsx`、`packages/shared/src/index.ts`。
+
+## 增量更新（2026-12-07 晚间）
+
+- 创建闭环真实 UI 已通过：New Project → AskUserQuestion 4 问 → create_project 确认 → Draft→Created → resume。
+- Pending：confirm/reject/answer、CAS/幂等、迁移 0001 唯一索引、CORS Idempotency-Key。
+- Agent 控制右侧面板：control_panel → panel_state；前端自动切 Setup/Exploration/Plan、展开/收起；Plan 提案后自动切 Plan。
+- 上下文与计划：get_project_context 读项目/环境/仓库摘要/已有 plan cases；propose_test_plan 写 plan_versions/test_cases/test_case_steps；GET /v1/projects/:id/plan。
+- 重复覆盖提示：同一项目重复请求首页标题时，Agent 识别 plan v1 已含标题断言，给“新增/拆分/查看”三选项；选拆分生成 plan v2（3 条）。
+- 执行：plan apply/apply-and-run → execution + case results → pg-boss execution.run → runner 生成临时 Midscene config/YAML → runTestProject → 写 case 状态/report artifact → execution completed。
+- Runs 列表/详情页：2.5s 轮询状态/进度/失败分类/HTML report 路径。
+- 中文：静态 UI 与 Agent 新回复中文；品牌 Reintest；不复制计费促销块。
+
+## 增量更新（2026-12-08）：竞品/复刻验收对齐
+
+### 竞品关键交互（实拍）
+
+- 输入同一句 `帮我测试一下 https://www.orz.md/ai-novel-writer/ 页面的中英文切换功能`：
+  1. Agent 先 `Reading www.orz.md/ai-novel-writer/`（文本读取），右侧 Exploration 自动选中，`Not opened yet · 1 page read` + Pages Read + Code 空态。
+  2. 询问 2 问（覆盖范围 / 严格程度），选项带 Recommended/说明/真实子页名；提交后提议 `orz.md Pagekin`，自动切 Setup。
+  3. `Create Project` 后打开 `ts browser`，逐步显示 Opening/Click EN/Return H1/active switcher；Exploration 显示 `7 steps · 1 page read · 5 files read`、Pages Opened、Pages Read、Code，浏览器画面为 `No picture of this page`。
+- 侧栏 Recent Projects 每行 `...` 菜单：Testing（Sources/Test Cases/Test Runs/Insights）、Manage（Settings/Activity Log/Share）、Delete Project。
+- All Projects 行尾 `...`：Open in New Tab/Manage Project/Share/Run All Tests。
+
+### 复刻实现
+
+- `backend/agent/src/web.ts`：`readWebPage` 抓 HTML、提取 title/H1/headings/links/languageLinks/subpageLinks/text。
+- `backend/agent/src/web-tools.ts`：`read_web_page`（写 `web_page_read` + 切 Exploration）、`browser_open`、`browser_click`、`browser_read`。
+- `backend/agent/src/browser.ts`：每 session 一个 headless Chromium；导航/点击后 JPEG 截图到 `backend/agent/data/exploration/<sessionId>/`；每步写 `browser_step`（running/done/error、pageUrl、screenshot）和 `browser_page`；`__name` 问题通过字符串 `page.evaluate` 规避；10 分钟空闲关闭。
+- `backend/api/src/routes/sessions.ts`：鉴权截图路由 `GET /v1/sessions/:sessionId/exploration/:fileName`。
+- `backend/api/src/routes/projects.ts`：`GET /v1/projects/:projectId/environments`（刷新恢复环境 URL）、`DELETE /v1/projects/:projectId`。
+- 前端：ExplorationPanel（计数、浏览器 chrome、AuthImage 截图、当前步骤、Pages Opened/Read、Code）；BrowserStepsCard（对话内聚合 browser_* 步骤）；侧栏/表格项目操作菜单；`?tab=plan|setup` 深链。
+- Agent system prompt：URL 先读页面 → 基于真实页面问 2-3 问 → create_project → browser_open/click/read → propose_test_plan；不再问泛化的“是否建项目/项目名”。
+
+### 验证
+
+- 同一句输入复刻端已跑通：`read_web_page` → 三问 → `create_project`（Setup 提议）→ 真实浏览器 `browser_open/click`（截图可见）→ 15 条 plan proposal。
+- `pnpm -r typecheck` 通过。
+- 截图：`docs/parity/screenshots/{ts-exploration-live,ts-project-menu,clone-exploration-live,clone-project-menu,clone-plan-final}.png`。
+
+- 全流程复测截图：`docs/parity/screenshots/clone-exploration-final.png`（同一句输入，浏览器已切回中文页，计划 7 条）。
+
+## 2026-12-08 增量：对话步骤分组与面板页菜单
+
+### 对话（`frontend/src/pages/ProjectPage.tsx`）
+
+- `AgentStepsCard` 取代逐条 tool card：
+  - 头部状态 `执行中 / 等待你 / 已完成 · N 步`，`查看浏览器` 按钮切到 Exploration。
+  - `N 个其他步骤`：按 `toolCallId` 聚合 `tool_start`/`tool_end`，工具名映射为中文动作名，失败标注 `未成功，Agent 继续执行`。
+  - `浏览器 · N 个浏览器步骤`：由 `browser_step` 事件驱动，带当前 path。
+- `RealTranscript` 只在第一个工具/浏览器事件处渲染一次分组卡。
+
+### 右侧面板顶栏
+
+- `+`（`打开页面`）菜单：`来源 / 测试用例 / 测试运行 / 洞察`，带说明文案；点击外部/Esc 关闭（`pageMenuRef` + pointerdown/keydown）。
+- `来源`、`测试用例` 切面板 tab；`测试运行`、`洞察` 走 `useNavigate` 到 `/projects/:id/runs`。
+
+### Exploration 面板
+
+- 地址栏显示 `host + path`（去 scheme），状态 `运行中 / 已关闭 / 未打开`。
+- 关闭态画布中央 `浏览器已关闭` chip；有截图时仍显示真实截图。
+- `Pages Opened` 行只显示 path（host 在 section 右侧）；summary 在文件数为 0 时省略 `· N 个文件读取`。
+
+### 验证
+
+- `pnpm --filter @reintest/web typecheck` 通过。
+- 会话 `帮我测试一下 https://www.orz.md/ai-novel-writer/ 页面的中英文切换功能` 显示 `已完成 · 12 步` / `8 个其他步骤` / `浏览器 · 4 个浏览器步骤`。
+- `+` 菜单展开/外点关闭已在浏览器实测。
+- 截图：`docs/parity/screenshots/clone-exploration-final.png`、`clone-open-a-page.png`、`ts-exploration-closed.png`。
+
+### 已知限制
+
+- 步骤行暂不支持展开查看工具原始返回（事件未持久化返回原文）。
+- `View Browser` 后的 `Back to Latest` 未实现。
+
+## 2026-12-08 增量：按轮分组、问答卡、Plan 空态
+
+### 对话（`frontend/src/pages/ProjectPage.tsx`）
+
+- `groupTurns(events)`：以 `user_message` / `run_started` 切分轮次；每轮单独渲染 `AgentStepsCard`，头部为无边框灰字 `已完成 N 步 ⌄`（最后一步失败时 `已完成（最后一步未成功）`），默认折叠，右侧 `查看浏览器`。
+- `AnsweredCard`：读取 `pending_result`(`answered`) 的 `questions` + `result.answers/freeText`，渲染「灰问题 + 粗答案」。
+- `CreatedProjectCard`：读取 `pending_result`(`confirmed`) 的 `result.appliedArgs`，渲染 `已创建 <name>` + host/path。
+- 移除 `run_started`/`run_finished` 的行内状态行。
+
+### 问题卡（`frontend/src/components/PendingCard.tsx`）
+
+- 单选选项点击后自动进入下一题（`multiSelect` 不自动跳）。
+- 最后一题显示 `上一步` + `提交`；移除 `第 N/M 题` 文案。
+
+### Plan 面板（`PlanPanel`）
+
+- `total === 0` 时渲染空态：`未编写 ⓘ`、插画、`还没有测试计划`、说明、`规划测试` 按钮（有待答问题时禁用）。
+
+### 后端（`backend/api/src/routes/pending.ts`）
+
+- answer 分支的 `pending_result` 事件新增 `questions`（取自 `pending.args.questions` 或 `display.questions`），供前端回显问答。
+
+### 验证
+
+- `pnpm -r typecheck` 通过；API `tsx watch` 已自动重启。
+- 同一会话现在显示 `已完成 5 步` / `已完成 1 步` / `已完成 6 步` + `查看浏览器`，`已创建 orz.md Pagekin` 卡正常。
+- 空计划项目 `New project` 的计划面板显示空态与 `规划测试` 按钮。
+- 截图：`docs/parity/screenshots/clone-turns.png`、`clone-plan-empty.png`。
+
+### 已知限制
+
+- 旧会话的 `pending_result` 没有 `questions`，问答卡不回显。
+- 竞品运行中实时进度行（`Loading … <s> · <n> steps`）未实现。
+
+## 2026-12-08 增量：Setup 提案态与 Plan 有数据态
+
+### Setup 面板（`ProjectPage.tsx` `SetupPanel`）
+
+- 提案态顶部：`<name> · 待创建 ⓘ` + 说明 `没有测试账号时，只会测试公开页面。` + 右侧 `暂不` / `创建项目`（接 `handleReject` / `handleConfirm`）。
+- `类型` 由文本输入改为 `前端` / `后端` 分段控件。
+- 环境卡统一为只读展示：`<envName>` + `本次会话` 药丸（仅提案态）+ baseUrl + `No test account` + `添加测试账号`；去掉两个输入框与 `.setup-input-env` 样式。
+
+### 对话
+
+- `pending_result(answered)` 渲染 `AnsweredCard`；修复 `readQuestionsFromArgs` 只接受对象的问题，现在直接接受 `questions` 数组。
+- 删除 `handleConfirm` / `handleAnswer` 里的重复通知条（事件已渲染卡片），`reject` 仍保留通知。
+- 创建卡文案 `已创建 <name>` + host/path。
+
+### Plan 面板
+
+- 分组头新增 `· +N`（`group.cases.filter(isNew)`），与竞品 `4 tests · +4` 对齐。
+
+### 验证
+
+- `pnpm -r typecheck` 通过。
+- 新会话实测：4 类问题 → 提案（`书童 Pagekin 中英切换 · 待创建`）→ 创建 → 真实浏览器中英往返 → 6 条用例计划。
+- 问答卡、创建卡、Plan 分组 `+N` 均已在浏览器确认。
+- 截图：`docs/parity/screenshots/clone-setup-proposed.png`、`clone-plan-populated.png`。
+
+### 已知限制
+
+- 实时进度行、步骤展开详情、`Back to Latest`、`More Options` 未实现。
+
+## 2026-12-08 增量：步骤展开详情与实时进度
+
+### 后端
+
+- `backend/agent/src/worker.ts`
+  - `tool_start` 事件新增 `args`（`summarizeToolArgs(toolName, args)`，仅 `read_web_page|browser_*|gitea_*|get_repo_summary` 白名单，取 `url/target/query/path/fullName`）。
+  - `tool_end` 事件新增 `detail`（`summarizeToolResult`，拼接 content text，截断 1200 字）与 `durationMs`。
+- `backend/agent/src/browser.ts`
+  - 新增 `summarizeSnapshot`；`browser_open` / `browser_click` / `browser_read` 的 done 事件带 `detail`（URL、标题、H1、前 6 个章节、正文前 600 字）。
+
+### 前端
+
+- `StepRow` 组件：有 detail 时渲染 `<details>` 折叠行，展开显示 `pre.agent-step-detail`；无 detail 保持单行。
+- `BrowserStepView` / `ToolStepView` 增加 `detail`、`durationMs`、`args`。
+- `AgentStepsCard` 头部：运行中 `执行中 · <当前步骤> … <秒>s · <总步数>`（`setInterval` 1s 心跳 + 首次观测时间戳），等待 `等待你 · N 步`，结束 `已完成 N 步` / `已完成（最后一步未成功） N 步`。
+- `.agent-step-url` 增加省略号截断。
+
+### 验证
+
+- 新会话实测到实时行 `执行中 · 切换右侧面板 … 0s · 1 步`。
+- `点击 EN` 步骤展开可见 `URL / 标题 / H1 / 章节 / 正文摘要`。
+- `pnpm -r typecheck` 通过。
+- 截图：`docs/parity/screenshots/clone-step-detail.png`。
+
+## 2026-12-08 增量：用例展开与 Sources 面板页
+
+### Plan
+
+- `PlanCase` 增加 `goal` / `stepList`；`/v1/projects/:id/plan` 的 `description` 与 `steps` 直接映射。
+- `PlanPanel`：用例行改为「checkbox + 可点击主体」，展开显示 `目标`（`description`）与 `步骤`（编号 + 动作 ✻ / 断言 ⚑ 图标）；`openCases` 状态按 `caseKey` 记录。
+
+### Sources 面板页
+
+- 新增 `SourcesPanel`（`ProjectPage.tsx`）：`?page=sources` 时替换整个右侧面板。
+  - 头部：`来源` tab + 关闭、后退/前进（禁用）、`复制此页链接`。
+  - 工具条：`搜索来源`、`规划测试`（发送「帮我为这个项目规划测试」）、`添加来源`（打开 Gitea 仓库选择器）。
+  - 内容：`代码`（已连接/未连接）、`文档`（未连接 + `上传文档` 占位）。
+- 入口：侧栏项目菜单 `来源`（`App.tsx` → `?page=sources`）、面板 `+` 菜单 `来源`。
+- 新样式：`.panel-page-*`、`.sources-*`、`.plan-case-*`、`.plan-detail-*`、`.plan-step-*`。
+
+### 验证
+
+- `pnpm -r typecheck` 通过。
+- 浏览器实测：`?page=sources` 显示来源页；点击关闭回到 `设置/探索/计划`；Plan 用例展开显示目标与 4 条步骤（✻/⚑）。
+- 截图：`docs/parity/screenshots/clone-plan-case.png`、`clone-sources-page.png`。
+
+## 2026-12-08 增量：运行详情页
+
+### 后端
+
+- `GET /v1/executions/:executionId`（`backend/api/src/routes/executions.ts`）新增按项目 join `test_cases`（经 `plan_versions`→`plans`），为每条 case 结果补 `title` / `priority` / `categorySlug`。
+
+### 前端（`frontend/src/pages/RunsPage.tsx`）
+
+- `RunDetailPage` 重写：
+  - 头部 `手动 · 环境 default · 时间` + `复制此页链接`；
+  - 一句话总结 + 五个统计块（通过率/通过/失败/阻塞/总数，前端按 case 状态计算）；
+  - 失败卡：`N 条测试失败` + `failureSignature`；
+  - `下面的列表是这次运行的结果…` 提示；
+  - 用例卡片列表：状态徽标 + 标题 + `caseKey` + 失败原因 + 步骤明细（保留原 `step-list`）。
+- 移除未使用的 `Fragment` 引入；`ExecutionDetail.cases` 增加 `title/priority/categorySlug`。
+- 新样式：`.run-intro`、`.run-stat-row`、`.run-stat`、`.run-failure-card`、`.run-note`、`.run-case*`。
+
+### 验证
+
+- `pnpm -r typecheck` 通过。
+- 实测 `/projects/<id>/runs/<id>`：显示 `0% / 0 / 4 / 0 / 4`、`4 条测试失败`、四条用例标题与步骤明细（标题来自后端 join）。
+- 截图：`docs/parity/screenshots/clone-run-detail.png`。
+
+## 2026-12-08 增量：Map 视图、重跑、报告、多页面板
+
+### 后端（`backend/api/src/routes/executions.ts`）
+
+- `POST /v1/executions/:executionId/rerun`：`{failedOnly}`，复制用例选择、新建执行与结果行、按 caseKey 取计划步骤重新入队 `execution_run`。
+- `GET /v1/executions/:executionId/artifacts/:artifactId`：校验产物属于该执行且路径位于 `runner/midscene_run`，以流返回（`Cache-Control: private`）。
+- `GET /v1/projects/:projectId/executions` 增加 `passed/failed/total` 计数（按 `execution_case_results.status` 分组）。
+
+### 前端
+
+- `RunsPage`（`frontend/src/pages/RunsPage.tsx`）
+  - 列表：`环境 | 结果 | 时间`，`最新` 标记、`重新运行 ⌄`（重跑失败/全部）、搜索框、相对时间。
+  - 详情：`列表视图 / 地图视图`；失败卡新增 `重跑失败用例` / `让 Agent 看看` / `查看报告`。
+  - `RunMap`：从步骤文本抽 URL（ASCII URL 正则 + 去掉根路径尾斜杠），生成节点/边、`N 条测试 · M 次访问`、缩放与适应。
+- `ProjectPage`
+  - 面板页签：`pages: PanelPageState[]` + `activePage`，`openPage/closePage/pageLabel`，`?page=sources|runs|run` 深链，`sessionStorage` 持久化（`reintest:pages:<projectId>`）。
+  - 新增 `RunsPanel` / `RunPanel` 面板内视图；`SourcesPanel` 去掉自带头部，改由页签条承载。
+  - `打开页面` 菜单与侧栏导航改为打开面板页。
+- `Sidebar` 新增 `onNav`，项目模式下的来源/测试用例/测试运行/洞察/设置/分享不再是死按钮。
+
+### 验证
+
+- `pnpm -r typecheck` 通过。
+- 实测：三页签并存与刷新恢复；重跑生成新执行；报告以 blob 打开；地图视图渲染单节点。
+
+## 2026-12-08 增量：验收反馈修复
+
+### 顶部栏
+
+- `ProjectPage`：页签从独立 `.panel-pages` 行移入 `.panel-tabs`，顺序为 `设置/探索/计划/<页签>/+`。
+- 页面 chrome（后退/前进/复制此页链接）改为 `.panel-page-chrome`，仅在 `activePage` 时渲染。
+
+### 应用反馈
+
+- 新增 `toast` 状态 + `.app-toast`；`handleApplyPlan` 成功显示 `计划已应用(，测试开始运行)` 并提供 `查看运行` 链接，失败显示后端 `error`。
+- `PlanPanel` 增加 `status` prop：非 `proposed` 时只读（无勾选框/新徽标/`+N`），工具栏为 `编辑测试计划` / `运行 N 条测试`；tab 徽标仅在 `proposed` 时显示。
+
+### Project 外
+
+- `ProjectsPage`：搜索、状态筛选下拉、排序方向、来源 tab、每页条数、翻页、空态行全部接线（`useMemo` 过滤 + 分页）。
+- `Sidebar`：projects 模式导航接 `onNavTop`；新增 `.user-menu-plan`（Free plan）与 `升级工作区套餐`；所有用户菜单项接线（`onProfile` 走 Keycloak account，其余 `onUnavailable`）。
+- `App`：Layout 级 toast，`onUnavailable` 统一显示「X 暂未开放」。
+
+## 2026-12-08 增量：工作区/个人资料/外观 + 五个项目外页面
+
+### 后端（`backend/api/src/routes/workspaces.ts` 新增）
+
+- `POST /v1/workspaces`：建工作区 + owner membership。
+- `PATCH /v1/workspaces/:workspaceId`：owner/admin 重命名。
+- `GET /v1/workspaces/:workspaceId/members`：成员 + 角色。
+- `GET /v1/workspaces/:workspaceId/usage`：项目/会话/运行/用例/结果的计数。
+- `GET /v1/workspaces/:workspaceId/activity`：项目创建、运行、会话的合并时间线。
+
+### 前端
+
+- `app-data.tsx`：`activeWorkspaceId`（localStorage 持久化）、`workspaces`、`setActiveWorkspace`、`reloadMe`；工作区切换后自动重新拉项目。
+- `theme.ts`：`readTheme` / `applyTheme`，`data-theme` 挂在 `<html>`；`styles.css` 把浅色调色板变量化并新增 `[data-theme="dark"]` 覆盖（含 `background:#fff` → `var(--card)` 等 51 处替换）。
+- `Sidebar`：用户菜单改为子菜单结构（工作区列表 / 浅色深色），移除邀请成员、升级套餐、Cookie 设置。
+- 新页面：`HomePage`、`GetStartedPage`、`TestListsPage`、`TestSchedulesPage`、`SettingsPage`、`ProfilePage`、`ActivityPage`；`App.tsx` 增加 `/home`、`/get-started`、`/test-lists`、`/test-schedules`、`/settings`、`/profile`、`/activity` 路由与创建工作区弹窗。
+
+### 验证
+
+- `pnpm -r typecheck` 通过。
+- 实测：创建工作区「测试工作区」→ 切换 → 侧栏显示新工作区且项目为空 → 切回 Personal 项目恢复；外观切到深色再切回；首页/开始使用/测试列表/测试排期/设置/个人资料/工作区动态均渲染真实数据。
