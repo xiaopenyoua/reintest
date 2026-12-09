@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
 
-type SettingsTab = "general" | "members" | "plan" | "usage" | "integrations" | "apiKeys";
+type SettingsTab = "general" | "members" | "usage" | "integrations" | "apiKeys";
 
 interface MemberRow {
   userId: string;
@@ -35,19 +35,9 @@ interface ApiKeyRow {
 const TABS: Array<{ key: SettingsTab; label: string }> = [
   { key: "general", label: "常规" },
   { key: "members", label: "成员" },
-  { key: "plan", label: "套餐" },
   { key: "usage", label: "使用量" },
   { key: "integrations", label: "集成" },
   { key: "apiKeys", label: "API 密钥" },
-];
-
-const PLAN_FEATURES = [
-  { label: "项目", value: "不限" },
-  { label: "环境", value: "每个项目 1 个" },
-  { label: "测试用例", value: "不限" },
-  { label: "测试运行", value: "不限" },
-  { label: "成员", value: "工作区成员" },
-  { label: "代码仓", value: "Gitea" },
 ];
 
 function formatTime(value: string | null): string {
@@ -62,7 +52,6 @@ export function SettingsPage() {
     const allowed: SettingsTab[] = [
       "general",
       "members",
-      "plan",
       "usage",
       "integrations",
       "apiKeys",
@@ -254,34 +243,6 @@ export function SettingsPage() {
                     <td colSpan={3} className="muted">还没有成员。</td>
                   </tr>
                 )}
-              </tbody>
-            </table>
-          </section>
-        )}
-
-        {tab === "plan" && (
-          <section className="settings-card">
-            <div className="settings-plan-head">
-              <div>
-                <span className="badge badge-outline">当前套餐</span>
-                <h2>自托管 Alpha</h2>
-                <p className="muted">本部署不涉及计费，额度以工作区实际资源为准。</p>
-              </div>
-            </div>
-            <table className="projects-table settings-table">
-              <thead>
-                <tr>
-                  <th>能力</th>
-                  <th>规格</th>
-                </tr>
-              </thead>
-              <tbody>
-                {PLAN_FEATURES.map((feature) => (
-                  <tr key={feature.label}>
-                    <td>{feature.label}</td>
-                    <td>{feature.value}</td>
-                  </tr>
-                ))}
               </tbody>
             </table>
           </section>
