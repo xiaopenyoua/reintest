@@ -22,6 +22,7 @@ import {
   Loader2,
   Maximize2,
   MoreHorizontal,
+  Network,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
@@ -44,6 +45,7 @@ import { Composer } from "../components/Composer";
 import { SLASH_COMMANDS } from "../commands";
 import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
+import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
 import { buildPlaywrightCode } from "../playwright-code";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { usePendingAction } from "../usePendingAction";
@@ -64,6 +66,7 @@ import {
   type PendingQuestion,
 } from "../pending";
 import { mockQuestionPending, type PlanGroup, type SessionRow } from "../data/mock";
+import { mockDispatchEvents } from "../data/mock-dispatch";
 
 interface ProjectPageProps {
   projectId?: string;
@@ -5733,6 +5736,9 @@ function collectToolSteps(events: SessionEvent[]): ToolStepView[] {
   const map = new Map<string, ToolStepView>();
   for (const event of events) {
     if (event.type !== "tool_start" && event.type !== "tool_end") continue;
+    // Child-agent tool activity belongs to the live dispatch panel; the chat
+    // timeline keeps showing the orchestrator's own steps.
+    if (Number(event.payload.depth ?? 0) > 0) continue;
     const name = String(event.payload.toolName ?? "");
     if (isBrowserTool(name)) continue;
     const id = String(event.payload.toolCallId ?? `tool-${event.seq}`);
@@ -6227,11 +6233,17 @@ export function ProjectPage({
   const [pages, setPages] = useState<PanelPageState[]>([]);
   const [pagesReady, setPagesReady] = useState(false);
   const [activePage, setActivePage] = useState<string | null>(null);
-  const requestedTab = searchParams.get("tab");  const initialTab =
-    requestedTab === "setup" || requestedTab === "exploration" || requestedTab === "plan"
+  const requestedTab = searchParams.get("tab");
+  const initialTab =
+    requestedTab === "setup" ||
+    requestedTab === "exploration" ||
+    requestedTab === "plan" ||
+    (requestedTab === "agents" && mode === "session")
       ? requestedTab
       : "setup";
-  const [panelTab, setPanelTab] = useState<"setup" | "exploration" | "plan">(initialTab);
+  const [panelTab, setPanelTab] = useState<
+    "setup" | "exploration" | "plan" | "agents"
+  >(initialTab);
   const [value, setValue] = useState("");
   const [agentModel, setAgentModel] = useState("");
   const [composerAttachments, setComposerAttachments] = useState<ComposerAttachment[]>([]);
@@ -7025,6 +7037,10 @@ export function ProjectPage({
     setPanelTab(initialTab);
   }, [mode, requestedTab]);
 
+  useEffect(() => {
+    if (mode !== "session" && panelTab === "agents") setPanelTab("setup");
+  }, [mode, panelTab]);
+
   const latestProposal = [...events]
     .reverse()
     .find((event) => event.type === "plan_proposal");
@@ -7379,6 +7395,20 @@ export function ProjectPage({
                 </span>
               )}
             </button>
+            {mode === "session" && (
+              <button
+                className={`panel-tab icon-only ${panelTab === "agents" && !activePage ? "active" : ""}`}
+                title="Agent 调度"
+                aria-label="Agent 调度"
+                onClick={() => {
+                  setActivePage(null);
+                  setPanelTab("agents");
+                }}
+              >
+                <Network size={15} />
+                {isRunning && <span className="tab-live-dot" />}
+              </button>
+            )}
             <span className="panel-tabs-divider" />
             <div className="panel-tabs-scroll">
             {pages.map((page) => (
@@ -7576,6 +7606,12 @@ export function ProjectPage({
                     onSend("帮我为这个项目规划测试");
                   }
             }
+          />
+        )}
+        {panelTab === "agents" && mode === "session" && (
+          <AgentDispatchPanel
+            events={isPreview ? mockDispatchEvents : events}
+            sessionId={sessionId ?? (isPreview ? "preview" : undefined)}
           />
         )}
         </>

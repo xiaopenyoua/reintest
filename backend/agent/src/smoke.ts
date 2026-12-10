@@ -5,8 +5,8 @@ const session = await createReintestSession({ inMemory: true });
 const unsubscribe = session.subscribe(async (event) => {
   switch (event.type) {
     case "message_update":
-      if (event.assistantMessageEvent.type === "text_delta") {
-        process.stdout.write(event.assistantMessageEvent.delta);
+      if (event.assistantMessageEvent?.type === "text_delta") {
+        process.stdout.write(event.assistantMessageEvent.delta ?? "");
       }
       break;
     case "tool_execution_start":

@@ -12,6 +12,7 @@
   "dependencies": {
     "@fastify/cors": "11.4.3",
     "@reintest/db": "workspace:*",
+    "@reintest/runtime-config": "workspace:*",
     "@reintest/shared": "workspace:*",
     "dotenv": "18.0.10",
     "drizzle-orm": "0.45.4",

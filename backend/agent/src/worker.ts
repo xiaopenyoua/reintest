@@ -1,16 +1,23 @@
+import { createHash, randomUUID } from "node:crypto";
 import { PgBoss } from "pg-boss";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import {
   agentSessions,
   pendingActions,
   projects,
   repoSnapshots,
-  sessionEvents,
 } from "@reintest/db";
 import { PENDING_RESULT_MARKER } from "@reintest/shared";
 import { db, pool } from "./db.js";
 import { env } from "./env.js";
 import { createReintestSession } from "./session.js";
+import { appendAgentEvent } from "./pending.js";
+import { loadWorkspaceAgents, pickOrchestrator } from "./agents/registry.js";
+import {
+  summarizeMessage,
+  summarizeToolArgs,
+  summarizeToolResult,
+} from "./agents/event-utils.js";
 
 interface AgentRunJob {
   sessionId: string;
@@ -21,90 +28,17 @@ interface AgentRunJob {
 const QUEUE = "agent.run";
 const CONTROL_QUEUE = "agent.control";
 
-const runningSessions = new Map<string, { abort: () => Promise<void> }>();
+const runningSessions = new Map<
+  string,
+  { abort: () => Promise<void> | void }
+>();
 
-async function appendEvent(
+const appendEvent = (
   sessionId: string,
   type: string,
   payload: Record<string, unknown>,
   actor = "agent",
-): Promise<number> {
-  return db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(agentSessions)
-      .set({
-        lastSeq: sql`${agentSessions.lastSeq} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(eq(agentSessions.id, sessionId))
-      .returning();
-    if (!updated) throw new Error(`session ${sessionId} disappeared`);
-    await tx.insert(sessionEvents).values({
-      sessionId,
-      seq: updated.lastSeq,
-      type,
-      actor,
-      payload,
-    });
-    return updated.lastSeq;
-  });
-}
-
-function summarizeMessage(message: unknown): Record<string, unknown> {
-  if (!message || typeof message !== "object") return { message: String(message) };
-  const value = message as {
-    role?: string;
-    content?: unknown;
-    usage?: unknown;
-  };
-  const content = Array.isArray(value.content)
-    ? value.content.map((part) => {
-        if (
-          part &&
-          typeof part === "object" &&
-          "type" in part &&
-          (part as { type?: string }).type === "text" &&
-          "text" in part
-        ) {
-          return { type: "text", text: (part as { text: string }).text };
-        }
-        return { type: (part as { type?: string })?.type ?? "unknown" };
-      })
-    : value.content;
-  return { role: value.role, content, usage: value.usage };
-}
-
-function summarizeToolResult(result: unknown): string {
-  if (!result || typeof result !== "object") return "";
-  const content = (result as { content?: unknown }).content;
-  if (!Array.isArray(content)) return "";
-  const text = content
-    .map((part) => {
-      if (part && typeof part === "object" && "text" in part) {
-        return String((part as { text: unknown }).text ?? "");
-      }
-      return "";
-    })
-    .join("\n")
-    .trim();
-  return text.length > 1200 ? `${text.slice(0, 1200)}…` : text;
-}
-
-function summarizeToolArgs(toolName: string, args: unknown): string {
-  if (args === null || args === undefined) return "";
-  if (toolName === "run_specialist" && typeof args === "object") {
-    const value = args as Record<string, unknown>;
-    return `${String(value.role ?? "specialist")}: ${String(value.task ?? "").slice(0, 240)}`;
-  }
-  if (!/^(read_web_page|browser_|gitea_|get_repo_summary)/.test(toolName)) return "";
-  if (typeof args === "string") return args.slice(0, 300);
-  if (typeof args !== "object") return "";
-  const value = args as Record<string, unknown>;
-  for (const key of ["url", "target", "query", "path", "fullName"]) {
-    if (typeof value[key] === "string") return String(value[key]).slice(0, 300);
-  }
-  return "";
-}
+): Promise<number> => appendAgentEvent(sessionId, type, payload, actor);
 
 async function repoContextFor(projectId: string | null): Promise<string> {
   if (!projectId) return "";
@@ -180,65 +114,130 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       );
     }
 
+    const agents = await loadWorkspaceAgents(row.session.workspaceId);
+    const orchestrator = pickOrchestrator(agents);
+    const agentRunId = randomUUID();
+    const agentRunStartedAt = Date.now();
+    const snapshotAgents = agents.map((agent) => ({
+      key: agent.key,
+      name: agent.name,
+      description: agent.description,
+      runtime: agent.runtime,
+      model: agent.model,
+      soul: agent.soul,
+      tools: agent.tools,
+      subagents: agent.subagents,
+      isOrchestrator: agent.isOrchestrator,
+      enabled: agent.enabled,
+      version: agent.version,
+    }));
+    const configHash = createHash("sha256")
+      .update(JSON.stringify(snapshotAgents))
+      .digest("hex");
+    const agentSnapshot = {
+      capturedAt: new Date().toISOString(),
+      configHash,
+      source: agents.every((agent) => agent.id.startsWith("default:"))
+        ? "builtin"
+        : "workspace",
+      agents: snapshotAgents,
+    };
+
+    await appendEvent(job.sessionId, "agent_run_started", {
+      runId: agentRunId,
+      agentKey: orchestrator.key,
+      agentName: orchestrator.name,
+      role: "orchestrator",
+      runtime: "pi",
+      model: orchestrator.model,
+      version: orchestrator.version,
+      configHash,
+      parentRunId: null,
+      depth: 0,
+      task: job.text.slice(0, 1200),
+    });
+
     const repoContext = await repoContextFor(row.projectId);
     const projectContext = row.projectName
       ? `Project: ${row.projectName}${row.instructions ? `\nInstructions: ${row.instructions}` : ""}`
       : "";
     const suffix = [projectContext, repoContext].filter(Boolean).join("\n\n");
 
-    const session = await createReintestSession({
-      sessionFile: row.session.piSessionFile ?? undefined,
-      systemPromptSuffix: suffix || undefined,
-      sessionId: job.sessionId,
-    });
-    runningSessions.set(job.sessionId, session);
-
-    const unsubscribe = session.subscribe(async (event) => {
-      try {
-        switch (event.type) {
-          case "message_end":
-            await appendEvent(job.sessionId, "message", {
-              message: summarizeMessage(event.message),
-            });
-            break;
-          case "tool_execution_start":
-            await appendEvent(job.sessionId, "tool_start", {
-              toolCallId: event.toolCallId,
-              toolName: event.toolName,
-              args: summarizeToolArgs(event.toolName, event.args),
-            });
-            break;
-          case "tool_execution_end":
-            await appendEvent(job.sessionId, "tool_end", {
-              toolCallId: event.toolCallId,
-              toolName: event.toolName,
-              isError: event.isError,
-              durationMs: event.durationMs ?? null,
-              detail: summarizeToolResult(event.result),
-            });
-            break;
-          case "agent_settled":
-            await appendEvent(job.sessionId, "run_settled", {});
-            break;
-        }
-      } catch (error) {
-        console.error("[agent] failed to persist event", event.type, error);
-      }
-    });
+    let session: Awaited<ReturnType<typeof createReintestSession>> | null = null;
+    let unsubscribe: () => void = () => undefined;
 
     try {
+      session = await createReintestSession({
+        sessionFile: row.session.piSessionFile ?? undefined,
+        systemPromptSuffix: suffix || undefined,
+        sessionId: job.sessionId,
+        definition: orchestrator,
+        agents,
+        agentRunId,
+      });
+      runningSessions.set(job.sessionId, session);
+
+      unsubscribe = session.subscribe(async (event) => {
+        try {
+          switch (event.type) {
+            case "message_end":
+              await appendEvent(job.sessionId, "message", {
+                message: summarizeMessage(event.message),
+                agentKey: orchestrator.key,
+                agentRunId,
+              });
+              break;
+            case "tool_execution_start":
+              await appendEvent(job.sessionId, "tool_start", {
+                toolCallId: event.toolCallId,
+                toolName: event.toolName,
+                args: summarizeToolArgs(event.toolName, event.args),
+                agentKey: orchestrator.key,
+                agentRunId,
+              });
+              break;
+            case "tool_execution_end":
+              await appendEvent(job.sessionId, "tool_end", {
+                toolCallId: event.toolCallId,
+                toolName: event.toolName,
+                isError: event.isError,
+                durationMs: event.durationMs ?? null,
+                detail: summarizeToolResult(event.result),
+                agentKey: orchestrator.key,
+                agentRunId,
+              });
+              break;
+            case "agent_settled":
+              await appendEvent(job.sessionId, "run_settled", {});
+              break;
+          }
+        } catch (error) {
+          console.error("[agent] failed to persist event", event.type, error);
+        }
+      });
+
       await session.prompt(job.text);
-      const piSessionId = session.sessionManager.getSessionId();
-      const piSessionFile = session.sessionManager.getSessionFile();
+      const runtimeSessionId = session.getRuntimeSessionId();
+      const sessionFile = session.getSessionFile();
+      const updates: Partial<typeof agentSessions.$inferInsert> = {
+        status: "idle",
+        runtime: "pi",
+        runtimeSessionId,
+        piSessionId: runtimeSessionId,
+        ...(sessionFile ? { piSessionFile: sessionFile } : {}),
+        agentSnapshot,
+        updatedAt: new Date(),
+      };
       await db
         .update(agentSessions)
-        .set({
-          status: "idle",
-          piSessionId,
-          piSessionFile,
-          updatedAt: new Date(),
-        })
+        .set(updates)
         .where(eq(agentSessions.id, job.sessionId));
+      await appendEvent(job.sessionId, "agent_run_finished", {
+        runId: agentRunId,
+        agentKey: orchestrator.key,
+        status: "completed",
+        durationMs: Date.now() - agentRunStartedAt,
+      });
       const waiting = await db
         .select()
         .from(pendingActions)
@@ -284,6 +283,13 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         .update(agentSessions)
         .set({ status: "error", stopReason: message, updatedAt: new Date() })
         .where(eq(agentSessions.id, job.sessionId));
+      await appendEvent(job.sessionId, "agent_run_finished", {
+        runId: agentRunId,
+        agentKey: orchestrator.key,
+        status: "error",
+        durationMs: Date.now() - agentRunStartedAt,
+        error: message,
+      });
       await appendEvent(job.sessionId, "run_finished", {
         stopReason: "error",
         error: message,
@@ -292,7 +298,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
     } finally {
       runningSessions.delete(job.sessionId);
       unsubscribe();
-      await session.dispose();
+      if (session) await session.dispose();
     }
   });
 }
@@ -301,6 +307,7 @@ const boss = new PgBoss({
   connectionString: env.databaseUrl,
   schema: "pgboss",
   useListenNotify: true,
+  max: Math.max(1, Number(process.env.PG_BOSS_POOL_MAX) || 2),
 });
 
 boss.on("error", (error: Error) => {

@@ -3,7 +3,12 @@ import { Pool } from "pg";
 import * as schema from "./schema.js";
 
 export function createDb(connectionString: string) {
-  const pool = new Pool({ connectionString, max: 10 });
+  const max = Number(process.env.PG_POOL_MAX ?? 4);
+  const pool = new Pool({
+    connectionString,
+    max: Number.isFinite(max) && max > 0 ? max : 4,
+    connectionTimeoutMillis: 15_000,
+  });
   pool.on("error", (error) => {
     console.error("[db] unexpected idle client error", error);
   });

@@ -11,14 +11,20 @@ if (!url || !realm || !clientId) {
 export const keycloak = new Keycloak({ url, realm, clientId });
 
 let initPromise: Promise<boolean> | undefined;
+let initialized = false;
 
 export function initKeycloak(): Promise<boolean> {
-  initPromise ??= keycloak.init({
-    onLoad: "login-required",
-    checkLoginIframe: false,
-    pkceMethod: false,
-    scope: "openid profile email",
-  });
+  initPromise ??= keycloak
+    .init({
+      onLoad: "login-required",
+      checkLoginIframe: false,
+      pkceMethod: false,
+      scope: "openid profile email",
+    })
+    .then((authenticated) => {
+      initialized = true;
+      return authenticated;
+    });
   return initPromise;
 }
 
@@ -41,7 +47,7 @@ export async function authFetch(
     headers.set("Content-Type", "application/json");
   }
   const response = await fetch(input, { ...init, headers });
-  if (response.status === 401) {
+  if (response.status === 401 && initialized) {
     await keycloak.login();
   }
   return response;

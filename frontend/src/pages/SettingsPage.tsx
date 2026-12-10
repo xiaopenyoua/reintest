@@ -3,8 +3,15 @@ import { Check, Copy, GitBranch, KeyRound, Plus, Users } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
+import { AgentSettingsPanel } from "../components/AgentSettingsPanel";
 
-type SettingsTab = "general" | "members" | "usage" | "integrations" | "apiKeys";
+type SettingsTab =
+  | "general"
+  | "members"
+  | "usage"
+  | "integrations"
+  | "apiKeys"
+  | "agents";
 
 interface MemberRow {
   userId: string;
@@ -34,6 +41,7 @@ interface ApiKeyRow {
 
 const TABS: Array<{ key: SettingsTab; label: string }> = [
   { key: "general", label: "常规" },
+  { key: "agents", label: "Agent" },
   { key: "members", label: "成员" },
   { key: "usage", label: "使用量" },
   { key: "integrations", label: "集成" },
@@ -51,6 +59,7 @@ export function SettingsPage() {
     const requested = searchParams.get("tab");
     const allowed: SettingsTab[] = [
       "general",
+      "agents",
       "members",
       "usage",
       "integrations",
@@ -73,23 +82,37 @@ export function SettingsPage() {
   const [copied, setCopied] = useState(false);
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [agentDirty, setAgentDirty] = useState(false);
   const workspaceId = data.activeWorkspaceId;
   const workspace = data.workspaces.find((item) => item.workspaceId === workspaceId);
+
+  const changeTab = (next: SettingsTab) => {
+    if (next === tab) return;
+    if (
+      tab === "agents" &&
+      agentDirty &&
+      !window.confirm("Agent 有未保存的修改，放弃并切换到其他设置？")
+    ) {
+      return;
+    }
+    setTab(next);
+    if (tab === "agents") setAgentDirty(false);
+  };
 
   useEffect(() => {
     setName(workspace?.name ?? "");
   }, [workspace?.name]);
 
   const loadKeys = useCallback(async () => {
-    if (!workspaceId) return;
+    if (!workspaceId || data.isPreview) return;
     const response = await authFetch(
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
     );
     if (response.ok) setKeys((await response.json()) as ApiKeyRow[]);
-  }, [workspaceId]);
+  }, [workspaceId, data.isPreview]);
 
   useEffect(() => {
-    if (!workspaceId) return;
+    if (!workspaceId || data.isPreview) return;
     let cancelled = false;
     void (async () => {
       const [memberResponse, usageResponse] = await Promise.all([
@@ -170,7 +193,7 @@ export function SettingsPage() {
           <button
             key={item.key}
             className={`settings-nav-item ${tab === item.key ? "active" : ""}`}
-            onClick={() => setTab(item.key)}
+            onClick={() => changeTab(item.key)}
           >
             {item.label}
           </button>
@@ -208,6 +231,30 @@ export function SettingsPage() {
               <span>你的角色</span>
               <span>{workspace?.role ?? "—"}</span>
             </div>
+          </section>
+        )}
+
+        {tab === "agents" && (
+          <section className="settings-card agent-settings-card">
+            <div className="settings-card-head">
+              <strong>Agent 管理</strong>
+              <span className="muted small">
+                编辑 Soul、工具与子 Agent 编排；修改在下一次会话运行时生效。
+              </span>
+            </div>
+            {workspaceId ? (
+              <AgentSettingsPanel
+                workspaceId={workspaceId}
+                preview={data.isPreview}
+                canEdit={
+                  !data.isPreview &&
+                  ["owner", "admin"].includes(String(workspace?.role ?? ""))
+                }
+                onDirtyChange={setAgentDirty}
+              />
+            ) : (
+              <p className="muted">请先选择一个工作区。</p>
+            )}
           </section>
         )}
 

@@ -1,5 +1,6 @@
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -191,6 +192,9 @@ export const agentSessions = pgTable(
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
     title: text("title"),
     model: text("model"),
+    runtime: text("runtime").notNull().default("pi"),
+    runtimeSessionId: text("runtime_session_id"),
+    agentSnapshot: jsonb("agent_snapshot").$type<Record<string, unknown>>(),
     piSessionId: text("pi_session_id"),
     piSessionFile: text("pi_session_file"),
     status: text("status").notNull().default("idle"),
@@ -201,6 +205,43 @@ export const agentSessions = pgTable(
     ...timestamps,
   },
   (t) => [index("agent_sessions_project_idx").on(t.projectId)],
+);
+
+export const agents = pgTable(
+  "agents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    runtime: text("runtime").notNull().default("pi"),
+    model: text("model"),
+    soul: text("soul").notNull().default(""),
+    tools: jsonb("tools").$type<string[]>().default([]).notNull(),
+    subagents: jsonb("subagents")
+      .$type<Array<{ key: string; description: string }>>()
+      .default([])
+      .notNull(),
+    isOrchestrator: boolean("is_orchestrator").notNull().default(false),
+    isBuiltin: boolean("is_builtin").notNull().default(false),
+    enabled: boolean("enabled").notNull().default(true),
+    version: integer("version").notNull().default(1),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("agents_workspace_key_uq").on(t.workspaceId, t.key),
+    index("agents_workspace_idx").on(t.workspaceId),
+    uniqueIndex("agents_one_orchestrator_uq")
+      .on(t.workspaceId)
+      .where(sql`"is_orchestrator" = true`),
+    check("agents_runtime_ck", sql`"runtime" in ('pi', 'claude-code')`),
+    check("agents_tools_array_ck", sql`jsonb_typeof("tools") = 'array'`),
+    check("agents_subagents_array_ck", sql`jsonb_typeof("subagents") = 'array'`),
+  ],
 );
 
 export const sessionEvents = pgTable(

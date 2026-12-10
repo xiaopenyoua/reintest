@@ -129,11 +129,39 @@ export async function insertPendingAction(
   }
 }
 
-/** Append a durable agent event and bump the session seq atomically. */
-export async function appendAgentEvent(
+const appendChains = new Map<string, Promise<void>>();
+
+/**
+ * Serialize event appends per session. Seq allocation is transactional, but
+ * the runtime emits listeners synchronously and ignores returned promises;
+ * chaining keeps child/tool events in emission order without a second queue.
+ */
+export function appendAgentEvent(
   sessionId: string,
   type: string,
   payload: Record<string, unknown>,
+  actor = "agent",
+): Promise<number> {
+  const previous = appendChains.get(sessionId) ?? Promise.resolve();
+  const task = previous.then(() => appendAgentEventNow(sessionId, type, payload, actor));
+  const settled = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  appendChains.set(sessionId, settled);
+  void settled.finally(() => {
+    if (appendChains.get(sessionId) === settled) {
+      appendChains.delete(sessionId);
+    }
+  });
+  return task;
+}
+
+async function appendAgentEventNow(
+  sessionId: string,
+  type: string,
+  payload: Record<string, unknown>,
+  actor: string,
 ): Promise<number> {
   return db.transaction(async (tx) => {
     const [updated] = await tx
@@ -146,7 +174,7 @@ export async function appendAgentEvent(
       sessionId,
       seq: updated.lastSeq,
       type,
-      actor: "agent",
+      actor,
       payload,
     });
     return updated.lastSeq;

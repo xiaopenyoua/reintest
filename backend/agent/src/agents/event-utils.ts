@@ -1,0 +1,69 @@
+const SECRET_PATTERN = /\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,})\b/g;
+
+/** Remove credential-looking tokens before text is persisted or sent to a model. */
+export function redactSecrets(text: string): string {
+  return text.replace(SECRET_PATTERN, "[redacted-secret]");
+}
+
+export function summarizeMessage(message: unknown): Record<string, unknown> {
+  if (!message || typeof message !== "object") return { message: String(message) };
+  const value = message as {
+    role?: string;
+    content?: unknown;
+    usage?: unknown;
+  };
+  const content = Array.isArray(value.content)
+    ? value.content.map((part) => {
+        if (
+          part &&
+          typeof part === "object" &&
+          "type" in part &&
+          (part as { type?: string }).type === "text" &&
+          "text" in part
+        ) {
+          return { type: "text", text: redactSecrets((part as { text: string }).text) };
+        }
+        return { type: (part as { type?: string })?.type ?? "unknown" };
+      })
+    : typeof value.content === "string"
+      ? redactSecrets(value.content)
+      : value.content;
+  return { role: value.role, content, usage: value.usage };
+}
+
+export function summarizeToolResult(result: unknown): string {
+  if (!result || typeof result !== "object") return "";
+  const content = (result as { content?: unknown }).content;
+  if (!Array.isArray(content)) return "";
+  const text = content
+    .map((part) => {
+      if (part && typeof part === "object" && "text" in part) {
+        return String((part as { text: unknown }).text ?? "");
+      }
+      return "";
+    })
+    .join("\n")
+    .trim();
+  const redacted = redactSecrets(text);
+  return redacted.length > 1200 ? `${redacted.slice(0, 1200)}…` : redacted;
+}
+
+export function summarizeToolArgs(toolName: string, args: unknown): string {
+  if (args === null || args === undefined) return "";
+  if (toolName === "run_specialist" && typeof args === "object") {
+    const value = args as Record<string, unknown>;
+    return redactSecrets(
+      `${String(value.role ?? "specialist")}: ${String(value.task ?? "").slice(0, 240)}`,
+    );
+  }
+  if (!/^(read_web_page|browser_|gitea_|get_repo_summary)/.test(toolName)) return "";
+  if (typeof args === "string") return redactSecrets(args.slice(0, 300));
+  if (typeof args !== "object") return "";
+  const value = args as Record<string, unknown>;
+  for (const key of ["url", "target", "query", "path", "fullName"]) {
+    if (typeof value[key] === "string") {
+      return redactSecrets(String(value[key]).slice(0, 300));
+    }
+  }
+  return "";
+}

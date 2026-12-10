@@ -69,6 +69,7 @@ const boss = new PgBoss({
   connectionString: env.databaseUrl,
   schema: "pgboss",
   useListenNotify: true,
+  max: Math.max(1, Number(process.env.PG_BOSS_POOL_MAX) || 2),
 });
 await boss.start();
 await boss.send(

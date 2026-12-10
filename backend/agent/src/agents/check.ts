@@ -1,0 +1,139 @@
+import {
+  AGENT_TOOL_CATALOG,
+  AGENT_TOOL_NAMES,
+  DEFAULT_AGENTS,
+  DEFAULT_SPECIALIST_TOOLS,
+  type AgentSummary,
+} from "@reintest/shared";
+import { createPlatformTools } from "./tool-catalog.js";
+import { createDelegationTool } from "./delegation-tool.js";
+import { buildSystemPrompt } from "./runtime.js";
+import { modelListUrls, resolvePiProvider } from "@reintest/runtime-config";
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+const seen = new Set<string>();
+let orchestrators = 0;
+for (const agent of DEFAULT_AGENTS) {
+  assert(!seen.has(agent.key), `duplicate agent key: ${agent.key}`);
+  seen.add(agent.key);
+  if (agent.isOrchestrator) orchestrators += 1;
+  assert(agent.soul.trim().length > 0, `agent ${agent.key} has an empty soul`);
+  assert(agent.tools.length > 0, `agent ${agent.key} has no tools`);
+  for (const name of agent.tools) {
+    assert(AGENT_TOOL_NAMES.includes(name), `agent ${agent.key} uses unknown tool ${name}`);
+  }
+  for (const ref of agent.subagents) {
+    assert(ref.key !== agent.key, `agent ${agent.key} delegates to itself`);
+    const target = DEFAULT_AGENTS.find((item) => item.key === ref.key);
+    assert(target, `agent ${agent.key} delegates to unknown agent ${ref.key}`);
+  }
+}
+assert(orchestrators === 1, `expected exactly one orchestrator, got ${orchestrators}`);
+
+// Byte-equivalence gate for the "do not change current behavior" constraint:
+// the default orchestrator/specialist prompts must compile to their souls.
+const epoch = new Date(0).toISOString();
+const summaries: AgentSummary[] = DEFAULT_AGENTS.map((agent) => ({
+  id: `check:${agent.key}`,
+  workspaceId: "check",
+  key: agent.key,
+  name: agent.name,
+  description: agent.description,
+  runtime: agent.runtime,
+  model: null,
+  soul: agent.soul,
+  tools: agent.tools,
+  subagents: agent.subagents,
+  isOrchestrator: agent.isOrchestrator,
+  isBuiltin: true,
+  enabled: true,
+  version: 1,
+  createdAt: epoch,
+  updatedAt: epoch,
+}));
+const defaultOrchestrator = summaries.find((agent) => agent.isOrchestrator)!;
+const defaultChildren = summaries.filter((agent) => !agent.isOrchestrator);
+assert(
+  buildSystemPrompt({
+    definition: defaultOrchestrator,
+    children: defaultChildren,
+    depth: 0,
+  }) === defaultOrchestrator.soul,
+  "default orchestrator prompt drifted from its soul",
+);
+for (const specialist of defaultChildren) {
+  assert(
+    buildSystemPrompt({
+      definition: specialist,
+      children: [],
+        depth: 1,
+    }) === specialist.soul,
+    `default specialist ${specialist.key} prompt drifted from its soul`,
+  );
+}
+const defaultDelegation = createDelegationTool(defaultChildren, async () => "");
+assert(
+  defaultDelegation.description.includes("Playwright Test Agents pipeline"),
+  "default run_specialist description drifted from HEAD",
+);
+for (const [key, tools] of Object.entries(DEFAULT_SPECIALIST_TOOLS)) {
+  assert(DEFAULT_AGENTS.some((agent) => agent.key === key), `unknown specialist default ${key}`);
+  for (const name of tools) {
+    assert(AGENT_TOOL_NAMES.includes(name), `specialist ${key} uses unknown tool ${name}`);
+  }
+}
+
+const platformTools = createPlatformTools("agent-check");
+assert(
+  platformTools.size === AGENT_TOOL_CATALOG.length,
+  `tool catalog mismatch: ${platformTools.size} factories vs ${AGENT_TOOL_CATALOG.length} entries`,
+);
+for (const info of AGENT_TOOL_CATALOG) {
+  const definition = platformTools.get(info.name);
+  assert(definition, `missing tool factory for ${info.name}`);
+  assert(definition.description.trim().length > 0, `tool ${info.name} has no description`);
+}
+
+const fakeChild: AgentSummary = {
+  id: "check",
+  workspaceId: "check",
+  key: "planner",
+  name: "Planner",
+  description: "check",
+  runtime: "pi",
+  model: null,
+  soul: "check",
+  tools: [],
+  subagents: [],
+  isOrchestrator: false,
+  isBuiltin: true,
+  enabled: true,
+  version: 1,
+  createdAt: new Date(0).toISOString(),
+  updatedAt: new Date(0).toISOString(),
+};
+createDelegationTool([fakeChild], async () => fail("not executed"));
+
+const provider = resolvePiProvider();
+assert(provider.envKeys.includes("LLM_BASE_URL"), "provider env keys");
+assert(
+  modelListUrls("http://gateway.example/v1")[0] ===
+    "http://gateway.example/v1/models",
+  "model list url with /v1 base",
+);
+assert(
+  modelListUrls("http://gateway.example")[0] ===
+    "http://gateway.example/v1/models",
+  "model list url adds /v1",
+);
+
+console.log(
+  `[agent:check] ok · ${DEFAULT_AGENTS.length} default agents · ${AGENT_TOOL_CATALOG.length} tools · ${orchestrators} orchestrator`,
+);
