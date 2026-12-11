@@ -6,7 +6,6 @@ import {
   Filter,
   MoreHorizontal,
   Play,
-  Plus,
   Search,
   Settings,
   Share2,
@@ -16,7 +15,6 @@ import type { ProjectRow } from "../data/mock";
 interface ProjectsPageProps {
   projects: ProjectRow[];
   onOpen: (id: string) => void;
-  onNew: () => void;
   onAction?: (id: string, action: "openNewTab" | "manage" | "share" | "runAll") => void;
 }
 
@@ -36,7 +34,7 @@ function ResultBadge({ value }: { value: string }) {
   return <span className="badge badge-muted">{value}</span>;
 }
 
-export function ProjectsPage({ projects, onOpen, onNew, onAction }: ProjectsPageProps) {
+export function ProjectsPage({ projects, onOpen, onAction }: ProjectsPageProps) {
   const [menuId, setMenuId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"all" | "web" | "cli" | "mcp">("all");
@@ -180,10 +178,6 @@ export function ProjectsPage({ projects, onOpen, onNew, onAction }: ProjectsPage
           <span className="sort-icon">{sortDesc ? "⇅" : "⇵"}</span>
         </button>
         <div className="toolbar-spacer" />
-        <button className="primary-button" onClick={onNew}>
-          <Plus size={16} />
-          新建项目
-        </button>
       </div>
 
       <div className="tabs">
@@ -222,7 +216,7 @@ export function ProjectsPage({ projects, onOpen, onNew, onAction }: ProjectsPage
           </thead>
           <tbody>
             {visible.map((project) => (
-              <tr key={project.id}>
+              <tr key={project.id} data-project-id={project.id}>
                 <td>
                   <button className="project-name" onClick={() => onOpen(project.id)}>
                     <span className="project-glyph">◈</span>
@@ -300,7 +294,11 @@ export function ProjectsPage({ projects, onOpen, onNew, onAction }: ProjectsPage
             ))}
             {!visible.length && (
               <tr>
-                <td colSpan={8} className="muted">没有匹配的项目。</td>
+                <td colSpan={8} className="muted">
+                  {projects.length
+                    ? "没有匹配的项目。"
+                    : "team 中还没有项目，请先在团队 Web 创建"}
+                </td>
               </tr>
             )}
           </tbody>

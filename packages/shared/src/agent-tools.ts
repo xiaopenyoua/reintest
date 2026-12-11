@@ -12,9 +12,9 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "system",
   },
   {
-    name: "create_project",
-    label: "创建项目",
-    description: "提交创建项目（需要用户确认），打开 Setup 面板。",
+    name: "create_environment",
+    label: "创建测试环境",
+    description: "在已选的 team 项目下创建测试环境（地址、变量）。",
     category: "platform",
   },
   {

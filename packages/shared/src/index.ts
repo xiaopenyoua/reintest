@@ -147,6 +147,9 @@ export interface CreateSessionRequest {
 }
 
 export interface CreateDraftSessionRequest {
+  /** team project UUID; required by the API. */
+  projectId: string;
+  /** Deprecated: kept for older clients; ignored by the API. */
   workspaceId?: string;
   title?: string;
 }

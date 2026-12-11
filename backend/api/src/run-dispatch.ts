@@ -35,6 +35,7 @@ export async function dispatchCases(
     environmentName?: string;
     environmentId?: string | null;
     testListId?: string;
+    actorSub?: string | null;
   } = {},
 ): Promise<{ execution: DispatchedExecution | null; warning: string | null }> {
   if (!caseKeys.length) return { execution: null, warning: null };
@@ -53,6 +54,7 @@ export async function dispatchCases(
       and(
         eq(plans.projectId, projectId),
         eq(planVersions.status, "applied"),
+        eq(planVersions.version, plans.activeVersion),
         inArray(testCases.caseKey, caseKeys),
       ),
     );
@@ -63,10 +65,15 @@ export async function dispatchCases(
     .from(environments)
     .where(eq(environments.projectId, projectId));
   const environment = options.environmentId
-    ? environmentRows.find((item) => item.id === options.environmentId) ??
-      environmentRows[0]
-    : (environmentRows.find((item) => item.name === options.environmentName) ??
-      environmentRows[0]);
+    ? environmentRows.find((item) => item.id === options.environmentId)
+    : options.environmentName
+      ? environmentRows.find((item) => item.name === options.environmentName)
+      : environmentRows.length === 1
+        ? environmentRows[0]
+        : undefined;
+  if (!environment) {
+    return { execution: null, warning: "environment_required" };
+  }
 
   const [execution] = await db
     .insert(executions)
@@ -77,6 +84,7 @@ export async function dispatchCases(
       expectedCount: planCases.length,
       idempotencyKey: `${idempotencyPrefix}:${randomUUID()}`,
       runSource: options.source ?? "manual",
+      actorSub: options.actorSub ?? null,
       scheduleId: options.scheduleId ?? null,
       scheduleRunId: options.scheduleRunId ?? null,
       testListId: options.testListId ?? null,
@@ -154,6 +162,12 @@ export async function plannedCaseKeys(projectId: string): Promise<string[]> {
     .from(testCases)
     .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
     .innerJoin(plans, eq(plans.id, planVersions.planId))
-    .where(and(eq(plans.projectId, projectId), eq(planVersions.status, "applied")));
+    .where(
+      and(
+        eq(plans.projectId, projectId),
+        eq(planVersions.status, "applied"),
+        eq(planVersions.version, plans.activeVersion),
+      ),
+    );
   return rows.map((row) => row.caseKey);
 }

@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   BookOpen,
+  Check,
   ChevronsUpDown,
   Cookie,
   CalendarClock,
@@ -34,7 +35,7 @@ import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
 
 const GUIDE_HIDDEN_KEY = "reintest:guideHidden";
-const CHECKLIST_TASKS = ["创建第一个项目", "运行第一次测试", "关联代码仓", "邀请团队成员"];
+const CHECKLIST_TASKS = ["选择第一个项目", "运行第一次测试", "关联代码仓", "确认团队权限"];
 
 function readGuideHidden(): boolean {
   try {
@@ -51,8 +52,7 @@ export type ProjectMenuAction =
   | "insights"
   | "settings"
   | "activity"
-  | "share"
-  | "delete";
+  | "share";
 
 interface SidebarProps {
   mode: "projects" | "project";
@@ -63,7 +63,6 @@ interface SidebarProps {
   onProjects?: () => void;
   onProject?: (id: string) => void;
   onProjectAction?: (id: string, action: ProjectMenuAction) => void;
-  onNewProject?: () => void;
   onNewSession?: () => void;
   onSession?: (id: string) => void;
   onSessionDelete?: (id: string) => void;
@@ -79,7 +78,6 @@ interface SidebarProps {
   workspaces?: Array<{ workspaceId: string; name: string; role: string }>;
   activeWorkspaceId?: string | null;
   onSwitchWorkspace?: (workspaceId: string) => void;
-  onCreateWorkspace?: () => void;
   onActivity?: () => void;
   theme?: "light" | "dark";
   onThemeChange?: (theme: "light" | "dark") => void;
@@ -128,6 +126,13 @@ function initials(name: string): string {
   return trimmed.slice(0, 2).toUpperCase();
 }
 
+const WORKSPACE_ROLE_LABELS: Record<string, string> = {
+  owner: "所有者",
+  admin: "管理员",
+  member: "成员",
+  viewer: "只读",
+};
+
 export function Sidebar({
   mode,
   projectName,
@@ -137,7 +142,6 @@ export function Sidebar({
   onProjects,
   onProject,
   onProjectAction,
-  onNewProject,
   onNewSession,
   onSession,
   onSessionDelete,
@@ -148,7 +152,6 @@ export function Sidebar({
   workspaces = [],
   activeWorkspaceId,
   onSwitchWorkspace,
-  onCreateWorkspace,
   onActivity,
   theme = "light",
   onThemeChange,
@@ -317,10 +320,15 @@ export function Sidebar({
   const [guideHidden, setGuideHidden] = useState(readGuideHidden);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const [workspaceQuery, setWorkspaceQuery] = useState("");
   const isActive = (key: string) => activeNav === key;
   const paletteText = paletteQuery.trim().toLowerCase();
   const paletteProjects = recentProjects.filter((project) =>
     project.name.toLowerCase().includes(paletteText),
+  );
+  const workspaceText = workspaceQuery.trim().toLowerCase();
+  const filteredWorkspaces = workspaces.filter((workspace) =>
+    workspace.name.toLowerCase().includes(workspaceText),
   );
   const [projectMenuId, setProjectMenuId] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -475,9 +483,6 @@ export function Sidebar({
               <Search size={14} />
             </button>
           </div>
-          <button className="new-project-row" onClick={onNewProject}>
-            <Plus size={14} /> 新建项目
-          </button>
           <div className="recent-list">
             {paletteProjects.map((project) => (
               <div className="recent-item" key={project.id}>
@@ -521,9 +526,6 @@ export function Sidebar({
                     </button>
                     <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "share"); }}>
                       <Share2 size={14} /> 分享
-                    </button>
-                    <button className="danger" role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "delete"); }}>
-                      <Trash2 size={14} /> 删除项目
                     </button>
                   </div>
                 )}
@@ -718,7 +720,7 @@ export function Sidebar({
               <Search size={15} />
               <input
                 autoFocus
-                placeholder="搜索项目，或跳转到所有项目 / 新建项目"
+                placeholder="搜索项目，或跳转到所有项目"
                 value={paletteQuery}
                 onChange={(event) => setPaletteQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -758,16 +760,6 @@ export function Sidebar({
               >
                 <LayoutList size={15} />
                 <span className="cmd-item-name">所有项目</span>
-              </button>
-              <button
-                className="cmd-item"
-                onClick={() => {
-                  setPaletteOpen(false);
-                  onNewProject?.();
-                }}
-              >
-                <Plus size={15} />
-                <span className="cmd-item-name">新建项目</span>
               </button>
             </div>
             <div className="cmd-footer">Esc 关闭 · Enter 打开第一个结果</div>
@@ -856,41 +848,53 @@ export function Sidebar({
               <span className="menu-end">{workspaces.length} ›</span>
             </button>
             {submenu === "workspaces" && (
-              <div className="user-submenu">
-                {workspaces.map((workspace) => (
-                  <button
-                    key={workspace.workspaceId}
-                    className={`user-submenu-item ${
-                      workspace.workspaceId === activeWorkspaceId ? "active" : ""
-                    }`}
-                    onClick={() => {
-                      onSwitchWorkspace?.(workspace.workspaceId);
-                      setSubmenu(null);
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <span className="avatar tiny">
-                      {workspace.name.slice(0, 2).toUpperCase()}
-                    </span>
-                    <span className="user-submenu-text">
-                      <strong>{workspace.name}</strong>
-                      <span>{workspace.role}</span>
-                    </span>
-                  </button>
-                ))}
-                {!workspaces.length && <div className="user-submenu-empty">还没有工作区</div>}
+              <div className="workspace-flyout" role="menu">
+                <label className="workspace-flyout-search">
+                  <Search size={14} />
+                  <input
+                    value={workspaceQuery}
+                    onChange={(event) => setWorkspaceQuery(event.target.value)}
+                    placeholder="搜索工作区"
+                    aria-label="搜索工作区"
+                  />
+                </label>
+                <div className="workspace-flyout-list">
+                  {filteredWorkspaces.map((workspace) => (
+                    <button
+                      key={workspace.workspaceId}
+                      data-workspace-id={workspace.workspaceId}
+                      className={`workspace-flyout-item ${
+                        workspace.workspaceId === activeWorkspaceId ? "active" : ""
+                      }`}
+                      onClick={() => {
+                        onSwitchWorkspace?.(workspace.workspaceId);
+                        setWorkspaceQuery("");
+                        setSubmenu(null);
+                        setMenuOpen(false);
+                      }}
+                    >
+                      <span className="workspace-flyout-avatar">
+                        {initials(workspace.name)}
+                      </span>
+                      <span className="workspace-flyout-text">
+                        <strong>{workspace.name}</strong>
+                        <span>
+                          {WORKSPACE_ROLE_LABELS[workspace.role] ?? workspace.role}
+                        </span>
+                      </span>
+                      {workspace.workspaceId === activeWorkspaceId && (
+                        <Check size={16} className="workspace-flyout-check" />
+                      )}
+                    </button>
+                  ))}
+                  {!filteredWorkspaces.length && (
+                    <div className="workspace-flyout-empty">
+                      {workspaces.length ? "没有匹配的工作区" : "还没有工作区"}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
-            <button
-              className="user-menu-item"
-              role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                onCreateWorkspace?.();
-              }}
-            >
-              <Plus size={15} /> 创建工作区
-            </button>
             <button
               className="user-menu-item"
               role="menuitem"

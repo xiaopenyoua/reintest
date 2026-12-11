@@ -78,6 +78,7 @@ export const users = pgTable(
 export const workspaces = pgTable("workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
+  teamWorkspaceSlug: text("team_workspace_slug"),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   ...timestamps,
 });
@@ -109,10 +110,16 @@ export const projects = pgTable(
     status: projectStatus("status").notNull().default("draft"),
     instructions: text("instructions"),
     settings: jsonb("settings").$type<Record<string, unknown>>().default({}).notNull(),
+    teamState: text("team_state"),
+    teamPresent: boolean("team_present").notNull().default(true),
+    teamSyncedAt: timestamp("team_synced_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     ...timestamps,
   },
-  (t) => [index("projects_workspace_idx").on(t.workspaceId)],
+  (t) => [
+    index("projects_workspace_idx").on(t.workspaceId),
+    index("projects_team_present_idx").on(t.workspaceId, t.teamPresent),
+  ],
 );
 
 export const environments = pgTable(
@@ -416,6 +423,7 @@ export const executions = pgTable(
     stats: jsonb("stats").$type<Record<string, unknown>>(),
     idempotencyKey: text("idempotency_key"),
     runSource: text("run_source").notNull().default("manual"),
+    actorSub: text("actor_sub"),
     scheduleId: uuid("schedule_id"),
     scheduleRunId: uuid("schedule_run_id"),
     testListId: uuid("test_list_id"),
@@ -629,5 +637,40 @@ export const apiKeys = pgTable(
   (t) => [
     uniqueIndex("api_keys_hash_uq").on(t.keyHash),
     index("api_keys_workspace_idx").on(t.workspaceId),
+  ],
+);
+
+export const teamSyncOutbox = pgTable(
+  "team_sync_outbox",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    operation: text("operation").notNull().default("upsert"),
+    payload: jsonb("payload").$type<Record<string, unknown>>().default({}).notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastError: text("last_error"),
+    tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("team_sync_outbox_pending_uq")
+      .on(t.entityType, t.entityId, t.operation)
+      .where(sql`"status" = 'pending'`),
+    index("team_sync_outbox_drain_idx").on(t.userId, t.status, t.nextAttemptAt),
+    index("team_sync_outbox_project_idx").on(t.projectId),
   ],
 );

@@ -45,13 +45,16 @@ function readMeta(item: SchedulableCase, index: number): CaseMeta {
   const dependsOn = Array.isArray(raw.dependsOn)
     ? raw.dependsOn.filter((value): value is string => typeof value === "string")
     : [];
-  let mutates = Array.isArray(raw.mutates)
-    ? raw.mutates.filter((value): value is string => typeof value === "string")
+  const explicitMutates = Array.isArray(raw.mutates);
+  let mutates = explicitMutates
+    ? (raw.mutates as unknown[]).filter(
+        (value): value is string => typeof value === "string",
+      )
     : [];
   const text = [item.title, ...item.steps.map((step) => step.description)]
     .join(" ")
     .replace(/\$\{[^}]+\}/g, " ");
-  if (!mutates.length && WRITE_VERB.test(text)) {
+  if (!explicitMutates && WRITE_VERB.test(text)) {
     mutates = RESOURCE_WORDS.filter(([pattern]) => pattern.test(text)).map(
       ([, resource]) => resource,
     );
@@ -95,17 +98,30 @@ export function buildExecutionChains<T extends SchedulableCase>(
   };
 
   const edges = new Map<string, Set<string>>();
-  const addEdge = (from: string, to: string) => {
+  const addEdge = (from: string, to: string, joinComponent = true) => {
     if (from === to || !byKey.has(from) || !byKey.has(to)) return;
     const set = edges.get(from) ?? new Set<string>();
     set.add(to);
     edges.set(from, set);
-    union(from, to);
+    if (joinComponent) union(from, to);
+  };
+
+  const authPrerequisite = (key: string) => {
+    const info = meta.get(key);
+    return (
+      info?.isolationScope === "auth" ||
+      /(^|[-_])(auth|login|logout|session)([-_]|$)/i.test(key) ||
+      /登录|登出|会话/.test(key)
+    );
   };
 
   for (const item of items) {
     for (const dependency of meta.get(item.caseKey)!.dependsOn) {
-      addEdge(dependency, item.caseKey);
+      // A shared auth setup is not a data dependency. Keeping every dependent
+      // case in one giant chain delayed the whole run until all scripts were
+      // generated. Only data dependencies join a component; auth prerequisites
+      // are recorded as ordering edges and supplied by the runner's login.
+      addEdge(dependency, item.caseKey, !authPrerequisite(dependency));
     }
   }
 
@@ -129,18 +145,9 @@ export function buildExecutionChains<T extends SchedulableCase>(
     }
   }
 
-  // Exclusive session-state cases must not interleave with each other.
-  const authCases = items
-    .filter((item) => meta.get(item.caseKey)!.isolationScope === "auth")
-    .map((item) => item.caseKey)
-    .sort((a, b) => {
-      const metaA = meta.get(a)!;
-      const metaB = meta.get(b)!;
-      return metaA.orderIndex - metaB.orderIndex || a.localeCompare(b);
-    });
-  for (let index = 1; index < authCases.length; index += 1) {
-    addEdge(authCases[index - 1]!, authCases[index]!);
-  }
+  // Each case runs in its own browser context, so auth-state cases do not
+  // need to be serialized. Chaining them delayed the whole run until every
+  // script finished generating while the first case executed.
 
   const components = new Map<string, T[]>();
   for (const item of items) {

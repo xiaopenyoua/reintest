@@ -3,7 +3,6 @@ import { Type } from "typebox";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
-  agentSessions,
   artifacts,
   auditEvents,
   environments,
@@ -20,9 +19,9 @@ import {
   testCaseSteps,
   testCases,
   users,
+  workspaces,
 } from "@reintest/db";
 import type {
-  CreateProjectRequest,
   ProjectStatus,
   ProjectSummary,
 } from "@reintest/shared";
@@ -35,18 +34,13 @@ import { requireWorkspaceRole } from "../auth.js";
 import { buildRepoSnapshot } from "../gitea.js";
 import { sendCodegenRun } from "../queue.js";
 import { buildExecutionChains } from "../scheduling.js";
-
-const CreateProjectBody = Type.Object({
-  workspaceId: Type.String({ format: "uuid" }),
-  name: Type.String({ minLength: 1, maxLength: 120 }),
-  baseUrl: Type.Optional(Type.String({ format: "uri" })),
-});
-
-const UpdateProjectBody = Type.Object({
-  name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
-  type: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
-  settings: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
-});
+import { isApiKeyRequest, teamActor } from "../team/actor.js";
+import { syncProjectsForWorkspace } from "../team/projection.js";
+import {
+  syncActiveCasesNow,
+  syncCaseNow,
+  syncExecutionNow,
+} from "../team/dispatcher.js";
 
 const CreateEnvironmentBody = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 60 }),
@@ -113,7 +107,13 @@ async function findProjectForUser(
     .select({ project: projects })
     .from(projects)
     .innerJoin(memberships, eq(memberships.workspaceId, projects.workspaceId))
-    .where(and(eq(projects.id, projectId), eq(memberships.userId, userId)))
+    .where(
+      and(
+        eq(projects.id, projectId),
+        eq(projects.teamPresent, true),
+        eq(memberships.userId, userId),
+      ),
+    )
     .limit(1);
   return rows[0]?.project;
 }
@@ -129,11 +129,41 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     if (!auth.workspaces.some((w) => w.workspaceId === workspaceId)) {
       return reply.code(403).send({ error: "forbidden" });
     }
+    if (isApiKeyRequest(request)) {
+      return reply.code(403).send({ error: "team_jwt_required" });
+    }
+    const actor = teamActor(request);
+    if (!actor?.token) {
+      return reply.code(403).send({ error: "team_jwt_required" });
+    }
+
+    const [workspace] = await db
+      .select({ id: workspaces.id, slug: workspaces.teamWorkspaceSlug })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    if (!workspace?.slug) {
+      return reply.code(502).send({ error: "team_unavailable" });
+    }
+    try {
+      await syncProjectsForWorkspace(actor.token, actor.sub, {
+        id: workspace.id,
+        slug: workspace.slug,
+      });
+    } catch (error) {
+      request.log.warn({ err: error }, "team project sync failed");
+      return reply.code(502).send({ error: "team_unavailable" });
+    }
 
     const rows = await db
       .select()
       .from(projects)
-      .where(eq(projects.workspaceId, workspaceId))
+      .where(
+        and(
+          eq(projects.workspaceId, workspaceId),
+          eq(projects.teamPresent, true),
+        ),
+      )
       .orderBy(desc(projects.updatedAt));
 
     const projectIds = rows.map((row) => row.id);
@@ -198,45 +228,9 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
-  app.post(
-    "/v1/projects",
-    { schema: { body: CreateProjectBody } },
-    async (request, reply) => {
-      const auth = request.auth!;
-      const body = request.body as CreateProjectRequest;
-
-      const membership = requireWorkspaceRole(auth, body.workspaceId, [
-        "owner",
-        "admin",
-        "member",
-      ]);
-      if (!membership) {
-        return reply.code(403).send({ error: "forbidden" });
-      }
-
-      const project = await db.transaction(async (tx) => {
-        const [created] = await tx
-          .insert(projects)
-          .values({
-            workspaceId: body.workspaceId,
-            name: body.name,
-            createdBy: auth.user.id,
-          })
-          .returning();
-        if (!created) throw new Error("Failed to create project");
-
-        if (body.baseUrl) {
-          await tx.insert(environments).values({
-            projectId: created.id,
-            name: "Default",
-            baseUrl: body.baseUrl,
-          });
-        }
-        return created;
-      });
-
-      return reply.code(201).send(toSummary(project));
-    },
+  // team owns projects; reintest reads them through and never creates them.
+  app.post("/v1/projects", async (_request, reply) =>
+    reply.code(405).send({ error: "read_only" }),
   );
 
   app.get("/v1/projects/:projectId", async (request, reply) => {
@@ -276,47 +270,38 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     }));
   });
 
-  app.patch(
-    "/v1/projects/:projectId",
-    { schema: { body: UpdateProjectBody } },
-    async (request, reply) => {
-      const auth = request.auth!;
-      const { projectId } = request.params as { projectId: string };
-      const project = await findProjectForUser(projectId, auth.user.id);
-      if (!project) return reply.code(404).send({ error: "not_found" });
-      const membership = requireWorkspaceRole(auth, project.workspaceId, [
-        "owner",
-        "admin",
-        "member",
-      ]);
-      if (!membership) return reply.code(403).send({ error: "forbidden" });
-      const body = request.body as {
-        name?: string;
-        type?: string;
-        settings?: Record<string, unknown>;
-      };
-      const [updated] = await db
-        .update(projects)
-        .set({
-          name: body.name?.trim() ?? project.name,
-          type: body.type ?? project.type,
-          settings: body.settings ? { ...project.settings, ...body.settings } : project.settings,
-          updatedAt: new Date(),
-        })
-        .where(eq(projects.id, projectId))
-        .returning();
-      if (updated) {
-        void logAudit({
-          workspaceId: project.workspaceId,
-          actorId: auth.user.id,
-          action: "project.updated",
-          resource: projectId,
-          metadata: { name: updated.name },
-        });
-      }
-      return updated ? toSummary(updated) : reply.code(404).send({ error: "not_found" });
-    },
+  app.patch("/v1/projects/:projectId", async (_request, reply) =>
+    reply.code(405).send({ error: "read_only" }),
   );
+
+  // Only local test settings are writable; team owns name/type/visibility.
+  app.patch("/v1/projects/:projectId/settings", async (request, reply) => {
+    const auth = request.auth!;
+    const { projectId } = request.params as { projectId: string };
+    const project = await findProjectForUser(projectId, auth.user.id);
+    if (!project) return reply.code(404).send({ error: "not_found" });
+    const membership = requireWorkspaceRole(auth, project.workspaceId, [
+      "owner",
+      "admin",
+      "member",
+    ]);
+    if (!membership) return reply.code(403).send({ error: "forbidden" });
+    const body = (request.body ?? {}) as {
+      settings?: Record<string, unknown>;
+    };
+    if (!body.settings || typeof body.settings !== "object") {
+      return reply.code(400).send({ error: "settings_required" });
+    }
+    const [updated] = await db
+      .update(projects)
+      .set({
+        settings: { ...project.settings, ...body.settings },
+        updatedAt: new Date(),
+      })
+      .where(eq(projects.id, projectId))
+      .returning();
+    return updated ? toSummary(updated) : reply.code(404).send({ error: "not_found" });
+  });
 
   app.post(
     "/v1/projects/:projectId/environments",
@@ -874,6 +859,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       resource: projectId,
       metadata: { caseKey },
     });
+    const actor = teamActor(request);
+    if (actor) {
+      await syncCaseNow(actor, projectId, project.workspaceId, caseKey, "upsert");
+    }
     return { ok: true, caseKey };
   });
 
@@ -1096,6 +1085,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         resource: projectId,
         metadata: { caseKey },
       });
+      const actor = teamActor(request);
+      if (actor) {
+        await syncCaseNow(actor, projectId, project.workspaceId, caseKey, "delete");
+      }
       return { ok: true, caseKey };
     },
   );
@@ -1120,12 +1113,22 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         environmentId?: string;
         environmentName?: string;
       };
+      const actor = teamActor(request);
       const result = await dispatchCases(projectId, [caseKey], `case:${caseKey}`, {
         environmentId: body.environmentId,
         environmentName: body.environmentName,
+        actorSub: actor?.sub ?? null,
       });
       if (!result.execution) {
         return reply.code(400).send({ error: "no_matching_cases" });
+      }
+      if (actor) {
+        await syncExecutionNow(
+          actor,
+          projectId,
+          project.workspaceId,
+          result.execution.executionId,
+        );
       }
       return reply.code(202).send(result);
     },
@@ -1148,10 +1151,20 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     if (!membership) return reply.code(403).send({ error: "forbidden" });
     const keys = (body.caseKeys ?? []).filter((key) => typeof key === "string");
     if (!keys.length) return reply.code(400).send({ error: "no_cases" });
+    const actor = teamActor(request);
     const result = await dispatchCases(projectId, keys, `selected:${randomUUID()}`, {
       environmentId: body.environmentId,
+      actorSub: actor?.sub ?? null,
     });
     if (!result.execution) return reply.code(400).send({ error: "no_matching_cases" });
+    if (actor) {
+      await syncExecutionNow(
+        actor,
+        projectId,
+        project.workspaceId,
+        result.execution.executionId,
+      );
+    }
     return reply.code(202).send(result);
   });
 
@@ -1256,6 +1269,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       resource: projectId,
       metadata: { caseKey, title },
     });
+    const actor = teamActor(request);
+    if (actor) {
+      await syncCaseNow(actor, projectId, project.workspaceId, caseKey, "upsert");
+    }
     return reply.code(201).send({ ok: true, caseKey });
   });
 
@@ -1338,6 +1355,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           .filter((step) => step.description),
       }));
     const keepKeys = prepared.map((item) => item.caseKey);
+    let removedCaseKeys: string[] = [];
 
     await db.transaction(async (tx) => {
       const existing = await tx
@@ -1396,12 +1414,14 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         const removed = existing.filter((row) =>
           body.removedCaseKeys!.includes(row.caseKey),
         );
+        removedCaseKeys = removed.map((row) => row.caseKey);
         for (const row of removed) {
           await tx.delete(testCases).where(eq(testCases.id, row.id));
         }
       } else if (body.pruneMissing) {
         const keep = new Set(keepKeys);
         const toDelete = existing.filter((row) => !keep.has(row.caseKey));
+        removedCaseKeys = toDelete.map((row) => row.caseKey);
         for (const row of toDelete) {
           await tx.delete(testCases).where(eq(testCases.id, row.id));
         }
@@ -1430,6 +1450,15 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       resource: projectId,
       metadata: { cases: prepared.length },
     });
+    const actor = teamActor(request);
+    if (actor) {
+      await syncActiveCasesNow(
+        actor,
+        projectId,
+        project.workspaceId,
+        removedCaseKeys,
+      );
+    }
     return { ok: true, cases: prepared.length };
   });
 
@@ -1983,6 +2012,18 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         resource: projectId,
         metadata: { cases: result.cases.length, ran: Boolean(result.executionId) },
       });
+      const actor = teamActor(request);
+      if (actor) {
+        await syncActiveCasesNow(actor, projectId, project.workspaceId);
+        if (result.executionId) {
+          await syncExecutionNow(
+            actor,
+            projectId,
+            project.workspaceId,
+            result.executionId,
+          );
+        }
+      }
 
       let enqueueWarning: string | null = null;
       if (result.executionId && "groups" in result) {
@@ -2016,19 +2057,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.delete("/v1/projects/:projectId", async (request, reply) => {
-    const auth = request.auth!;
-    const { projectId } = request.params as { projectId: string };
-    const project = await findProjectForUser(projectId, auth.user.id);
-    if (!project) return reply.code(404).send({ error: "not_found" });
-    const membership = auth.workspaces.find(
-      (workspace) => workspace.workspaceId === project.workspaceId,
-    );
-    if (!membership || !["owner", "admin"].includes(membership.role)) {
-      return reply.code(403).send({ error: "forbidden" });
-    }
-    await db.delete(agentSessions).where(eq(agentSessions.projectId, projectId));
-    await db.delete(projects).where(eq(projects.id, projectId));
-    return { ok: true };
-  });
+  app.delete("/v1/projects/:projectId", async (_request, reply) =>
+    reply.code(405).send({ error: "read_only" }),
+  );
 }

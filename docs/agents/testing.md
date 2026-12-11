@@ -81,6 +81,10 @@ pnpm db:migrate      # 部署前置；0017/0018 为加法迁移
 | 环境编辑弹窗 | 设置 → 环境：查看列表、点击行/编辑、新建、修改 URL、账号、自定义变量、删除 | 与竞品一致的表单；保存后列表/数据库同步；账号密码加密；删除有自定义确认框 |
 | 对话管理环境 | 临时会话含测试账号 → `update_environment` 创建/更新环境 | 环境落库、变量保存、账号密文可解密、`agent_sessions.environment_id` 指向该环境、工具结果无明文 |
 | 环境变量进入运行 | runner 读取 execution 的环境变量并注入脚本子进程 | 合成脚本断言 `os.environ["SMOKE_ENV"]=="ok"`，runner 返回 passed；旧引擎 `${KEY}` 同样解析 |
+| SSE 实时刷新 | `GET /executions/:id/live`（临时 API key） | 收到 `hello` 与 `snapshot`；完成后连接关闭 |
+| 自动相机/地图 | 新页面 touch 出现后 | 地图节点按 dagre 排列；新节点触发 focus；2.8s 后 fit-all；活动标签与底部动作条出现 |
+| 运行报告/统计 | 完成一次运行 | `report.html` 产物存在，`executions.stats` 写入 passed/failed/blocked/total/passRate |
+| 登录态复用 | 同一 execution 多用例 | 预登录 Promise 按 executionId 复用，第二次用例不再执行 SSO 登录 |
 | Agent 浏览器登录 | 临时会话绑定 Default 环境后 `openBrowser(baseUrl)` | Keycloak 登录成功，标题为 Reintest、H1 为欢迎页，不是 Sign in |
 | 对话账号自动入库 | 临时会话含“账号：xxx 密码：xxx” → `create_project` → confirm | pending 参数只含 AES-GCM 密文；卡片显示“已从对话读取密码”；确认后 `secrets` 可解密、`agent_sessions.environment_id` 已写入；事件/结果无明文 |
 | SSO 登录 | 登录地址跨域跳转 Keycloak 的 runner 预登录 | 不再中止跨域主框架导航；登录后生成 storage state（需目标应用可用时手工复跑） |

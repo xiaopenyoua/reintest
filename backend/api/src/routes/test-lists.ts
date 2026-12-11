@@ -20,6 +20,8 @@ import { db } from "../db.js";
 import { logAudit } from "../audit.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { dispatchCases } from "../run-dispatch.js";
+import { teamActor } from "../team/actor.js";
+import { syncExecutionNow } from "../team/dispatcher.js";
 
 function normalizePriority(value: string | null | undefined): string | null | undefined {
   if (!value) return value;
@@ -877,13 +879,18 @@ export async function testListRoutes(app: FastifyInstance): Promise<void> {
       environmentName: string | null;
     }> = [];
     let warning: string | null = null;
+    const actor = teamActor(request);
 
     for (const [projectId, caseKeys] of byProject) {
       const result = await dispatchCases(
         projectId,
         caseKeys,
         `list:${listId}:${randomUUID()}`,
-        { environmentId: pinByProject.get(projectId) ?? null, testListId: listId },
+        {
+          environmentId: pinByProject.get(projectId) ?? null,
+          testListId: listId,
+          actorSub: actor?.sub ?? null,
+        },
       );
       if (result.execution) {
         created.push({
@@ -893,6 +900,14 @@ export async function testListRoutes(app: FastifyInstance): Promise<void> {
           environmentId: result.execution.environmentId ?? null,
           environmentName: result.execution.environmentName ?? null,
         });
+        if (actor) {
+          await syncExecutionNow(
+            actor,
+            projectId,
+            list.workspaceId,
+            result.execution.executionId,
+          );
+        }
       }
       if (result.warning) warning = result.warning;
     }

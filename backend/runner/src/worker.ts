@@ -10,7 +10,10 @@ import {
   executionCaseResults,
   executionTouches,
   executions,
+  projects,
   resultSteps,
+  teamSyncOutbox,
+  users,
 } from "@reintest/db";
 import { db, pool } from "./db.js";
 import { env } from "./env.js";
@@ -75,6 +78,10 @@ const runnerRoot = resolve(here, "..");
 const enginePath = resolve(runnerRoot, "engine", "run_case.py");
 const scriptEnginePath = resolve(runnerRoot, "engine", "run_script_case.py");
 const resultRoot = resolve(runnerRoot, "midscene_run", "executions");
+const storageStatePromises = new Map<
+  string,
+  Promise<Awaited<ReturnType<typeof loginAndCaptureStorageState>>>
+>();
 
 async function upsertStep(
   caseResultId: string,
@@ -103,15 +110,163 @@ async function upsertStep(
   }
 }
 
-async function handleJob(job: ExecutionRunJob): Promise<void> {
-  const caseDir = resolve(resultRoot, job.executionId, job.caseResultId);
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+async function writeExecutionReport(executionId: string): Promise<void> {
+  const [existing] = await db
+    .select({ id: artifacts.id })
+    .from(artifacts)
+    .where(and(eq(artifacts.executionId, executionId), eq(artifacts.kind, "report")))
+    .limit(1);
+  if (existing) return;
+  const cases = await db
+    .select({
+      caseKey: executionCaseResults.caseKey,
+      status: executionCaseResults.status,
+      failureClass: executionCaseResults.failureClass,
+      failureError: executionCaseResults.failureError,
+      failureCause: executionCaseResults.failureCause,
+      failureFixPrompt: executionCaseResults.failureFixPrompt,
+    })
+    .from(executionCaseResults)
+    .where(eq(executionCaseResults.executionId, executionId));
+  const passed = cases.filter((item) => item.status === "passed").length;
+  const failed = cases.filter((item) => item.status === "failed").length;
+  const total = cases.length;
+  const rate = total ? Math.round((passed / total) * 100) : 0;
+  const rows = cases
+    .map((item) => {
+      const details =
+        item.status === "failed"
+          ? `<div class="error">${escapeHtml(
+              item.failureError ?? item.failureCause ?? item.failureFixPrompt ?? "",
+            )}</div>`
+          : "";
+      return `<tr><td>${escapeHtml(item.caseKey)}</td><td class="${item.status}">${escapeHtml(item.status)}</td><td>${escapeHtml(item.failureClass ?? "")}</td><td>${details}</td></tr>`;
+    })
+    .join("\n");
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Run report</title>
+<style>
+body{font-family:Inter,system-ui,sans-serif;margin:32px;color:#111827;background:#fafafa}
+h1{font-size:22px;margin:0 0 6px}.muted{color:#6b7280}.metrics{display:flex;gap:18px;margin:18px 0}
+.metric{padding:12px 16px;border:1px solid #e5e7eb;border-radius:10px;background:#fff}
+.metric strong{font-size:22px;display:block}table{width:100%;border-collapse:collapse;background:#fff}
+th,td{text-align:left;border-bottom:1px solid #e5e7eb;padding:10px;font-size:12px;vertical-align:top}
+.passed{color:#059669;font-weight:600}.failed{color:#dc2626;font-weight:600}.error{color:#b91c1c;white-space:pre-wrap;max-width:520px}
+</style></head><body>
+<h1>Reintest run report</h1><p class="muted">${total} tests · ${rate}% pass rate</p>
+<div class="metrics"><div class="metric"><strong>${passed}</strong>Passed</div><div class="metric"><strong>${failed}</strong>Failed</div><div class="metric"><strong>${total}</strong>Total</div></div>
+<table><thead><tr><th>Test</th><th>Status</th><th>Class</th><th>Details</th></tr></thead><tbody>${rows}</tbody></table>
+</body></html>`;
+  const reportPath = resolve(resultRoot, executionId, "report.html");
+  await mkdir(dirname(reportPath), { recursive: true });
+  await writeFile(reportPath, html, "utf8");
+  await db.insert(artifacts).values({
+    kind: "report",
+    path: reportPath,
+    mime: "text/html; charset=utf-8",
+    executionId,
+  });
+  await db
+    .update(executions)
+    .set({
+      stats: {
+        passed,
+        failed,
+        blocked: cases.filter((item) => item.status === "skipped").length,
+        total,
+        passRate: rate,
+      },
+      updatedAt: new Date(),
+    })
+    .where(eq(executions.id, executionId));
+}
+
+/**
+ * The runner has no user JWT, so it cannot push results to team directly.
+ * Queue one outbox row; the executing user's next authenticated request drains
+ * it with a live token.
+ */
+async function enqueueTeamRunSync(
+  executionId: string,
+  projectId: string,
+): Promise<void> {
+  if (!process.env.TEAM_API_URL) return;
+  try {
+    const [execution] = await db
+      .select({ actorSub: executions.actorSub })
+      .from(executions)
+      .where(eq(executions.id, executionId))
+      .limit(1);
+    if (!execution?.actorSub) return;
+    const [user] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.keycloakSub, execution.actorSub))
+      .limit(1);
+    if (!user) return;
+    const [project] = await db
+      .select({ workspaceId: projects.workspaceId })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    if (!project) return;
+
+    const [existing] = await db
+      .select({ id: teamSyncOutbox.id })
+      .from(teamSyncOutbox)
+      .where(
+        and(
+          eq(teamSyncOutbox.entityType, "run"),
+          eq(teamSyncOutbox.entityId, executionId),
+          eq(teamSyncOutbox.operation, "upsert"),
+          eq(teamSyncOutbox.status, "pending"),
+        ),
+      )
+      .limit(1);
+    const now = new Date();
+    if (existing) {
+      await db
+        .update(teamSyncOutbox)
+        .set({
+          userId: user.id,
+          workspaceId: project.workspaceId,
+          projectId,
+          attempts: 0,
+          nextAttemptAt: now,
+          lastError: null,
+          updatedAt: now,
+        })
+        .where(eq(teamSyncOutbox.id, existing.id));
+      return;
+    }
+    await db.insert(teamSyncOutbox).values({
+      userId: user.id,
+      workspaceId: project.workspaceId,
+      projectId,
+      entityType: "run",
+      entityId: executionId,
+      operation: "upsert",
+    });
+  } catch (error) {
+    console.error("[runner] failed to enqueue team sync", executionId, error);
+  }
+}
+
+async function handleJob(job: ExecutionRunJob): Promise<void> {  const caseDir = resolve(resultRoot, job.executionId, job.caseResultId);
   const outputDir = resolve(caseDir, "engine");
   const storageStatePath = resolve(caseDir, "storage-state.json");
   // Cases that test the unauthenticated baseline must start with an empty
   // context; reusing a logged-in storage state makes them assert the opposite
   // of what they intend (seen in AUTH-01..05 / SESSION-*).
-  const needsLoggedOut = /(未登录|鉴权|登录与鉴权|凭据校验|忘记密码|登录页|登录表单|auth|login)/i.test(
-    job.caseKey,
+  const needsLoggedOut = /(未登录|无\s*Cookie|全新上下文|鉴权|凭据校验|忘记密码|登录页|登录表单|重置密码|auth|login)/i.test(
+    `${job.caseKey} ${job.steps.map((step) => step.description).join(" ")}`,
   );
   let status: "passed" | "failed" = "failed";
   const resultHolder: { finish: EngineEvent | null } = { finish: null };
@@ -145,7 +300,16 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
     );
     const useStorageState = Boolean(account) && !needsLoggedOut;
     if (account && useStorageState) {
-      const storageState = await loginAndCaptureStorageState(account);
+      // Login once per execution; every later case in the same run reuses the
+      // captured cookies/localStorage. This removes the per-case SSO round-trip
+      // that dominated multi-case wall time.
+      let login = storageStatePromises.get(job.executionId);
+      if (!login) {
+        login = loginAndCaptureStorageState(account);
+        storageStatePromises.set(job.executionId, login);
+        void login.catch(() => storageStatePromises.delete(job.executionId));
+      }
+      const storageState = await login;
       await writeFile(storageStatePath, JSON.stringify(storageState), "utf8");
     }
 
@@ -154,7 +318,13 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
     let runEngine = enginePath;
     if (scriptMode) {
       const codePath = resolve(caseDir, "generated-test.py");
-      await writeFile(codePath, job.code!, "utf8");
+      // Older generated scripts sometimes imported the non-existent
+      // `playwright.async` module; normalize before execution.
+      const code = job.code!.replace(
+        /from\s+playwright\.async\s+import/g,
+        "from playwright.async_api import",
+      );
+      await writeFile(codePath, code, "utf8");
       runEngine = scriptEnginePath;
       payload = JSON.stringify({
         executionId: job.executionId,
@@ -367,6 +537,12 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
       .update(executions)
       .set({ status: nextStatus, updatedAt: new Date() })
       .where(eq(executions.id, job.executionId));
+    if (nextStatus === "completed") {
+      await writeExecutionReport(job.executionId).catch((error) => {
+        console.error("[runner] failed to write run report", error);
+      });
+      await enqueueTeamRunSync(job.executionId, job.projectId);
+    }
   }
 
   console.log(

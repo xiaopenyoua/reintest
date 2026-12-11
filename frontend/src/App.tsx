@@ -19,7 +19,6 @@ import { authFetch, keycloak } from "./keycloak";
 import { useSessionEvents } from "./useSessionEvents";
 import { mockMe, mockPlan, mockSessions } from "./data/mock";
 import { ProjectsPage } from "./pages/ProjectsPage";
-import { NewProjectPage } from "./pages/NewProjectPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { RunsPage } from "./pages/RunsPage";
 import { HomePage } from "./pages/HomePage";
@@ -91,7 +90,6 @@ function Layout() {
       if (page === "activity") return "activity";
       return undefined;
     }
-    if (location.pathname === "/projects/new") return undefined;
     if (location.pathname.startsWith("/home")) return "home";
     if (location.pathname.startsWith("/get-started")) return "getStarted";
     if (location.pathname.startsWith("/test-lists")) return "testLists";
@@ -116,42 +114,15 @@ function Layout() {
     runs: 0,
   });
   const [theme, setTheme] = useState<Theme>(() => readTheme());
-  const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const [shareProject, setShareProject] = useState<{ id: string; name: string } | null>(null);
   const [shareMembers, setShareMembers] = useState<
     Array<{ userId: string; name: string | null; email: string | null; role: string }>
   >([]);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [workspaceName, setWorkspaceName] = useState("");
-  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
-
-  const createWorkspace = async () => {
-    const name = workspaceName.trim();
-    if (!name || creatingWorkspace) return;
-    setCreatingWorkspace(true);
-    try {
-      const response = await authFetch("/api/v1/workspaces", {
-        method: "POST",
-        body: JSON.stringify({ name }),
-      });
-      if (!response.ok) {
-        setToast(`创建工作区失败：${response.status}`);
-        return;
-      }
-      const created = (await response.json()) as { workspaceId: string; name: string };
-      await data.reloadMe();
-      data.setActiveWorkspace(created.workspaceId);
-      setCreateWorkspaceOpen(false);
-      setWorkspaceName("");
-      navigate("/");
-    } finally {
-      setCreatingWorkspace(false);
-    }
-  };
 
   useEffect(() => {
     if (!toast) return;
@@ -214,15 +185,6 @@ function Layout() {
     };
   }, [data.activeWorkspaceId]);
 
-  useEffect(() => {
-    if (!createWorkspaceOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setCreateWorkspaceOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [createWorkspaceOpen]);
-
   const handleProjectAction = async (id: string, action: ProjectMenuAction) => {
     if (action === "testRuns") {
       navigate(`/projects/${id}?page=runs`);
@@ -268,15 +230,6 @@ function Layout() {
     }
     if (action === "activity") {
       navigate(`/projects/${id}?page=activity`);
-      return;
-    }
-    if (action === "delete") {
-      if (!window.confirm("确定删除这个项目吗？此操作不可撤销。")) return;
-      const response = await authFetch(`/api/v1/projects/${id}`, { method: "DELETE" });
-      if (response.ok) {
-        await data.reloadProjects().catch(() => {});
-        if (projectId === id) navigate("/projects");
-      }
       return;
     }
     navigate(`/projects/${id}`);
@@ -337,7 +290,6 @@ function Layout() {
         onProjects={() => navigate("/projects")}
         onProject={(id) => navigate(`/projects/${id}`)}
         onProjectAction={(id, action) => void handleProjectAction(id, action)}
-        onNewProject={() => navigate("/projects/new")}
         onNewSession={() => projectId && navigate(`/projects/${projectId}`)}
         onTestRuns={() => projectId && navigate(`/projects/${projectId}?page=runs`)}
         onNav={(key) => {
@@ -391,10 +343,6 @@ function Layout() {
         onSwitchWorkspace={(workspaceId) => {
           data.setActiveWorkspace(workspaceId);
           navigate("/projects");
-        }}
-        onCreateWorkspace={() => {
-          setWorkspaceName("");
-          setCreateWorkspaceOpen(true);
         }}
         onActivity={() => navigate("/activity")}
         theme={theme}
@@ -469,45 +417,6 @@ function Layout() {
         </div>
       )}
 
-      {createWorkspaceOpen && (
-        <div className="modal-backdrop" onClick={() => setCreateWorkspaceOpen(false)}>
-          <div className="repo-modal workspace-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="modal-head">
-              <strong>创建工作区</strong>
-              <button className="icon-button" onClick={() => setCreateWorkspaceOpen(false)}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className="workspace-modal-body">
-              <label className="settings-field">
-                <span>工作区名称</span>
-                <input
-                  className="setup-input"
-                  placeholder="例如：我的团队"
-                  maxLength={80}
-                  value={workspaceName}
-                  onChange={(event) => setWorkspaceName(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void createWorkspace();
-                  }}
-                />
-              </label>
-              <div className="modal-actions">
-                <button className="secondary-button" onClick={() => setCreateWorkspaceOpen(false)}>
-                  取消
-                </button>
-                <button
-                  className="primary-button"
-                  disabled={creatingWorkspace || !workspaceName.trim()}
-                  onClick={() => void createWorkspace()}
-                >
-                  {creatingWorkspace ? "创建中…" : "创建"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
       {sessionToDelete && (
         <ConfirmDialog
           title="删除会话"
@@ -576,7 +485,6 @@ function ProjectsRoute() {
   return (
     <ProjectsPage
       projects={data.projectRows}
-      onNew={() => navigate("/projects/new")}
       onOpen={(id) => navigate(`/projects/${id}`)}
       onAction={(id, action) => {
         if (action === "openNewTab") {
@@ -597,48 +505,6 @@ function ProjectsRoute() {
       }}
     />
   );
-}
-
-function NewProjectRoute() {
-  const data = useAppData();
-  const navigate = useNavigate();
-
-  const create = async (text: string): Promise<boolean> => {
-    if (data.isPreview) {
-      navigate("/projects/example");
-      return true;
-    }
-    const workspaceId =
-      data.activeWorkspaceId ?? data.me?.workspaces[0]?.workspaceId;
-    if (!workspaceId) return false;
-
-    // Session-first New Project: the API creates the session plus a visible
-    // draft projection in one transaction. Nothing is status='created' yet.
-    const response = await authFetch("/api/v1/sessions", {
-      method: "POST",
-      body: JSON.stringify({ workspaceId, title: text.slice(0, 200) }),
-    });
-    if (!response.ok) return false;
-    const created = (await response.json()) as {
-      session: SessionSummary;
-      projectId: string;
-      draft?: boolean;
-    };
-
-    const messageResponse = await authFetch(
-      `/api/v1/sessions/${created.session.id}/messages`,
-      {
-        method: "POST",
-        body: JSON.stringify({ text }),
-      },
-    );
-    if (!messageResponse.ok) return false;
-    await data.reloadProjects().catch(() => {});
-    navigate(`/projects/${created.projectId}/sessions/${created.session.id}`);
-    return true;
-  };
-
-  return <NewProjectPage onCreate={create} />;
 }
 
 function ProjectRoute() {
@@ -685,7 +551,6 @@ function ProjectRoute() {
       if (page === "activity") return "activity";
       return undefined;
     }
-    if (location.pathname === "/projects/new") return undefined;
     if (location.pathname.startsWith("/home")) return "home";
     if (location.pathname.startsWith("/get-started")) return "getStarted";
     if (location.pathname.startsWith("/test-lists")) return "testLists";
@@ -699,38 +564,11 @@ function ProjectRoute() {
     cases: 0,
     runs: 0,
   });
-  const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const [shareProject, setShareProject] = useState<{ id: string; name: string } | null>(null);
   const [shareMembers, setShareMembers] = useState<
     Array<{ userId: string; name: string | null; email: string | null; role: string }>
   >([]);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [workspaceName, setWorkspaceName] = useState("");
-  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
-
-  const createWorkspace = async () => {
-    const name = workspaceName.trim();
-    if (!name || creatingWorkspace) return;
-    setCreatingWorkspace(true);
-    try {
-      const response = await authFetch("/api/v1/workspaces", {
-        method: "POST",
-        body: JSON.stringify({ name }),
-      });
-      if (!response.ok) {
-        setToast(`创建工作区失败：${response.status}`);
-        return;
-      }
-      const created = (await response.json()) as { workspaceId: string; name: string };
-      await data.reloadMe();
-      data.setActiveWorkspace(created.workspaceId);
-      setCreateWorkspaceOpen(false);
-      setWorkspaceName("");
-      navigate("/");
-    } finally {
-      setCreatingWorkspace(false);
-    }
-  };
 
   useEffect(() => {
     if (!toast) return;
@@ -738,16 +576,6 @@ function ProjectRoute() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-
-
-  useEffect(() => {
-    if (!createWorkspaceOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setCreateWorkspaceOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [createWorkspaceOpen]);
   const isSession = Boolean(sessionId);
   const events = useSessionEvents(data.isPreview ? undefined : sessionId);
 
@@ -821,6 +649,7 @@ function ProjectRoute() {
   );
 }
 
+// 独立运行详情页已删除；旧链接统一回到项目页的运行面板。
 function RunRedirect() {
   const { projectId, runId } = useParams();
   if (!projectId || !runId) return null;
@@ -841,7 +670,7 @@ export function AppRoutes() {
         <Route path="settings" element={<SettingsPage />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="activity" element={<ActivityPage />} />
-        <Route path="projects/new" element={<NewProjectRoute />} />
+        <Route path="projects/new" element={<Navigate to="/projects" replace />} />
         <Route path="projects/:projectId" element={<ProjectRoute />} />
         <Route path="projects/:projectId/sessions/:sessionId" element={<ProjectRoute />} />
         <Route path="projects/:projectId/runs" element={<RunsPage />} />

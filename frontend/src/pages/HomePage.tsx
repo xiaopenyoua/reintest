@@ -300,11 +300,11 @@ export function HomePage() {
   const hasRepo = usage ? usage.repos > 0 : false;
   const tasks = [
     {
-      title: "创建你的第一个项目",
-      body: "把要测的地址交给 Agent，它会给出可审阅的测试计划。",
-      action: "新建项目",
+      title: "选择你的第一个项目",
+      body: "项目由团队 Web 管理。选择已有项目后，Agent 会给出可审阅的测试计划。",
+      action: "查看项目",
       done: hasProject,
-      run: () => navigate("/projects/new"),
+      run: () => navigate("/projects"),
     },
     {
       title: "运行第一次测试",
@@ -318,7 +318,7 @@ export function HomePage() {
       body: "关联 Gitea 仓库后，Agent 会读代码来写更准的用例。",
       action: "添加代码",
       done: hasRepo,
-      run: () => navigate("/projects/new"),
+      run: () => navigate("/projects"),
     },
     {
       title: "邀请团队成员",
@@ -434,8 +434,8 @@ export function HomePage() {
                   {nextTask.action}
                 </button>
               ) : (
-                <button className="secondary-button" onClick={() => navigate("/projects/new")}>
-                  新建项目
+                <button className="secondary-button" onClick={() => navigate("/projects")}>
+                  查看项目
                 </button>
               )}
             </div>

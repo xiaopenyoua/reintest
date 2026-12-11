@@ -227,6 +227,7 @@ function buildTask(
     "Generate ONE executable Playwright Python script for the applied test case below.",
     "Follow the playwright-python-test-scripts skill in your system prompt exactly.",
     evidenceRule,
+    "Do not call get_project_context, get_run_context or any Gitea/repository tool in this job. The complete case, plan step and environment evidence are already below. Call save_test_code directly once the script is ready.",
     "If the case expects an authenticated page, the runner may provide STORAGE_STATE. In that case the context is already logged in: implement the login plan step as a conditional (only fill credentials when STORAGE_STATE is unset) instead of logging in unconditionally.",
     "When the script is ready, call save_test_code exactly once with {caseKey, code}. Never put the code in your chat reply.",
     "Do not run tests and do not change the plan.",
@@ -326,7 +327,11 @@ async function generateScriptForCase(input: {
 
   const session = await withCreateLock(() =>
     createRuntimeSession({
-      definition: generator,
+      // Codegen receives the full case + environment context in the task.
+      // Exposing repository/project tools here made the model call
+      // get_project_context; its large payload could exhaust the context and
+      // produce an empty reply, so the case was never saved.
+      definition: { ...generator, tools: ["save_test_code"] },
       agents,
       sessionId: sessionRow.id,
       workspaceId: input.workspaceId,
@@ -343,7 +348,7 @@ async function generateScriptForCase(input: {
   try {
     const timeoutMs = Math.max(
       60_000,
-      Number(process.env.CODEGEN_CASE_TIMEOUT_MS) || 420_000,
+      Number(process.env.CODEGEN_CASE_TIMEOUT_MS) || 180_000,
     );
     let timer: NodeJS.Timeout | undefined;
     let stopPolling = false;
@@ -499,7 +504,7 @@ export async function generateScriptsForGroup(input: {
   const contextByKey = new Map(context.cases.map((item) => [item.caseKey, item]));
   const limit = Math.max(
     1,
-    Math.min(6, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 6),
+    Math.min(4, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 3),
   );
   const results: CodegenGroupResult[] = [];
   let cursor = 0;
@@ -513,18 +518,24 @@ export async function generateScriptsForGroup(input: {
         results.push({ caseKey, ok: false, error: "test case not found" });
         continue;
       }
-      results.push(
-        await generateScriptForCase({
-          agents,
-          generator,
-          workspaceId: input.workspaceId,
-          projectId: input.projectId,
-          planVersionId: context.activeVersionId,
-          environment: context.environment,
-          force: Boolean(input.force),
-          item,
-        }),
-      );
+      const options = {
+        agents,
+        generator,
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        planVersionId: context.activeVersionId,
+        environment: context.environment,
+        force: Boolean(input.force),
+        item,
+      };
+      let result = await generateScriptForCase(options);
+      if (!result.ok && /did not save/i.test(result.error ?? "")) {
+        // Empty model responses are usually transient gateway/concurrency
+        // pressure. Retry once after a short backoff before failing the case.
+        await new Promise((resolve) => setTimeout(resolve, 2000 + index * 250));
+        result = await generateScriptForCase(options);
+      }
+      results.push(result);
     }
   };
   await Promise.all(

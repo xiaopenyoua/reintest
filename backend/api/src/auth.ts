@@ -22,6 +22,7 @@ export interface AuthUser {
 export interface WorkspaceMembership {
   workspaceId: string;
   name: string;
+  slug: string | null;
   role: "owner" | "admin" | "member" | "viewer";
 }
 
@@ -33,6 +34,9 @@ export interface AuthContext {
 declare module "fastify" {
   interface FastifyRequest {
     auth?: AuthContext;
+    /** Raw bearer token for the current request; never persisted or logged. */
+    authToken?: string;
+    authKind?: "jwt" | "api_key";
   }
 }
 
@@ -69,24 +73,8 @@ async function ensureUser(payload: JWTPayload): Promise<AuthUser> {
 
   if (!user) throw new Error("Failed to create or load user");
 
-  const existing = await db
-    .select({ workspaceId: memberships.workspaceId })
-    .from(memberships)
-    .where(eq(memberships.userId, user.id))
-    .limit(1);
-
-  if (!existing.length) {
-    await db.transaction(async (tx) => {
-      const [workspace] = await tx
-        .insert(workspaces)
-        .values({ name: "Personal", createdBy: user.id })
-        .returning();
-      if (!workspace) throw new Error("Failed to create default workspace");
-      await tx
-        .insert(memberships)
-        .values({ workspaceId: workspace.id, userId: user.id, role: "owner" });
-    });
-  }
+  // team is the single source of truth for workspaces and memberships.
+  // reintest never auto-creates a Personal workspace.
 
   return {
     id: user.id,
@@ -97,18 +85,24 @@ async function ensureUser(payload: JWTPayload): Promise<AuthUser> {
   };
 }
 
-export async function loadAuthContext(payload: JWTPayload): Promise<AuthContext> {
-  const user = await ensureUser(payload);
-  const rows = await db
+export async function loadMemberships(
+  userId: string,
+): Promise<WorkspaceMembership[]> {
+  return db
     .select({
       workspaceId: memberships.workspaceId,
       name: workspaces.name,
+      slug: workspaces.teamWorkspaceSlug,
       role: memberships.role,
     })
     .from(memberships)
     .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
-    .where(eq(memberships.userId, user.id));
+    .where(eq(memberships.userId, userId));
+}
 
+export async function loadAuthContext(payload: JWTPayload): Promise<AuthContext> {
+  const user = await ensureUser(payload);
+  const rows = await loadMemberships(user.id);
   return { user, workspaces: rows };
 }
 
@@ -138,6 +132,7 @@ async function loadApiKeyContext(rawKey: string): Promise<AuthContext | null> {
     .select({
       workspaceId: memberships.workspaceId,
       name: workspaces.name,
+      slug: workspaces.teamWorkspaceSlug,
       role: memberships.role,
     })
     .from(memberships)
@@ -173,6 +168,7 @@ export async function requireAuth(
       const context = await loadApiKeyContext(apiKeyHeader.trim());
       if (context) {
         request.auth = context;
+        request.authKind = "api_key";
         return;
       }
     } catch (error) {
@@ -189,7 +185,10 @@ export async function requireAuth(
   }
 
   try {
-    const payload = await verifyKeycloakToken(header.slice("Bearer ".length));
+    const token = header.slice("Bearer ".length);
+    const payload = await verifyKeycloakToken(token);
+    request.authToken = token;
+    request.authKind = "jwt";
     request.auth = await loadAuthContext(payload);
   } catch (error) {
     request.log.warn({ err: error }, "token verification failed");

@@ -90,6 +90,28 @@ export async function sendCodegenRun(
   });
 }
 
+export interface ExecutionChainJob {
+  executionId: string;
+  projectId: string;
+  baseUrl: string;
+  cases: Array<{
+    caseResultId: string;
+    caseKey: string;
+    steps: Array<{ type: string; description: string }>;
+    code: string | null;
+  }>;
+}
+
+export async function sendExecutionChain(
+  job: ExecutionChainJob,
+): Promise<string | null> {
+  return boss.send("execution.chain", job, {
+    retryLimit: 1,
+    retryDelay: 2,
+    expireInSeconds: 1800,
+  });
+}
+
 export async function stopQueue(): Promise<void> {
   if (!started) return;
   await boss.stop({ graceful: true });

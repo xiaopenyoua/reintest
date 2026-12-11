@@ -230,7 +230,7 @@ def substitute(text, job):
     """
     if not isinstance(text, str):
         return text
-    base_url = str(job.get("baseUrl") or "")
+    base_url = str(job.get("baseUrl") or "").rstrip("/")
     variables = job.get("variables") or {}
 
     def lookup(name):
@@ -647,7 +647,7 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     video_dir = output_dir / "video"
     video_dir.mkdir(parents=True, exist_ok=True)
-    base_url = job.get("baseUrl") or ""
+    base_url = str(job.get("baseUrl") or "").rstrip("/")
     steps = job.get("steps") or []
     storage_state = job.get("storageStatePath")
     run_settings = job.get("runSettings") or {}

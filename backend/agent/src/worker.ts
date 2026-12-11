@@ -430,20 +430,12 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
       ),
     );
   const codeById = new Map(rows.map((row) => [row.id, row.code]));
-  const chainCases = ready
-    .map((item) => ({
-      caseResultId: item.resultId,
-      caseKey: item.caseKey,
-      steps: item.steps,
-      code: codeById.get(item.testCaseId) ?? null,
-    }))
-    .filter((item) => item.code);
-  if (!chainCases.length) {
-    for (const item of ready) {
-      await failCodegenCase(job.executionId, item.resultId, "脚本生成后未保存");
-    }
-    return;
-  }
+  const chainCases = ready.map((item) => ({
+    caseResultId: item.resultId,
+    caseKey: item.caseKey,
+    steps: item.steps,
+    code: codeById.get(item.testCaseId) ?? null,
+  }));
 
   try {
     await boss.send(
@@ -511,14 +503,22 @@ await boss.work<AgentRunJob>(QUEUE, async (jobs) => {
 
 const codegenConcurrency = Math.max(
   1,
-  Math.min(8, Number(process.env.CODEGEN_CONCURRENCY) || 4),
+  Math.min(8, Number(process.env.CODEGEN_CONCURRENCY) || 6),
 );
 for (let index = 0; index < codegenConcurrency; index += 1) {
   await boss.work<CodegenJob>(CODEGEN_QUEUE, async (jobs) => {
     for (const job of jobs) {
       console.log("[agent] codegen", job.id, job.data.groupKey);
-      await handleCodegen(job.data).catch((error) => {
+      await handleCodegen(job.data).catch(async (error) => {
+        const message = error instanceof Error ? error.message : String(error);
         console.error("[agent] codegen job failed", job.data.groupKey, error);
+        for (const item of job.data.cases) {
+          await failCodegenCase(
+            job.data.executionId,
+            item.resultId,
+            `脚本生成失败：${message}`,
+          ).catch(() => undefined);
+        }
       });
     }
   });

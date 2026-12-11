@@ -8,6 +8,7 @@
     "start": "tsx src/main.ts",
     "smoke:gitea": "tsx src/smoke-gitea.ts",
     "test:skill": "tsx scripts/run-skill-regression.ts",
+    "test:team": "tsx --test src/team/errors.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -36,57 +36,37 @@ export function EnvironmentDialog({
   }, [onCancel]);
 
   return (
-    <div className="modal-backdrop" onClick={onCancel}>
+    <div className="environment-popover-layer" onClick={onCancel}>
       <div
-        className="confirm-dialog environment-dialog"
+        className="environment-popover"
         role="dialog"
         aria-modal="true"
         aria-labelledby="environment-dialog-title"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="confirm-dialog-body">
-          <strong id="environment-dialog-title">{title}</strong>
-          <p>请选择本次运行使用的环境。Agent 会读取该环境的地址、变量和测试账号。</p>
-          <div className="environment-options">
-            {environments.map((environment) => {
-              const disabled = !environment.id;
-              return (
-                <label
-                  key={environment.id ?? environment.name}
-                  className={`environment-option ${
-                    selected === environment.id ? "selected" : ""
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="run-environment"
-                    value={environment.id ?? ""}
-                    checked={selected === environment.id}
-                    disabled={disabled}
-                    onChange={() => setSelected(environment.id ?? "")}
-                  />
-                  <span className="environment-option-text">
-                    <strong>{environment.name}</strong>
-                    <span>{environment.baseUrl || "未配置地址"}</span>
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
-        <div className="confirm-dialog-actions">
-          <button type="button" className="secondary-button" onClick={onCancel}>
-            取消
-          </button>
-          <button
-            type="button"
-            className="primary-button"
-            disabled={!selected}
-            onClick={() => selected && onConfirm(selected)}
+        <div className="environment-popover-label" id="environment-dialog-title">
+          <span className="environment-popover-globe">◎</span>
+          <span>Environment:</span>
+          <select
+            className="environment-popover-select"
+            value={selected}
+            onChange={(event) => setSelected(event.target.value)}
           >
-            使用该环境运行
-          </button>
+            {environments.map((environment) => (
+              <option key={environment.id ?? environment.name} value={environment.id ?? ""}>
+                {environment.name}
+              </option>
+            ))}
+          </select>
         </div>
+        <button
+          type="button"
+          className="environment-popover-run"
+          disabled={!selected}
+          onClick={() => selected && onConfirm(selected)}
+        >
+          {title}
+        </button>
       </div>
     </div>
   );

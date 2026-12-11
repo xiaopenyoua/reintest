@@ -1,12 +1,7 @@
-import type { FastifyInstance } from "fastify";
-import { Type } from "typebox";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { agentSessions, auditEvents, executionCaseResults, executions, memberships, planVersions, plans, projects, repoSnapshots, schedules, testCases, users, workspaces } from "@reintest/db";
+import { agentSessions, auditEvents, executionCaseResults, executions, memberships, planVersions, plans, projects, repoSnapshots, schedules, testCases, users } from "@reintest/db";
 import { db } from "../db.js";
-
-const CreateWorkspaceBody = Type.Object({
-  name: Type.String({ minLength: 1, maxLength: 80 }),
-});
 
 interface ActivityItem {
   id: string;
@@ -17,36 +12,13 @@ interface ActivityItem {
 }
 
 export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
-  app.post(
-    "/v1/workspaces",
-    { schema: { body: CreateWorkspaceBody } },
-    async (request, reply) => {
-      const auth = request.auth!;
-      const body = request.body as { name: string };
-      const name = body.name.trim();
-      if (!name) return reply.code(400).send({ error: "invalid_name" });
+  // team owns workspaces; reintest is read-only here.
+  const readOnly = async (_request: FastifyRequest, reply: FastifyReply) =>
+    reply.code(405).send({ error: "read_only" });
 
-      const created = await db.transaction(async (tx) => {
-        const [workspace] = await tx
-          .insert(workspaces)
-          .values({ name, createdBy: auth.user.id })
-          .returning();
-        if (!workspace) throw new Error("failed to create workspace");
-        await tx.insert(memberships).values({
-          workspaceId: workspace.id,
-          userId: auth.user.id,
-          role: "owner",
-        });
-        return workspace;
-      });
-
-      return reply.code(201).send({
-        workspaceId: created.id,
-        name: created.name,
-        role: "owner",
-      });
-    },
-  );
+  app.post("/v1/workspaces", readOnly);
+  app.patch("/v1/workspaces/:workspaceId", readOnly);
+  app.delete("/v1/workspaces/:workspaceId", readOnly);
 
   app.get("/v1/workspaces/:workspaceId/activity", async (request, reply) => {
     const auth = request.auth!;
@@ -207,29 +179,6 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
 
     return { workspaceId, items, total, hasMore: offset + limit < total };
   });
-
-  app.patch(
-    "/v1/workspaces/:workspaceId",
-    { schema: { body: CreateWorkspaceBody } },
-    async (request, reply) => {
-      const auth = request.auth!;
-      const { workspaceId } = request.params as { workspaceId: string };
-      const membership = auth.workspaces.find((item) => item.workspaceId === workspaceId);
-      if (!membership || !["owner", "admin"].includes(String(membership.role))) {
-        return reply.code(403).send({ error: "forbidden" });
-      }
-      const body = request.body as { name: string };
-      const name = body.name.trim();
-      if (!name) return reply.code(400).send({ error: "invalid_name" });
-      const [updated] = await db
-        .update(workspaces)
-        .set({ name, updatedAt: new Date() })
-        .where(eq(workspaces.id, workspaceId))
-        .returning();
-      if (!updated) return reply.code(404).send({ error: "not_found" });
-      return { workspaceId: updated.id, name: updated.name };
-    },
-  );
 
   app.get("/v1/workspaces/:workspaceId/latest-run", async (request, reply) => {
     const auth = request.auth!;

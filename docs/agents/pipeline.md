@@ -48,6 +48,18 @@ A generated script is a compiled artifact of a natural-language case definition,
 
 This is generic for any generated async Playwright script and any project/environment; it does not assume a specific login page or app.
 
+## Live run map and automatic camera
+
+`GET /v1/executions/:id/live` is an SSE invalidation stream. It emits `snapshot` when the execution row, case results or touches change, so the UI refreshes within ~1s instead of 2.5-3s polling (the client still falls back to 1.5s polling if SSE fails). Touches continue to be persisted live by the runner; step rows are finalized with the case.
+
+The run map is a left-to-right DAG (`dagre`) of normalized page URLs. One node per visited URL, with real screenshot, `N tests · M touches`, a pending spinner/shimmer, red `N failed here`, and stacked activity pills (`test title + seconds`) for running cases. Edges are generated from consecutive touch URLs and are recolored for active/failed paths. The bottom dark pill shows the latest live action (`Reading /url`, click/fill text). The right Tests panel lists grouped cases with thumbnail, page count, last action, and status.
+
+The canvas has an automatic camera director, not a manual-only view: when a new page node appears it smoothly zooms/focuses it at ~3.4x, holds for ~2.8s, then returns to a fit-all overview; consecutive new nodes interrupt and retarget the camera. Node transforms never animate—only the viewport does. A completed run settles in the final overview.
+
+## Run report and stats
+
+When the last case completes, the runner writes `midscene_run/executions/<id>/report.html` and registers an `artifacts(kind=report)` row, and stores `executions.stats` with passed/failed/blocked/total/passRate. The UI exposes View Report. Script failures are classified into `script_error`, `environment_issue`, `test_fragility` or `product_defect` using Playwright assertion/timeout/network signatures rather than a blanket fragility label.
+
 ## Authentication and environments
 
 A project can have multiple environments (`environments.project_id`), each with its own base URL, custom variables and encrypted test account. Environments are first-class: the project **设置 → 环境** tab lists them and opens a full editor (name, website URL, test account, custom variables, delete), mirroring the competitor's Edit Environment dialog. The environment selected at a bulk run entry point is written to `agent_sessions.environment_id`, and every discovery/planner/generator/healer run receives the environment context (name, base URL, login URL, username, variable names/values, password availability) in its system prompt. `get_project_context` returns the same information, including per-environment account status. The password itself is never sent to the model: scripts and the runner resolve `${TEST_PASSWORD}` from the encrypted secret only inside the Playwright fill call.

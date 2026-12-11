@@ -30,6 +30,7 @@ import {
   Play,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -473,6 +474,7 @@ function RunPanel({
   const navigate = useNavigate();
   const [detail, setDetail] = useState<ExecutionDetail | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rerunOpen, setRerunOpen] = useState(false);
   const [view, setView] = useState<"map" | "list">("map");
   const [hoverCaseKey, setHoverCaseKey] = useState<string | null>(null);
   const [selectedPage, setSelectedPage] = useState<string | null>(null);
@@ -483,27 +485,130 @@ function RunPanel({
     setSelectedElement(null);
   }, [runId]);
 
+  const [now, setNow] = useState(Date.now());
+  const runningRef = useRef(false);
+
   useEffect(() => {
     let cancelled = false;
+    let fallback: number | null = null;
+    let started = false;
+    const controller = new AbortController();
+    let lastReload = 0;
     const load = async () => {
       const response = await authFetch(`/api/v1/executions/${runId}`);
       if (!response.ok || cancelled) return;
-      setDetail((await response.json()) as ExecutionDetail);
+      const body = (await response.json()) as ExecutionDetail;
+      setDetail(body);
+      runningRef.current =
+        body.execution.status === "dispatching" ||
+        body.execution.status === "running";
+      if (!runningRef.current) setNow(Date.now());
     };
     void load();
-    const timer = window.setInterval(() => void load(), 3000);
+    const fallbackTimer = () => {
+      if (started) return;
+      started = true;
+      fallback = window.setInterval(() => void load(), 1000);
+    };
+    fallbackTimer();
+    void (async () => {
+      try {
+        const response = await authFetch(`/api/v1/executions/${runId}/live`, {
+          signal: controller.signal,
+          headers: { Accept: "text/event-stream" },
+        });
+        if (!response.ok || !response.body) {
+          fallbackTimer();
+          return;
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!cancelled) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let split = buffer.indexOf("\n\n");
+          while (split >= 0) {
+            const chunk = buffer.slice(0, split);
+            buffer = buffer.slice(split + 2);
+            split = buffer.indexOf("\n\n");
+            if (!chunk.includes("event: snapshot")) continue;
+            const nowMs = Date.now();
+            if (nowMs - lastReload < 300) continue;
+            lastReload = nowMs;
+            void load();
+          }
+        }
+      } catch {
+        if (!cancelled) fallbackTimer();
+      }
+    })();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      controller.abort();
+      if (fallback) window.clearInterval(fallback);
     };
+  }, [runId]);
+
+  useEffect(() => {
+    if (!runningRef.current) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [detail?.execution.status]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void (async () => {
+        const response = await authFetch(`/api/v1/executions/${runId}`);
+        if (!response.ok) return;
+        const body = (await response.json()) as ExecutionDetail;
+        setDetail(body);
+        runningRef.current =
+          body.execution.status === "dispatching" ||
+          body.execution.status === "running";
+      })();
+    }, 1000);
+    return () => window.clearInterval(timer);
   }, [runId]);
 
   const passed = detail?.cases.filter((item) => item.status === "passed").length ?? 0;
   const failed = detail?.cases.filter((item) => item.status === "failed").length ?? 0;
   const blocked = detail?.cases.filter((item) => item.status === "skipped").length ?? 0;
   const total = detail?.cases.length ?? 0;
+  const reportArtifact = detail?.artifacts.find((artifact) => artifact.kind === "report");
   const running =
     detail?.execution.status === "dispatching" || detail?.execution.status === "running";
+  const runningCases =
+    detail?.cases.filter((item) => item.status === "running").length ?? 0;
+  const pendingCases =
+    detail?.cases.filter((item) => item.status === "pending").length ?? 0;
+  const allPassed = !running && total > 0 && failed === 0 && blocked === 0;
+  const runStartedLabel = detail
+    ? new Date(detail.execution.createdAt).toLocaleString("zh-CN", {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+    : "";
+  const firstFailure = detail?.cases.find((item) => item.status === "failed");
+  const failureDescription =
+    firstFailure?.failureError ??
+    firstFailure?.failureCause ??
+    firstFailure?.failureSignature ??
+    "重跑失败用例通常能在几秒内确认是不是偶发问题。";
+
+  const openRunReport = async () => {
+    if (!reportArtifact) return;
+    const response = await authFetch(
+      `/api/v1/executions/${runId}/artifacts/${reportArtifact.id}`,
+    );
+    if (!response.ok) return;
+    const url = URL.createObjectURL(await response.blob());
+    window.open(url, "_blank");
+  };
 
   const rerun = async (failedOnly: boolean) => {
     if (busy) return;
@@ -515,7 +620,11 @@ function RunPanel({
       });
       if (!response.ok || !detail) return;
       const created = (await response.json()) as { executionId: string };
-      navigate(`/projects/${detail.execution.projectId}/runs/${created.executionId}`);
+      // 重跑后留在当前运行面板，只切换 runId，不再跳到独立运行详情页。
+      navigate(
+        `/projects/${detail.execution.projectId}?page=run&runId=${created.executionId}`,
+        { replace: true },
+      );
     } finally {
       setBusy(false);
     }
@@ -523,47 +632,212 @@ function RunPanel({
 
   return (
     <div className="panel-body run-tab-panel">
-      <div className="panel-summary">
-        <span>
-          {detail
-            ? `${detail.execution.runSource === "schedule" ? "排期" : detail.execution.runSource === "api" ? "API" : "手动"} · 环境 ${detail.execution.environmentName || "default"} · ${runTimeAgo(detail.execution.createdAt)}`
-            : "加载中…"}
-        </span>
-        <InfoTip title="关于这次运行">
-          下面的结果只属于本次运行，不是每条测试的最新结果。地图展示测试访问过的页面、用例路径与实时截图。
-        </InfoTip>
-      </div>
-      <p className="run-intro">
-        {detail
-          ? `Reintest 运行了 ${total} 条测试，${passed} 条通过${failed ? `，${failed} 条需要你处理` : ""}${blocked ? `，${blocked} 条阻塞` : ""}。`
-          : ""}
-      </p>
-      <div className="run-metrics-inline">
-        <span className="run-metric-rate">
-          <strong>{total ? Math.round((passed / total) * 100) : 0}%</strong> 通过率
-        </span>
-        <span className="run-metric-chip metric-pass">{passed} 通过</span>
-        <span className="run-metric-chip metric-fail">{failed} 失败</span>
-        <span className="run-metric-chip metric-blocked">{blocked} 阻塞</span>
-        <span className="run-metric-chip metric-total">{total} 总数</span>
-      </div>
+      <div className="run-header-card">
+        {running && detail ? (
+          <>
+            <div className="run-header-title-row">
+              <div>
+                <div className="run-header-title">运行：{runStartedLabel}</div>
+                <div className="run-header-sub">
+                  {total} 条测试 · {detail.project.name} ·{" "}
+                  {detail.execution.environmentName || "default"}
+                </div>
+              </div>
+              <div className="run-header-actions">
+                <button
+                  className="secondary-button"
+                  onClick={() =>
+                    navigate(
+                      `/projects/${detail.execution.projectId}?page=testCases`,
+                    )
+                  }
+                >
+                  查看测试用例
+                </button>
+              </div>
+            </div>
+            <div className="run-live-bar">
+              <span className="run-live-dot" />
+              <strong>
+                {runningCases ? "运行中" : pendingCases ? "生成脚本" : "准备中"}
+              </strong>
+              <span className="muted">
+                {runningCases
+                  ? `${runningCases} 条执行中`
+                  : pendingCases
+                    ? `${pendingCases} 条待生成`
+                    : `${detail.execution.completedCount}/${detail.execution.expectedCount}`}
+              </span>
+              <div className="run-live-progress">
+                <span
+                  style={{
+                    width: `${
+                      detail.execution.expectedCount
+                        ? Math.min(
+                            100,
+                            Math.round(
+                              (detail.execution.completedCount /
+                                detail.execution.expectedCount) *
+                                100,
+                            ),
+                          )
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+              <span className="muted">
+                {Math.max(
+                  0,
+                  Math.round(
+                    (now - new Date(detail.execution.createdAt).getTime()) / 1000,
+                  ),
+                )}{" "}
+                秒
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="run-header-summary">
+              {detail ? (
+                <>
+                  Reintest 运行了 <strong>{total}</strong> 条测试，
+                  <strong>{passed}</strong> 条通过
+                  {failed ? (
+                    <>
+                      ，<strong className="run-header-fail">{failed}</strong> 条需要你处理
+                    </>
+                  ) : null}
+                  {blocked ? (
+                    <>
+                      ，<strong>{blocked}</strong> 条阻塞
+                    </>
+                  ) : null}
+                  。
+                </>
+              ) : (
+                "加载中…"
+              )}
+            </div>
 
-      {failed > 0 && (
-        <div className="run-failure-card">
-          <div>
-            <strong>{failed} 条用例失败</strong>
-            <span className="muted">重跑失败用例通常能在几秒内确认是不是偶发问题。</span>
-          </div>
-          <div className="run-failure-actions">
-            <button className="secondary-button" disabled={busy} onClick={() => void rerun(true)}>
-              重跑失败用例
-            </button>
-            <button className="secondary-button" disabled={busy} onClick={() => void rerun(false)}>
-              重跑全部
-            </button>
-          </div>
-        </div>
-      )}
+            <div className="run-header-metrics">
+              <div className="run-header-rate">
+                <strong>{total ? Math.round((passed / total) * 100) : 0}%</strong>
+                <span>通过率</span>
+              </div>
+              <span className="run-header-sep" />
+              <span className="run-header-stat stat-pass">
+                <CheckCircle2 size={14} /> {passed} 通过
+              </span>
+              <span className="run-header-stat stat-fail">
+                <X size={14} /> {failed} 失败
+              </span>
+              <span className="run-header-stat stat-blocked">
+                <AlertCircle size={14} /> {blocked} 阻塞
+              </span>
+              <span className="run-header-stat stat-total">
+                <strong>{total}</strong> 总数
+              </span>
+            </div>
+
+            {failed > 0 && (
+              <div className="run-header-failure">
+                <div className="run-header-failure-title">
+                  <X size={14} /> {failed} 条用例失败
+                </div>
+                <p className="run-header-failure-desc">{failureDescription}</p>
+                <div className="run-header-actions">
+                  <div className="run-rerun">
+                    <button
+                      className="primary-button"
+                      disabled={busy}
+                      onClick={() => setRerunOpen((open) => !open)}
+                    >
+                      <Play size={14} /> 重新运行 <ChevronDown size={14} />
+                    </button>
+                    {rerunOpen && (
+                      <div className="run-rerun-menu">
+                        <button
+                          onClick={() => {
+                            setRerunOpen(false);
+                            void rerun(true);
+                          }}
+                        >
+                          重跑失败用例（{failed}）
+                        </button>
+                        <button
+                          onClick={() => {
+                            setRerunOpen(false);
+                            void rerun(false);
+                          }}
+                        >
+                          重跑全部用例
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    className="secondary-button"
+                    onClick={() =>
+                      detail &&
+                      navigate(`/projects/${detail.execution.projectId}`)
+                    }
+                  >
+                    <Compass size={14} /> 让 Agent 看看
+                  </button>
+                  <span className="run-header-spacer" />
+                  {reportArtifact && (
+                    <button
+                      className="secondary-button"
+                      onClick={() => void openRunReport()}
+                    >
+                      查看报告
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {allPassed && (
+              <div className="run-header-success">
+                <button
+                  className="secondary-button"
+                  onClick={() =>
+                    detail && navigate(`/projects/${detail.execution.projectId}`)
+                  }
+                >
+                  <Sparkles size={14} /> 用 AI 添加更多测试
+                </button>
+                <span className="run-header-spacer" />
+                {reportArtifact && (
+                  <button
+                    className="secondary-button"
+                    onClick={() => void openRunReport()}
+                  >
+                    查看报告
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="run-header-note">
+              下面的结果只属于本次运行，不是每条测试的最新结果。
+              <button
+                className="text-button"
+                onClick={() =>
+                  detail &&
+                  navigate(
+                    `/projects/${detail.execution.projectId}?page=testCases`,
+                  )
+                }
+              >
+                编辑测试 →
+              </button>
+            </div>
+          </>
+        )}
+      </div>
 
       <div className="run-view-tabs run-tab-view-tabs" role="tablist">
         <button
@@ -591,6 +865,7 @@ function RunPanel({
               runId={runId}
               cases={detail.cases}
               running={running}
+              now={now}
               highlightCaseKey={hoverCaseKey}
               highlightElement={
                 selectedPage && selectedElement
@@ -809,20 +1084,16 @@ function PanelPageSummary({
 function ProjectSettingsPanel({
   projectId,
   projectName,
-  onRenamed,
   initialTab,
   onEnvironmentsChanged,
   onEnvironmentActivated,
 }: {
   projectId?: string;
   projectName: string;
-  onRenamed: (name: string) => void;
   initialTab?: "general" | "environment" | "behavior" | "testFiles" | "notifications";
   onEnvironmentsChanged?: () => void;
   onEnvironmentActivated?: (environmentId: string) => void;
 }) {
-  const data = useAppData();
-  const navigate = useNavigate();
   const [tab, setTab] = useState<
     "general" | "environment" | "behavior" | "testFiles" | "notifications"
   >(initialTab ?? "general");
@@ -833,16 +1104,10 @@ function ProjectSettingsPanel({
   });
   const [notifyRunFinished, setNotifyRunFinished] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
-  const [name, setName] = useState(projectName);
-  const [saving, setSaving] = useState(false);
   const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
   const [editingEnvironment, setEditingEnvironment] = useState<
     EnvironmentRecord | null | undefined
   >(undefined);
-
-  useEffect(() => {
-    setName(projectName);
-  }, [projectName]);
 
   useEffect(() => {
     if (initialTab) setTab(initialTab);
@@ -874,7 +1139,7 @@ function ProjectSettingsPanel({
     if (!projectId || settingsSaving) return;
     setSettingsSaving(true);
     try {
-      await authFetch(`/api/v1/projects/${projectId}`, {
+      await authFetch(`/api/v1/projects/${projectId}/settings`, {
         method: "PATCH",
         body: JSON.stringify({ settings: patch }),
       });
@@ -894,33 +1159,6 @@ function ProjectSettingsPanel({
   useEffect(() => {
     void loadEnvironments();
   }, [loadEnvironments]);
-
-  const saveName = async () => {
-    if (!projectId || !name.trim() || name === projectName || saving) return;
-    setSaving(true);
-    try {
-      const response = await authFetch(`/api/v1/projects/${projectId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ name: name.trim() }),
-      });
-      if (response.ok) {
-        onRenamed(name.trim());
-        await data.reloadProjects().catch(() => undefined);
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const deleteProject = async () => {
-    if (!projectId) return;
-    if (!window.confirm("确定删除这个项目吗？此操作不可撤销。")) return;
-    const response = await authFetch(`/api/v1/projects/${projectId}`, { method: "DELETE" });
-    if (response.ok) {
-      await data.reloadProjects().catch(() => undefined);
-      navigate("/projects");
-    }
-  };
 
   return (
     <div className="panel-body project-settings">
@@ -1057,37 +1295,20 @@ function ProjectSettingsPanel({
       )}
 
       {tab === "general" && (
-        <>
-          <section className="settings-card">
-            <div className="settings-field">
-              <span>项目名称</span>
-              <div className="settings-inline">
-                <input
-                  className="setup-input"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                />
-                <button
-                  className="primary-button"
-                  disabled={saving || !name.trim() || name === projectName}
-                  onClick={() => void saveName()}
-                >
-                  {saving ? "保存中…" : "保存"}
-                </button>
-              </div>
-            </div>
-          </section>
-          <section className="settings-card danger-card">
-            <div className="settings-card-head">
-              <strong>删除项目</strong>
-              <span className="badge badge-fail">危险操作</span>
-            </div>
-            <p className="muted">删除后项目下的会话、计划与运行记录都会一并删除，且不可恢复。</p>
-            <button className="danger-button" onClick={() => void deleteProject()}>
-              删除项目
-            </button>
-          </section>
-        </>
+        <section className="settings-card" data-testid="readonly-banner">
+          <div className="settings-card-head">
+            <strong>只读</strong>
+            <span className="muted small">项目由团队管理，名称与类型在这里不可编辑。</span>
+          </div>
+          <div className="settings-field">
+            <span>项目名称</span>
+            <span>{projectName}</span>
+          </div>
+          <div className="settings-field">
+            <span>项目 ID</span>
+            <code>{projectId ?? "—"}</code>
+          </div>
+        </section>
       )}
 
       {tab === "environment" && (
@@ -1105,7 +1326,7 @@ function ProjectSettingsPanel({
             </div>
             <div className="panel-list">
               {environments.map((environment) => (
-                <div className="panel-list-row static" key={environment.id}>
+                <div className="panel-list-row static" key={environment.id} data-environment-id={environment.id}>
                   <button
                     type="button"
                     className="panel-list-main env-list-open"
@@ -3215,7 +3436,7 @@ function TestCasesPanel({
             {!isCollapsed && (
               <div className="test-cases-rows">
                 {rows.map((item) => (
-                  <div className="test-cases-row" key={item.caseKey}>
+                  <div className="test-cases-row" key={item.caseKey} data-case-key={item.caseKey}>
                     <input
                       type="checkbox"
                       aria-label={`选择 ${item.title}`}
@@ -3880,7 +4101,7 @@ function SetupPanel({
               );
             })
           ) : (
-            <div className="context-empty">还没有环境。创建项目时会生成默认环境。</div>
+            <div className="context-empty">还没有环境，点击新建环境</div>
           )}
         </div>
       </section>
@@ -6628,9 +6849,6 @@ export function ProjectPage({
           initialTab={page.settingsTab}
           onEnvironmentsChanged={() => setEnvironmentRefresh((value) => value + 1)}
           onEnvironmentActivated={changeEnvironment}
-          onRenamed={() => {
-            /* 名称通过 data.reloadProjects 刷新 */
-          }}
         />
       );
     }
@@ -7000,9 +7218,13 @@ export function ProjectPage({
     chooseEnvironment = false,
   ) => {
     if (!projectId || !versionId || applyBusy) return;
+    const requestedKeys =
+      caseKeys?.length
+        ? `${caseKeys.length} selected`
+        : `all ${realPlan.reduce((sum, group) => sum + group.cases.length, 0)}`;
     const environmentId =
       run && chooseEnvironment
-        ? await requestRunEnvironment("应用计划并运行测试")
+        ? await requestRunEnvironment(`Run ${requestedKeys}`)
         : applyEnvironmentId || environments[0]?.id || "";
     if (run && !environmentId) {
       setToast({
@@ -7238,7 +7460,7 @@ export function ProjectPage({
   const requestRunEnvironment = useCallback(
     (title: string): Promise<string | null> => {
       const id = applyEnvironmentId || environments[0]?.id || "";
-      if (!isPreview && environments.length > 1) {
+      if (!isPreview && environments.length > 0) {
         return new Promise<string | null>((resolve) => {
           setEnvironmentRequest({ title, resolve });
         });

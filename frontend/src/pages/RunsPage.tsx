@@ -6,7 +6,6 @@ import {
   BackgroundVariant,
   Controls,
   Handle,
-  MarkerType,
   Position,
   ReactFlow,
   useReactFlow,
@@ -15,7 +14,6 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import dagre from "@dagrejs/dagre";
 import { authFetch } from "../keycloak";
 import { buildPlaywrightCode } from "../playwright-code";
 
@@ -374,6 +372,10 @@ function pagesOfCase(steps: ResultStep[] | undefined): string[] {
   return pages;
 }
 
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
 function pathLabel(url: string): string {
   try {
     const parsed = new URL(url);
@@ -436,7 +438,7 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
           <span className="run-flow-failed">{data.failed} failed here</span>
         )}
         <span>
-          {data.tests} tests · {data.touches} touches
+          {plural(data.tests, "test")} · {plural(data.touches, "touch")}
         </span>
       </div>
       <Handle type="source" position={Position.Right} className="run-flow-handle" />
@@ -454,17 +456,6 @@ function FlowApiBridge({ onReady }: { onReady: (flow: any) => void }) {
   return null;
 }
 
-function InitialFlowViewport({ x, y }: { x: number; y: number }) {
-  const flow = useReactFlow();
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void flow.setViewport({ x, y, zoom: 1 });
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [flow, x, y]);
-  return null;
-}
-
 function AutoCamera({
   pages,
   running,
@@ -476,27 +467,86 @@ function AutoCamera({
 }) {
   const flow = useReactFlow();
   const seen = useRef<string[]>([]);
+  const pagesRef = useRef(pages);
+  pagesRef.current = pages;
   const focusTimer = useRef<number | null>(null);
   const overviewTimer = useRef<number | null>(null);
+  const wasRunning = useRef(false);
+  const hasCamera = useRef(false);
   const key = pages.join("|");
+  const overview = (duration: number) => {
+    const nodes = flow.getNodes();
+    hasCamera.current = true;
+    if (!nodes.length) return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const node of nodes) {
+      const width = node.measured?.width ?? 240;
+      const height = node.measured?.height ?? 200;
+      minX = Math.min(minX, node.position.x);
+      minY = Math.min(minY, node.position.y);
+      maxX = Math.max(maxX, node.position.x + width);
+      maxY = Math.max(maxY, node.position.y + height);
+    }
+    const width = maxX - minX;
+    const height = maxY - minY;
+    const container = document.querySelector(".run-map-flow .react-flow") as
+      | HTMLElement
+      | null;
+    const rect = container?.getBoundingClientRect();
+    const viewWidth = rect?.width ?? 1200;
+    const viewHeight = rect?.height ?? 600;
+    const padding = 0.08;
+    const zoom = Math.max(
+      0.2,
+      Math.min(
+        1.15,
+        Math.min(
+          (viewWidth * (1 - 2 * padding)) / Math.max(1, width),
+          (viewHeight * (1 - 2 * padding)) / Math.max(1, height),
+        ),
+      ),
+    );
+    void flow.setViewport(
+      {
+        x: (viewWidth - width * zoom) / 2 - minX * zoom,
+        y: (viewHeight - height * zoom) / 2 - minY * zoom,
+        zoom,
+      },
+      { duration },
+    );
+  };
 
   useEffect(() => {
     if (overviewTimer.current) window.clearTimeout(overviewTimer.current);
     if (focusTimer.current) window.clearTimeout(focusTimer.current);
+    overviewTimer.current = null;
+    focusTimer.current = null;
+    const current = pagesRef.current;
     const previous = new Set(seen.current);
-    const fresh = pages.filter((page) => !previous.has(page));
-    seen.current = pages;
-    if (!pages.length) {
+    const fresh = current.filter((page) => !previous.has(page));
+    if (running) wasRunning.current = true;
+    seen.current = current;
+    if (!current.length) {
       onState("idle");
+      return;
+    }
+    if (!running && (!previous.size || !hasCamera.current)) {
+      onState("overview");
+      overviewTimer.current = window.setTimeout(() => {
+        overview(700);
+      }, 260);
       return;
     }
     const target = fresh[fresh.length - 1];
     if (target) {
-      const timer = window.setTimeout(() => {
+      overviewTimer.current = window.setTimeout(() => {
         const node = flow.getNode(target);
         if (node) {
-          const width = 250;
-          const height = 190;
+          const width = 240;
+          const height = 200;
           onState("focus");
           void flow.setCenter(
             node.position.x + width / 2,
@@ -505,18 +555,49 @@ function AutoCamera({
           );
           focusTimer.current = window.setTimeout(() => {
             onState("overview");
-            void flow.fitView({ padding: 0.16, duration: 1000, maxZoom: 1.15 });
+            overview(1000);
           }, 2800);
+        } else {
+          onState("overview");
+          overview(1000);
         }
       }, 40);
-      return () => window.clearTimeout(timer);
+      return;
     }
-    if (!running && previous.size && fresh.length === 0) {
-      // Leave the final state at an overview rather than a stale close-up.
+    if (!hasCamera.current) {
       onState("overview");
-      void flow.fitView({ padding: 0.16, duration: 900, maxZoom: 1.15 });
+      overviewTimer.current = window.setTimeout(() => {
+        overview(700);
+      }, 260);
+      return;
     }
-  }, [flow, key, onState, pages, running]);
+    if (!running && wasRunning.current && current.length) {
+      // Match the recorded run: one last focus on the final page, then settle
+      // into the complete overview.
+      wasRunning.current = false;
+      const last = current[current.length - 1];
+      if (!last) return;
+      overviewTimer.current = window.setTimeout(() => {
+        const node = flow.getNode(last);
+        if (!node) {
+          onState("overview");
+          overview(1000);
+          return;
+        }
+        onState("focus");
+        void flow.setCenter(
+          node.position.x + 240 / 2,
+          node.position.y + 152 / 2,
+          { zoom: 3.4, duration: 900 },
+        );
+        focusTimer.current = window.setTimeout(() => {
+          onState("overview");
+          overview(1000);
+        }, 2200);
+      }, 40);
+      return;
+    }
+  }, [flow, key, onState, running]);
 
   useEffect(
     () => () => {
@@ -547,6 +628,14 @@ export function RunMap({
   onNodeClick?: (page: string) => void;
   now?: number;
 }) {
+  // Positions are assigned once per page and never reshuffled. New pages are
+  // appended to the grid so the camera never targets a stale coordinate.
+  const layoutRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const layoutRunRef = useRef(runId);
+  if (layoutRunRef.current !== runId) {
+    layoutRef.current = new Map();
+    layoutRunRef.current = runId;
+  }
   const graph = useMemo(() => {
     const order: string[] = [];
     const touches = new Map<string, number>();
@@ -622,6 +711,32 @@ export function RunMap({
     return map;
   }, [cases, now]);
 
+  const latestLiveAction = useMemo(() => {
+    let latest: { touch: ExecutionTouch; caseKey: string } | null = null;
+    for (const item of cases) {
+      if (item.status !== "running") continue;
+      const touch = item.touches?.[item.touches.length - 1];
+      if (
+        touch &&
+        (!latest ||
+          new Date(touch.createdAt).getTime() >
+            new Date(latest.touch.createdAt).getTime())
+      ) {
+        latest = { touch, caseKey: item.caseKey };
+      }
+    }
+    if (!latest) return null;
+    const page = latest.touch.pageUrl ? pathLabel(latest.touch.pageUrl) : "";
+    return {
+      caseKey: latest.caseKey,
+      text: latest.touch.action
+        ? `${latest.caseKey} · ${touchLabel(latest.touch)}`
+        : page
+          ? `Reading ${page}`
+          : "Waiting for the page...",
+    };
+  }, [cases]);
+
   const activePages = highlightCaseKey
     ? new Set(graph.casePaths.get(highlightCaseKey) ?? [])
     : null;
@@ -690,20 +805,29 @@ export function RunMap({
   if (!graph.order.length) {
     if (running) {
       return (
-        <div className="run-map run-map-live">
-          <div className="run-map-canvas run-map-canvas-skeleton">
-            <div className="run-map-skeleton-track">
-              <span className="run-map-skeleton-start" />
-              {[0, 1, 2].map((index) => (
-                <div className="run-map-skeleton-card" key={index}>
-                  <span className="run-map-thumb-skeleton" />
-                  <span className="run-map-skeleton-line wide" />
-                  <span className="run-map-skeleton-line" />
-                </div>
+        <div className="run-map run-map-live" data-camera-state="loading">
+          <div className="run-map-loader">
+            <div className="run-map-loader-mark">
+              {Array.from({ length: 16 }).map((_, index) => (
+                <i
+                  key={index}
+                  style={{
+                    ["--rot" as string]: `${index * 22.5}deg`,
+                    animationDelay: `${index * 0.07}s`,
+                  }}
+                />
               ))}
+              <strong>R</strong>
+            </div>
+            <div className="run-map-loader-pill">
+              <span className="run-map-loader-dots">···</span>
+              {cases.some((item) => item.status === "running")
+                ? "Opening the browsers..."
+                : cases.some((item) => item.status === "pending")
+                  ? `Generating ${cases.filter((item) => item.status === "pending").length} test scripts...`
+                  : "Preparing tests..."}
             </div>
           </div>
-          <div className="run-map-hint">正在打开页面并记录步骤…</div>
         </div>
       );
     }
@@ -714,37 +838,31 @@ export function RunMap({
     );
   }
 
-  const nodeWidth = 250;
-  const nodeHeight = 190;
-  const layoutGraph = new dagre.graphlib.Graph();
-  layoutGraph.setGraph({
-    rankdir: "LR",
-    nodesep: 70,
-    ranksep: 120,
-    marginx: 60,
-    marginy: 60,
-  });
-  layoutGraph.setDefaultEdgeLabel(() => ({}));
+  const nodeWidth = 240;
+  const nodeHeight = 200;
+  const columns = 5;
+  const gapX = 100;
+  const gapY = 110;
+  const positions = layoutRef.current;
   for (const page of graph.order) {
-    layoutGraph.setNode(page, { width: nodeWidth, height: nodeHeight });
+    if (positions.has(page)) continue;
+    const index = positions.size;
+    positions.set(page, {
+      x: (index % columns) * (nodeWidth + gapX),
+      y: Math.floor(index / columns) * (nodeHeight + gapY),
+    });
   }
-  for (const key of graph.edges.keys()) {
-    const [from, to] = key.split("→");
-    if (from && to) layoutGraph.setEdge(from, to);
-  }
-  dagre.layout(layoutGraph);
 
   const nodes: RunFlowNode[] = graph.order.map((page) => {
-    const position = layoutGraph.node(page) as
-      | { x: number; y: number }
-      | undefined;
+    const position = positions.get(page);
     const activities = activityByPage.get(page) ?? [];
     return {
       id: page,
       type: "runPage",
+      hidden: false,
       position: {
-        x: (position?.x ?? 0) - nodeWidth / 2,
-        y: (position?.y ?? 0) - nodeHeight / 2,
+        x: position?.x ?? 0,
+        y: position?.y ?? 0,
       },
       data: {
         page,
@@ -772,7 +890,7 @@ export function RunMap({
     };
   });
 
-  const flowEdges: Edge[] = [...graph.edges.entries()].map(([key, count]) => {
+  const flowEdges: Edge[] = [...graph.edges.entries()].map(([key]) => {
     const [from, to] = key.split("→");
     const active = Boolean(activePages && activePages.has(from!) && activePages.has(to!));
     const edgeStatuses = [...(graph.edgeCases.get(key) ?? [])].map(
@@ -794,29 +912,30 @@ export function RunMap({
       target: to!,
       type: "default",
       className: active ? "edge-active" : anyFailed ? "edge-failed" : "",
-      label: String(count),
-      labelStyle: { fontSize: 10, fill: "var(--text-faint)" },
-      labelBgStyle: { fill: "var(--card)", fillOpacity: 0.9 },
       style: {
         stroke: color,
-        strokeWidth: active ? 2.4 : 1.8,
+        strokeWidth: active ? 2.6 : 1.4,
         opacity: activePages && !active ? 0.18 : 1,
       },
-      markerEnd: { type: MarkerType.ArrowClosed, color },
     };
   });
 
   return (
-    <div className="run-map run-map-flow">
+    <div
+      className="run-map run-map-flow"
+      data-camera-state={cameraState}
+      data-testid="run-map"
+    >
       <ReactFlow
         nodes={nodes}
         edges={flowEdges}
         nodeTypes={runNodeTypes}
         defaultViewport={{ x: 80, y: 220, zoom: 1 }}
         minZoom={0.2}
-        maxZoom={2}
+        maxZoom={4}
         nodesConnectable={false}
         nodesDraggable={false}
+        onlyRenderVisibleElements={false}
         elementsSelectable
         onNodeClick={(_, node) => {
           centerNode(node);
@@ -833,10 +952,26 @@ export function RunMap({
           color="var(--border-strong)"
         />
         <Controls showInteractive={false} position="top-left" />
-        <InitialFlowViewport x={80} y={220} />
         <FlowApiBridge onReady={(flow) => { flowRef.current = flow; }} />
+        <AutoCamera
+          pages={graph.order}
+          running={running}
+          onState={setCameraState}
+        />
       </ReactFlow>
-      <div className="run-map-hint">拖动画布平移，悬停测试查看路径，点击缩略图打开用例结果。</div>
+      {running && graph.order.length > 0 && cases.some((item) => item.status === "pending") && (
+        <div className="run-phase-pill">
+          <span className="run-phase-spinner" />
+          Generating {cases.filter((item) => item.status === "pending").length} test scripts...
+        </div>
+      )}
+      {running && latestLiveAction && (
+        <div className="run-live-pill" data-testid="live-action">
+          <span className="run-live-dot" />
+          <strong>{latestLiveAction.caseKey}</strong>
+          <span>{latestLiveAction.text.includes(" · ") ? latestLiveAction.text.split(" · ").slice(1).join(" · ") : latestLiveAction.text}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -1008,6 +1143,8 @@ export function RunTestsPanel({
             <div className="run-tests-group">{group}</div>
             {items.map((item) => {
               const thumbTouch = latestShotTouch(item);
+              const pages = casePath(item).length;
+              const latest = item.touches?.[item.touches.length - 1];
               return (
               <button
                 key={item.id}
@@ -1024,17 +1161,22 @@ export function RunTestsPanel({
                 <span className="run-test-meta">
                   <strong>{item.title ?? item.caseKey}</strong>
                   <span className="muted">
-                    {item.status === "running"
-                      ? "运行中…"
-                      : item.status === "pending"
-                        ? "排队中"
-                        : item.steps?.length
-                          ? `${item.steps.length} 步 · ${item.touches?.length ?? 0} 次操作`
-                          : STATUS_LABEL[item.status] ?? item.status}
+                    {pages} pages
+                    {latest
+                      ? ` · ${touchLabel(latest)}`
+                      : item.status === "running"
+                        ? " · Running"
+                        : ""}
                   </span>
                 </span>
                 <span className={statusClass(item.status)}>
-                  {STATUS_LABEL[item.status] ?? item.status}
+                  {item.status === "passed"
+                    ? "✓"
+                    : item.status === "failed"
+                      ? "✕"
+                      : item.status === "running"
+                        ? "●"
+                        : STATUS_LABEL[item.status] ?? item.status}
                 </span>
               </button>
               );
@@ -1087,9 +1229,9 @@ function candidateTooltip(touch: ExecutionTouch | undefined): string | undefined
 function touchLabel(touch: ExecutionTouch): string {
   const meta = touch.elementMeta;
   if (meta?.label) {
-    return `“${meta.label}”${meta.tag ? ` ${meta.tag}` : ""}`;
+    return `Click '${meta.label}'`;
   }
-  return touch.action?.trim() || "页面访问";
+  return touch.action?.trim() || "Read page";
 }
 
 function casePath(cases: ExecutionDetail["cases"][number]): string[] {
@@ -1677,557 +1819,3 @@ function RunReportModal({
   );
 }
 
-export function RunDetailPage() {
-  const { projectId, runId } = useParams();
-  const navigate = useNavigate();
-  const [detail, setDetail] = useState<ExecutionDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<"list" | "map">("map");
-  const [hoverCaseKey, setHoverCaseKey] = useState<string | null>(null);
-  const [selectedPage, setSelectedPage] = useState<string | null>(null);
-  const [selectedElement, setSelectedElement] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
-  const [reportOpen, setReportOpen] = useState(false);
-  const [caseQuery, setCaseQuery] = useState("");
-  const [caseFilter, setCaseFilter] = useState("all");
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [rerunMenu, setRerunMenu] = useState(false);
-  const [now, setNow] = useState(Date.now());
-  const wasRunning = useRef(false);
-
-  const load = useCallback(async () => {
-    if (!runId) return;
-    const response = await authFetch(`/api/v1/executions/${runId}`);
-    if (!response.ok) {
-      setError(`加载运行详情失败：${response.status}`);
-      return;
-    }
-    setDetail((await response.json()) as ExecutionDetail);
-    setError(null);
-  }, [runId]);
-
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 2500);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
-  useEffect(() => {
-    if (!detail) return;
-    const running = detail.execution.status === "dispatching" || detail.execution.status === "running";
-    if (running) {
-      wasRunning.current = true;
-      return;
-    }
-    if (wasRunning.current) {
-      wasRunning.current = false;
-      const passed = detail.cases.filter((item) => item.status === "passed").length;
-      const failed = detail.cases.filter((item) => item.status === "failed").length;
-      setNotice(`运行完成 · ${passed} 通过${failed ? `，${failed} 失败` : ""}`);
-      window.setTimeout(() => setNotice(null), 6000);
-    }
-  }, [detail]);
-
-  const isRunning =
-    detail?.execution.status === "dispatching" ||
-    detail?.execution.status === "running";
-  const selectedCase = detail?.cases.find((item) => item.id === selectedCaseId) ?? null;
-
-  const caseGroups = useMemo(() => {
-    if (!detail) return [];
-    const text = caseQuery.trim().toLowerCase();
-    const filtered = detail.cases.filter((item) => {
-      if (caseFilter === "passed" && item.status !== "passed") return false;
-      if (caseFilter === "failed" && item.status !== "failed") return false;
-      if (caseFilter === "blocked" && item.status !== "skipped") return false;
-      if (!text) return true;
-      return (
-        (item.title ?? "").toLowerCase().includes(text) ||
-        item.caseKey.toLowerCase().includes(text)
-      );
-    });
-    const groups = new Map<string, ExecutionDetail["cases"]>();
-    for (const item of filtered) {
-      const key = item.categorySlug ?? "默认用例集";
-      const bucket = groups.get(key) ?? [];
-      bucket.push(item);
-      groups.set(key, bucket);
-    }
-    return [...groups.entries()];
-  }, [detail, caseQuery, caseFilter]);
-
-  useEffect(() => {
-    if (!isRunning) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [isRunning]);
-
-  const passed = detail?.cases.filter((item) => item.status === "passed").length ?? 0;
-  const failed = detail?.cases.filter((item) => item.status === "failed").length ?? 0;
-  const blocked = detail?.cases.filter((item) => item.status === "skipped").length ?? 0;
-  const total = detail?.cases.length ?? 0;
-  const passRate = total > 0 ? Math.round((passed / total) * 100) : 0;
-  const firstFailure = detail?.cases.find((item) => item.status === "failed");
-  const report = detail?.artifacts.find((artifact) => artifact.kind === "report");
-
-  const rerun = async (failedOnly: boolean) => {
-    if (!runId || busy) return;
-    setBusy(true);
-    try {
-      const response = await authFetch(`/api/v1/executions/${runId}/rerun`, {
-        method: "POST",
-        body: JSON.stringify({ failedOnly }),
-      });
-      if (response.ok) {
-        const created = (await response.json()) as { executionId: string };
-        navigate(`/projects/${projectId}/runs/${created.executionId}`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const haveAgentLook = async () => {
-    if (!projectId || !firstFailure) return;
-    const created = await authFetch(`/api/v1/projects/${projectId}/sessions`, {
-      method: "POST",
-      body: JSON.stringify({ title: "让 Agent 看看失败的用例" }),
-    });
-    if (!created.ok) return;
-    const session = (await created.json()) as { id: string };
-    const summary = (firstFailure.title ?? firstFailure.caseKey) as string;
-    await authFetch(`/api/v1/sessions/${session.id}/messages`, {
-      method: "POST",
-      body: JSON.stringify({
-        text: `这次运行有一条用例失败：${summary}。原因：${firstFailure.failureSignature ?? firstFailure.failureClass ?? "未提供"}。请帮我判断是产品缺陷还是用例问题，并给出下一步建议。`,
-      }),
-    });
-    navigate(`/projects/${projectId}/sessions/${session.id}`);
-  };
-
-  const openArtifact = async (artifactId: string) => {
-    if (!runId) return;
-    const response = await authFetch(`/api/v1/executions/${runId}/artifacts/${artifactId}`);
-    if (!response.ok) return;
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank");
-  };
-
-  const openReport = async () => {
-    if (!report) return;
-    await openArtifact(report.id);
-  };
-
-  return (
-    <div className="projects-main runs-main">
-      <button className="text-button run-back" onClick={() => navigate(`/projects/${projectId}/runs`)}>
-        <ChevronLeft size={14} /> 返回运行列表
-      </button>
-      <div className="page-heading">
-        <div>
-          <h1>运行详情</h1>
-          <p>
-            {detail
-              ? `${SOURCE_LABEL[detail.execution.runSource ?? "manual"] ?? "手动"} · 环境 ${detail.execution.environmentName || "default"} · ${formatTime(detail.execution.createdAt)}`
-              : <code>{runId}</code>}
-          </p>
-        </div>
-        <div className="run-detail-actions">
-          {detail && (
-            <div className="row-menu-wrap">
-              <button
-                className="secondary-button"
-                aria-expanded={rerunMenu}
-                disabled={busy || isRunning}
-                onClick={() => setRerunMenu((open) => !open)}
-              >
-                重新运行 <ChevronDown size={13} />
-              </button>
-              {rerunMenu && (
-                <div className="row-menu" role="menu">
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setRerunMenu(false);
-                      void rerun(true);
-                    }}
-                  >
-                    仅重跑失败用例
-                  </button>
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setRerunMenu(false);
-                      void rerun(false);
-                    }}
-                  >
-                    重跑全部
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          {firstFailure && (
-            <button className="secondary-button" onClick={() => void haveAgentLook()}>
-              让 Agent 看看
-            </button>
-          )}
-          {detail && (
-            <button
-              className="secondary-button"
-              onClick={() => navigate(`/projects/${projectId}?page=testCases`)}
-            >
-              查看测试用例
-            </button>
-          )}
-          {detail && (
-            <button className="secondary-button" onClick={() => setReportOpen(true)}>
-              查看报告
-            </button>
-          )}
-          <button
-            className="secondary-button"
-            onClick={() => void navigator.clipboard?.writeText(window.location.href).catch(() => undefined)}
-          >
-            复制此页链接
-          </button>
-        </div>
-      </div>
-      {error && <div className="global-error">{error}</div>}
-      {notice && (
-        <div className="app-toast" role="status">
-          <span className="app-toast-text">{notice}</span>
-        </div>
-      )}
-      {detail && (
-        <>
-          {isRunning && (
-            <div className="run-live-bar">
-              <span className="run-live-dot" />
-              <strong>运行中</strong>
-              <span className="muted">
-                {detail.execution.completedCount}/{detail.execution.expectedCount}
-              </span>
-              <div className="run-live-progress">
-                <span
-                  style={{
-                    width: `${
-                      detail.execution.expectedCount
-                        ? Math.min(
-                            100,
-                            Math.round(
-                              (detail.execution.completedCount /
-                                detail.execution.expectedCount) *
-                                100,
-                            ),
-                          )
-                        : 0
-                    }%`,
-                  }}
-                />
-              </div>
-              <span className="muted">
-                {Math.max(
-                  0,
-                  Math.round(
-                    (now - new Date(detail.execution.createdAt).getTime()) / 1000,
-                  ),
-                )}{" "}
-                秒
-              </span>
-            </div>
-          )}
-          <section className="run-summary-card">
-          <p className="run-intro">
-            Reintest 在 {formatTime(detail.execution.createdAt)} 运行了 {total} 条测试，
-            <strong>{passed} 条通过</strong>
-            {failed > 0 ? (
-              <>
-                ，<strong className="run-intro-fail">{failed} 条需要你处理</strong>。
-              </>
-            ) : (
-              "。"
-            )}
-          </p>
-
-          <div className="run-metrics-inline">
-            <span className="run-metric-rate">
-              <strong>{passRate}%</strong> 通过率
-            </span>
-            <span className="run-metric-chip metric-pass">{passed} 通过</span>
-            <span className="run-metric-chip metric-fail">{failed} 失败</span>
-            <span className="run-metric-chip metric-blocked">{blocked} 阻塞</span>
-            <span className="run-metric-chip metric-total">{total} 总数</span>
-          </div>
-
-          {firstFailure && (
-            <div className="run-failure-card">
-              <strong>{failed} 条测试失败</strong>
-              <p>
-                {firstFailure.failureError ??
-                  firstFailure.failureSignature ??
-                  firstFailure.failureClass ??
-                  "这条用例未通过，详情见下方步骤。"}
-              </p>
-              <div className="run-failure-actions">
-                <button
-                  className="secondary-button"
-                  disabled={busy}
-                  onClick={() => void rerun(true)}
-                >
-                  重跑失败用例
-                </button>
-                <button className="secondary-button" onClick={() => void haveAgentLook()}>
-                  让 Agent 看看
-                </button>
-                {report && (
-                  <button className="secondary-button" onClick={() => void openReport()}>
-                    查看报告
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-          </section>
-
-          <div className="run-view-bar">
-            <span className="run-note">下面的列表是这次运行的结果，不是每条用例的最新结果。</span>
-            <button
-              className="text-button"
-              onClick={() => navigate(`/projects/${projectId}?page=testCases`)}
-            >
-              编辑测试
-            </button>
-            <div className="run-view-tabs" role="tablist">
-              <button
-                role="tab"
-                aria-selected={view === "list"}
-                className={`run-view-tab ${view === "list" ? "active" : ""}`}
-                onClick={() => setView("list")}
-              >
-                列表视图
-              </button>
-              <button
-                role="tab"
-                aria-selected={view === "map"}
-                className={`run-view-tab ${view === "map" ? "active" : ""}`}
-                onClick={() => setView("map")}
-              >
-                地图视图
-              </button>
-            </div>
-          </div>
-
-          {view === "map" ? (
-            <div className="run-live-layout">
-              <RunMap
-                runId={runId!}
-                cases={detail.cases}
-                running={isRunning}
-                highlightCaseKey={hoverCaseKey}
-                highlightElement={
-                  selectedPage && selectedElement
-                    ? { page: selectedPage, action: selectedElement }
-                    : null
-                }
-                focusPage={selectedPage}
-                onNodeClick={(page) => {
-                  setSelectedElement(null);
-                  setSelectedPage(page);
-                }}
-              />
-              {selectedPage ? (
-                selectedElement ? (
-                  <RunElementInspector
-                    runId={runId!}
-                    page={selectedPage}
-                    action={selectedElement}
-                    cases={detail.cases}
-                    onBack={() => setSelectedElement(null)}
-                    onSelectPage={(page) => {
-                      setSelectedElement(null);
-                      setSelectedPage(page);
-                    }}
-                    onOpenCase={(caseId) => setSelectedCaseId(caseId)}
-                  />
-                ) : (
-                  <RunPageInspector
-                    runId={runId!}
-                    page={selectedPage}
-                    cases={detail.cases}
-                    onBack={() => setSelectedPage(null)}
-                    onSelectElement={setSelectedElement}
-                    onSelectPage={(page) => {
-                      setSelectedElement(null);
-                      setSelectedPage(page);
-                    }}
-                    onOpenCase={(caseId) => setSelectedCaseId(caseId)}
-                  />
-                )
-              ) : (
-                <RunTestsPanel
-                  runId={runId!}
-                  cases={detail.cases}
-                  onOpenCase={(caseId) => setSelectedCaseId(caseId)}
-                  onHoverCase={setHoverCaseKey}
-                />
-              )}
-            </div>
-          ) : (
-            <div className="run-case-list-view">
-              <div className="run-case-toolbar">
-                <label className="runs-search-box">
-                  <Search size={15} />
-                  <input
-                    placeholder="搜索测试"
-                    value={caseQuery}
-                    onChange={(event) => setCaseQuery(event.target.value)}
-                  />
-                </label>
-                <div className="panel-page-menu" style={{ flex: "0 0 auto" }}>
-                  <button
-                    type="button"
-                    className="filter-button"
-                    aria-expanded={filterOpen}
-                    onClick={() => setFilterOpen((value) => !value)}
-                  >
-                    <Filter size={15} />
-                    {caseFilter === "all" ? "筛选" : "已筛选"}
-                  </button>
-                  {filterOpen && (
-                    <div className="page-menu page-menu-right" style={{ width: 210 }}>
-                      <label className="settings-field">
-                        <span>运行状态</span>
-                        <select
-                          className="setup-input"
-                          value={caseFilter}
-                          onChange={(event) => setCaseFilter(event.target.value)}
-                        >
-                          <option value="all">全部状态</option>
-                          <option value="passed">通过</option>
-                          <option value="failed">失败</option>
-                          <option value="blocked">阻塞</option>
-                        </select>
-                      </label>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="run-case-table-head">
-                <span>运行状态</span>
-                <span>测试</span>
-                <span>优先级</span>
-              </div>
-
-              {caseGroups.map(([category, items]) => {
-                const groupPassed = items.filter((item) => item.status === "passed").length;
-                const groupFailed = items.filter((item) => item.status === "failed").length;
-                const allPassed = groupFailed === 0 && items.length > 0;
-                const collapsed = Boolean(collapsedGroups[category]);
-                return (
-                  <section
-                    className={`run-case-group ${allPassed ? "all-pass" : ""}`}
-                    key={category}
-                  >
-                    <button
-                      type="button"
-                      className="run-case-group-head"
-                      onClick={() =>
-                        setCollapsedGroups((previous) => ({
-                          ...previous,
-                          [category]: !previous[category],
-                        }))
-                      }
-                    >
-                      <ChevronDown
-                        size={13}
-                        className={collapsed ? undefined : "chevron-open"}
-                      />
-                      <strong>{category}</strong>
-                      <span className="muted">
-                        {items.length} 条测试 ·{" "}
-                        {allPassed ? "全部通过" : `${groupPassed} 通过`}
-                      </span>
-                      <span className="run-group-progress">
-                        <span
-                          className="run-group-progress-pass"
-                          style={{
-                            width: `${items.length ? (groupPassed / items.length) * 100 : 0}%`,
-                          }}
-                        />
-                        <span
-                          className="run-group-progress-fail"
-                          style={{
-                            width: `${items.length ? (groupFailed / items.length) * 100 : 0}%`,
-                          }}
-                        />
-                      </span>
-                    </button>
-                    {!collapsed &&
-                      items.map((item) => (
-                        <button
-                          type="button"
-                          className="run-case-group-row"
-                          key={item.id}
-                          onClick={() => setSelectedCaseId(item.id)}
-                        >
-                          <span className={statusClass(item.status)}>
-                            {STATUS_LABEL[item.status] ?? item.status}
-                          </span>
-                          <span className="run-case-group-title">
-                            {item.title ?? item.caseKey}
-                          </span>
-                          <span className="run-case-priority">
-                            <span
-                              className={`priority priority-${(item.priority ?? "Medium").toLowerCase()}`}
-                            />
-                            {item.priority ?? "—"}
-                          </span>
-                        </button>
-                      ))}
-                  </section>
-                );
-              })}
-              {!caseGroups.length && (
-                <div className="muted">
-                  {detail.cases.length ? "没有匹配的测试。" : "这次运行还没有用例结果。"}
-                </div>
-              )}
-            </div>
-          )}
-
-          <h3>产物</h3>
-          <ul className="artifact-list">
-            {detail.artifacts.map((artifact) => (
-              <li key={artifact.id}>
-                <span className="badge badge-muted">{artifact.kind}</span>{" "}
-                <code>{artifact.path.split("/").pop()}</code>{" "}
-                <button className="text-button" onClick={() => void openArtifact(artifact.id)}>
-                  打开
-                </button>
-              </li>
-            ))}
-            {!detail.artifacts.length && <li className="muted">还没有产物。</li>}
-          </ul>
-        </>
-      )}
-
-      {detail && selectedCase && (
-        <CaseReportModal
-          runId={runId!}
-          item={selectedCase}
-          artifacts={detail.artifacts}
-          onClose={() => setSelectedCaseId(null)}
-        />
-      )}
-      {detail && reportOpen && (
-        <RunReportModal detail={detail} onClose={() => setReportOpen(false)} />
-      )}
-    </div>
-  );
-}

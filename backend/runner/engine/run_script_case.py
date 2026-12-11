@@ -82,6 +82,15 @@ async def __reintest_capture(page, index, desc):
     page_url = None
     page_title = None
     try:
+        await page.wait_for_load_state("domcontentloaded", timeout=3000)
+    except Exception:
+        pass
+    try:
+        # Let the first paint settle so the evidence card is not a blank shell.
+        await page.wait_for_timeout(350)
+    except Exception:
+        pass
+    try:
         shot = base / ("touch-%d-%d.jpg" % (int(index), seq))
         await page.screenshot(path=str(shot), type="jpeg", quality=70, full_page=False)
         screenshot_path = str(shot)
@@ -117,6 +126,19 @@ async def __reintest_capture(page, index, desc):
                 "htmlPath": html_path,
                 "candidates": candidates,
             },
+        }, ensure_ascii=False), flush=True)
+        print(_rt_json.dumps({
+            "type": "step",
+            "phase": "end",
+            "stepIndex": int(index),
+            "plannedType": "action",
+            "description": str(desc or ""),
+            "actualAction": str(desc or "脚本执行通过"),
+            "status": "passed",
+            "pageUrl": page_url,
+            "pageTitle": page_title,
+            "screenshotPath": screenshot_path,
+            "htmlPath": html_path,
         }, ensure_ascii=False), flush=True)
     except Exception:
         return
@@ -208,6 +230,40 @@ def classify_failure(status, signature, stderr):
         return "script_error"
     if any(token in text for token in environment_tokens):
         return "environment_issue"
+    if "assertionerror" in text:
+        locator_miss = (
+            "element(s) not found",
+            "waiting for get_by",
+            "waiting for locator",
+            "actual value: none",
+            "strict mode violation",
+        )
+        if any(token in text for token in locator_miss):
+            return "test_fragility"
+        # A Chinese expectation against an all-English page is a wrong-language
+        # test expectation, not proof that the product is broken.
+        if re.search(r"[一-鿿]", signature or "") and not re.search(
+            r"[一-鿿]", stderr or ""
+        ):
+            return "test_fragility"
+        if "actual value" in text or "expected to" in text:
+            return "product_defect"
+    fragile_tokens = (
+        "timeout",
+        "waiting for",
+        "strict mode violation",
+        "detached",
+        "element is not visible",
+        "element is not attached",
+        "not found",
+        "no element",
+        "intercepts pointer events",
+        "execution context was destroyed",
+    )
+    if any(token in text for token in fragile_tokens):
+        return "test_fragility"
+    if "assertionerror" in text or "to_have_" in text or "expected" in text:
+        return "product_defect"
     return "test_fragility"
 
 
@@ -383,7 +439,7 @@ def main():
     env = {
         **os.environ,
         "PYTHONUNBUFFERED": "1",
-        "BASE_URL": str(job.get("baseUrl") or ""),
+        "BASE_URL": str(job.get("baseUrl") or "").rstrip("/"),
         "REINTEST_OUTPUT_DIR": str(output_dir),
         "REINTEST_VIDEO_DIR": str(video_dir),
     }

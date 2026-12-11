@@ -20,14 +20,33 @@ import {
   testCases,
 } from "@reintest/db";
 import { db } from "../db.js";
-import { sendExecutionRun } from "../queue.js";
+import { sendExecutionChain } from "../queue.js";
+import { buildExecutionChains } from "../scheduling.js";
+import { teamActor } from "../team/actor.js";
+import { syncExecutionNow } from "../team/dispatcher.js";
 
-async function findProjectForUser(projectId: string, userId: string) {
-  const rows = await db
+// The run page polls every second. Only sync a terminal run once per process,
+// with a retry throttle if the first attempt fails.
+const syncedTeamExecutions = new Set<string>();
+const syncingTeamExecutions = new Set<string>();
+const lastTeamSyncAttempt = new Map<string, number>();
+const TEAM_RUN_SYNC_RETRY_MS = 15_000;
+
+function imageContentType(path: string): string {
+  return /\.jpe?g$/i.test(path) ? "image/jpeg" : "image/png";
+}
+
+async function findProjectForUser(projectId: string, userId: string) {  const rows = await db
     .select({ project: projects })
     .from(projects)
     .innerJoin(memberships, eq(memberships.workspaceId, projects.workspaceId))
-    .where(and(eq(projects.id, projectId), eq(memberships.userId, userId)))
+    .where(
+      and(
+        eq(projects.id, projectId),
+        eq(projects.teamPresent, true),
+        eq(memberships.userId, userId),
+      ),
+    )
     .limit(1);
   return rows[0]?.project;
 }
@@ -39,7 +58,11 @@ async function findExecutionForUser(executionId: string, userId: string) {
     .innerJoin(projects, eq(projects.id, executions.projectId))
     .innerJoin(memberships, eq(memberships.workspaceId, projects.workspaceId))
     .where(
-      and(eq(executions.id, executionId), eq(memberships.userId, userId)),
+      and(
+        eq(executions.id, executionId),
+        eq(projects.teamPresent, true),
+        eq(memberships.userId, userId),
+      ),
     )
     .limit(1);
   return rows[0];
@@ -117,6 +140,36 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
     const found = await findExecutionForUser(executionId, auth.user.id);
     if (!found) return reply.code(404).send({ error: "not_found" });
 
+    // The runner has no user JWT. Sync a terminal run on the user's next
+    // authenticated read, but only once per process (the run page polls every
+    // second) and with a retry throttle if the first attempt fails.
+    const syncActor = teamActor(request);
+    const terminal = ["completed", "failed", "cancelled"].includes(
+      found.execution.status,
+    );
+    const now = Date.now();
+    if (
+      syncActor &&
+      terminal &&
+      !syncedTeamExecutions.has(found.execution.id) &&
+      !syncingTeamExecutions.has(found.execution.id) &&
+      now - (lastTeamSyncAttempt.get(found.execution.id) ?? 0) >=
+        TEAM_RUN_SYNC_RETRY_MS
+    ) {
+      lastTeamSyncAttempt.set(found.execution.id, now);
+      syncingTeamExecutions.add(found.execution.id);
+      void syncExecutionNow(
+        syncActor,
+        found.project.id,
+        found.project.workspaceId,
+        found.execution.id,
+      )
+        .then((ok) => {
+          if (ok) syncedTeamExecutions.add(found.execution.id);
+        })
+        .finally(() => syncingTeamExecutions.delete(found.execution.id));
+    }
+
     const cases = await db
       .select()
       .from(executionCaseResults)
@@ -159,6 +212,8 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
           .where(
             and(
               eq(plans.projectId, found.project.id),
+              eq(planVersions.status, "applied"),
+              eq(planVersions.version, plans.activeVersion),
               inArray(testCases.caseKey, caseKeys),
             ),
           )
@@ -272,6 +327,8 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       .select({
         id: testCases.id,
         caseKey: testCases.caseKey,
+        title: testCases.title,
+        categorySlug: testCases.categorySlug,
         runSettings: testCases.runSettings,
         generatedCode: testCases.generatedCode,
       })
@@ -279,7 +336,12 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
       .innerJoin(plans, eq(plans.id, planVersions.planId))
       .where(
-        and(eq(plans.projectId, found.project.id), inArray(testCases.caseKey, caseKeys)),
+        and(
+          eq(plans.projectId, found.project.id),
+          eq(planVersions.status, "applied"),
+          eq(planVersions.version, plans.activeVersion),
+          inArray(testCases.caseKey, caseKeys),
+        ),
       );
     const caseIdByKey = new Map(planCases.map((row) => [row.caseKey, row.id]));
     const settingsByKey = new Map(
@@ -314,7 +376,8 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       if (caseResult) created.push({ caseKey: item.caseKey, resultId: caseResult.id });
     }
 
-    let warning: string | null = null;
+    const caseByKey = new Map(planCases.map((row) => [row.caseKey, row]));
+    const stepsByKey = new Map<string, Array<{ type: string; description: string }>>();
     for (const item of created) {
       const testCaseId = caseIdByKey.get(item.caseKey);
       const steps = testCaseId
@@ -324,22 +387,53 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
             .where(eq(testCaseSteps.testCaseId, testCaseId))
             .orderBy(testCaseSteps.stepIndex)
         : [];
-      try {
-        await sendExecutionRun({
-          executionId: execution.id,
-          caseResultId: item.resultId,
-          projectId: found.project.id,
+      stepsByKey.set(
+        item.caseKey,
+        steps.map((step) => ({ type: step.type, description: step.description })),
+      );
+    }
+    const chains = buildExecutionChains(
+      created.map((item) => {
+        const testCase = caseByKey.get(item.caseKey);
+        return {
           caseKey: item.caseKey,
+          resultId: item.resultId,
+          testCaseId: testCase?.id ?? "",
+          categorySlug: testCase?.categorySlug ?? null,
+          title: testCase?.title ?? item.caseKey,
+          runSettings: testCase?.runSettings ?? null,
+          steps: stepsByKey.get(item.caseKey) ?? [],
+        };
+      }),
+    );
+    let warning: string | null = null;
+    for (const chain of chains) {
+      try {
+        await sendExecutionChain({
+          executionId: execution.id,
+          projectId: found.project.id,
           baseUrl: environment?.baseUrl ?? "",
-          runSettings: settingsByKey.get(item.caseKey) ?? null,
-          steps: steps.map((step) => ({ type: step.type, description: step.description })),
-          scriptMode: Boolean(codeByKey.get(item.caseKey)),
-          code: codeByKey.get(item.caseKey) ?? undefined,
+          cases: chain.cases.map((item) => ({
+            caseResultId: item.resultId,
+            caseKey: item.caseKey,
+            steps: item.steps,
+            code: codeByKey.get(item.caseKey) ?? null,
+          })),
         });
       } catch (error) {
         warning = error instanceof Error ? error.message : String(error);
-        request.log.error({ err: error, caseKey: item.caseKey }, "failed to enqueue rerun");
+        request.log.error({ err: error, groupKey: chain.groupKey }, "failed to enqueue rerun chain");
       }
+    }
+
+    const actor = teamActor(request);
+    if (actor) {
+      await syncExecutionNow(
+        actor,
+        found.project.id,
+        found.project.workspaceId,
+        execution.id,
+      );
     }
 
     return reply.code(202).send({
@@ -382,7 +476,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       const info = await stat(filePath).catch(() => null);
       if (!info?.isFile()) return reply.code(404).send({ error: "not_found" });
       reply.header("Cache-Control", "private, max-age=30");
-      reply.type("image/png");
+      reply.type(imageContentType(filePath));
       return reply.send(createReadStream(filePath));
     },
   );
@@ -427,9 +521,105 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
     reply.type(
       query.kind === "html"
         ? "text/html; charset=utf-8"
-        : "image/png",
+        : imageContentType(filePath),
     );
     return reply.send(createReadStream(filePath));
+  });
+
+  app.get("/v1/executions/:executionId/live", async (request, reply) => {
+    const auth = request.auth!;
+    const { executionId } = request.params as { executionId: string };
+    const found = await findExecutionForUser(executionId, auth.user.id);
+    if (!found) return reply.code(404).send({ error: "not_found" });
+
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    let closed = false;
+    let signature = "";
+    let timer: NodeJS.Timeout | null = null;
+    let heartbeat: NodeJS.Timeout | null = null;
+    const send = (event: string, data: Record<string, unknown>) => {
+      if (closed) return;
+      reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      if (timer) clearInterval(timer);
+      if (heartbeat) clearInterval(heartbeat);
+      reply.raw.end();
+    };
+    const iso = (value: unknown): string | null => {
+      if (!value) return null;
+      if (value instanceof Date) return value.toISOString();
+      return String(value);
+    };
+    timer = setInterval(async () => {
+      try {
+        const [execution] = await db
+          .select({
+            status: executions.status,
+            expectedCount: executions.expectedCount,
+            completedCount: executions.completedCount,
+            updatedAt: executions.updatedAt,
+          })
+          .from(executions)
+          .where(eq(executions.id, executionId))
+          .limit(1);
+        if (!execution) {
+          send("error", { error: "not_found" });
+          close();
+          return;
+        }
+        const [casesAt] = await db
+          .select({ at: sql<Date | null>`max(${executionCaseResults.updatedAt})` })
+          .from(executionCaseResults)
+          .where(eq(executionCaseResults.executionId, executionId));
+        const [touchAt] = await db
+          .select({ at: sql<Date | null>`max(${executionTouches.createdAt})` })
+          .from(executionTouches)
+          .innerJoin(
+            executionCaseResults,
+            eq(executionCaseResults.id, executionTouches.caseResultId),
+          )
+          .where(eq(executionCaseResults.executionId, executionId));
+        const next = [
+          execution.status,
+          execution.completedCount,
+          iso(casesAt?.at) ?? "",
+          iso(touchAt?.at) ?? "",
+        ].join("|");
+        if (next !== signature) {
+          signature = next;
+          send("snapshot", {
+            status: execution.status,
+            expectedCount: execution.expectedCount,
+            completedCount: execution.completedCount,
+            casesAt: iso(casesAt?.at),
+            touchAt: iso(touchAt?.at),
+          });
+        }
+        if (
+          execution.status === "completed" ||
+          execution.status === "failed" ||
+          execution.status === "cancelled"
+        ) {
+          close();
+        }
+      } catch (error) {
+        console.error("[api] execution live query failed", error);
+        send("error", { error: "temporarily_unavailable" });
+      }
+    }, 800);
+    heartbeat = setInterval(() => send("ping", { at: Date.now() }), 15_000);
+    request.raw.on("close", close);
+    request.raw.on("error", close);
+    send("hello", { executionId });
   });
 
   app.get("/v1/executions/:executionId/artifacts/:artifactId", async (request, reply) => {

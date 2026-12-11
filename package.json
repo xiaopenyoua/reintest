@@ -10,12 +10,14 @@
     "dev:web": "pnpm --filter @reintest/web dev",
     "dev:api": "pnpm --filter @reintest/api dev",
     "dev:agent": "pnpm --filter @reintest/agent dev",
+    "dev:runner": "pnpm --filter @reintest/runner dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r typecheck && pnpm check:agents && pnpm check:dispatch",
+    "test": "pnpm -r typecheck && pnpm check:agents && pnpm check:dispatch && pnpm --filter @reintest/api test:team",
     "check:agents": "pnpm --filter @reintest/agent check:agents",
     "check:dispatch": "pnpm --filter @reintest/web check:dispatch",
     "test:skill": "pnpm --filter @reintest/api test:skill",
+    "test:team": "pnpm --filter @reintest/api test:team",
     "db:generate": "pnpm --filter @reintest/db generate",
     "db:migrate": "pnpm --filter @reintest/db migrate"
   }

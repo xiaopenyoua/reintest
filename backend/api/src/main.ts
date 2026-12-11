@@ -14,7 +14,11 @@ import { scheduleRoutes, tickSchedules } from "./routes/schedules.js";
 import { apiKeyRoutes } from "./routes/api-keys.js";
 import { uploadRoutes } from "./routes/uploads.js";
 import { agentRoutes } from "./routes/agents.js";
+import { teamRoutes } from "./routes/team.js";
 import { registerScheduleTick, startQueue, stopQueue } from "./queue.js";
+import { isApiKeyRequest, teamActor } from "./team/actor.js";
+import { syncIdentity } from "./team/identity.js";
+import { triggerOutboxDrain } from "./team/dispatcher.js";
 import { sql } from "drizzle-orm";
 
 process.on("uncaughtException", (error) => {
@@ -67,14 +71,36 @@ app.get("/v1/health", healthHandler);
 app.addHook("preHandler", async (request, reply) => {
   if (request.url.startsWith("/health") || request.url.startsWith("/v1/health")) return;
   await requireAuth(request, reply);
+  if (request.auth && request.authToken && request.authKind === "jwt") {
+    // A user request is the only place a team write can reuse a live JWT.
+    triggerOutboxDrain({
+      token: request.authToken,
+      userId: request.auth.user.id,
+      sub: request.auth.user.keycloakSub,
+    });
+  }
 });
 
-app.get("/v1/me", async (request) => {
+app.get("/v1/me", async (request, reply) => {
   const auth = request.auth!;
-  return {
-    user: auth.user,
-    workspaces: auth.workspaces,
-  };
+  if (isApiKeyRequest(request)) {
+    return reply.code(403).send({ error: "team_jwt_required" });
+  }
+  const actor = teamActor(request);
+  if (!actor?.token) {
+    return reply.code(403).send({ error: "team_jwt_required" });
+  }
+  try {
+    const workspaces = await syncIdentity(actor.token, actor.userId, actor.sub);
+    triggerOutboxDrain(actor);
+    return {
+      user: auth.user,
+      workspaces,
+    };
+  } catch (error) {
+    request.log.warn({ err: error }, "team identity sync failed");
+    return reply.code(502).send({ error: "team_unavailable" });
+  }
 });
 
 await app.register(projectRoutes);
@@ -88,6 +114,7 @@ await app.register(scheduleRoutes);
 await app.register(apiKeyRoutes);
 await app.register(uploadRoutes);
 await app.register(agentRoutes);
+await app.register(teamRoutes);
 
 app.setErrorHandler((error: FastifyError, request, reply) => {
   request.log.error({ err: error }, "request failed");
