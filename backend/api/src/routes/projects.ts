@@ -51,6 +51,13 @@ const UpdateProjectBody = Type.Object({
 const CreateEnvironmentBody = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 60 }),
   baseUrl: Type.Optional(Type.String({ maxLength: 500 })),
+  variables: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+});
+
+const UpdateEnvironmentBody = Type.Object({
+  name: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
+  baseUrl: Type.Optional(Type.String({ maxLength: 500 })),
+  variables: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 
 const LinkRepoBody = Type.Object({
@@ -325,13 +332,18 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         "member",
       ]);
       if (!membership) return reply.code(403).send({ error: "forbidden" });
-      const body = request.body as { name: string; baseUrl?: string };
+      const body = request.body as {
+        name: string;
+        baseUrl?: string;
+        variables?: Record<string, unknown>;
+      };
       const [created] = await db
         .insert(environments)
         .values({
           projectId,
           name: body.name.trim(),
           baseUrl: body.baseUrl?.trim() ?? "",
+          variables: body.variables ?? {},
         })
         .returning();
       if (!created) return reply.code(500).send({ error: "failed" });
@@ -347,6 +359,61 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         name: created.name,
         baseUrl: created.baseUrl,
       });
+    },
+  );
+
+  app.patch(
+    "/v1/projects/:projectId/environments/:environmentId",
+    { schema: { body: UpdateEnvironmentBody } },
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { projectId, environmentId } = request.params as {
+        projectId: string;
+        environmentId: string;
+      };
+      const project = await findProjectForUser(projectId, auth.user.id);
+      if (!project) return reply.code(404).send({ error: "not_found" });
+      const membership = requireWorkspaceRole(auth, project.workspaceId, [
+        "owner",
+        "admin",
+        "member",
+      ]);
+      if (!membership) return reply.code(403).send({ error: "forbidden" });
+      const body = request.body as {
+        name?: string;
+        baseUrl?: string;
+        variables?: Record<string, unknown>;
+      };
+      const [updated] = await db
+        .update(environments)
+        .set({
+          ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+          ...(body.baseUrl !== undefined ? { baseUrl: body.baseUrl.trim() } : {}),
+          ...(body.variables !== undefined ? { variables: body.variables } : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(environments.id, environmentId),
+            eq(environments.projectId, projectId),
+          ),
+        )
+        .returning();
+      if (!updated) return reply.code(404).send({ error: "not_found" });
+      void logAudit({
+        workspaceId: project.workspaceId,
+        actorId: auth.user.id,
+        action: "environment.updated",
+        resource: projectId,
+        metadata: { environmentId, name: updated.name },
+      });
+      return {
+        id: updated.id,
+        name: updated.name,
+        baseUrl: updated.baseUrl,
+        variables: updated.variables,
+        authType: updated.authType,
+      };
     },
   );
 
@@ -532,12 +599,34 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       .from(environments)
       .where(eq(environments.projectId, projectId))
       .limit(10);
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      baseUrl: row.baseUrl,
-      authType: row.authType,
-    }));
+    const accountRows = rows.length
+      ? await db
+          .select({
+            environmentId: secrets.environmentId,
+            kind: secrets.kind,
+            last4: secrets.last4,
+          })
+          .from(secrets)
+          .where(
+            inArray(
+              secrets.environmentId,
+              rows.map((row) => row.id),
+            ),
+          )
+      : [];
+    return rows.map((row) => {
+      const account = accountRows.filter((item) => item.environmentId === row.id);
+      return {
+        id: row.id,
+        name: row.name,
+        baseUrl: row.baseUrl,
+        authType: row.authType,
+        variables: row.variables,
+        hasAccount: account.some((item) => item.kind === "username"),
+        passwordLast4:
+          account.find((item) => item.kind === "password")?.last4 ?? null,
+      };
+    });
   });
 
   app.get("/v1/projects/:projectId/outputs", async (request, reply) => {
@@ -831,7 +920,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         projectId: string;
         caseKey: string;
       };
-      const body = (request.body ?? {}) as { force?: boolean };
+      const body = (request.body ?? {}) as {
+        force?: boolean;
+        environmentId?: string;
+      };
       const project = await findProjectForUser(projectId, auth.user.id);
       if (!project) return reply.code(404).send({ error: "not_found" });
       const membership = requireWorkspaceRole(auth, project.workspaceId, [
@@ -873,11 +965,13 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
             pending: false,
           };
         }
-        const [environment] = await db
+        const environmentRows = await db
           .select()
           .from(environments)
-          .where(eq(environments.projectId, projectId))
-          .limit(1);
+          .where(eq(environments.projectId, projectId));
+        const environment = body.environmentId
+          ? environmentRows.find((row) => row.id === body.environmentId)
+          : environmentRows[0];
         const [execution] = await db
           .insert(executions)
           .values({
@@ -909,6 +1003,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           executionId: execution.id,
           groupKey: testCase.categorySlug ?? "default",
           baseUrl: environment?.baseUrl ?? "",
+          environmentId: environment?.id ?? null,
           force: true,
           cases: [
             {
@@ -1769,6 +1864,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           return {
             kind: "ok" as const,
             executionId: null,
+            environmentId: null,
             cases: selectedCases.map((item) => ({ caseKey: item.caseKey, resultId: null })),
           };
         }
@@ -1855,6 +1951,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           executionId: execution.id,
           cases: createdResults,
           baseUrl: environment?.baseUrl ?? "",
+          environmentId: environment?.id ?? null,
           groups: chains.map((chain) => ({
             groupKey: chain.groupKey,
             cases: chain.cases.map((item) => ({
@@ -1897,6 +1994,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
               executionId: result.executionId,
               groupKey: group.groupKey,
               baseUrl: result.baseUrl,
+              environmentId: result.environmentId,
               cases: group.cases,
             });
           } catch (error) {

@@ -2,7 +2,6 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
   agentSessions,
-  environments,
   executionCaseResults,
   executionTouches,
   executions,
@@ -15,6 +14,8 @@ import {
 import { db } from "../db.js";
 import { createRuntimeSession } from "./create-session.js";
 import { loadWorkspaceAgents } from "./registry.js";
+import { loadEnvironmentContext } from "../environment-context.js";
+import { createSaveTestCodeTool } from "../tools.js";
 
 export interface CodegenCase {
   caseKey: string;
@@ -28,7 +29,11 @@ export interface CodegenGroupResult {
   chars?: number;
 }
 
-async function loadCaseContext(projectId: string, caseKeys: string[]) {
+async function loadCaseContext(
+  projectId: string,
+  caseKeys: string[],
+  environmentId?: string | null,
+) {
   const [plan] = await db
     .select()
     .from(plans)
@@ -72,11 +77,7 @@ async function loadCaseContext(projectId: string, caseKeys: string[]) {
     list.push(step);
     byCase.set(testCase.caseKey, list);
   }
-  const [environment] = await db
-    .select()
-    .from(environments)
-    .where(eq(environments.projectId, projectId))
-    .limit(1);
+  const environment = await loadEnvironmentContext(projectId, environmentId);
   const recentRuns = await db
     .select({ id: executions.id })
     .from(executions)
@@ -217,7 +218,7 @@ function withCreateLock<T>(task: () => Promise<T>): Promise<T> {
 
 function buildTask(
   item: CaseContext,
-  environment: { name: string; baseUrl: string } | undefined,
+  environment: Awaited<ReturnType<typeof loadEnvironmentContext>>,
 ): string {
   const evidenceRule = item.observed
     ? "Observed authenticated evidence is provided below (the most recent passing run with element data). Do NOT call browser_open, browser_read or read_web_page in this job; use the observed URLs, actions and element metadata as the source of truth. If the plan uses an English label but the evidence shows a localized label for the same element, use a regex that matches both. Do not re-explore the app."
@@ -231,9 +232,46 @@ function buildTask(
     "Do not run tests and do not change the plan.",
     "",
     `Environment: ${environment?.name ?? "default"} · ${environment?.baseUrl ?? ""}`,
+    environment?.text ?? "",
     "",
     JSON.stringify(item, null, 2),
   ].join("\n");
+}
+
+function extractPythonScript(text: string): string | null {
+  const blocks = [...text.matchAll(/```(?:python|py)?\s*\n([\s\S]*?)```/gi)]
+    .map((match) => match[1]?.trim() ?? "")
+    .filter(Boolean);
+  const candidates = blocks.length ? blocks : [text];
+  const script = candidates
+    .filter((candidate) => /\basync\s+def\s+run_test\s*\(/.test(candidate))
+    .sort((left, right) => right.length - left.length)[0];
+  return script?.trim() || null;
+}
+
+async function hasFreshScript(
+  caseKey: string,
+  planVersionId: string,
+  startedAt: Date,
+): Promise<boolean> {
+  const [row] = await db
+    .select({
+      code: testCases.generatedCode,
+      generatedAt: testCases.codeGeneratedAt,
+    })
+    .from(testCases)
+    .where(
+      and(
+        eq(testCases.caseKey, caseKey),
+        eq(testCases.planVersionId, planVersionId),
+      ),
+    )
+    .limit(1);
+  return Boolean(
+    row?.code &&
+      row.generatedAt &&
+      row.generatedAt.getTime() >= startedAt.getTime() - 1_000,
+  );
 }
 
 async function generateScriptForCase(input: {
@@ -242,7 +280,7 @@ async function generateScriptForCase(input: {
   workspaceId: string;
   projectId: string;
   planVersionId: string;
-  environment: { name: string; baseUrl: string } | undefined;
+  environment: Awaited<ReturnType<typeof loadEnvironmentContext>>;
   force: boolean;
   item: CaseContext;
 }): Promise<CodegenGroupResult> {
@@ -296,10 +334,16 @@ async function generateScriptForCase(input: {
       depth: 1,
     }),
   );
+  const toolNames: string[] = [];
+  session.subscribe((event) => {
+    if (event.type === "tool_execution_start") {
+      toolNames.push(String((event as { toolName?: unknown }).toolName ?? "?"));
+    }
+  });
   try {
     const timeoutMs = Math.max(
       60_000,
-      Number(process.env.CODEGEN_CASE_TIMEOUT_MS) || 240_000,
+      Number(process.env.CODEGEN_CASE_TIMEOUT_MS) || 420_000,
     );
     let timer: NodeJS.Timeout | undefined;
     let stopPolling = false;
@@ -355,6 +399,36 @@ async function generateScriptForCase(input: {
       stopPolling = true;
       if (outcome === "saved") {
         await Promise.resolve(session.abort()).catch(() => undefined);
+      } else if (outcome === "done") {
+        const freshNow = await hasFreshScript(
+          item.caseKey,
+          input.planVersionId,
+          startedAt,
+        ).catch(() => false);
+        if (!freshNow) {
+          const reply = session.getLastAssistantText();
+          const script = extractPythonScript(reply);
+          if (script) {
+            const saveTool = createSaveTestCodeTool(sessionRow.id);
+            const saved = (await saveTool
+              .execute(
+                "codegen-fallback",
+                {
+                  caseKey: item.caseKey,
+                  code: script,
+                } as never,
+                undefined as never,
+                undefined as never,
+                undefined as never,
+              )
+              .catch(() => null)) as
+              | { details?: { ok?: boolean }; content?: Array<{ text?: string }> }
+              | null;
+            console.log(
+              `[codegen] ${item.caseKey} fallback save ok=${Boolean(saved?.details?.ok)}`,
+            );
+          }
+        }
       }
     } finally {
       stopPolling = true;
@@ -392,6 +466,12 @@ async function generateScriptForCase(input: {
     saved?.code &&
     saved.generatedAt &&
     saved.generatedAt.getTime() >= startedAt.getTime() - 1_000;
+  if (!fresh) {
+    const reply = session.getLastAssistantText();
+    console.log(
+      `[codegen] ${item.caseKey} no fresh script · tools=${toolNames.join(",") || "none"} · replyChars=${reply.length}`,
+    );
+  }
   return fresh
     ? { caseKey: item.caseKey, ok: true, chars: saved!.code!.length }
     : {
@@ -406,15 +486,20 @@ export async function generateScriptsForGroup(input: {
   projectId: string;
   caseKeys: string[];
   force?: boolean;
+  environmentId?: string | null;
 }): Promise<CodegenGroupResult[]> {
   const agents = await loadWorkspaceAgents(input.workspaceId);
   const generator = agents.find((agent) => agent.key === "generator" && agent.enabled);
   if (!generator) throw new Error("generator agent is not configured");
-  const context = await loadCaseContext(input.projectId, input.caseKeys);
+  const context = await loadCaseContext(
+    input.projectId,
+    input.caseKeys,
+    input.environmentId,
+  );
   const contextByKey = new Map(context.cases.map((item) => [item.caseKey, item]));
   const limit = Math.max(
     1,
-    Math.min(6, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 4),
+    Math.min(6, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 6),
   );
   const results: CodegenGroupResult[] = [];
   let cursor = 0;

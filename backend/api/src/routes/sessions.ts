@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import { and, asc, desc, eq, gt, isNull, notLike, or, sql } from "drizzle-orm";
 import {
   agentSessions,
+  environments,
   memberships,
   projects,
   sessionEvents,
@@ -34,6 +35,10 @@ const CreateSessionBody = Type.Object({
 
 const SendMessageBody = Type.Object({
   text: Type.String({ minLength: 1, maxLength: 20_000 }),
+});
+
+const SessionEnvironmentBody = Type.Object({
+  environmentId: Type.String({ format: "uuid" }),
 });
 
 function toSummary(row: typeof agentSessions.$inferSelect): SessionSummary {
@@ -254,6 +259,37 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     await sendAgentControl({ sessionId, action: "abort" });
     return { ok: true };
   });
+
+  app.patch(
+    "/v1/sessions/:sessionId/environment",
+    { schema: { body: SessionEnvironmentBody } },
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { sessionId } = request.params as { sessionId: string };
+      const { environmentId } = request.body as { environmentId: string };
+      const session = await findSessionForUser(sessionId, auth.user.id);
+      if (!session) return reply.code(404).send({ error: "not_found" });
+      if (!session.projectId) {
+        return reply.code(400).send({ error: "project_required" });
+      }
+      const [environment] = await db
+        .select()
+        .from(environments)
+        .where(
+          and(
+            eq(environments.id, environmentId),
+            eq(environments.projectId, session.projectId),
+          ),
+        )
+        .limit(1);
+      if (!environment) return reply.code(404).send({ error: "environment_not_found" });
+      await db
+        .update(agentSessions)
+        .set({ environmentId: environment.id, updatedAt: new Date() })
+        .where(eq(agentSessions.id, sessionId));
+      return { environmentId: environment.id };
+    },
+  );
 
   app.post(
     "/v1/sessions/:sessionId/messages",

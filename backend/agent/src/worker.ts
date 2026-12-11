@@ -18,6 +18,7 @@ import { createReintestSession } from "./session.js";
 import { appendAgentEvent } from "./pending.js";
 import { loadWorkspaceAgents, pickOrchestrator } from "./agents/registry.js";
 import { generateScriptsForGroup } from "./agents/codegen.js";
+import { loadEnvironmentContext } from "./environment-context.js";
 import {
   summarizeMessage,
   summarizeToolArgs,
@@ -168,7 +169,18 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
     const projectContext = row.projectName
       ? `Project: ${row.projectName}${row.instructions ? `\nInstructions: ${row.instructions}` : ""}`
       : "";
-    const suffix = [projectContext, repoContext].filter(Boolean).join("\n\n");
+    const environmentContext = row.projectId
+      ? await loadEnvironmentContext(
+          row.projectId,
+          row.session.environmentId,
+        ).catch((error) => {
+          console.error("[agent] failed to load environment context", error);
+          return null;
+        })
+      : null;
+    const suffix = [projectContext, environmentContext?.text, repoContext]
+      .filter(Boolean)
+      .join("\n\n");
 
     let session: Awaited<ReturnType<typeof createReintestSession>> | null = null;
     let unsubscribe: () => void = () => undefined;
@@ -319,6 +331,7 @@ interface CodegenJob {
   executionId: string;
   groupKey: string;
   baseUrl: string;
+  environmentId?: string | null;
   force?: boolean;
   cases: Array<{
     caseKey: string;
@@ -375,6 +388,7 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
     projectId: job.projectId,
     caseKeys: job.cases.map((item) => item.caseKey),
     force: Boolean(job.force),
+    environmentId: job.environmentId,
   }).catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
     return job.cases.map((item) => ({

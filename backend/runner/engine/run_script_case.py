@@ -387,6 +387,18 @@ def main():
         "REINTEST_OUTPUT_DIR": str(output_dir),
         "REINTEST_VIDEO_DIR": str(video_dir),
     }
+    for key, value in (job.get("variables") or {}).items():
+        if not isinstance(key, str) or not key:
+            continue
+        if key in {
+            "BASE_URL",
+            "TEST_USERNAME",
+            "TEST_PASSWORD",
+            "STORAGE_STATE",
+            "PYTHONUNBUFFERED",
+        } or key.startswith("REINTEST_"):
+            continue
+        env[key] = "" if value is None else str(value)
     credentials = job.get("credentials") or {}
     secret = str(credentials.get("password") or "")
     if credentials.get("username"):

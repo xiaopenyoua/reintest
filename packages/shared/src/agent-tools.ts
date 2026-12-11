@@ -18,6 +18,12 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
+    name: "update_environment",
+    label: "更新测试环境",
+    description: "从对话创建或更新测试环境（地址、变量、测试账号），供探索与运行使用。",
+    category: "platform",
+  },
+  {
     name: "AskUserQuestion",
     label: "询问用户",
     description: "向用户提出结构化问题，并在对话中等待回答。",
@@ -112,6 +118,7 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   discovery: [
     "read_web_page",
     "get_project_context",
+    "update_environment",
     "gitea_tree",
     "gitea_read_file",
     "gitea_search_code",
@@ -120,6 +127,7 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   planner: [
     "read_web_page",
     "get_project_context",
+    "update_environment",
     "propose_test_plan",
     "gitea_tree",
     "gitea_read_file",
@@ -140,6 +148,7 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   healer: [
     "get_project_context",
     "get_run_context",
+    "update_environment",
     "propose_test_plan",
     "read_web_page",
     "browser_open",

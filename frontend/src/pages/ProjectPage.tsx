@@ -46,6 +46,11 @@ import { SLASH_COMMANDS } from "../commands";
 import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
 import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
+import { EnvironmentDialog } from "../components/EnvironmentDialog";
+import {
+  EditEnvironmentDialog,
+  type EnvironmentRecord,
+} from "../components/EditEnvironmentDialog";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { usePendingAction } from "../usePendingAction";
 import {
@@ -807,12 +812,14 @@ function ProjectSettingsPanel({
   onRenamed,
   initialTab,
   onEnvironmentsChanged,
+  onEnvironmentActivated,
 }: {
   projectId?: string;
   projectName: string;
   onRenamed: (name: string) => void;
   initialTab?: "general" | "environment" | "behavior" | "testFiles" | "notifications";
   onEnvironmentsChanged?: () => void;
+  onEnvironmentActivated?: (environmentId: string) => void;
 }) {
   const data = useAppData();
   const navigate = useNavigate();
@@ -828,11 +835,10 @@ function ProjectSettingsPanel({
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [name, setName] = useState(projectName);
   const [saving, setSaving] = useState(false);
-  const [environments, setEnvironments] = useState<
-    Array<{ id: string; name: string; baseUrl: string }>
-  >([]);
-  const [envName, setEnvName] = useState("");
-  const [envUrl, setEnvUrl] = useState("");
+  const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
+  const [editingEnvironment, setEditingEnvironment] = useState<
+    EnvironmentRecord | null | undefined
+  >(undefined);
 
   useEffect(() => {
     setName(projectName);
@@ -881,9 +887,7 @@ function ProjectSettingsPanel({
     if (!projectId) return;
     const response = await authFetch(`/api/v1/projects/${projectId}/environments`);
     if (response.ok) {
-      setEnvironments(
-        (await response.json()) as Array<{ id: string; name: string; baseUrl: string }>,
-      );
+      setEnvironments((await response.json()) as EnvironmentRecord[]);
     }
   }, [projectId]);
 
@@ -906,27 +910,6 @@ function ProjectSettingsPanel({
     } finally {
       setSaving(false);
     }
-  };
-
-  const addEnvironment = async () => {
-    if (!projectId || !envName.trim()) return;
-    await authFetch(`/api/v1/projects/${projectId}/environments`, {
-      method: "POST",
-      body: JSON.stringify({ name: envName.trim(), baseUrl: envUrl.trim() }),
-    });
-    setEnvName("");
-    setEnvUrl("");
-    await loadEnvironments();
-    onEnvironmentsChanged?.();
-  };
-
-  const removeEnvironment = async (id: string) => {
-    if (!projectId || !window.confirm("确定删除这个环境吗？")) return;
-    await authFetch(`/api/v1/projects/${projectId}/environments/${id}`, {
-      method: "DELETE",
-    });
-    await loadEnvironments();
-    onEnvironmentsChanged?.();
   };
 
   const deleteProject = async () => {
@@ -1112,19 +1095,38 @@ function ProjectSettingsPanel({
           <section className="settings-card">
             <div className="settings-card-head">
               <strong>{environments.length} 个环境</strong>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setEditingEnvironment(null)}
+              >
+                <Plus size={13} /> 新建环境
+              </button>
             </div>
             <div className="panel-list">
               {environments.map((environment) => (
                 <div className="panel-list-row static" key={environment.id}>
-                  <span className="panel-list-main">
-                    <span className="badge badge-outline">{environment.name}</span>
-                    <span className="panel-list-title">{environment.baseUrl || "还没有地址"}</span>
-                  </span>
                   <button
-                    className="text-button"
-                    onClick={() => void removeEnvironment(environment.id)}
+                    type="button"
+                    className="panel-list-main env-list-open"
+                    onClick={() => setEditingEnvironment(environment)}
                   >
-                    删除
+                    <span className="badge badge-outline">{environment.name}</span>
+                    <span className="panel-list-title">
+                      {environment.baseUrl || "还没有地址"}
+                    </span>
+                    <span className="muted">
+                      {environment.hasAccount
+                        ? `账号已设置${environment.passwordLast4 ? ` · 末四位 ${environment.passwordLast4}` : ""}`
+                        : "没有测试账号"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setEditingEnvironment(environment)}
+                  >
+                    编辑
                   </button>
                 </div>
               ))}
@@ -1132,28 +1134,27 @@ function ProjectSettingsPanel({
                 <div className="explore-empty">还没有环境。添加一个后，运行会使用它的地址。</div>
               )}
             </div>
-            <div className="settings-inline">
-              <input
-                className="setup-input"
-                placeholder="环境名称，例如 default"
-                value={envName}
-                onChange={(event) => setEnvName(event.target.value)}
-              />
-              <input
-                className="setup-input"
-                placeholder="https://example.com/"
-                value={envUrl}
-                onChange={(event) => setEnvUrl(event.target.value)}
-              />
-              <button
-                className="primary-button"
-                disabled={!envName.trim()}
-                onClick={() => void addEnvironment()}
-              >
-                添加环境
-              </button>
-            </div>
           </section>
+          {editingEnvironment !== undefined && projectId && (
+            <EditEnvironmentDialog
+              projectId={projectId}
+              environment={editingEnvironment}
+              onClose={() => setEditingEnvironment(undefined)}
+              onSaved={(saved) => {
+                setEditingEnvironment(undefined);
+                void loadEnvironments();
+                onEnvironmentActivated?.(saved.id);
+                onEnvironmentsChanged?.();
+              }}
+              onDeleted={(environmentId) => {
+                setEditingEnvironment(undefined);
+                setEnvironments((previous) =>
+                  previous.filter((item) => item.id !== environmentId),
+                );
+                onEnvironmentsChanged?.();
+              }}
+            />
+          )}
         </>
       )}
     </div>
@@ -1648,19 +1649,21 @@ function TestCasePanel({
   caseKey,
   onDeleted,
   onOpenRun,
+  environmentId: activeEnvironmentId,
 }: {
   projectId?: string;
   caseKey: string;
   onDeleted: () => void;
   onOpenRun: (runId: string, createdAt: string) => void;
+  environmentId?: string;
 }) {
   const navigate = useNavigate();
   const data = useAppData();
   const [item, setItem] = useState<ProjectCaseRow | null>(null);
   const [environments, setEnvironments] = useState<
-    Array<{ name: string; baseUrl?: string }>
+    Array<{ id: string; name: string; baseUrl?: string }>
   >([]);
-  const [envName, setEnvName] = useState("default");
+  const [envId, setEnvId] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [lists, setLists] = useState<Array<{ id: string; name: string }>>([]);
   const [selectedListId, setSelectedListId] = useState("");
@@ -1728,9 +1731,19 @@ function TestCasePanel({
       authFetch(`/api/v1/projects/${projectId}/environments`),
     ]);
     if (envResponse.ok) {
-      const rows = (await envResponse.json()) as Array<{ name: string }>;
+      const rows = (await envResponse.json()) as Array<{
+        id: string;
+        name: string;
+        baseUrl?: string;
+      }>;
       setEnvironments(rows);
-      setEnvName((current) => rows[0]?.name ?? current);
+      setEnvId((current) =>
+        current && rows.some((row) => row.id === current)
+          ? current
+          : activeEnvironmentId && rows.some((row) => row.id === activeEnvironmentId)
+            ? activeEnvironmentId
+            : (rows[0]?.id ?? ""),
+      );
     }
     let found: ProjectCaseRow | null = null;
     if (caseResponse.ok) {
@@ -1834,7 +1847,7 @@ function TestCasePanel({
           : null,
       );
     }
-  }, [projectId, caseKey]);
+  }, [projectId, caseKey, activeEnvironmentId]);
 
   useEffect(() => {
     void load();
@@ -1899,11 +1912,13 @@ function TestCasePanel({
 
   const run = async () => {
     if (!projectId) return;
+    const selectedEnvironmentId = envId || environments[0]?.id;
+    if (!selectedEnvironmentId) return;
     const response = await authFetch(
       `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/run`,
       {
         method: "POST",
-        body: JSON.stringify({ environmentName: envName }),
+        body: JSON.stringify({ environmentId: selectedEnvironmentId }),
       },
     );
     if (!response.ok) return;
@@ -1986,7 +2001,10 @@ function TestCasePanel({
         `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/code`,
         {
           method: "POST",
-          body: JSON.stringify({ force }),
+          body: JSON.stringify({
+            force,
+            ...(activeEnvironmentId ? { environmentId: activeEnvironmentId } : {}),
+          }),
         },
       );
       if (!response.ok) {
@@ -2071,20 +2089,6 @@ function TestCasePanel({
           />
         </div>
         <div className="test-case-page-actions">
-          {environments.length > 1 && (
-            <select
-              className="setup-input"
-              value={envName}
-              title="运行环境"
-              onChange={(event) => setEnvName(event.target.value)}
-            >
-              {environments.map((environment) => (
-                <option key={environment.name} value={environment.name}>
-                  {environment.name}
-                </option>
-              ))}
-            </select>
-          )}
           <button className="secondary-button" onClick={() => void openPicker()}>
             加入测试列表
           </button>
@@ -2368,7 +2372,9 @@ function TestCasePanel({
                   {CASE_STATUS_LABEL[latest.status] ?? latest.status}
                 </span>
                 <span className="muted">
-                  {new Date(latest.createdAt).toLocaleString("zh-CN")} · {envName}
+                  {new Date(latest.createdAt).toLocaleString("zh-CN")} ·{" "}
+                  {environments.find((environment) => environment.id === envId)?.name ??
+                    "default"}
                 </span>
                 <button
                   type="button"
@@ -2672,6 +2678,7 @@ function TestCasesPanel({
   environments = [],
   environmentId,
   onEnvironmentChange,
+  onRequestEnvironment,
 }: {
   projectId?: string;
   onEditPlan: () => void;
@@ -2683,6 +2690,7 @@ function TestCasesPanel({
   environments?: Array<{ id?: string; name: string; baseUrl: string }>;
   environmentId?: string;
   onEnvironmentChange?: (id: string) => void;
+  onRequestEnvironment?: (title: string) => Promise<string | null>;
 }) {
   const navigate = useNavigate();
   const [cases, setCases] = useState<ProjectCaseRow[]>([]);
@@ -2801,13 +2809,15 @@ function TestCasesPanel({
 
   const runCase = async () => {
     if (!projectId || !editing) return;
+    const selectedEnvironmentId = onRequestEnvironment
+      ? await onRequestEnvironment("运行这条测试用例")
+      : environmentId || environments[0]?.id;
+    if (!selectedEnvironmentId) return;
     const response = await authFetch(
       `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(editing.caseKey)}/run`,
       {
         method: "POST",
-        body: JSON.stringify({
-          ...(environmentId ? { environmentId } : {}),
-        }),
+        body: JSON.stringify({ environmentId: selectedEnvironmentId }),
       },
     );
     if (!response.ok) return;
@@ -2924,11 +2934,15 @@ function TestCasesPanel({
 
   const runSelected = async () => {
     if (!projectId || !selectedKeys.length) return;
+    const selectedEnvironmentId = onRequestEnvironment
+      ? await onRequestEnvironment(`运行选中的 ${selectedKeys.length} 条用例`)
+      : environmentId || environments[0]?.id;
+    if (!selectedEnvironmentId) return;
     const response = await authFetch(`/api/v1/projects/${projectId}/test-cases/run`, {
       method: "POST",
       body: JSON.stringify({
         caseKeys: selectedKeys,
-        ...(environmentId ? { environmentId } : {}),
+        environmentId: selectedEnvironmentId,
       }),
     });
     if (!response.ok) return;
@@ -3647,7 +3661,13 @@ function SetupPanel({
     : (environment?.name ?? "Default");
   const baseUrl = proposed ? (overrides.baseUrl ?? "") : (environment?.baseUrl ?? "");
   const pendingAccount = (proposed ? pending?.args?.testAccount : null) as
-    | { username?: string; loginUrl?: string; requiresPassword?: boolean }
+    | {
+        username?: string;
+        loginUrl?: string;
+        requiresPassword?: boolean;
+        passwordCaptured?: boolean;
+        passwordLast4?: string;
+      }
     | null
     | undefined;
   const accountUsername =
@@ -3655,6 +3675,9 @@ function SetupPanel({
   const accountPassword = overrides.testAccount?.password ?? "";
   const accountLoginUrl =
     overrides.testAccount?.loginUrl ?? pendingAccount?.loginUrl ?? "";
+  const passwordCaptured =
+    Boolean(pendingAccount?.passwordCaptured) ||
+    (pendingAccount?.requiresPassword === false && Boolean(pendingAccount?.passwordLast4));
   const accountEnvironment =
     environmentList.find((item) => item.id === accountEnvId) ?? null;
 
@@ -3762,7 +3785,17 @@ function SetupPanel({
                 <span className="env-account">
                   <i />
                   {accountUsername
-                    ? `测试账号：${accountUsername}${accountPassword ? " · 密码已填写" : " · 待填密码"}`
+                    ? `测试账号：${accountUsername}${
+                        accountPassword
+                          ? " · 密码已填写"
+                          : passwordCaptured
+                            ? ` · 已从对话读取密码${
+                                pendingAccount?.passwordLast4
+                                  ? `（末四位 ${pendingAccount.passwordLast4}）`
+                                  : ""
+                              }`
+                            : " · 待填密码"
+                      }`
                     : "未提供测试账号（只测试公开页面）"}
                 </span>
                 <div className="env-account-fields">
@@ -3777,7 +3810,11 @@ function SetupPanel({
                   <input
                     className="setup-input"
                     type="password"
-                    placeholder="密码（确认时加密保存）"
+                    placeholder={
+                      passwordCaptured
+                        ? "已从对话读取密码；留空即可"
+                        : "密码（确认时加密保存）"
+                    }
                     autoComplete="new-password"
                     value={accountPassword}
                     onChange={(event) =>
@@ -6465,6 +6502,10 @@ export function ProjectPage({
     Array<{ id?: string; name: string; baseUrl: string }>
   >(isPreview ? [{ name: "Default", baseUrl: "https://example.com/" }] : []);
   const [applyEnvironmentId, setApplyEnvironmentId] = useState("");
+  const [environmentRequest, setEnvironmentRequest] = useState<{
+    title: string;
+    resolve: (environmentId: string | null) => void;
+  } | null>(null);
   const [environmentCount, setEnvironmentCount] = useState(0);
   const [environmentRefresh, setEnvironmentRefresh] = useState(0);
   const [confirmedProject, setConfirmedProject] = useState<ProjectSummary | null>(null);
@@ -6586,6 +6627,7 @@ export function ProjectPage({
           projectName={projectName}
           initialTab={page.settingsTab}
           onEnvironmentsChanged={() => setEnvironmentRefresh((value) => value + 1)}
+          onEnvironmentActivated={changeEnvironment}
           onRenamed={() => {
             /* 名称通过 data.reloadProjects 刷新 */
           }}
@@ -6605,7 +6647,8 @@ export function ProjectPage({
           running={applyBusy}
           environments={environments}
           environmentId={applyEnvironmentId}
-          onEnvironmentChange={setApplyEnvironmentId}
+          onEnvironmentChange={changeEnvironment}
+          onRequestEnvironment={requestRunEnvironment}
           onOpenRun={(runId, createdAt) =>
             openPage({
               id: `run:${runId}`,
@@ -6621,7 +6664,9 @@ export function ProjectPage({
             setActivePage(null);
             setPanelTab("plan");
           }}
-          onRunAll={() => void handleApplyPlan(true)}
+          onRunAll={() =>
+            void handleApplyPlan(true, realPlanVersionId, undefined, true)
+          }
           onAddTests={() =>
             onSend("请为这个项目补充更多测试用例，覆盖还没测到的关键路径和边界情况")
           }
@@ -6641,6 +6686,7 @@ export function ProjectPage({
         <TestCasePanel
           projectId={projectId}
           caseKey={page.caseKey}
+          environmentId={applyEnvironmentId}
           onDeleted={() => closePage(page.id)}
           onOpenRun={(runId, createdAt) =>
             openPage({
@@ -6951,15 +6997,18 @@ export function ProjectPage({
     run: boolean,
     versionId = realPlanVersionId,
     caseKeys?: string[],
+    chooseEnvironment = false,
   ) => {
     if (!projectId || !versionId || applyBusy) return;
-    if (!isPreview && run && !applyEnvironmentId) {
+    const environmentId =
+      run && chooseEnvironment
+        ? await requestRunEnvironment("应用计划并运行测试")
+        : applyEnvironmentId || environments[0]?.id || "";
+    if (run && !environmentId) {
       setToast({
         id: `apply-environment-${Date.now()}`,
-        text: "请先在计划面板选择测试环境",
+        text: "请先在测试用例或编辑测试计划页面选择测试环境",
       });
-      setPanelTab("plan");
-      setCollapsed(false);
       return;
     }
     setApplyBusy(true);
@@ -6969,7 +7018,7 @@ export function ProjectPage({
         body: JSON.stringify({
           planVersionId: versionId,
           run,
-          ...(run && applyEnvironmentId ? { environmentId: applyEnvironmentId } : {}),
+          ...(run && environmentId ? { environmentId } : {}),
           ...(caseKeys?.length ? { caseKeys } : {}),
         }),
       });
@@ -6991,6 +7040,15 @@ export function ProjectPage({
         executionId?: string | null;
         cases?: Array<{ caseKey: string }>;
       };
+      if (environmentId) {
+        setApplyEnvironmentId(environmentId);
+        if (sessionId && !isPreview) {
+          void authFetch(`/api/v1/sessions/${sessionId}/environment`, {
+            method: "PATCH",
+            body: JSON.stringify({ environmentId }),
+          }).catch(() => undefined);
+        }
+      }
       setToast({
         id: `apply-${Date.now()}`,
         text: data.executionId ? "计划已应用，测试开始运行" : "计划已应用",
@@ -7120,6 +7178,14 @@ export function ProjectPage({
   }, [projectId, isPreview]);
 
   useEffect(() => {
+    if (!applyEnvironmentId || !sessionId || isPreview) return;
+    void authFetch(`/api/v1/sessions/${sessionId}/environment`, {
+      method: "PATCH",
+      body: JSON.stringify({ environmentId: applyEnvironmentId }),
+    }).catch(() => undefined);
+  }, [applyEnvironmentId, sessionId, isPreview]);
+
+  useEffect(() => {
     if (!projectId || isPreview) return;
     void (async () => {
       const response = await authFetch(`/api/v1/projects/${projectId}/environments`);
@@ -7151,6 +7217,43 @@ export function ProjectPage({
       }
     })();
   }, [projectId]);
+
+  const changeEnvironment = useCallback(
+    (environmentId: string) => {
+      setApplyEnvironmentId(environmentId);
+      if (environmentId && sessionId && !isPreview) {
+        void authFetch(`/api/v1/sessions/${sessionId}/environment`, {
+          method: "PATCH",
+          body: JSON.stringify({ environmentId }),
+        }).catch(() => undefined);
+      }
+    },
+    [sessionId, isPreview],
+  );
+
+  // Every run entry point goes through here when a project has more than one
+  // environment, so the environment is an explicit choice rather than an
+  // invisible default. The same selection is written to the agent session so
+  // discovery/planner/generator see the URL, variables and test account.
+  const requestRunEnvironment = useCallback(
+    (title: string): Promise<string | null> => {
+      const id = applyEnvironmentId || environments[0]?.id || "";
+      if (!isPreview && environments.length > 1) {
+        return new Promise<string | null>((resolve) => {
+          setEnvironmentRequest({ title, resolve });
+        });
+      }
+      if (!id) {
+        setToast({
+          id: `environment-missing-${Date.now()}`,
+          text: "这个项目还没有测试环境，请先在设置里添加环境",
+        });
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(id);
+    },
+    [applyEnvironmentId, environments, isPreview],
+  );
 
   const openRepoPicker = async () => {
     setRepoPickerOpen(true);
@@ -7387,20 +7490,6 @@ export function ProjectPage({
                   来自本次会话的 Agent。应用前现有测试保持不变。
                 </div>
                 <div className="plan-change-actions">
-                  {environments.length > 1 && (
-                    <select
-                      className="setup-input"
-                      aria-label="选择测试环境"
-                      value={applyEnvironmentId}
-                      onChange={(event) => setApplyEnvironmentId(event.target.value)}
-                    >
-                      {environments.map((item) => (
-                        <option key={item.id ?? item.name} value={item.id ?? ""}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
                   <button
                     className="secondary-button"
                     onClick={() => {
@@ -7767,10 +7856,12 @@ export function ProjectPage({
                 label: title,
               })
             }
-            onApply={(run, keys) => void handleApplyPlan(run, realPlanVersionId, keys)}
+            onApply={(run, keys) =>
+              void handleApplyPlan(run, realPlanVersionId, keys, true)
+            }
             environments={environments}
             environmentId={applyEnvironmentId}
-            onEnvironmentChange={setApplyEnvironmentId}
+            onEnvironmentChange={changeEnvironment}
             onPlan={
               activePending
                 ? undefined
@@ -7817,6 +7908,25 @@ export function ProjectPage({
             <X size={13} />
           </button>
         </div>
+      )}
+
+      {environmentRequest && (
+        <EnvironmentDialog
+          title={environmentRequest.title}
+          environments={environments}
+          initialId={applyEnvironmentId || environments[0]?.id}
+          onConfirm={(environmentId) => {
+            const request = environmentRequest;
+            setEnvironmentRequest(null);
+            changeEnvironment(environmentId);
+            request.resolve(environmentId);
+          }}
+          onCancel={() => {
+            const request = environmentRequest;
+            setEnvironmentRequest(null);
+            request.resolve(null);
+          }}
+        />
       )}
 
       {repoPickerOpen && (

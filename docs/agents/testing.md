@@ -32,7 +32,7 @@ pnpm check:agents
 - 默认 `run_specialist` 描述保持 HEAD 的 Playwright Test Agents 文案；
 - soul 非空；工具全部属于 `AGENT_TOOL_CATALOG`；
 - 子 Agent 引用存在且非自引用；
-- 15 个平台工具工厂与目录一一对应；
+- 17 个平台工具工厂与目录一一对应；
 - planner 注入 `natural-language-test-cases`，generator 注入 `playwright-python-test-scripts`，healer 同时注入两者；skill 文件可读取且内容不包含任何 agent 角色名。
 
 ### 2.2 调度事件解析检查
@@ -76,6 +76,15 @@ pnpm db:migrate      # 部署前置；0017/0018 为加法迁移
 | Runner 注入自测 | 合成 example.com 脚本成功与失败各一次 | 成功：2 touches、JPEG+HTML、候选元素、video、steps passed；失败：1 touch、步骤映射正确、failureClass=test_fragility |
 | Playwright 导入归一化 | 合成 `import playwright` + `playwright.async_api.*` 脚本 | 注入层自动补 `from playwright import async_api`，脚本可执行 |
 | 多环境选择 | 项目添加第二个环境后：`plan/apply` 不传环境返回 400 `environment_required`；传第二环境执行 | 400 正确；执行记录 `environment_id` 为第二环境；第二环境配置账号后脚本执行通过并产生 4 条 touches |
+| 多环境运行入口 | 测试用例列表（运行选中/全部运行）与编辑测试计划（应用并运行）点击运行 | 两个入口都弹出环境选择弹窗；选择后执行记录对应 `environment_id`；聊天页和单用例页不再显示额外环境选择器 |
+| Agent 环境上下文 | `loadEnvironmentContext` 读取会话环境、变量与加密账号 | 系统提示包含环境名、Base URL、登录 URL、测试账号用户名、`${TEST_PASSWORD}` 占位与脱敏变量；不包含明文密码 |
+| 环境编辑弹窗 | 设置 → 环境：查看列表、点击行/编辑、新建、修改 URL、账号、自定义变量、删除 | 与竞品一致的表单；保存后列表/数据库同步；账号密码加密；删除有自定义确认框 |
+| 对话管理环境 | 临时会话含测试账号 → `update_environment` 创建/更新环境 | 环境落库、变量保存、账号密文可解密、`agent_sessions.environment_id` 指向该环境、工具结果无明文 |
+| 环境变量进入运行 | runner 读取 execution 的环境变量并注入脚本子进程 | 合成脚本断言 `os.environ["SMOKE_ENV"]=="ok"`，runner 返回 passed；旧引擎 `${KEY}` 同样解析 |
+| Agent 浏览器登录 | 临时会话绑定 Default 环境后 `openBrowser(baseUrl)` | Keycloak 登录成功，标题为 Reintest、H1 为欢迎页，不是 Sign in |
+| 对话账号自动入库 | 临时会话含“账号：xxx 密码：xxx” → `create_project` → confirm | pending 参数只含 AES-GCM 密文；卡片显示“已从对话读取密码”；确认后 `secrets` 可解密、`agent_sessions.environment_id` 已写入；事件/结果无明文 |
+| SSO 登录 | 登录地址跨域跳转 Keycloak 的 runner 预登录 | 不再中止跨域主框架导航；登录后生成 storage state（需目标应用可用时手工复跑） |
+| 脚本生成超时/回退 | 单用例真实生成 227 秒；默认预算调整为 420 秒、并发 6 | 生成成功；模型只把代码写在回复里时，codegen 从 fenced Python block 提取并调用 `save_test_code` 回退保存 |
 | 单用例/批量运行环境 | `/test-cases/:key/run` 传 `environmentId` | execution 记录对应环境，脚本模式通过 |
 | 对话账号密码保护 | 临时 pending `create_project` 只含 username，调用 confirm | 400 `test_account_password_required`，不再静默创建无账号环境 |
 | 会话真删除 | UI 自定义 ConfirmDialog 删除临时会话（DB 行 + 事件 + 本地 Pi 文件 + exploration 目录） | 全部删除；侧栏移除；不使用 `window.confirm` |
@@ -85,7 +94,7 @@ pnpm db:migrate      # 部署前置；0017/0018 为加法迁移
 | 验证 | 方式 | 结果 |
 | --- | --- | --- |
 | 默认 soul/工具与 HEAD 逐字节一致 | 临时脚本读取 `git show HEAD:backend/agent/src/session.ts` 对比 `DEFAULT_*` | 一致（orchestrator 5733 字符；4 个 specialist 与 ROLE_TOOLS 全同） |
-| workspace 幂等种入 | `loadWorkspaceAgents(workspaceId)` | 5 个 Agent，orchestrator + 4 specialists，工具数 15/6/7/8/8 |
+| workspace 幂等种入 | `loadWorkspaceAgents(workspaceId)` | 5 个 Agent，orchestrator + 4 specialists，工具数 17/7/8/9/9 |
 | 子 Agent 事件链 | 临时 session + 自定义 echo 子 Agent + `runSubagent` | `agent_run_started → tool_start → tool_end → agent_run_finished`，tool 事件 `agentRunId` 正确 |
 | 主 Agent worker 全链路 | 临时 session + pg-boss `agent.run` + 真实 worker | 事件序列完整，session 状态 `idle`，runtime `pi`，snapshot 含 configHash + 5 个 Agent |
 | Agents API 端到端 | 临时 API key + `GET/PATCH/POST/DELETE`（API 起在 36024） | 5 个内置 Agent；v1→v2 更新、过期版本 409、reset 恢复；A→B→A 子 Agent 环 400；内置删除 409；自定义创建/删除 200 |

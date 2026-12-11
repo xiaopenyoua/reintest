@@ -25,6 +25,7 @@ export interface TestAccount {
   username: string;
   password: string;
   baseUrl: string;
+  variables: Record<string, string>;
   login?: LoginSelectors;
 }
 
@@ -38,6 +39,25 @@ const USERNAME_SELECTORS = [
 ];
 
 const PASSWORD_SELECTORS = ['input[type="password"]', 'input[name*="pass" i]'];
+
+export function stringifyEnvironmentVariables(
+  value: Record<string, unknown> | null | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value ?? {})) {
+    if (key === "login") continue;
+    if (
+      typeof entry === "string" ||
+      typeof entry === "number" ||
+      typeof entry === "boolean"
+    ) {
+      out[key] = String(entry);
+    } else if (entry !== null && entry !== undefined) {
+      out[key] = JSON.stringify(entry);
+    }
+  }
+  return out;
+}
 
 export async function loadTestAccountForExecution(
   executionId: string,
@@ -80,7 +100,9 @@ export async function loadTestAccountForExecution(
   if (!usernameRow || !passwordRow) {
     throw new AuthSetupError("测试账号不完整：缺少用户名或密码。");
   }
-  const variables = (environment.variables ?? {}) as { login?: LoginSelectors };
+  const variables = (environment.variables ?? {}) as Record<string, unknown> & {
+    login?: LoginSelectors;
+  };
   return {
     username: decryptSecret(
       usernameRow.ciphertext,
@@ -93,8 +115,34 @@ export async function loadTestAccountForExecution(
       env.secretMasterKey,
     ),
     baseUrl: environment.baseUrl.replace(/\/+$/, ""),
+    variables: stringifyEnvironmentVariables(variables),
     login: variables.login,
   };
+}
+
+export async function loadEnvironmentVariablesForExecution(
+  executionId: string,
+  projectId: string,
+): Promise<Record<string, string>> {
+  const [execution] = await db
+    .select({ environmentId: executions.environmentId })
+    .from(executions)
+    .where(eq(executions.id, executionId))
+    .limit(1);
+  if (!execution?.environmentId) return {};
+  const [environment] = await db
+    .select()
+    .from(environments)
+    .where(
+      and(
+        eq(environments.id, execution.environmentId),
+        eq(environments.projectId, projectId),
+      ),
+    )
+    .limit(1);
+  return stringifyEnvironmentVariables(
+    (environment?.variables ?? {}) as Record<string, unknown>,
+  );
 }
 
 export async function loginAndCaptureStorageState(
@@ -103,31 +151,14 @@ export async function loginAndCaptureStorageState(
   const loginUrl = account.login?.url || account.baseUrl;
   if (!loginUrl) throw new AuthSetupError("测试账号没有可用的登录地址。");
 
-  let origin: string;
-  try {
-    origin = new URL(loginUrl).origin;
-  } catch {
-    throw new AuthSetupError("测试账号的登录地址无效。");
-  }
-
   const browser = await chromium.launch({ headless: env.headless });
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
-    await page.route("**/*", async (route) => {
-      const request = route.request();
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
-        try {
-          if (new URL(request.url()).origin !== origin) {
-            await route.abort();
-            return;
-          }
-        } catch {
-          /* allow unparsable URLs */
-        }
-      }
-      await route.continue();
-    });
+    // The login URL may legitimately redirect to an SSO/Keycloak origin before
+    // returning to the app. Do not abort cross-origin main-frame navigation:
+    // doing so leaves the runner on a blank login page and breaks every
+    // authenticated case for providers such as Keycloak.
     await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
 
     const usernameSelector = account.login?.usernameSelector;

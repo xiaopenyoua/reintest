@@ -145,7 +145,7 @@ ALTER TABLE agent_sessions
 | `pi-runtime.ts` | Pi SDK 适配：`createAgentSession`、`SessionManager`、动态 policy allowlist。 |
 | `pi-models.ts` | 用 `LLM_BASE_URL/LLM_API_KEY/LLM_MODEL` 生成官方 `models.json`，并确保当前 Agent 的 model 可解析。 |
 | `create-session.ts` | 创建 Pi 运行时会话。 |
-| `tool-catalog.ts` | 15 个平台工具的工厂表与按 Agent 选择。 |
+| `tool-catalog.ts` | 17 个平台工具的工厂表与按 Agent 选择。 |
 | `delegation-tool.ts` | 动态 `run_specialist`（角色枚举来自当前子 Agent）。 |
 | `run.ts` | 子 Agent 生命周期 + `agent_run_started/finished` + 工具事件。 |
 | `event-utils.ts` | 事件摘要、截断、密钥脱敏。 |

@@ -1,6 +1,6 @@
 {
-  "id": "ef1687f3-3df3-4220-a824-bed69751cf29",
-  "prevId": "624871e2-de35-49bf-8cd0-15e1c9ead21d",
+  "id": "3ead2ec0-000a-40f5-8114-a94724cc69fe",
+  "prevId": "ef1687f3-3df3-4220-a824-bed69751cf29",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -29,6 +29,12 @@
         },
         "user_id": {
           "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "environment_id": {
+          "name": "environment_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -173,6 +179,19 @@
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "agent_sessions_environment_id_environments_id_fk": {
+          "name": "agent_sessions_environment_id_environments_id_fk",
+          "tableFrom": "agent_sessions",
+          "tableTo": "environments",
+          "columnsFrom": [
+            "environment_id"
           ],
           "columnsTo": [
             "id"

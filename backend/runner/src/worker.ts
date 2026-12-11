@@ -16,6 +16,7 @@ import { db, pool } from "./db.js";
 import { env } from "./env.js";
 import {
   AuthSetupError,
+  loadEnvironmentVariablesForExecution,
   loadTestAccountForExecution,
   loginAndCaptureStorageState,
 } from "./auth.js";
@@ -138,6 +139,10 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
       .where(eq(executions.id, job.executionId));
 
     const account = await loadTestAccountForExecution(job.executionId, job.projectId);
+    const environmentVariables = await loadEnvironmentVariablesForExecution(
+      job.executionId,
+      job.projectId,
+    );
     const useStorageState = Boolean(account) && !needsLoggedOut;
     if (account && useStorageState) {
       const storageState = await loginAndCaptureStorageState(account);
@@ -163,6 +168,7 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
         credentials: account
           ? { username: account.username, password: account.password }
           : null,
+        variables: environmentVariables,
       });
     } else {
       payload = JSON.stringify({
@@ -178,6 +184,7 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
         credentials: account
           ? { username: account.username, password: account.password }
           : null,
+        variables: environmentVariables,
       });
     }
 

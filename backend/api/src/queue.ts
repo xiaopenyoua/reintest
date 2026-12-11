@@ -32,6 +32,7 @@ export interface CodegenRunJob {
   executionId: string;
   groupKey: string;
   baseUrl: string;
+  environmentId?: string | null;
   force?: boolean;
   cases: Array<{
     caseKey: string;

@@ -17,6 +17,7 @@ export const env = {
   giteaToken: process.env.GITEA_TOKEN ?? "",
   giteaTlsInsecure: process.env.GITEA_TLS_INSECURE === "true",
   llmModel: process.env.LLM_MODEL ?? "DeepSeek-V4.1-Flash-1017",
+  secretMasterKey: process.env.SECRET_MASTER_KEY ?? "",
   modelsPath: fileURLToPath(new URL("../config/models.json", import.meta.url)),
   agentDir: fileURLToPath(new URL("../config/pi-agent", import.meta.url)),
   sessionDir: process.env.SESSION_DIR ?? "./data/sessions",

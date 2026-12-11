@@ -25,7 +25,7 @@ import {
   type RejectPendingRequest,
 } from "@reintest/shared";
 import { db } from "../db.js";
-import { encryptSecret } from "../crypto.js";
+import { decryptSecret, encryptSecret } from "../crypto.js";
 import { sendAgentRun } from "../queue.js";
 
 const MUTATION_ROLES = ["owner", "admin", "member"] as const;
@@ -157,6 +157,25 @@ function nonUndefinedOverrides(
     if (value !== undefined) out[key] = value;
   }
   return out;
+}
+
+function resolveAccountPassword(account: Record<string, unknown>): string {
+  if (typeof account.password === "string" && account.password) {
+    return account.password;
+  }
+  if (
+    typeof account.passwordCiphertext === "string" &&
+    account.passwordCiphertext &&
+    typeof account.passwordIv === "string" &&
+    account.passwordIv
+  ) {
+    try {
+      return decryptSecret(account.passwordCiphertext, account.passwordIv);
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
 async function findPendingForUser(pendingId: string, userId: string) {
@@ -395,12 +414,10 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           : typeof pendingAccount.username === "string" && pendingAccount.username.trim()
             ? pendingAccount.username.trim()
             : "";
-      const accountPassword =
-        typeof overrideAccount.password === "string" && overrideAccount.password
-          ? overrideAccount.password
-          : typeof pendingAccount.password === "string" && pendingAccount.password
-            ? pendingAccount.password
-            : "";
+      const accountPassword = resolveAccountPassword({
+        ...pendingAccount,
+        ...overrideAccount,
+      });
       if (accountUsername && !accountPassword) {
         return reply.code(400).send({ error: "test_account_password_required" });
       }
@@ -587,6 +604,10 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               .returning();
           }
           if (!environment) throw new Error("failed to create environment");
+          await tx
+            .update(agentSessions)
+            .set({ environmentId: environment.id, updatedAt: new Date() })
+            .where(eq(agentSessions.id, locked.session.id));
 
           const pendingAccount = (locked.pending.args.testAccount ?? {}) as Record<
             string,
@@ -599,17 +620,19 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           const rawAccount = { ...pendingAccount, ...overrideAccount } as {
             username?: unknown;
             password?: unknown;
+            passwordCiphertext?: unknown;
+            passwordIv?: unknown;
             loginUrl?: unknown;
             requiresPassword?: unknown;
           };
+          const resolvedPassword = resolveAccountPassword(rawAccount);
           const account =
             typeof rawAccount.username === "string" &&
             rawAccount.username.trim() &&
-            typeof rawAccount.password === "string" &&
-            rawAccount.password
+            resolvedPassword
               ? {
                   username: rawAccount.username.trim(),
-                  password: rawAccount.password,
+                  password: resolvedPassword,
                   loginUrl:
                     typeof rawAccount.loginUrl === "string" && rawAccount.loginUrl.trim()
                       ? rawAccount.loginUrl.trim()

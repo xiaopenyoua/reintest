@@ -190,6 +190,9 @@ export const agentSessions = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    environmentId: uuid("environment_id").references(() => environments.id, {
+      onDelete: "set null",
+    }),
     title: text("title"),
     model: text("model"),
     runtime: text("runtime").notNull().default("pi"),

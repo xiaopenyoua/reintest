@@ -7,6 +7,7 @@ import {
   createGetRunContextTool,
   createProposeTestPlanTool,
   createSaveTestCodeTool,
+  createUpdateEnvironmentTool,
   echoTool,
 } from "../tools.js";
 import {
@@ -35,6 +36,7 @@ export function createPlatformTools(
     createGetRunContextTool(sessionId),
     createProposeTestPlanTool(sessionId),
     createSaveTestCodeTool(sessionId),
+    createUpdateEnvironmentTool(sessionId),
     createReadWebPageTool(sessionId),
     createBrowserOpenTool(sessionId),
     createBrowserClickTool(sessionId),

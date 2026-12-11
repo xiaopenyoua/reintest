@@ -2,8 +2,12 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { and, eq, inArray } from "drizzle-orm";
+import { agentSessions, environments, secrets } from "@reintest/db";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { appendAgentEvent } from "./pending.js";
+import { db } from "./db.js";
+import { decryptSecret } from "./crypto.js";
 
 const SCREENSHOT_ROOT = fileURLToPath(new URL("../data/exploration", import.meta.url));
 const IDLE_MS = 10 * 60 * 1000;
@@ -25,6 +29,7 @@ interface BrowserSession {
   page: Page;
   counter: number;
   timer: NodeJS.Timeout;
+  authenticated: boolean;
 }
 
 const sessions = new Map<string, BrowserSession>();
@@ -44,6 +49,86 @@ async function emitStep(
   await appendAgentEvent(sessionId, "browser_step", payload);
 }
 
+async function authenticateContext(
+  sessionId: string,
+  context: BrowserContext,
+): Promise<boolean> {
+  const [session] = await db
+    .select({ projectId: agentSessions.projectId, environmentId: agentSessions.environmentId })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, sessionId))
+    .limit(1);
+  if (!session?.projectId) return false;
+  const environmentRows = await db
+    .select()
+    .from(environments)
+    .where(eq(environments.projectId, session.projectId));
+  const environment = session.environmentId
+    ? environmentRows.find((row) => row.id === session.environmentId)
+    : environmentRows[0];
+  if (!environment || environment.authType === "none") return false;
+  const secretRows = await db
+    .select()
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.environmentId, environment.id),
+        inArray(secrets.kind, ["username", "password"]),
+      ),
+    );
+  const usernameRow = secretRows.find((row) => row.kind === "username");
+  const passwordRow = secretRows.find((row) => row.kind === "password");
+  if (!usernameRow || !passwordRow) return false;
+  let username: string;
+  let password: string;
+  try {
+    username = decryptSecret(usernameRow.ciphertext, usernameRow.iv);
+    password = decryptSecret(passwordRow.ciphertext, passwordRow.iv);
+  } catch {
+    return false;
+  }
+  const login = (environment.variables ?? {}).login as
+    | { url?: unknown; usernameSelector?: unknown; passwordSelector?: unknown; submitSelector?: unknown }
+    | undefined;
+  const loginUrl = typeof login?.url === "string" ? login.url : environment.baseUrl;
+  if (!loginUrl) return false;
+  const page = await context.newPage();
+  try {
+    await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const usernameInput = page
+      .locator(
+        typeof login?.usernameSelector === "string"
+          ? login.usernameSelector
+          : 'input[type="email"], input[name*="user" i], input[name*="email" i], input[autocomplete="username"], #username, #email',
+      )
+      .first();
+    const passwordInput = page
+      .locator(
+        typeof login?.passwordSelector === "string"
+          ? login.passwordSelector
+          : 'input[type="password"], input[name*="pass" i]',
+      )
+      .first();
+    await passwordInput.waitFor({ state: "visible", timeout: 15_000 });
+    if (await usernameInput.count()) await usernameInput.fill(username);
+    await passwordInput.fill(password);
+    if (typeof login?.submitSelector === "string") {
+      await page.locator(login.submitSelector).first().click();
+    } else {
+      const submit = page.locator('button[type="submit"], input[type="submit"]').first();
+      if (await submit.count()) await submit.click();
+      else await passwordInput.press("Enter");
+    }
+    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+    await page.waitForTimeout(800);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await page.close().catch(() => undefined);
+  }
+}
+
 async function getSession(sessionId: string): Promise<BrowserSession> {
   const existing = sessions.get(sessionId);
   if (existing) {
@@ -59,11 +144,12 @@ async function getSession(sessionId: string): Promise<BrowserSession> {
     locale: "zh-CN",
     ignoreHTTPSErrors: true,
   });
+  const authenticated = await authenticateContext(sessionId, context).catch(() => false);
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   const timer = setTimeout(() => undefined, IDLE_MS);
   timer.unref();
-  const created: BrowserSession = { browser, context, page, counter: 0, timer };
+  const created: BrowserSession = { browser, context, page, counter: 0, timer, authenticated };
   sessions.set(sessionId, created);
   scheduleIdleClose(sessionId);
   return created;

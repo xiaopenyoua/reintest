@@ -231,9 +231,12 @@ def substitute(text, job):
     if not isinstance(text, str):
         return text
     base_url = str(job.get("baseUrl") or "")
+    variables = job.get("variables") or {}
 
     def lookup(name):
         upper = name.upper()
+        if name in variables and upper not in {"BASE_URL", "BASEURL", "TIMESTAMP", "TS", "NOW"}:
+            return str(variables[name])
         if upper in ("BASE_URL", "BASEURL"):
             return base_url
         if re.search(r"(EMAIL|USERNAME|LOGIN|USER)$", upper):
