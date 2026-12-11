@@ -46,7 +46,6 @@ import { SLASH_COMMANDS } from "../commands";
 import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
 import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
-import { buildPlaywrightCode } from "../playwright-code";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { usePendingAction } from "../usePendingAction";
 import {
@@ -103,6 +102,10 @@ interface SetupPanelProps {
   pending: PendingActionSummary | null;
   overrides: ConfirmOverrides;
   onOverrideChange: (field: keyof ConfirmOverrides, value: string) => void;
+  onTestAccountChange: (
+    field: "username" | "password" | "loginUrl",
+    value: string,
+  ) => void;
   environment: { id?: string; name: string; baseUrl: string } | null;
   environments?: Array<{ id?: string; name: string; baseUrl: string }>;
   repoSummary: Record<string, unknown> | null;
@@ -704,6 +707,8 @@ interface ProjectCaseRow {
     stepTimeoutMs?: number | null;
     device?: string | null;
   } | null;
+  code?: string | null;
+  codeGeneratedAt?: string | null;
   status: string;
   statusAt?: string | null;
 }
@@ -1741,8 +1746,8 @@ function TestCasePanel({
           found.runSettings?.stepTimeoutMs ? String(found.runSettings.stepTimeoutMs) : "",
         );
         setDevice(found.runSettings?.device ?? "inherit");
-        setGeneratedCode(null);
-        setCodeGeneratedAt(null);
+        setGeneratedCode(found.code ?? null);
+        setCodeGeneratedAt(found.codeGeneratedAt ?? null);
         setCodeError(null);
         setSteps(
           (found.steps ?? []).map((step) => ({
@@ -1834,12 +1839,6 @@ function TestCasePanel({
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (tab !== "code" || generatedCode || codeLoading || codeError || !projectId) return;
-    void generateCode(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, generatedCode, codeLoading, codeError, projectId, caseKey]);
 
   useEffect(() => {
     const artifact = latest?.artifacts.find(
@@ -1995,7 +1994,31 @@ function TestCasePanel({
         setCodeError(body.message ?? `生成失败：${response.status}`);
         return;
       }
-      const body = (await response.json()) as { code: string; generatedAt: string | null };
+      const body = (await response.json()) as {
+        code: string | null;
+        generatedAt: string | null;
+        pending?: boolean;
+      };
+      if (body.pending) {
+        for (let attempt = 0; attempt < 72; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          const polled = await authFetch(
+            `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/code`,
+          );
+          if (!polled.ok) continue;
+          const result = (await polled.json()) as {
+            code: string | null;
+            generatedAt: string | null;
+          };
+          if (result.code) {
+            setGeneratedCode(result.code);
+            setCodeGeneratedAt(result.generatedAt);
+            return;
+          }
+        }
+        setCodeError("脚本生成超时，请稍后重试或在运行结束后查看生成的脚本。");
+        return;
+      }
       setGeneratedCode(body.code);
       setCodeGeneratedAt(body.generatedAt);
     } catch (error) {
@@ -2487,9 +2510,9 @@ function TestCasePanel({
             <p className="muted test-case-code-note">
               {generatedCode
                 ? codeGeneratedAt
-                  ? `根据测试计划与最近运行证据生成 · ${new Date(codeGeneratedAt).toLocaleString("zh-CN")}`
-                  : "根据测试计划与最近运行证据生成"
-                : "根据测试计划与最近运行证据生成可执行 Playwright 脚本。"}
+                  ? `由 Agent 根据测试计划与页面证据生成；运行时会先执行这份脚本 · ${new Date(codeGeneratedAt).toLocaleString("zh-CN")}`
+                  : "由 Agent 根据测试计划与页面证据生成；运行时会先执行这份脚本"
+                : "还没有生成脚本。运行测试时会先由 Agent 写好脚本，再执行脚本。"}
             </p>
             <button
               type="button"
@@ -2514,19 +2537,22 @@ function TestCasePanel({
           {codeError && <div className="global-error">生成失败：{codeError}</div>}
           {codeLoading ? (
             <div className="test-case-code-loading">
-              <span className="run-live-dot" /> 正在根据计划与运行证据生成脚本…
+              <span className="run-live-dot" /> 正在生成脚本…
             </div>
+          ) : generatedCode ? (
+            <pre className="test-case-code">{generatedCode}</pre>
           ) : (
-            <pre className="test-case-code">
-              {generatedCode ??
-                buildPlaywrightCode(
-                  title,
-                  caseKey,
-                  goal,
-                  steps,
-                  environments.find((environment) => environment.name === envName)?.baseUrl ?? "",
-                )}
-            </pre>
+            <div className="test-case-preview-empty">
+              <strong>还没有生成脚本</strong>
+              <p>运行测试时，Agent 会先写好 Playwright 脚本，再执行脚本并产出结果。</p>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void generateCode(false)}
+              >
+                生成脚本
+              </button>
+            </div>
           )}
         </>
       )}
@@ -2643,6 +2669,9 @@ function TestCasesPanel({
   onOpenCase,
   onOpenRun,
   running,
+  environments = [],
+  environmentId,
+  onEnvironmentChange,
 }: {
   projectId?: string;
   onEditPlan: () => void;
@@ -2651,6 +2680,9 @@ function TestCasesPanel({
   onOpenCase: (caseKey: string, title: string) => void;
   onOpenRun: (runId: string, createdAt: string) => void;
   running: boolean;
+  environments?: Array<{ id?: string; name: string; baseUrl: string }>;
+  environmentId?: string;
+  onEnvironmentChange?: (id: string) => void;
 }) {
   const navigate = useNavigate();
   const [cases, setCases] = useState<ProjectCaseRow[]>([]);
@@ -2771,7 +2803,12 @@ function TestCasesPanel({
     if (!projectId || !editing) return;
     const response = await authFetch(
       `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(editing.caseKey)}/run`,
-      { method: "POST" },
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...(environmentId ? { environmentId } : {}),
+        }),
+      },
     );
     if (!response.ok) return;
     const body = (await response.json()) as {
@@ -2889,7 +2926,10 @@ function TestCasesPanel({
     if (!projectId || !selectedKeys.length) return;
     const response = await authFetch(`/api/v1/projects/${projectId}/test-cases/run`, {
       method: "POST",
-      body: JSON.stringify({ caseKeys: selectedKeys }),
+      body: JSON.stringify({
+        caseKeys: selectedKeys,
+        ...(environmentId ? { environmentId } : {}),
+      }),
     });
     if (!response.ok) return;
     const body = (await response.json()) as {
@@ -3004,6 +3044,21 @@ function TestCasesPanel({
         >
           添加更多测试
         </button>
+        {environments.length > 1 && (
+          <select
+            className="setup-input"
+            title="运行环境"
+            aria-label="运行环境"
+            value={environmentId ?? ""}
+            onChange={(event) => onEnvironmentChange?.(event.target.value)}
+          >
+            {environments.map((environment) => (
+              <option key={environment.id ?? environment.name} value={environment.id ?? ""}>
+                {environment.name}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           type="button"
           className="secondary-button"
@@ -3397,6 +3452,7 @@ function SetupPanel({
   pending,
   overrides,
   onOverrideChange,
+  onTestAccountChange,
   environment,
   environments,
   repoSummary,
@@ -3590,6 +3646,15 @@ function SetupPanel({
     ? (overrides.environmentName ?? "Default")
     : (environment?.name ?? "Default");
   const baseUrl = proposed ? (overrides.baseUrl ?? "") : (environment?.baseUrl ?? "");
+  const pendingAccount = (proposed ? pending?.args?.testAccount : null) as
+    | { username?: string; loginUrl?: string; requiresPassword?: boolean }
+    | null
+    | undefined;
+  const accountUsername =
+    overrides.testAccount?.username ?? pendingAccount?.username ?? "";
+  const accountPassword = overrides.testAccount?.password ?? "";
+  const accountLoginUrl =
+    overrides.testAccount?.loginUrl ?? pendingAccount?.loginUrl ?? "";
   const accountEnvironment =
     environmentList.find((item) => item.id === accountEnvId) ?? null;
 
@@ -3696,13 +3761,44 @@ function SetupPanel({
                 <span>{baseUrl || "还没有环境地址"}</span>
                 <span className="env-account">
                   <i />
-                  No test account
+                  {accountUsername
+                    ? `测试账号：${accountUsername}${accountPassword ? " · 密码已填写" : " · 待填密码"}`
+                    : "未提供测试账号（只测试公开页面）"}
+                </span>
+                <div className="env-account-fields">
+                  <input
+                    className="setup-input"
+                    placeholder="测试账号用户名（可选）"
+                    value={accountUsername}
+                    onChange={(event) =>
+                      onTestAccountChange("username", event.target.value)
+                    }
+                  />
+                  <input
+                    className="setup-input"
+                    type="password"
+                    placeholder="密码（确认时加密保存）"
+                    autoComplete="new-password"
+                    value={accountPassword}
+                    onChange={(event) =>
+                      onTestAccountChange("password", event.target.value)
+                    }
+                  />
+                  {accountLoginUrl && (
+                    <input
+                      className="setup-input"
+                      placeholder="登录页 URL（可选）"
+                      value={accountLoginUrl}
+                      onChange={(event) =>
+                        onTestAccountChange("loginUrl", event.target.value)
+                      }
+                    />
+                  )}
+                </div>
+                <span className="muted" style={{ fontSize: 11.5 }}>
+                  密码只随确认请求提交一次，服务端用 AES-256-GCM 加密保存，不会写入对话或事件。
                 </span>
               </div>
-              <button className="secondary-button" disabled>
-                添加测试账号
-              </button>
-              <ChevronRight size={16} className="muted-icon" />
             </div>
           ) : environmentList.length ? (
             environmentList.map((item) => {
@@ -3948,6 +4044,9 @@ function PlanPanel({
   onChanged,
   onOpenCase,
   projectId,
+  environments = [],
+  environmentId,
+  onEnvironmentChange,
 }: {
   plan: PlanGroup[];
   projectId?: string;
@@ -3958,6 +4057,9 @@ function PlanPanel({
   diff?: { added: number; changed: number; removed: number; unchanged: number } | null;
   onChanged?: () => void;
   onOpenCase?: (caseKey: string, title: string) => void;
+  environments?: Array<{ id?: string; name: string; baseUrl: string }>;
+  environmentId?: string;
+  onEnvironmentChange?: (id: string) => void;
 }) {
   const [editMode, setEditMode] = useState(false);
   const showSelection = status === "proposed" || status == null || editMode;
@@ -4840,6 +4942,22 @@ function PlanPanel({
           </span>
         )}
         <div className="plan-actions">
+          {showSelection && environments.length > 1 && (
+            <label className="plan-environment-picker">
+              <span>环境</span>
+              <select
+                className="setup-input"
+                value={environmentId ?? ""}
+                onChange={(event) => onEnvironmentChange?.(event.target.value)}
+              >
+                {environments.map((item) => (
+                  <option key={item.id ?? item.name} value={item.id ?? ""}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <InfoTip title="关于测试计划">
             应用前这里是提案，勾选后才会写入项目。应用后每条用例都带有目标与步骤；
             用例集右上角的菜单可以重命名、删除或继续添加测试。
@@ -6346,6 +6464,7 @@ export function ProjectPage({
   const [environments, setEnvironments] = useState<
     Array<{ id?: string; name: string; baseUrl: string }>
   >(isPreview ? [{ name: "Default", baseUrl: "https://example.com/" }] : []);
+  const [applyEnvironmentId, setApplyEnvironmentId] = useState("");
   const [environmentCount, setEnvironmentCount] = useState(0);
   const [environmentRefresh, setEnvironmentRefresh] = useState(0);
   const [confirmedProject, setConfirmedProject] = useState<ProjectSummary | null>(null);
@@ -6484,6 +6603,9 @@ export function ProjectPage({
         <TestCasesPanel
           projectId={projectId}
           running={applyBusy}
+          environments={environments}
+          environmentId={applyEnvironmentId}
+          onEnvironmentChange={setApplyEnvironmentId}
           onOpenRun={(runId, createdAt) =>
             openPage({
               id: `run:${runId}`,
@@ -6831,6 +6953,15 @@ export function ProjectPage({
     caseKeys?: string[],
   ) => {
     if (!projectId || !versionId || applyBusy) return;
+    if (!isPreview && run && !applyEnvironmentId) {
+      setToast({
+        id: `apply-environment-${Date.now()}`,
+        text: "请先在计划面板选择测试环境",
+      });
+      setPanelTab("plan");
+      setCollapsed(false);
+      return;
+    }
     setApplyBusy(true);
     try {
       const response = await authFetch(`/api/v1/projects/${projectId}/plan/apply`, {
@@ -6838,6 +6969,7 @@ export function ProjectPage({
         body: JSON.stringify({
           planVersionId: versionId,
           run,
+          ...(run && applyEnvironmentId ? { environmentId: applyEnvironmentId } : {}),
           ...(caseKeys?.length ? { caseKeys } : {}),
         }),
       });
@@ -6914,6 +7046,16 @@ export function ProjectPage({
     setOverrides((previous) => ({ ...previous, [field]: next }));
   };
 
+  const updateTestAccount = (
+    field: "username" | "password" | "loginUrl",
+    next: string,
+  ) => {
+    setOverrides((previous) => ({
+      ...previous,
+      testAccount: { ...previous.testAccount, [field]: next },
+    }));
+  };
+
   const handleConfirm = async () => {
     if (isPreview) {
       setPreviewPending(null);
@@ -6937,7 +7079,13 @@ export function ProjectPage({
     }
     setConfirmedProject(response.project);
     setOverrides({});
-    void data.reloadProjects().catch(() => {});
+    await data.reloadProjects().catch(() => {});
+    setToast({
+      id: `created-${response.project.id}`,
+      text: `项目「${response.project.name}」已创建`,
+      href: `/projects/${response.project.id}`,
+      label: "打开项目",
+    });
   };
 
   const handleReject = async () => {
@@ -6968,6 +7116,7 @@ export function ProjectPage({
     setEnvironments(
       isPreview ? [{ name: "Default", baseUrl: "https://example.com/" }] : [],
     );
+    setApplyEnvironmentId("");
   }, [projectId, isPreview]);
 
   useEffect(() => {
@@ -6982,6 +7131,11 @@ export function ProjectPage({
       }>;
       setEnvironmentCount(rows.length);
       setEnvironments(rows);
+      setApplyEnvironmentId((current) =>
+        current && rows.some((row) => row.id === current)
+          ? current
+          : (rows[0]?.id ?? ""),
+      );
       if (rows[0])
         setEnvironment({ id: rows[0].id, name: rows[0].name, baseUrl: rows[0].baseUrl });
     })();
@@ -7233,6 +7387,20 @@ export function ProjectPage({
                   来自本次会话的 Agent。应用前现有测试保持不变。
                 </div>
                 <div className="plan-change-actions">
+                  {environments.length > 1 && (
+                    <select
+                      className="setup-input"
+                      aria-label="选择测试环境"
+                      value={applyEnvironmentId}
+                      onChange={(event) => setApplyEnvironmentId(event.target.value)}
+                    >
+                      {environments.map((item) => (
+                        <option key={item.id ?? item.name} value={item.id ?? ""}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button
                     className="secondary-button"
                     onClick={() => {
@@ -7411,10 +7579,10 @@ export function ProjectPage({
             )}
             <span className="panel-tabs-divider" />
             <div className="panel-tabs-scroll">
-            {pages.map((page) => (
+            {pages.map((page, index) => (
               <span
                 key={page.id}
-                className={`panel-page-tab ${activePage === page.id ? "active" : ""}`}
+                className={`panel-page-tab ${index < 4 ? "panel-page-tab--pinned" : ""} ${activePage === page.id ? "active" : ""}`}
               >
                 <button
                   type="button"
@@ -7555,6 +7723,7 @@ export function ProjectPage({
             pending={activePending}
             overrides={overrides}
             onOverrideChange={updateOverride}
+            onTestAccountChange={updateTestAccount}
             environment={environment}
             environments={environments}
             repoSummary={repoSummary}
@@ -7599,6 +7768,9 @@ export function ProjectPage({
               })
             }
             onApply={(run, keys) => void handleApplyPlan(run, realPlanVersionId, keys)}
+            environments={environments}
+            environmentId={applyEnvironmentId}
+            onEnvironmentChange={setApplyEnvironmentId}
             onPlan={
               activePending
                 ? undefined

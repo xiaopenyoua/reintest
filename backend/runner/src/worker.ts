@@ -28,6 +28,20 @@ interface ExecutionRunJob {
   baseUrl: string;
   runSettings?: Record<string, unknown> | null;
   steps: Array<{ type: string; description: string }>;
+  scriptMode?: boolean;
+  code?: string;
+}
+
+interface ExecutionChainJob {
+  executionId: string;
+  projectId: string;
+  baseUrl: string;
+  cases: Array<{
+    caseResultId: string;
+    caseKey: string;
+    steps: Array<{ type: string; description: string }>;
+    code: string;
+  }>;
 }
 
 interface EngineEvent {
@@ -58,6 +72,7 @@ interface EngineEvent {
 const here = dirname(fileURLToPath(import.meta.url));
 const runnerRoot = resolve(here, "..");
 const enginePath = resolve(runnerRoot, "engine", "run_case.py");
+const scriptEnginePath = resolve(runnerRoot, "engine", "run_script_case.py");
 const resultRoot = resolve(runnerRoot, "midscene_run", "executions");
 
 async function upsertStep(
@@ -91,6 +106,12 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
   const caseDir = resolve(resultRoot, job.executionId, job.caseResultId);
   const outputDir = resolve(caseDir, "engine");
   const storageStatePath = resolve(caseDir, "storage-state.json");
+  // Cases that test the unauthenticated baseline must start with an empty
+  // context; reusing a logged-in storage state makes them assert the opposite
+  // of what they intend (seen in AUTH-01..05 / SESSION-*).
+  const needsLoggedOut = /(未登录|鉴权|登录与鉴权|凭据校验|忘记密码|登录页|登录表单|auth|login)/i.test(
+    job.caseKey,
+  );
   let status: "passed" | "failed" = "failed";
   const resultHolder: { finish: EngineEvent | null } = { finish: null };
   let failureSignature: string | null = null;
@@ -117,24 +138,50 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
       .where(eq(executions.id, job.executionId));
 
     const account = await loadTestAccountForExecution(job.executionId, job.projectId);
-    if (account) {
+    const useStorageState = Boolean(account) && !needsLoggedOut;
+    if (account && useStorageState) {
       const storageState = await loginAndCaptureStorageState(account);
       await writeFile(storageStatePath, JSON.stringify(storageState), "utf8");
     }
 
-    const payload = JSON.stringify({
-      executionId: job.executionId,
-      caseResultId: job.caseResultId,
-      projectId: job.projectId,
-      caseKey: job.caseKey,
-      caseName: job.caseKey,
-      baseUrl: job.baseUrl,
-      steps: job.steps,
-      outputDir,
-      storageStatePath: account ? storageStatePath : null,
-    });
+    const scriptMode = Boolean(job.scriptMode && job.code);
+    let payload: string;
+    let runEngine = enginePath;
+    if (scriptMode) {
+      const codePath = resolve(caseDir, "generated-test.py");
+      await writeFile(codePath, job.code!, "utf8");
+      runEngine = scriptEnginePath;
+      payload = JSON.stringify({
+        executionId: job.executionId,
+        caseResultId: job.caseResultId,
+        projectId: job.projectId,
+        caseKey: job.caseKey,
+        baseUrl: job.baseUrl,
+        outputDir,
+        codePath,
+        storageStatePath: useStorageState ? storageStatePath : null,
+        credentials: account
+          ? { username: account.username, password: account.password }
+          : null,
+      });
+    } else {
+      payload = JSON.stringify({
+        executionId: job.executionId,
+        caseResultId: job.caseResultId,
+        projectId: job.projectId,
+        caseKey: job.caseKey,
+        caseName: job.caseKey,
+        baseUrl: job.baseUrl,
+        steps: job.steps,
+        outputDir,
+        storageStatePath: useStorageState ? storageStatePath : null,
+        credentials: account
+          ? { username: account.username, password: account.password }
+          : null,
+      });
+    }
 
-    const child = spawn("python3", [enginePath], {
+    const child = spawn("python3", [runEngine], {
       env: {
         ...process.env,
         PYTHONUNBUFFERED: "1",
@@ -230,6 +277,10 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
       child.on("close", () => resolvePromise());
     });
     clearTimeout(timeout);
+    // Engine events are enqueued behind a serial promise chain. Flush them
+    // before the case result is finalized, otherwise a fast-failing script can
+    // be marked failed while its step/touch rows are still unwritten.
+    await dbChain;
 
     const finish = resultHolder.finish;
     if (finish) {
@@ -240,17 +291,26 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
       failureCause = finish.failureCause ?? null;
       failureFixPrompt = finish.failureFixPrompt ?? null;
       if (finish.videoPath) {
-        const info = await db
-          .insert(artifacts)
-          .values({
-            kind: "video",
-            path: finish.videoPath,
-            mime: "video/webm",
-            executionId: job.executionId,
-            resultId: job.caseResultId,
-          })
-          .returning();
-        void info;
+        try {
+          const info = await db
+            .insert(artifacts)
+            .values({
+              kind: "video",
+              path: finish.videoPath,
+              mime: "video/webm",
+              executionId: job.executionId,
+              resultId: job.caseResultId,
+            })
+            .returning();
+          void info;
+        } catch (error) {
+          // Video is optional evidence; a transient DB error must not turn a
+          // completed test case into an environment failure.
+          console.error("[runner] failed to store video artifact", {
+            caseKey: job.caseKey,
+            error,
+          });
+        }
       }
     } else {
       failureSignature = "运行器异常退出";
@@ -260,6 +320,7 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
     if (error instanceof AuthSetupError) {
       authFailure = error.message;
       failureSignature = authFailure;
+      failureError = authFailure;
       failureClass = "environment_issue";
     } else {
       console.error(`[runner] case ${job.caseKey} failed`, error);
@@ -307,6 +368,24 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {
   );
 }
 
+async function handleChain(job: ExecutionChainJob): Promise<void> {
+  // Cases inside a chain share a dependency/resource scope and must run in the
+  // order produced by the scheduler. Independent chains are separate jobs and
+  // execute concurrently.
+  for (const item of job.cases) {
+    await handleJob({
+      executionId: job.executionId,
+      caseResultId: item.caseResultId,
+      projectId: job.projectId,
+      caseKey: item.caseKey,
+      baseUrl: job.baseUrl,
+      steps: item.steps,
+      scriptMode: true,
+      code: item.code,
+    });
+  }
+}
+
 const boss = new PgBoss({
   connectionString: env.databaseUrl,
   schema: "pgboss",
@@ -317,13 +396,36 @@ boss.on("error", (error: Error) => console.error("[runner] pg-boss error", error
 
 await boss.start();
 await boss.createQueue("execution.run");
-await boss.work<ExecutionRunJob>("execution.run", async (jobs) => {
-  for (const job of jobs) {
-    console.log("[runner] job", job.id, job.data.caseKey);
-    await handleJob(job.data);
-  }
-});
-console.log("[runner] worker ready, queue: execution.run");
+await boss.createQueue("execution.chain");
+
+const executionConcurrency = Math.max(
+  1,
+  Math.min(8, Number(process.env.EXECUTION_CONCURRENCY) || 3),
+);
+for (let index = 0; index < executionConcurrency; index += 1) {
+  await boss.work<ExecutionRunJob>("execution.run", async (jobs) => {
+    for (const job of jobs) {
+      console.log("[runner] job", job.id, job.data.caseKey);
+      await handleJob(job.data);
+    }
+  });
+  await boss.work<ExecutionChainJob>("execution.chain", async (jobs) => {
+    for (const job of jobs) {
+      console.log(
+        "[runner] chain",
+        job.id,
+        job.data.executionId,
+        job.data.cases.map((item) => item.caseKey).join(" -> "),
+      );
+      await handleChain(job.data);
+    }
+  });
+}
+console.log(
+  "[runner] worker ready, queues: execution.run execution.chain",
+  "concurrency:",
+  executionConcurrency,
+);
 
 const shutdown = async (signal: string) => {
   console.log("[runner] shutting down", signal);

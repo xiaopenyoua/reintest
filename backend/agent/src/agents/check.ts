@@ -3,11 +3,15 @@ import {
   AGENT_TOOL_NAMES,
   DEFAULT_AGENTS,
   DEFAULT_SPECIALIST_TOOLS,
+  NATURAL_LANGUAGE_TEST_CASES,
+  PLAYWRIGHT_PYTHON_TEST_SCRIPTS,
+  skillsForAgentKey,
   type AgentSummary,
 } from "@reintest/shared";
 import { createPlatformTools } from "./tool-catalog.js";
 import { createDelegationTool } from "./delegation-tool.js";
 import { buildSystemPrompt } from "./runtime.js";
+import { agentSkillTexts, loadSkillText } from "./skills.js";
 import { modelListUrls, resolvePiProvider } from "@reintest/runtime-config";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -50,6 +54,7 @@ const summaries: AgentSummary[] = DEFAULT_AGENTS.map((agent) => ({
   model: null,
   soul: agent.soul,
   tools: agent.tools,
+  skills: skillsForAgentKey(agent.key),
   subagents: agent.subagents,
   isOrchestrator: agent.isOrchestrator,
   isBuiltin: true,
@@ -69,13 +74,58 @@ assert(
   "default orchestrator prompt drifted from its soul",
 );
 for (const specialist of defaultChildren) {
+  const prompt = buildSystemPrompt({
+    definition: specialist,
+    children: [],
+    depth: 1,
+  });
+  const skillBlocks = agentSkillTexts(specialist.key)
+    .map(
+      (skill) =>
+        `\n\n# Skill: ${skill.name} (${skill.key})\n\n${skill.text}\n\nFollow this skill whenever the task matches its description.`,
+    )
+    .join("");
+  const expected = `${specialist.soul}${skillBlocks}`;
   assert(
-    buildSystemPrompt({
-      definition: specialist,
-      children: [],
-        depth: 1,
-    }) === specialist.soul,
+    prompt === expected,
     `default specialist ${specialist.key} prompt drifted from its soul`,
+  );
+}
+assert(
+  loadSkillText(NATURAL_LANGUAGE_TEST_CASES),
+  "natural-language-test-cases skill failed to load",
+);
+assert(
+  loadSkillText(PLAYWRIGHT_PYTHON_TEST_SCRIPTS),
+  "playwright-python-test-scripts skill failed to load",
+);
+for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS]) {
+  const text = loadSkillText(key)!;
+  assert(
+    !/\b(planner|generator|healer)\b/i.test(text),
+    `skill ${key} must not name agent roles`,
+  );
+}
+for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS]) {
+  assert(
+    !/(propose_test_plan|get_project_context|read_web_page|browser_open|browser_click|browser_read|run_specialist)/.test(
+      loadSkillText(key)!,
+    ),
+    `skill ${key} must not depend on platform tools`,
+  );
+}
+assert(
+  skillsForAgentKey("planner").includes(NATURAL_LANGUAGE_TEST_CASES),
+  "planner is missing the case-authoring skill",
+);
+assert(
+  skillsForAgentKey("generator").includes(PLAYWRIGHT_PYTHON_TEST_SCRIPTS),
+  "generator is missing the script-authoring skill",
+);
+for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS]) {
+  assert(
+    skillsForAgentKey("healer").includes(key),
+    `healer is missing skill ${key}`,
   );
 }
 const defaultDelegation = createDelegationTool(defaultChildren, async () => "");
@@ -111,6 +161,7 @@ const fakeChild: AgentSummary = {
   model: null,
   soul: "check",
   tools: [],
+  skills: [],
   subagents: [],
   isOrchestrator: false,
   isBuiltin: true,

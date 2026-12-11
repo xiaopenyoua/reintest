@@ -4,11 +4,13 @@ import { SLASH_COMMANDS } from "../commands";
 import { authFetch } from "../keycloak";
 
 interface NewProjectPageProps {
-  onCreate: (text: string) => void;
+  onCreate: (text: string) => Promise<boolean>;
 }
 
 export function NewProjectPage({ onCreate }: NewProjectPageProps) {
   const [value, setValue] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<
     Array<{ id: string; name: string; path: string }>
   >([]);
@@ -55,6 +57,27 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
           .join("\n")}`
       : text;
 
+  const submit = async () => {
+    if (!value.trim() || submitting) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const ok = await onCreate(withAttachments(value.trim()));
+      if (ok) {
+        setValue("");
+        setAttachments([]);
+      } else {
+        setSubmitError("创建失败，请稍后重试；输入内容已保留。");
+      }
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error ? error.message : "创建失败，请稍后重试。",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="new-project-main">
       <div className="new-project-inner">
@@ -66,6 +89,8 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
         <Composer
           placeholder="粘贴应用地址或 Git 仓库，或描述你想测试的内容"
           value={value}
+          disabled={submitting}
+          sendDisabled={submitting}
           onChange={setValue}
           commands={SLASH_COMMANDS}
           model={model || undefined}
@@ -74,13 +99,10 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
           onRemoveAttachment={(id) =>
             setAttachments((prev) => prev.filter((item) => item.id !== id))
           }
-          onSend={() => {
-            if (!value.trim()) return;
-            onCreate(withAttachments(value.trim()));
-            setAttachments([]);
-          }}
+          onSend={() => void submit()}
           autoFocus
         />
+        {submitError && <div className="global-error">{submitError}</div>}
 
         <div className="start-heading">从现有内容开始</div>
         <div className="start-cards">

@@ -48,6 +48,12 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
+    name: "save_test_code",
+    label: "保存测试脚本",
+    description: "把已生成并自检过的 Playwright Python 脚本写入当前用例。",
+    category: "platform",
+  },
+  {
     name: "read_web_page",
     label: "读取网页",
     description: "抓取网页标题、标题层级、导航与可见文本。",
@@ -129,6 +135,7 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
     "get_run_context",
     "gitea_read_file",
     "gitea_tree",
+    "save_test_code",
   ],
   healer: [
     "get_project_context",

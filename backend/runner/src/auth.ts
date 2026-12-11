@@ -69,7 +69,14 @@ export async function loadTestAccountForExecution(
     .where(eq(secrets.environmentId, environment.id));
   const usernameRow = rows.find((row) => row.kind === "username");
   const passwordRow = rows.find((row) => row.kind === "password");
-  if (!usernameRow && !passwordRow) return null;
+  if (!usernameRow && !passwordRow) {
+    if (environment.authType === "basic" || environment.authType === "test_account") {
+      throw new AuthSetupError(
+        "环境配置为需要登录，但没有保存测试账号。请在项目 Setup 中添加测试账号。",
+      );
+    }
+    return null;
+  }
   if (!usernameRow || !passwordRow) {
     throw new AuthSetupError("测试账号不完整：缺少用户名或密码。");
   }
@@ -85,7 +92,7 @@ export async function loadTestAccountForExecution(
       passwordRow.iv,
       env.secretMasterKey,
     ),
-    baseUrl: environment.baseUrl,
+    baseUrl: environment.baseUrl.replace(/\/+$/, ""),
     login: variables.login,
   };
 }
@@ -93,7 +100,7 @@ export async function loadTestAccountForExecution(
 export async function loginAndCaptureStorageState(
   account: TestAccount,
 ): Promise<StorageState> {
-  const loginUrl = account.login?.url ?? account.baseUrl;
+  const loginUrl = account.login?.url || account.baseUrl;
   if (!loginUrl) throw new AuthSetupError("测试账号没有可用的登录地址。");
 
   let origin: string;

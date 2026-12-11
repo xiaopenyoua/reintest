@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
   agentSessions,
   artifacts,
   environments,
   executionCaseResults,
+  executionTouches,
   executions,
   planVersions,
   plans,
@@ -36,9 +38,15 @@ export const echoTool: ToolDefinition<typeof echoParams> = {
   },
 };
 
+const testAccountParams = Type.Object({
+  username: Type.String({ minLength: 1, maxLength: 300 }),
+  loginUrl: Type.Optional(Type.String({ maxLength: 2000 })),
+});
+
 const createProjectParams = Type.Object({
   name: Type.String(),
   baseUrl: Type.String(),
+  testAccount: Type.Optional(testAccountParams),
 });
 
 function pendingResult(id: string): string {
@@ -69,21 +77,43 @@ export function createCreateProjectTool(
     name: "create_project",
     label: "Create project",
     description:
-      "Propose creating a project. Call this once the name and base URL are known; the user must confirm before anything is created.",
+      "Propose creating a project. Call this once the name and base URL are known; the user must confirm before anything is created. Pass testAccount.username/loginUrl only. Never include a password in tool arguments: the user enters it on the confirmation card, and the platform encrypts it server-side.",
     parameters: createProjectParams,
     async execute(toolCallId, params) {
+      const account = params.testAccount
+        ? {
+            username: params.testAccount.username.trim(),
+            requiresPassword: true,
+            ...(params.testAccount.loginUrl?.trim()
+              ? { loginUrl: params.testAccount.loginUrl.trim() }
+              : {}),
+          }
+        : undefined;
       const result = await insertPendingAction({
         sessionId,
         toolCallId,
         toolName: "create_project",
         kind: "confirm",
-        args: { name: params.name, baseUrl: params.baseUrl },
+        args: {
+          name: params.name,
+          baseUrl: params.baseUrl,
+          ...(account ? { testAccount: account } : {}),
+        },
         display: {
           title: `Ready to create ${params.name}`,
           name: params.name,
           type: "frontend",
           baseUrl: params.baseUrl,
           environmentName: "Default",
+          ...(account
+            ? {
+                testAccount: {
+                  username: account.username,
+                  requiresPassword: true,
+                  ...(account.loginUrl ? { loginUrl: account.loginUrl } : {}),
+                },
+              }
+            : {}),
         },
       });
       if (result.blockedBy) return blockedResult(result.blockedBy);
@@ -408,6 +438,9 @@ const planCase = Type.Object({
   title: Type.String({ minLength: 1 }),
   priority: Type.Optional(Type.String()),
   description: Type.Optional(Type.String()),
+  dependsOn: Type.Optional(Type.Array(Type.String())),
+  mutates: Type.Optional(Type.Array(Type.String())),
+  isolationScope: Type.Optional(Type.String()),
   steps: Type.Array(planStep, { minItems: 1 }),
 });
 
@@ -487,21 +520,104 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
           .returning();
         if (!created) throw new Error("failed to create plan version");
 
+        // Reuse compiled scripts across plan versions when the natural-language
+        // definition of a case is unchanged. The semantic hash is the cache key.
+        const priorVersions = await tx
+          .select({ id: planVersions.id })
+          .from(planVersions)
+          .where(
+            and(
+              eq(planVersions.planId, plan.id),
+              lt(planVersions.version, version),
+            ),
+          )
+          .orderBy(desc(planVersions.version));
+        const previousVersionId = priorVersions[0]?.id;
+        const priorCases = priorVersions.length
+          ? await tx
+              .select({
+                planVersionId: testCases.planVersionId,
+                caseKey: testCases.caseKey,
+                semanticHash: testCases.semanticHash,
+                generatedCode: testCases.generatedCode,
+                codeGeneratedAt: testCases.codeGeneratedAt,
+              })
+              .from(testCases)
+              .where(
+                inArray(
+                  testCases.planVersionId,
+                  priorVersions.map((row) => row.id),
+                ),
+              )
+          : [];
+        const previousByKey = new Map<string, (typeof priorCases)[number]>();
+        const bySemanticHash = new Map<string, Array<(typeof priorCases)[number]>>();
+        for (const priorCase of priorCases) {
+          if (priorCase.planVersionId === previousVersionId) {
+            previousByKey.set(priorCase.caseKey, priorCase);
+          }
+          if (priorCase.semanticHash && priorCase.generatedCode) {
+            const list = bySemanticHash.get(priorCase.semanticHash) ?? [];
+            list.push(priorCase);
+            bySemanticHash.set(priorCase.semanticHash, list);
+          }
+        }
+
         for (const [index, useCase] of params.useCases.entries()) {
           const categorySlug = `${slugify(useCase.title)}-${index + 1}`;
           for (const [caseIndex, item] of useCase.cases.entries()) {
             const caseKey =
               item.key ?? `${slugify(useCase.title)}-${index + 1}-${caseIndex + 1}`;
+            const semanticHash = caseSemanticHash({
+              title: item.title,
+              description: item.description ?? null,
+              steps: item.steps,
+            });
+            const previousCase = previousByKey.get(caseKey);
+            let reused:
+              | { generatedCode: string; codeGeneratedAt: Date | null }
+              | undefined;
+            if (
+              previousCase?.generatedCode &&
+              previousCase.semanticHash === semanticHash
+            ) {
+              reused = {
+                generatedCode: previousCase.generatedCode,
+                codeGeneratedAt: previousCase.codeGeneratedAt,
+              };
+            } else {
+              // Fallback: a previous version may have compiled the same case
+              // under a different key. Only reuse when every match agrees.
+              const candidates = bySemanticHash.get(semanticHash) ?? [];
+              const codes = new Set(
+                candidates.map((candidate) => candidate.generatedCode),
+              );
+              if (candidates.length > 0 && codes.size === 1) {
+                reused = {
+                  generatedCode: candidates[0]!.generatedCode!,
+                  codeGeneratedAt: candidates[0]!.codeGeneratedAt,
+                };
+              }
+            }
             const [testCase] = await tx
               .insert(testCases)
               .values({
                 planVersionId: created.id,
                 caseKey,
+                semanticHash,
                 slug: caseKey,
                 title: item.title,
                 description: item.description ?? null,
                 priority: item.priority ?? "Medium",
                 categorySlug,
+                generatedCode: reused?.generatedCode ?? null,
+                codeGeneratedAt: reused?.codeGeneratedAt ?? null,
+                runSettings: {
+                  dependsOn: item.dependsOn ?? [],
+                  mutates: item.mutates ?? [],
+                  isolationScope: item.isolationScope ?? null,
+                  orderIndex: caseIndex,
+                },
               })
               .returning();
             if (!testCase) throw new Error("failed to create test case");
@@ -539,6 +655,341 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
           },
         ],
         details: { planVersionId: planVersion.id, version: planVersion.version, total },
+      };
+    },
+  };
+}
+
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Extract English↔localized label pairs from observed run narratives, e.g.
+ * 「儀表板」，即 Dashboard 的繁体中文等价文案 or 「付款」(Paid).
+ */
+function extractLabelPairs(texts: string[]): Map<string, string> {
+  const pairs = new Map<string, string>();
+  const add = (english: string, localized: string) => {
+    if (!/[一-龥]/.test(localized)) return;
+    const key = english.trim().replace(/\s+/g, " ").toLowerCase();
+    if (key.length >= 2 && !pairs.has(key)) pairs.set(key, localized.trim());
+  };
+  for (const text of texts) {
+    // 「付款」(Paid)
+    for (const match of text.matchAll(
+      /「([^」]{1,40})」\s*[（(]\s*([A-Za-z][A-Za-z0-9 _-]{1,30})\s*[）)]/g,
+    )) {
+      add(match[2]!, match[1]!);
+    }
+    // 「儀表板」，即 Dashboard / 「客戶」，与「Clients」语义等价
+    for (const match of text.matchAll(
+      /「([^」]{1,40})」\s*[，,]?\s*(?:即|与|和|对应|等于)?\s*[「"]?\s*([A-Za-z][A-Za-z0-9 _-]{2,30})\s*[」"]?/g,
+    )) {
+      add(match[2]!, match[1]!);
+    }
+  }
+  return pairs;
+}
+
+function appendLocalized(pattern: string, pairs: Map<string, string>): string {
+  // URL/path assertions must not gain UI labels: `/clients|客戶` is not a URL.
+  if (pattern.trim().startsWith("/") || pattern.includes("://")) return pattern;
+  let next = pattern;
+  for (const [english, localized] of pairs) {
+    if (!next.toLowerCase().includes(english)) continue;
+    if (next.includes(localized)) continue;
+    next = `${next}|${escapeRegex(localized)}`;
+  }
+  return next;
+}
+
+/**
+ * The generator often copies an English plan label while the observed evidence
+ * shows the localized page label. Rewrite locators to accept both, so a healthy
+ * Chinese/English instance does not fail on wording alone.
+ */
+function enrichLocators(code: string, pairs: Map<string, string>): string {
+  if (!pairs.size) return code;
+  let next = code.replace(
+    /re\.compile\(\s*r?(["'])([^"']+)\1/g,
+    (match, quote: string, pattern: string) => {
+      const enriched = appendLocalized(pattern, pairs);
+      return enriched === pattern
+        ? match
+        : match.replace(`${quote}${pattern}${quote}`, `${quote}${enriched}${quote}`);
+    },
+  );
+  next = next.replace(
+    /(get_by_(?:role|label|placeholder|text)\([^)]*?)(["'])([^"']+)\2/g,
+    (match, prefix: string, _quote: string, value: string) => {
+      if (/[一-龥]/.test(value)) return match;
+      const localized = pairs.get(value.trim().toLowerCase());
+      if (!localized) return match;
+      return `${prefix}re.compile(r"${escapeRegex(value)}|${escapeRegex(localized)}", re.I)`;
+    },
+  );
+  return next;
+}
+
+async function evidenceTextForCase(
+  projectId: string,
+  caseKey: string,
+): Promise<string[]> {
+  const runs = await db
+    .select({ id: executions.id })
+    .from(executions)
+    .where(eq(executions.projectId, projectId))
+    .orderBy(desc(executions.createdAt))
+    .limit(10);
+  if (!runs.length) return [];
+  const results = await db
+    .select()
+    .from(executionCaseResults)
+    .where(
+      and(
+        inArray(
+          executionCaseResults.executionId,
+          runs.map((run) => run.id),
+        ),
+        eq(executionCaseResults.caseKey, caseKey),
+      ),
+    )
+    .orderBy(desc(executionCaseResults.updatedAt));
+  if (!results.length) return [];
+  const resultIds = results.map((result) => result.id);
+  const [allSteps, allTouches] = await Promise.all([
+    db
+      .select({
+        caseResultId: resultSteps.caseResultId,
+        actualAction: resultSteps.actualAction,
+      })
+      .from(resultSteps)
+      .where(inArray(resultSteps.caseResultId, resultIds)),
+    db
+      .select({
+        caseResultId: executionTouches.caseResultId,
+        elementMeta: executionTouches.elementMeta,
+      })
+      .from(executionTouches)
+      .where(inArray(executionTouches.caseResultId, resultIds)),
+  ]);
+  const score = (result: (typeof results)[number]) => {
+    const steps = allSteps.filter((step) => step.caseResultId === result.id);
+    const touches = allTouches.filter((touch) => touch.caseResultId === result.id);
+    const stepText = steps
+      .map((step) => step.actualAction ?? "")
+      .join(" ")
+      .replace(/脚本执行通过/g, "");
+    const localized = (stepText.match(/[一-龥]/g) ?? []).length;
+    return (
+      touches.length * 100 +
+      stepText.length +
+      Math.min(localized, 200) * 5 +
+      (result.status === "passed" ? 10 : 0)
+    );
+  };
+  const preferred = results.reduce((best, result) =>
+    score(result) > score(best) ? result : best,
+  );
+  return [
+    ...allSteps
+      .filter((step) => step.caseResultId === preferred.id)
+      .map((step) => step.actualAction ?? ""),
+    ...allTouches
+      .filter((touch) => touch.caseResultId === preferred.id)
+      .map((touch) => JSON.stringify(touch.elementMeta ?? {})),
+  ].filter(Boolean);
+}
+
+const saveTestCodeParams = Type.Object({
+  caseKey: Type.String({ minLength: 1 }),
+  code: Type.String({ minLength: 20, maxLength: 120_000 }),
+});
+
+export function createSaveTestCodeTool(
+  sessionId: string,
+): ToolDefinition<typeof saveTestCodeParams> {
+  return {
+    name: "save_test_code",
+    label: "Save test code",
+    description:
+      "Save the complete Playwright Python script for one applied test case. Call exactly once per case after writing the script. The platform validates that the script has one @@ts-step anchor per case step before persisting.",
+    parameters: saveTestCodeParams,
+    async execute(_toolCallId, params) {
+      const [session] = await db
+        .select()
+        .from(agentSessions)
+        .where(eq(agentSessions.id, sessionId))
+        .limit(1);
+      if (!session?.projectId) {
+        return {
+          content: [{ type: "text", text: "No project is attached to this session." }],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const [plan] = await db
+        .select()
+        .from(plans)
+        .where(eq(plans.projectId, session.projectId))
+        .limit(1);
+      if (!plan) {
+        return {
+          content: [{ type: "text", text: "Project has no plan." }],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const [active] = await db
+        .select()
+        .from(planVersions)
+        .where(
+          and(
+            eq(planVersions.planId, plan.id),
+            eq(planVersions.version, plan.activeVersion),
+            eq(planVersions.status, "applied"),
+          ),
+        )
+        .limit(1);
+      if (!active) {
+        return {
+          content: [{ type: "text", text: "Project has no applied plan version." }],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const [testCase] = await db
+        .select()
+        .from(testCases)
+        .where(
+          and(
+            eq(testCases.planVersionId, active.id),
+            eq(testCases.caseKey, params.caseKey),
+          ),
+        )
+        .limit(1);
+      if (!testCase) {
+        return {
+          content: [{ type: "text", text: `Test case ${params.caseKey} not found.` }],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const steps = await db
+        .select()
+        .from(testCaseSteps)
+        .where(eq(testCaseSteps.testCaseId, testCase.id))
+        .orderBy(testCaseSteps.stepIndex);
+      const labelPairs = extractLabelPairs(
+        await evidenceTextForCase(session.projectId, params.caseKey),
+      );
+      const code = enrichLocators(params.code, labelPairs);
+      const anchors = new Map<number, string>();
+      for (const match of code.matchAll(/^\s*#\s*@@ts-step\s+(\{.*\})\s*$/gm)) {
+        try {
+          const parsed = JSON.parse(match[1]!) as { i?: unknown; type?: unknown };
+          const index = Number(parsed.i);
+          if (!Number.isInteger(index) || index < 0) {
+            return {
+              content: [{ type: "text", text: "Invalid @@ts-step index." }],
+              details: { ok: false },
+              isError: true,
+            } as never;
+          }
+          if (anchors.has(index)) {
+            return {
+              content: [{ type: "text", text: `Duplicate @@ts-step index ${index}.` }],
+              details: { ok: false },
+              isError: true,
+            } as never;
+          }
+          anchors.set(index, String(parsed.type ?? ""));
+        } catch {
+          return {
+            content: [{ type: "text", text: "Invalid @@ts-step JSON." }],
+            details: { ok: false },
+            isError: true,
+          } as never;
+        }
+      }
+      if (anchors.size !== steps.length) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Expected ${steps.length} @@ts-step anchors, got ${anchors.size}. Fix the script and call save_test_code again.`,
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      if (
+        !/\basync\s+def\s+run_test\s*\(/.test(code) ||
+        !/\basyncio\.run\s*\(\s*run_test\s*\(\s*\)\s*\)/.test(code)
+      ) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "Script must define async def run_test() and end with asyncio.run(run_test()).",
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      if (
+        /wait_for_timeout|networkidle|time\.sleep|asyncio\.sleep|sync_api|pytest|\.or_\s*\(/.test(
+          code,
+        )
+      ) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "Script uses a forbidden API (wait_for_timeout, networkidle, time.sleep, asyncio.sleep, sync_api, pytest or .or_()). Replace it with locator/state waits and a single semantic locator.",
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const assertionCount = [...anchors.values()].filter(
+        (type) => type === "assertion",
+      ).length;
+      const expectCount = (code.match(/\bawait\s+expect\s*\(/g) ?? []).length;
+      if (assertionCount > 0 && expectCount < assertionCount) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Script has ${assertionCount} assertion anchors but only ${expectCount} awaited expect() calls. Every assertion step needs at least one \`await expect(...)\`.`,
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const generatedAt = new Date();
+      const semanticHash = caseSemanticHash({
+        title: testCase.title,
+        description: testCase.description ?? null,
+        steps,
+      });
+      await db
+        .update(testCases)
+        .set({ generatedCode: code, codeGeneratedAt: generatedAt, semanticHash })
+        .where(eq(testCases.id, testCase.id));
+      return {
+        content: [{ type: "text", text: `Saved script for ${params.caseKey}.` }],
+        details: {
+          ok: true,
+          caseKey: params.caseKey,
+          generatedAt: generatedAt.toISOString(),
+        },
       };
     },
   };

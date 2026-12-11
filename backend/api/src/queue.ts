@@ -5,6 +5,7 @@ export const AGENT_RUN_QUEUE = "agent.run";
 export const SCHEDULE_TICK_QUEUE = "schedule.tick";
 export const AGENT_CONTROL_QUEUE = "agent.control";
 export const EXECUTION_RUN_QUEUE = "execution.run";
+export const CODEGEN_RUN_QUEUE = "codegen.run";
 
 export interface ExecutionRunJob {
   executionId: string;
@@ -14,12 +15,30 @@ export interface ExecutionRunJob {
   baseUrl: string;
   runSettings?: Record<string, unknown> | null;
   steps: Array<{ type: string; description: string }>;
+  scriptMode?: boolean;
+  code?: string;
 }
 
 export interface AgentRunJob {
   sessionId: string;
   text: string;
   kind?: "user_message" | "pending_result" | "internal";
+}
+
+export interface CodegenRunJob {
+  sessionId?: string;
+  workspaceId: string;
+  projectId: string;
+  executionId: string;
+  groupKey: string;
+  baseUrl: string;
+  force?: boolean;
+  cases: Array<{
+    caseKey: string;
+    resultId: string;
+    testCaseId: string;
+    steps: Array<{ type: string; description: string }>;
+  }>;
 }
 
 const boss = new PgBoss({
@@ -38,6 +57,7 @@ let started = false;
 export async function startQueue(): Promise<void> {
   if (started) return;
   await boss.start();
+  await boss.createQueue(CODEGEN_RUN_QUEUE);
   started = true;
 }
 
@@ -53,6 +73,16 @@ export async function sendExecutionRun(
   job: ExecutionRunJob,
 ): Promise<string | null> {
   return boss.send(EXECUTION_RUN_QUEUE, job, {
+    retryLimit: 1,
+    retryDelay: 2,
+    expireInSeconds: 900,
+  });
+}
+
+export async function sendCodegenRun(
+  job: CodegenRunJob,
+): Promise<string | null> {
+  return boss.send(CODEGEN_RUN_QUEUE, job, {
     retryLimit: 1,
     retryDelay: 2,
     expireInSeconds: 900,

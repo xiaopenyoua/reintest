@@ -1,0 +1,528 @@
+#!/usr/bin/env python3
+"""Execute an agent-generated standalone Playwright script and emit NDJSON.
+
+The saved generated script is never rewritten. A sibling instrumented copy is
+produced at run time that injects per-step evidence capture (screenshot, HTML,
+interactive element inventory) and video recording, so the Run map/replay is
+populated for any generated async Playwright script.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def emit(payload):
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+ANCHOR_RE = re.compile(r"^\s*#\s*@@ts-step\s+(\{.*\})\s*$")
+FINALLY_RE = re.compile(r"^\s*finally:\s*$")
+FINAL_CALL_RE = re.compile(r"^\s*asyncio\.run\(")
+
+
+INSTRUMENTED_PRELUDE = r'''
+# --- reintest instrumentation (auto-generated; do not edit) ---
+import json as _rt_json
+import os as _rt_os
+from pathlib import Path as _rt_Path
+
+_REINTEST_MAX_ELEMENTS = 80
+_REINTEST_SEQ = 0
+_REINTEST_ELEMENT_JS = r"""
+() => {
+  const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[contenteditable="true"]';
+  const nodes = Array.from(document.querySelectorAll(selector)).filter((el) => {
+    const rect = el.getBoundingClientRect();
+    const style = window.getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+  });
+  return nodes.slice(0, 80).map((el) => {
+    const tag = (el.tagName || '').toLowerCase();
+    const isInput = tag === 'input' || tag === 'textarea';
+    const inner = isInput ? '' : String(el.innerText || '');
+    const name = String(
+      el.getAttribute('aria-label') || inner || el.getAttribute('placeholder') || el.getAttribute('title') || ''
+    ).trim().replace(/\s+/g, ' ').slice(0, 120);
+    return {
+      tag: tag,
+      role: el.getAttribute('role') || '',
+      ariaLabel: el.getAttribute('aria-label') || '',
+      name: name,
+      placeholder: el.getAttribute('placeholder') || '',
+      id: el.id || '',
+      testId: el.getAttribute('data-testid') || el.getAttribute('data-test-id') || '',
+      type: el.getAttribute('type') || '',
+      href: el.getAttribute('href') || ''
+    };
+  });
+}
+"""
+
+
+async def __reintest_capture(page, index, desc):
+    """Capture step-end evidence. Never raises into the test."""
+    global _REINTEST_SEQ
+    out_dir = _rt_os.environ.get("REINTEST_OUTPUT_DIR")
+    if not out_dir or page is None:
+        return
+    _REINTEST_SEQ += 1
+    seq = _REINTEST_SEQ
+    try:
+        base = _rt_Path(out_dir)
+        base.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        return
+    screenshot_path = None
+    html_path = None
+    candidates = []
+    page_url = None
+    page_title = None
+    try:
+        shot = base / ("touch-%d-%d.jpg" % (int(index), seq))
+        await page.screenshot(path=str(shot), type="jpeg", quality=70, full_page=False)
+        screenshot_path = str(shot)
+    except Exception:
+        screenshot_path = None
+    try:
+        html_file = base / ("touch-%d-%d.html" % (int(index), seq))
+        html_file.write_text(await page.content(), encoding="utf-8")
+        html_path = str(html_file)
+    except Exception:
+        html_path = None
+    try:
+        page_url = page.url
+        page_title = await page.title()
+    except Exception:
+        pass
+    try:
+        candidates = await page.evaluate(_REINTEST_ELEMENT_JS)
+        if not isinstance(candidates, list):
+            candidates = []
+    except Exception:
+        candidates = []
+    try:
+        print(_rt_json.dumps({
+            "type": "touch",
+            "seq": seq,
+            "pageUrl": page_url,
+            "pageTitle": page_title,
+            "action": desc,
+            "screenshotPath": screenshot_path,
+            "elementMeta": {
+                "stepIndex": index,
+                "htmlPath": html_path,
+                "candidates": candidates,
+            },
+        }, ensure_ascii=False), flush=True)
+    except Exception:
+        return
+# --- end reintest instrumentation ---
+'''
+
+
+def anchors(code):
+    found = []
+    for line_number, line in enumerate(code.splitlines(), start=1):
+        match = ANCHOR_RE.match(line)
+        if not match:
+            continue
+        try:
+            data = json.loads(match.group(1))
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            found.append({"line": line_number, "data": data})
+    return found
+
+
+def redact(text, secret):
+    if not text:
+        return text
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    if secret:
+        return str(text).replace(secret, "***")
+    return str(text)
+
+
+def failed_anchor_index(steps, stderr):
+    # Tracebacks come from the instrumented copy, e.g.
+    #   File "/tmp/generated-test-instrumented.py", line 42, in run_test
+    line_numbers = [
+        int(value)
+        for value in re.findall(
+            r"instrumented\.py[\"']?,\s*line (\d+)", stderr or ""
+        )
+    ]
+    if not line_numbers:
+        return 0
+    error_line = line_numbers[-1]
+    selected = 0
+    for index, step in enumerate(steps):
+        if step["line"] <= error_line:
+            selected = index
+        else:
+            break
+    return selected
+
+
+def classify_failure(status, signature, stderr):
+    if status != "failed":
+        return None
+    text = ("%s\n%s" % (signature or "", stderr or "")).lower()
+    script_error_tokens = (
+        "modulenotfounderror",
+        "no module named",
+        "importerror",
+        "syntaxerror",
+        "indentationerror",
+        "attributeerror",
+    )
+    environment_tokens = (
+        "econnrefused",
+        "err_connection",
+        "net::err",
+        "enotfound",
+        "getaddrinfo",
+        "connection refused",
+        "connection reset",
+        "connection aborted",
+        "ssl",
+        "certificate",
+        "unauthorized",
+        "invalid credentials",
+        "authentication failed",
+        "login failed",
+        "auth setup",
+        "playwright install",
+        "executable doesn't exist",
+        "browsertype.launch",
+        "host not found",
+        "name or service not known",
+    )
+    if any(token in text for token in script_error_tokens):
+        return "script_error"
+    if any(token in text for token in environment_tokens):
+        return "environment_issue"
+    return "test_fragility"
+
+
+def _capture_block(indent, index, desc):
+    literal = json.dumps(str(desc or ""), ensure_ascii=False)
+    return (
+        "%stry:\n"
+        "%s    await __reintest_capture(page, %d, %s)\n"
+        "%sexcept Exception:\n"
+        "%s    pass\n"
+        % (indent, indent, int(index), literal, indent, indent)
+    )
+
+
+def _anchor_entries(lines):
+    entries = []
+    for position, line in enumerate(lines):
+        match = ANCHOR_RE.match(line)
+        if not match:
+            continue
+        try:
+            data = json.loads(match.group(1))
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            entries.append({"position": position, "data": data})
+    return entries
+
+
+def _inject_video(code, enabled):
+    """Add video recording to the first browser.new_context() call."""
+    if not enabled or "record_video_dir" in code or "record_video_size" in code:
+        return code
+    match = re.search(
+        r"(?:await\s+)?[A-Za-z_][A-Za-z0-9_.]*\.new_context\s*\(", code
+    )
+    if not match:
+        return code
+    injection = (
+        'record_video_dir=_rt_os.environ.get("REINTEST_VIDEO_DIR"), '
+        'record_video_size={"width": 1280, "height": 720}, '
+    )
+    return code[: match.end()] + injection + code[match.end() :]
+
+
+def _insert_prelude(code):
+    lines = code.splitlines(keepends=True)
+    insert_at = 0
+    last_import = -1
+    for position, line in enumerate(lines):
+        if re.match(r"^(?:import|from)\s", line):
+            last_import = position
+    if last_import >= 0:
+        insert_at = last_import + 1
+    else:
+        while insert_at < len(lines) and (
+            not lines[insert_at].strip()
+            or lines[insert_at].lstrip().startswith("#")
+        ):
+            insert_at += 1
+    prelude = INSTRUMENTED_PRELUDE
+    if not prelude.endswith("\n"):
+        prelude += "\n"
+    lines.insert(insert_at, prelude)
+    return "".join(lines)
+
+
+def instrument(code, video_enabled):
+    """Return an instrumented copy of the generated script."""
+    # Some generated scripts do `import playwright` and then use
+    # `playwright.async_api.*`. Importing the submodule once makes that
+    # attribute available without changing the script's own code.
+    if "playwright.async_api" in code and not re.search(
+        r"(?:^|\n)\s*(?:from\s+playwright\s+import\s+async_api|"
+        r"from\s+playwright\.async_api\s+import|"
+        r"import\s+playwright\.async_api)",
+        code,
+    ):
+        code = "from playwright import async_api\n" + code
+    lines = code.splitlines(keepends=True)
+    entries = _anchor_entries(lines)
+    insertions = []
+    for order in range(1, len(entries)):
+        previous = entries[order - 1]
+        current = entries[order]
+        indent_match = re.match(r"^(\s*)", lines[current["position"]])
+        indent = indent_match.group(1) if indent_match else "        "
+        step = previous["data"]
+        index = step.get("i")
+        if not isinstance(index, int):
+            index = order - 1
+        insert_at = current["position"]
+        if insert_at > 0 and re.match(r"^\s*#\s*->", lines[insert_at - 1]):
+            # Keep the step's descriptive comment together with its anchor.
+            insert_at -= 1
+        insertions.append((insert_at, _capture_block(indent, index, step.get("desc"))))
+    if entries:
+        finally_position = None
+        for position, line in enumerate(lines):
+            if FINALLY_RE.match(line):
+                finally_position = position
+        if finally_position is None:
+            # Some scripts close the browser at the end of run_test() without a
+            # finally block; capture the last step just before the entry call.
+            for position, line in enumerate(lines):
+                if FINAL_CALL_RE.match(line):
+                    finally_position = position
+        if finally_position is not None:
+            last = entries[-1]
+            indent_match = re.match(r"^(\s*)", lines[last["position"]])
+            indent = indent_match.group(1) if indent_match else "        "
+            index = last["data"].get("i")
+            if not isinstance(index, int):
+                index = len(entries) - 1
+            insertions.append(
+                (
+                    finally_position,
+                    _capture_block(indent, index, last["data"].get("desc")),
+                )
+            )
+    for position, block in sorted(insertions, key=lambda item: item[0], reverse=True):
+        lines.insert(position, block)
+    instrumented = "".join(lines)
+    instrumented = _inject_video(instrumented, video_enabled)
+    instrumented = _insert_prelude(instrumented)
+    return instrumented
+
+
+def _forward_script_output(stdout_text, secret):
+    """Re-emit touch events as NDJSON; send other script output to stderr."""
+    if isinstance(stdout_text, bytes):
+        stdout_text = stdout_text.decode("utf-8", "replace")
+    for raw_line in (stdout_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except Exception:
+            print(redact(line, secret)[:4000], file=sys.stderr, flush=True)
+            continue
+        if isinstance(event, dict) and event.get("type") == "touch":
+            emit(event)
+        else:
+            print(redact(line, secret)[:4000], file=sys.stderr, flush=True)
+
+
+def _find_video(output_dir, video_dir):
+    candidates = []
+    for root in (video_dir, output_dir):
+        try:
+            candidates.extend(root.rglob("*.webm"))
+        except Exception:
+            continue
+    files = [path for path in candidates if path.is_file()]
+    if not files:
+        return None
+    return str(max(files, key=lambda path: path.stat().st_size))
+
+
+def main():
+    job = json.load(sys.stdin)
+    code_path = Path(job["codePath"])
+    code = code_path.read_text(encoding="utf-8")
+    output_dir = Path(job["outputDir"])
+    output_dir.mkdir(parents=True, exist_ok=True)
+    video_dir = output_dir / "video"
+    video_dir.mkdir(parents=True, exist_ok=True)
+    execution_id = job.get("executionId")
+    case_result_id = job.get("caseResultId")
+    emit({"type": "start", "executionId": execution_id, "caseResultId": case_result_id})
+
+    env = {
+        **os.environ,
+        "PYTHONUNBUFFERED": "1",
+        "BASE_URL": str(job.get("baseUrl") or ""),
+        "REINTEST_OUTPUT_DIR": str(output_dir),
+        "REINTEST_VIDEO_DIR": str(video_dir),
+    }
+    credentials = job.get("credentials") or {}
+    secret = str(credentials.get("password") or "")
+    if credentials.get("username"):
+        env["TEST_USERNAME"] = str(credentials["username"])
+    if credentials.get("password"):
+        env["TEST_PASSWORD"] = str(credentials["password"])
+    if job.get("storageStatePath"):
+        env["STORAGE_STATE"] = str(job["storageStatePath"])
+
+    instrumented_path = code_path.with_name(code_path.stem + "-instrumented.py")
+    try:
+        instrumented_path.write_text(instrument(code, True), encoding="utf-8")
+    except Exception as exc:
+        print("[runner] failed to instrument script: %s" % exc, file=sys.stderr, flush=True)
+
+    started = time.time()
+    status = "passed"
+    signature = None
+    error = None
+    stderr = ""
+    video_path = None
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(instrumented_path)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=job.get("timeoutSeconds") or 900,
+        )
+        _forward_script_output(proc.stdout or "", secret)
+        stderr = redact(proc.stderr or "", secret)[-8000:]
+        if stderr:
+            print(stderr, file=sys.stderr, flush=True)
+        if proc.returncode != 0:
+            status = "failed"
+            lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+            signature = lines[-1][:500] if lines else f"脚本退出码 {proc.returncode}"
+            error = "\n".join(lines[-20:])[:3000]
+    except subprocess.TimeoutExpired as exc:
+        status = "failed"
+        _forward_script_output(exc.stdout or "", secret)
+        stderr = redact(exc.stderr or "", secret)[-8000:]
+        if stderr:
+            print(stderr, file=sys.stderr, flush=True)
+        signature = "脚本执行超时"
+        error = str(exc)
+    except Exception as exc:
+        status = "failed"
+        signature = f"脚本执行失败：{exc}"
+        error = str(exc)
+
+    video_path = _find_video(output_dir, video_dir)
+
+    # Anchors are recomputed against the instrumented copy because tracebacks
+    # point at its line numbers (the saved script stays untouched).
+    try:
+        instrumented_code = instrumented_path.read_text(encoding="utf-8")
+    except Exception:
+        instrumented_code = code
+    steps = anchors(instrumented_code)
+
+    if status == "passed" and steps:
+        for index, entry in enumerate(steps):
+            step = entry["data"]
+            emit(
+                {
+                    "type": "step",
+                    "phase": "end",
+                    "stepIndex": index,
+                    "plannedType": step.get("type") or "action",
+                    "description": str(step.get("desc") or ""),
+                    "status": "passed",
+                    "actualAction": "脚本执行通过",
+                    "durationMs": None,
+                }
+            )
+    elif status == "failed":
+        failed_index = failed_anchor_index(steps, stderr)
+        for index, entry in enumerate(steps):
+            step = entry["data"]
+            if index < failed_index:
+                emit(
+                    {
+                        "type": "step",
+                        "phase": "end",
+                        "stepIndex": index,
+                        "plannedType": step.get("type") or "action",
+                        "description": str(step.get("desc") or ""),
+                        "status": "passed",
+                        "actualAction": "脚本执行通过",
+                        "durationMs": None,
+                    }
+                )
+            elif index == failed_index:
+                emit(
+                    {
+                        "type": "step",
+                        "phase": "end",
+                        "stepIndex": index,
+                        "plannedType": step.get("type") or "action",
+                        "description": str(step.get("desc") or ""),
+                        "status": "failed",
+                        "actualAction": "脚本执行失败",
+                        "error": signature,
+                        "durationMs": int((time.time() - started) * 1000),
+                    }
+                )
+        if not steps:
+            emit(
+                {
+                    "type": "step",
+                    "phase": "end",
+                    "stepIndex": 0,
+                    "plannedType": "action",
+                    "description": "执行生成的 Playwright 脚本",
+                    "status": "failed",
+                    "actualAction": "脚本执行失败",
+                    "error": signature,
+                    "durationMs": int((time.time() - started) * 1000),
+                }
+            )
+
+    emit(
+        {
+            "type": "finish",
+            "status": status,
+            "failureSignature": signature,
+            "failureClass": classify_failure(status, signature, stderr),
+            "failureError": error,
+            "failureCause": None,
+            "failureFixPrompt": None,
+            "videoPath": video_path,
+            "durationMs": int((time.time() - started) * 1000),
+        }
+    )
+
+
+if __name__ == "__main__":
+    main()

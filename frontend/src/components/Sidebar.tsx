@@ -66,6 +66,7 @@ interface SidebarProps {
   onNewProject?: () => void;
   onNewSession?: () => void;
   onSession?: (id: string) => void;
+  onSessionDelete?: (id: string) => void;
   onTestRuns?: () => void;
   onProfile?: () => void;
   activeNav?: string;
@@ -139,6 +140,7 @@ export function Sidebar({
   onNewProject,
   onNewSession,
   onSession,
+  onSessionDelete,
   onTestRuns,
   onNav,
   onProfile,
@@ -540,18 +542,32 @@ export function Sidebar({
           </button>
           <div className="session-list">
             {sessions.map((session) => (
-              <button
+              <div
                 key={session.id}
                 className={`session-item ${activeSessionId === session.id ? "active" : ""}`}
-                onClick={() => onSession?.(session.id)}
               >
-                <span className={`dot ${session.tone === "review" ? "dot-red" : ""}`} />
-                <span className="session-text">
-                  <span className="session-title">{session.title}</span>
-                  <span className={`session-sub ${session.tone === "review" ? "blue" : ""}`}>{session.subtitle}</span>
-                </span>
-                <span className="session-more">⋯</span>
-              </button>
+                <button
+                  className="session-open"
+                  onClick={() => onSession?.(session.id)}
+                >
+                  <span className={`dot ${session.tone === "review" ? "dot-red" : ""}`} />
+                  <span className="session-text">
+                    <span className="session-title">{session.title}</span>
+                    <span className={`session-sub ${session.tone === "review" ? "blue" : ""}`}>
+                      {session.subtitle}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="session-delete"
+                  title="删除会话"
+                  aria-label={`删除会话 ${session.title}`}
+                  onClick={() => onSessionDelete?.(session.id)}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
             ))}
           </div>
         </div>

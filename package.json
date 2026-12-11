@@ -15,6 +15,7 @@
     "test": "pnpm -r typecheck && pnpm check:agents && pnpm check:dispatch",
     "check:agents": "pnpm --filter @reintest/agent check:agents",
     "check:dispatch": "pnpm --filter @reintest/web check:dispatch",
+    "test:skill": "pnpm --filter @reintest/api test:skill",
     "db:generate": "pnpm --filter @reintest/db generate",
     "db:migrate": "pnpm --filter @reintest/db migrate"
   }

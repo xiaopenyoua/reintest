@@ -63,6 +63,7 @@ interface ExecutionTouch {
     href?: string;
     index?: number;
     box?: { x: number; y: number; width: number; height: number };
+    candidates?: unknown;
   } | null;
   screenshotPath: string | null;
   createdAt: string;
@@ -385,6 +386,7 @@ type RunNodeData = {
   page: string;
   runId: string;
   touch?: ExecutionTouch;
+  step?: ResultStep;
   tests: number;
   touches: number;
   active: boolean;
@@ -403,6 +405,8 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
       <div className="run-flow-thumb">
         {data.touch ? (
           <TouchThumb runId={data.runId} touch={data.touch} box={data.box} />
+        ) : data.step ? (
+          <StepThumb runId={data.runId} step={data.step} />
         ) : (
           <span className="run-map-thumb-skeleton" />
         )}
@@ -462,13 +466,18 @@ export function RunMap({
     const tests = new Map<string, Set<string>>();
     const edges = new Map<string, number>();
     const thumbByPage = new Map<string, ExecutionTouch>();
+    const stepByPage = new Map<string, ResultStep>();
     const casePaths = new Map<string, string[]>();
     const edgeCases = new Map<string, Set<string>>();
     const statusByCase = new Map(cases.map((item) => [item.caseKey, item.status]));
     for (const item of cases) {
       for (const touch of item.touches ?? []) {
-        if (!touch.pageUrl) continue;
+        if (!touch.pageUrl || !touch.screenshotPath) continue;
         thumbByPage.set(normalizePage(touch.pageUrl), touch);
+      }
+      for (const step of item.steps ?? []) {
+        if (!step.pageUrl || !step.screenshotPath) continue;
+        stepByPage.set(normalizePage(step.pageUrl), step);
       }
       const touchPages = (item.touches ?? [])
         .map((touch) => (touch.pageUrl ? normalizePage(touch.pageUrl) : null))
@@ -491,7 +500,7 @@ export function RunMap({
         edgeCases.set(key, bucket);
       }
     }
-    return { order, touches, tests, edges, thumbByPage, casePaths, edgeCases, statusByCase };
+    return { order, touches, tests, edges, thumbByPage, stepByPage, casePaths, edgeCases, statusByCase };
   }, [cases]);
 
   const activePages = highlightCaseKey
@@ -594,6 +603,7 @@ export function RunMap({
         highlightElement?.page === page && highlightTouch
           ? highlightTouch
           : graph.thumbByPage.get(page),
+      step: graph.stepByPage.get(page),
       tests: graph.tests.get(page)?.size ?? 0,
       touches: graph.touches.get(page) ?? 0,
       active:
@@ -686,8 +696,10 @@ function TouchThumb({
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const hasShot = Boolean(touch.screenshotPath);
   useEffect(() => {
     let revoked: string | null = null;
+    if (!hasShot) return;
     void (async () => {
       const response = await authFetch(
         `/api/v1/executions/${runId}/touches/${touch.id}/asset`,
@@ -700,8 +712,8 @@ function TouchThumb({
     return () => {
       if (revoked) URL.revokeObjectURL(revoked);
     };
-  }, [runId, touch.id]);
-  if (!url) return <span className="run-case-thumb placeholder" />;
+  }, [runId, touch.id, hasShot]);
+  if (!hasShot || !url) return <span className="run-case-thumb placeholder" />;
   if (!box || !size) {
     return (
       <img
@@ -740,6 +752,34 @@ function TouchThumb({
         }}
       />
     </span>
+  );
+}
+
+function StepThumb({ runId, step }: { runId: string; step: ResultStep }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let revoked: string | null = null;
+    if (!step.screenshotPath) return;
+    void (async () => {
+      const response = await authFetch(
+        `/api/v1/executions/${runId}/steps/${step.id}/asset?kind=screenshot`,
+      );
+      if (!response.ok) return;
+      const blob = await response.blob();
+      revoked = URL.createObjectURL(blob);
+      setUrl(revoked);
+    })();
+    return () => {
+      if (revoked) URL.revokeObjectURL(revoked);
+    };
+  }, [runId, step.id, step.screenshotPath]);
+  if (!url) return <span className="run-map-thumb-skeleton" />;
+  return (
+    <img
+      className="run-case-thumb"
+      src={url}
+      alt={`${step.pageTitle ?? "页面"} 步骤截图`}
+    />
   );
 }
 
@@ -810,7 +850,9 @@ export function RunTestsPanel({
         {[...groups.entries()].map(([group, items]) => (
           <section key={group}>
             <div className="run-tests-group">{group}</div>
-            {items.map((item) => (
+            {items.map((item) => {
+              const thumbTouch = latestShotTouch(item);
+              return (
               <button
                 key={item.id}
                 className="run-test-row"
@@ -818,11 +860,8 @@ export function RunTestsPanel({
                 onMouseEnter={() => onHoverCase?.(item.caseKey)}
                 onMouseLeave={() => onHoverCase?.(null)}
               >
-                {item.touches?.length ? (
-                  <TouchThumb
-                    runId={runId}
-                    touch={item.touches[item.touches.length - 1]!}
-                  />
+                {thumbTouch ? (
+                  <TouchThumb runId={runId} touch={thumbTouch} />
                 ) : (
                   <span className="run-test-thumb run-case-thumb placeholder" />
                 )}
@@ -842,13 +881,51 @@ export function RunTestsPanel({
                   {STATUS_LABEL[item.status] ?? item.status}
                 </span>
               </button>
-            ))}
+              );
+            })}
           </section>
         ))}
         {!visible.length && <div className="explore-empty">还没有用例结果。</div>}
       </div>
     </aside>
   );
+}
+
+function latestShotTouch(item: ExecutionDetail["cases"][number]): ExecutionTouch | null {
+  for (let index = (item.touches?.length ?? 0) - 1; index >= 0; index -= 1) {
+    const touch = item.touches![index]!;
+    if (touch.screenshotPath) return touch;
+  }
+  return null;
+}
+
+function candidateCount(touch: ExecutionTouch | undefined): number {
+  const candidates = touch?.elementMeta?.candidates;
+  return Array.isArray(candidates) ? candidates.length : 0;
+}
+
+function candidateTooltip(touch: ExecutionTouch | undefined): string | undefined {
+  const candidates = touch?.elementMeta?.candidates;
+  if (!Array.isArray(candidates)) return undefined;
+  const labels = candidates
+    .map((entry) => {
+      if (!entry || typeof entry !== "object") return "";
+      const candidate = entry as {
+        name?: unknown;
+        label?: unknown;
+        role?: unknown;
+        placeholder?: unknown;
+      };
+      return String(
+        candidate.name ??
+          candidate.label ??
+          candidate.placeholder ??
+          candidate.role ??
+          "",
+      );
+    })
+    .filter(Boolean);
+  return labels.length ? labels.join(" / ") : undefined;
 }
 
 function touchLabel(touch: ExecutionTouch): string {
@@ -907,7 +984,16 @@ export function RunPageInspector({
       if (next) leadsTo.set(next, (leadsTo.get(next) ?? 0) + 1);
     }
   }
-  const shot = pageTouches[0];
+  const shot = pageTouches.find((touch) => touch.screenshotPath) ?? null;
+  const stepShot =
+    cases
+      .flatMap((item) => item.steps ?? [])
+      .find(
+        (step) =>
+          step.pageUrl &&
+          step.screenshotPath &&
+          normalizePage(step.pageUrl) === page,
+      ) ?? null;
   return (
     <aside className="run-tests-panel run-page-panel">
       <div className="run-tests-head">
@@ -924,6 +1010,8 @@ export function RunPageInspector({
         <div className="run-page-shot">
           {shot ? (
             <TouchThumb runId={runId} touch={shot} />
+          ) : stepShot ? (
+            <StepThumb runId={runId} step={stepShot} />
           ) : (
             <span className="run-map-thumb-skeleton" />
           )}
@@ -1032,7 +1120,9 @@ export function RunElementInspector({
     return touches.map((touch) => ({ item, touch }));
   });
   const tests = [...new Map(matched.map(({ item }) => [item.caseKey, item])).values()];
-  const shot = matched[0]?.touch;
+  const shot = matched.find(({ touch }) => touch.screenshotPath)?.touch ?? null;
+  const candidateTouch = matched.find(({ touch }) => candidateCount(touch) > 0)?.touch;
+  const candidates = candidateCount(candidateTouch);
   const leadsTo = new Map<string, number>();
   for (const { item } of matched) {
     const path = casePath(item);
@@ -1056,6 +1146,11 @@ export function RunElementInspector({
         <span className="muted">
           {tests.length} 条测试操作过它 · {matched.length} 次操作
         </span>
+        {candidates > 0 && (
+          <span className="muted" title={candidateTooltip(candidateTouch)}>
+            {candidates} 个候选元素
+          </span>
+        )}
         <div className="run-page-shot">
           {shot ? (
             <TouchThumb runId={runId} touch={shot} />
@@ -1123,25 +1218,29 @@ function CaseReportModal({
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const step = item.steps?.[selectedIndex];
+  const stepId = step?.id;
+  const stepHtmlPath = step?.htmlPath;
+  const stepScreenshotPath = step?.screenshotPath;
   const videoArtifact = artifacts.find(
     (artifact) => artifact.kind === "video" && artifact.resultId === item.id,
   );
+  const videoArtifactId = videoArtifact?.id;
 
   useEffect(() => {
     let revoked: string | null = null;
     setHtmlDoc(null);
     setShotUrl(null);
-    if (!step) return;
+    if (!stepId) return;
     void (async () => {
-      if (step.htmlPath) {
+      if (stepHtmlPath) {
         const response = await authFetch(
-          `/api/v1/executions/${runId}/steps/${step.id}/asset?kind=html`,
+          `/api/v1/executions/${runId}/steps/${stepId}/asset?kind=html`,
         );
         if (response.ok) setHtmlDoc(await response.text());
       }
-      if (step.screenshotPath) {
+      if (stepScreenshotPath) {
         const response = await authFetch(
-          `/api/v1/executions/${runId}/steps/${step.id}/asset?kind=screenshot`,
+          `/api/v1/executions/${runId}/steps/${stepId}/asset?kind=screenshot`,
         );
         if (response.ok) {
           const blob = await response.blob();
@@ -1153,14 +1252,14 @@ function CaseReportModal({
     return () => {
       if (revoked) URL.revokeObjectURL(revoked);
     };
-  }, [runId, step]);
+  }, [runId, stepId, stepHtmlPath, stepScreenshotPath]);
 
   useEffect(() => {
     let revoked: string | null = null;
-    if (tab !== "video" || !videoArtifact) return;
+    if (tab !== "video" || !videoArtifactId) return;
     void (async () => {
       const response = await authFetch(
-        `/api/v1/executions/${runId}/artifacts/${videoArtifact.id}`,
+        `/api/v1/executions/${runId}/artifacts/${videoArtifactId}`,
       );
       if (!response.ok) return;
       const blob = await response.blob();

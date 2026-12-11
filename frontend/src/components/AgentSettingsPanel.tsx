@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BookOpen,
   Bot,
   Check,
   Loader2,
@@ -28,7 +29,7 @@ import type {
   AgentSummary,
   AgentToolInfo,
 } from "@reintest/shared";
-import { AGENT_TOOL_CATALOG, DEFAULT_AGENTS } from "@reintest/shared";
+import { AGENT_SKILL_CATALOG, AGENT_TOOL_CATALOG, DEFAULT_AGENTS, skillsForAgentKey } from "@reintest/shared";
 import { authFetch } from "../keycloak";
 import "./agent-settings.css";
 
@@ -187,6 +188,7 @@ function previewCatalog(workspaceId: string): AgentCatalogResponse {
       model: null,
       soul: agent.soul,
       tools: [...agent.tools],
+      skills: skillsForAgentKey(agent.key),
       subagents: agent.subagents.map((ref) => ({ ...ref })),
       isOrchestrator: agent.isOrchestrator,
       isBuiltin: true,
@@ -196,6 +198,7 @@ function previewCatalog(workspaceId: string): AgentCatalogResponse {
       updatedAt: now,
     })),
     tools: AGENT_TOOL_CATALOG,
+    skills: AGENT_SKILL_CATALOG,
     models: {
       defaultModel: "DeepSeek-V4.1-Flash-1017",
       discovery: "ok",
@@ -524,6 +527,13 @@ export function AgentSettingsPanel({
     return groups;
   }, [catalog?.tools]);
 
+  const draftSkills = useMemo(() => {
+    const wanted = new Set(draft?.skills ?? []);
+    return (catalog?.skills ?? AGENT_SKILL_CATALOG).filter((skill) =>
+      wanted.has(skill.key),
+    );
+  }, [catalog?.skills, draft?.skills]);
+
   const liveAgents = useMemo(
     () =>
       (catalog?.agents ?? []).map((agent) =>
@@ -583,6 +593,9 @@ export function AgentSettingsPanel({
               </span>
               <span className="agent-list-badges">
                 {agent.isOrchestrator && <span className="badge badge-outline">主</span>}
+                {agent.skills.length > 0 && (
+                  <span className="badge badge-outline">Skill</span>
+                )}
                 {!agent.enabled && <span className="badge badge-muted">停用</span>}
               </span>
             </button>
@@ -813,6 +826,38 @@ export function AgentSettingsPanel({
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div className="agent-section">
+              <div className="agent-section-head">
+                <div>
+                  <strong>
+                    <BookOpen size={13} /> Skill
+                  </strong>
+                  <span>
+                    Skill 是独立于 Agent 的任务规范，会追加到该 Agent 的系统提示词。
+                  </span>
+                </div>
+                <span className="agent-char-count">{draftSkills.length} 个 Skill</span>
+              </div>
+              {draftSkills.length ? (
+                <div className="agent-skills">
+                  {draftSkills.map((skill) => (
+                    <div className="agent-skill-card" key={skill.key}>
+                      <div className="agent-skill-head">
+                        <strong>{skill.name}</strong>
+                        <code>{skill.key}</code>
+                      </div>
+                      <p>{skill.description}</p>
+                      <small>{skill.location}</small>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="agent-inline-note">
+                  该 Agent 没有绑定 Skill；只有工具会注入运行时。
+                </div>
+              )}
             </div>
 
             <div className="agent-section">

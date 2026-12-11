@@ -1,3 +1,5 @@
+import type { AgentSkillInfo } from "./agent-skills.js";
+
 export type AgentRuntimeId = "pi";
 
 export type AgentToolCategory = "platform" | "web" | "code" | "system";
@@ -20,6 +22,8 @@ export interface AgentSummary {
   /** System prompt — the agent's "soul". */
   soul: string;
   tools: string[];
+  /** Skill keys currently injected into this agent's system prompt. */
+  skills: string[];
   subagents: AgentSubagentRef[];
   isOrchestrator: boolean;
   isBuiltin: boolean;
@@ -54,6 +58,7 @@ export interface AgentModelCatalog {
 export interface AgentCatalogResponse {
   agents: AgentSummary[];
   tools: AgentToolInfo[];
+  skills: AgentSkillInfo[];
   models: AgentModelCatalog;
 }
 

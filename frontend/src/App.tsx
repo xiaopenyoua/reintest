@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BrowserRouter,
   MemoryRouter,
+  Navigate,
   Outlet,
   Route,
   Routes,
@@ -12,6 +13,7 @@ import {
 import type { MeResponse, SessionSummary } from "@reintest/shared";
 import { X } from "lucide-react";
 import { Sidebar, type ProjectMenuAction } from "./components/Sidebar";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { AppDataProvider, useAppData } from "./app-data";
 import { authFetch, keycloak } from "./keycloak";
 import { useSessionEvents } from "./useSessionEvents";
@@ -19,7 +21,7 @@ import { mockMe, mockPlan, mockSessions } from "./data/mock";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { NewProjectPage } from "./pages/NewProjectPage";
 import { ProjectPage } from "./pages/ProjectPage";
-import { RunDetailPage, RunsPage } from "./pages/RunsPage";
+import { RunsPage } from "./pages/RunsPage";
 import { HomePage } from "./pages/HomePage";
 import { GetStartedPage } from "./pages/GetStartedPage";
 import { TestListsPage } from "./pages/TestListsPage";
@@ -99,6 +101,8 @@ function Layout() {
     return "allProjects";
   })();
   const [toast, setToast] = useState<string | null>(null);
+  const [sessionToDelete, setSessionToDelete] = useState<string | null>(null);
+  const [sessionDeleting, setSessionDeleting] = useState(false);
   const [runNotice, setRunNotice] = useState<{
     id: string;
     projectId: string;
@@ -278,6 +282,31 @@ function Layout() {
     navigate(`/projects/${id}`);
   };
 
+  const deleteSession = (id: string) => {
+    if (!projectId || data.isPreview) return;
+    setSessionToDelete(id);
+  };
+
+  const confirmDeleteSession = async () => {
+    if (!projectId || !sessionToDelete) return;
+    const id = sessionToDelete;
+    setSessionDeleting(true);
+    try {
+      const response = await authFetch(`/api/v1/sessions/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        setToast(`删除会话失败：${response.status}`);
+        return;
+      }
+      data.setSessions(data.sessions.filter((session) => session.id !== id));
+      setSessionToDelete(null);
+      if (sessionId === id) navigate(`/projects/${projectId}`);
+    } finally {
+      setSessionDeleting(false);
+    }
+  };
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -344,6 +373,7 @@ function Layout() {
           }
         }}
         onSession={(id) => projectId && navigate(`/projects/${projectId}/sessions/${id}`)}
+        onSessionDelete={(id) => void deleteSession(id)}
         activeNav={navKey}
         caseCount={projectStats.cases}
         runCount={projectStats.runs}
@@ -478,6 +508,17 @@ function Layout() {
           </div>
         </div>
       )}
+      {sessionToDelete && (
+        <ConfirmDialog
+          title="删除会话"
+          message="会话记录、事件、待确认操作和本地记录都会删除，且不可恢复。"
+          confirmLabel="删除会话"
+          danger
+          busy={sessionDeleting}
+          onCancel={() => setSessionToDelete(null)}
+          onConfirm={() => void confirmDeleteSession()}
+        />
+      )}
       {toast && (
         <div className="app-toast" role="status">
           <span className="app-toast-text">{toast}</span>
@@ -508,7 +549,7 @@ function Layout() {
             className="app-toast-action"
             onClick={() => {
               navigate(
-                `/projects/${runNotice.projectId}/runs/${runNotice.id}`,
+                `/projects/${runNotice.projectId}?page=run&runId=${runNotice.id}`,
               );
               setRunNotice(null);
             }}
@@ -562,13 +603,14 @@ function NewProjectRoute() {
   const data = useAppData();
   const navigate = useNavigate();
 
-  const create = async (text: string) => {
+  const create = async (text: string): Promise<boolean> => {
     if (data.isPreview) {
       navigate("/projects/example");
-      return;
+      return true;
     }
-    const workspaceId = data.me?.workspaces[0]?.workspaceId;
-    if (!workspaceId) return;
+    const workspaceId =
+      data.activeWorkspaceId ?? data.me?.workspaces[0]?.workspaceId;
+    if (!workspaceId) return false;
 
     // Session-first New Project: the API creates the session plus a visible
     // draft projection in one transaction. Nothing is status='created' yet.
@@ -576,22 +618,27 @@ function NewProjectRoute() {
       method: "POST",
       body: JSON.stringify({ workspaceId, title: text.slice(0, 200) }),
     });
-    if (!response.ok) return;
+    if (!response.ok) return false;
     const created = (await response.json()) as {
       session: SessionSummary;
       projectId: string;
       draft?: boolean;
     };
 
-    await authFetch(`/api/v1/sessions/${created.session.id}/messages`, {
-      method: "POST",
-      body: JSON.stringify({ text }),
-    });
+    const messageResponse = await authFetch(
+      `/api/v1/sessions/${created.session.id}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      },
+    );
+    if (!messageResponse.ok) return false;
     await data.reloadProjects().catch(() => {});
     navigate(`/projects/${created.projectId}/sessions/${created.session.id}`);
+    return true;
   };
 
-  return <NewProjectPage onCreate={(text) => void create(text)} />;
+  return <NewProjectPage onCreate={create} />;
 }
 
 function ProjectRoute() {
@@ -774,6 +821,12 @@ function ProjectRoute() {
   );
 }
 
+function RunRedirect() {
+  const { projectId, runId } = useParams();
+  if (!projectId || !runId) return null;
+  return <Navigate to={`/projects/${projectId}?page=run&runId=${runId}`} replace />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -792,7 +845,7 @@ export function AppRoutes() {
         <Route path="projects/:projectId" element={<ProjectRoute />} />
         <Route path="projects/:projectId/sessions/:sessionId" element={<ProjectRoute />} />
         <Route path="projects/:projectId/runs" element={<RunsPage />} />
-        <Route path="projects/:projectId/runs/:runId" element={<RunDetailPage />} />
+        <Route path="projects/:projectId/runs/:runId" element={<RunRedirect />} />
       </Route>
     </Routes>
   );

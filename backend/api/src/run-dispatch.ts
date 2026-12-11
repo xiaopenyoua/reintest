@@ -44,6 +44,7 @@ export async function dispatchCases(
       id: testCases.id,
       caseKey: testCases.caseKey,
       runSettings: testCases.runSettings,
+      generatedCode: testCases.generatedCode,
     })
     .from(testCases)
     .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
@@ -88,6 +89,7 @@ export async function dispatchCases(
     resultId: string;
     testCaseId: string;
     runSettings: Record<string, unknown> | null;
+    generatedCode: string | null;
   }> = [];
   for (const testCase of planCases) {
     const [caseResult] = await db
@@ -104,6 +106,7 @@ export async function dispatchCases(
         resultId: caseResult.id,
         testCaseId: testCase.id,
         runSettings: testCase.runSettings ?? null,
+        generatedCode: testCase.generatedCode ?? null,
       });
     }
   }
@@ -124,6 +127,8 @@ export async function dispatchCases(
         baseUrl: environment?.baseUrl ?? "",
         runSettings: item.runSettings,
         steps: steps.map((step) => ({ type: step.type, description: step.description })),
+        scriptMode: Boolean(item.generatedCode),
+        code: item.generatedCode ?? undefined,
       });
     } catch (error) {
       warning = error instanceof Error ? error.message : String(error);

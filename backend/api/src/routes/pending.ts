@@ -8,6 +8,7 @@ import {
   memberships,
   pendingActions,
   projects,
+  secrets,
   sessionEvents,
 } from "@reintest/db";
 import {
@@ -24,6 +25,7 @@ import {
   type RejectPendingRequest,
 } from "@reintest/shared";
 import { db } from "../db.js";
+import { encryptSecret } from "../crypto.js";
 import { sendAgentRun } from "../queue.js";
 
 const MUTATION_ROLES = ["owner", "admin", "member"] as const;
@@ -49,6 +51,13 @@ const OverridesBody = Type.Object({
   type: Type.Optional(Type.String({ maxLength: 100 })),
   baseUrl: Type.Optional(Type.String({ maxLength: 2000 })),
   environmentName: Type.Optional(Type.String({ maxLength: 200 })),
+  testAccount: Type.Optional(
+    Type.Object({
+      username: Type.Optional(Type.String({ maxLength: 300 })),
+      password: Type.Optional(Type.String({ maxLength: 500 })),
+      loginUrl: Type.Optional(Type.String({ maxLength: 2000 })),
+    }),
+  ),
 });
 
 const ConfirmBody = Type.Object({
@@ -192,15 +201,21 @@ async function updateIdempotencyResponse(
   key: string,
   response: Record<string, unknown>,
 ): Promise<void> {
-  await db
-    .update(idempotencyKeys)
-    .set({ status: "completed", response })
-    .where(
-      and(
-        eq(idempotencyKeys.scope, scope),
-        eq(idempotencyKeys.key, key),
-      ),
-    );
+  try {
+    await db
+      .update(idempotencyKeys)
+      .set({ status: "completed", response })
+      .where(
+        and(
+          eq(idempotencyKeys.scope, scope),
+          eq(idempotencyKeys.key, key),
+        ),
+      );
+  } catch (error) {
+    // The project and pending row are already committed; a bookkeeping failure
+    // must not turn a successful confirm into a 500.
+    console.error("[api] failed to update idempotency response", { scope, key, error });
+  }
 }
 
 async function enqueueResume(
@@ -366,6 +381,30 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(403).send({ error: "forbidden" });
       }
 
+      const pendingAccount = (found.pending.args.testAccount ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const overrideAccount = (body.overrides?.testAccount ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const accountUsername =
+        typeof overrideAccount.username === "string" && overrideAccount.username.trim()
+          ? overrideAccount.username.trim()
+          : typeof pendingAccount.username === "string" && pendingAccount.username.trim()
+            ? pendingAccount.username.trim()
+            : "";
+      const accountPassword =
+        typeof overrideAccount.password === "string" && overrideAccount.password
+          ? overrideAccount.password
+          : typeof pendingAccount.password === "string" && pendingAccount.password
+            ? pendingAccount.password
+            : "";
+      if (accountUsername && !accountPassword) {
+        return reply.code(400).send({ error: "test_account_password_required" });
+      }
+
       let outcome: ConfirmOutcome;
       try {
         outcome = await db.transaction(async (tx): Promise<ConfirmOutcome> => {
@@ -484,6 +523,10 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
                 })
                 .where(eq(projects.id, existingProject.id))
                 .returning();
+            } else if (existingProject) {
+              // Retrying confirm for a session that already owns a project must
+              // not create a duplicate; names are not rewritten on retry.
+              project = existingProject;
             }
           }
           if (!project) {
@@ -500,6 +543,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               .returning();
           }
           if (!project) throw new Error("failed to create project");
+          if (locked.session.projectId !== project.id) {
+            await tx
+              .update(agentSessions)
+              .set({ projectId: project.id, updatedAt: new Date() })
+              .where(eq(agentSessions.id, locked.session.id));
+          }
 
           const environmentName =
             typeof merged.environmentName === "string"
@@ -526,19 +575,122 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
                   typeof merged.baseUrl === "string" ? merged.baseUrl : "",
               })
               .returning();
+          } else if (
+            typeof merged.baseUrl === "string" &&
+            merged.baseUrl &&
+            merged.baseUrl !== environment.baseUrl
+          ) {
+            [environment] = await tx
+              .update(environments)
+              .set({ baseUrl: merged.baseUrl, updatedAt: new Date() })
+              .where(eq(environments.id, environment.id))
+              .returning();
           }
           if (!environment) throw new Error("failed to create environment");
 
+          const pendingAccount = (locked.pending.args.testAccount ?? {}) as Record<
+            string,
+            unknown
+          >;
+          const overrideAccount = (body.overrides?.testAccount ?? {}) as Record<
+            string,
+            unknown
+          >;
+          const rawAccount = { ...pendingAccount, ...overrideAccount } as {
+            username?: unknown;
+            password?: unknown;
+            loginUrl?: unknown;
+            requiresPassword?: unknown;
+          };
+          const account =
+            typeof rawAccount.username === "string" &&
+            rawAccount.username.trim() &&
+            typeof rawAccount.password === "string" &&
+            rawAccount.password
+              ? {
+                  username: rawAccount.username.trim(),
+                  password: rawAccount.password,
+                  loginUrl:
+                    typeof rawAccount.loginUrl === "string" && rawAccount.loginUrl.trim()
+                      ? rawAccount.loginUrl.trim()
+                      : null,
+                }
+              : null;
+          if (account) {
+            const encryptedUsername = encryptSecret(account.username);
+            const encryptedPassword = encryptSecret(account.password);
+            await tx.delete(secrets).where(eq(secrets.environmentId, environment.id));
+            await tx.insert(secrets).values({
+              workspaceId: project.workspaceId,
+              environmentId: environment.id,
+              kind: "username",
+              ciphertext: encryptedUsername.ciphertext,
+              iv: encryptedUsername.iv,
+            });
+            await tx.insert(secrets).values({
+              workspaceId: project.workspaceId,
+              environmentId: environment.id,
+              kind: "password",
+              ciphertext: encryptedPassword.ciphertext,
+              iv: encryptedPassword.iv,
+              last4: account.password.slice(-4),
+            });
+            const variables = {
+              ...((environment.variables ?? {}) as Record<string, unknown>),
+            };
+            if (account.loginUrl) {
+              const login =
+                variables.login && typeof variables.login === "object"
+                  ? (variables.login as Record<string, unknown>)
+                  : {};
+              variables.login = { ...login, url: account.loginUrl };
+            }
+            await tx
+              .update(environments)
+              .set({ authType: "basic", variables, updatedAt: new Date() })
+              .where(eq(environments.id, environment.id));
+            environment = { ...environment, authType: "basic", variables };
+          }
+
+          const { testAccount: _rawTestAccount, ...appliedArgs } = merged;
+          const safeAccount = {
+            ...(typeof rawAccount.username === "string" && rawAccount.username.trim()
+              ? { username: rawAccount.username.trim() }
+              : {}),
+            ...(account ? { passwordLast4: account.password.slice(-4) } : {}),
+            ...(typeof rawAccount.loginUrl === "string" && rawAccount.loginUrl.trim()
+              ? { loginUrl: rawAccount.loginUrl.trim() }
+              : {}),
+            ...(rawAccount.requiresPassword === true ? { requiresPassword: true } : {}),
+          };
+          const {
+            testAccount: _legacyTestAccount,
+            ...pendingArgsWithoutAccount
+          } = locked.pending.args as Record<string, unknown>;
+          const safePendingArgs =
+            Object.keys(safeAccount).length > 0
+              ? { ...pendingArgsWithoutAccount, testAccount: safeAccount }
+              : pendingArgsWithoutAccount;
           const result = {
             projectId: project.id,
             environmentId: environment.id,
-            appliedArgs: merged,
+            appliedArgs,
+            ...(account
+              ? {
+                  testAccount: {
+                    username: account.username,
+                    passwordLast4: account.password.slice(-4),
+                    ...(account.loginUrl ? { loginUrl: account.loginUrl } : {}),
+                  },
+                }
+              : {}),
           };
           const [succeeded] = await tx
             .update(pendingActions)
             .set({
               status: "succeeded",
               result,
+              args: safePendingArgs,
               effectRef: project.id,
               version: sql`${pendingActions.version} + 1`,
               updatedAt: new Date(),
@@ -631,6 +783,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           let resumed = body.resumed;
           if (
             !resumed &&
+            outcome.pending.status !== "succeeded" &&
             outcome.session.status !== "running" &&
             outcome.session.status !== "queued"
           ) {

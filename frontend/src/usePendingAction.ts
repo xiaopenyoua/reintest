@@ -159,7 +159,14 @@ export function usePendingAction(
           return null;
         }
         if (!response.ok) {
-          setError(`${label}失败 (${response.status})`);
+          const payload = (await response.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          setError(
+            payload.error === "test_account_password_required"
+              ? "请填写测试账号密码：对话中只保存了用户名，密码需要在确认卡片中输入。"
+              : `${label}失败 (${response.status})`,
+          );
           return null;
         }
         const data = (await response.json()) as T;

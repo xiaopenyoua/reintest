@@ -5,12 +5,15 @@ import { Type } from "typebox";
 import { and, eq } from "drizzle-orm";
 import { agents } from "@reintest/db";
 import {
+  AGENT_SKILL_CATALOG,
   AGENT_TOOL_CATALOG,
   DEFAULT_AGENTS,
   defaultAgentByKey,
+  skillsForAgentKey,
   type AgentCatalogResponse,
   type AgentModelCatalog,
   type AgentModelOption,
+  type AgentSkillInfo,
   type AgentSubagentRef,
   type AgentSummary,
   type AgentToolInfo,
@@ -67,6 +70,7 @@ function toSummary(row: typeof agents.$inferSelect): AgentSummary {
     model: row.model,
     soul: row.soul,
     tools: Array.isArray(row.tools) ? row.tools : [],
+    skills: skillsForAgentKey(row.key),
     subagents: Array.isArray(row.subagents) ? row.subagents : [],
     isOrchestrator: row.isOrchestrator,
     isBuiltin: row.isBuiltin,
@@ -283,6 +287,7 @@ async function loadWorkspaceCatalog(
   return {
     agents: await loadAgentRows(workspaceId),
     tools: AGENT_TOOL_CATALOG as AgentToolInfo[],
+    skills: AGENT_SKILL_CATALOG as AgentSkillInfo[],
     models: await modelCatalog(refreshModels),
   };
 }
@@ -424,6 +429,12 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: "subagent_cycle" });
       }
 
+      const customized =
+        body.name !== undefined ||
+        body.description !== undefined ||
+        body.soul !== undefined ||
+        tools !== undefined ||
+        subagents !== undefined;
       const [updated] = await db
         .update(agents)
         .set({
@@ -438,6 +449,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
           ...(body.enabled !== undefined && !row.isOrchestrator
             ? { enabled: body.enabled }
             : {}),
+          ...(customized ? { isCustomized: true } : {}),
           version: row.version + 1,
           updatedAt: new Date(),
         })
@@ -557,6 +569,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
           tools: fallback.tools,
           subagents: fallback.subagents,
           enabled: true,
+          isCustomized: false,
           version: row.version + 1,
           updatedAt: new Date(),
         })

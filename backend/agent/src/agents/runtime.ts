@@ -1,4 +1,5 @@
 import { DEFAULT_AGENTS, type AgentSummary } from "@reintest/shared";
+import { agentSkillTexts } from "./skills.js";
 
 export type RuntimeListener = (event: RuntimeEvent) => void;
 
@@ -121,10 +122,17 @@ export function buildSystemPrompt(input: {
             .map((child) => `- ${child.key}: ${child.description || child.name}`)
             .join("\n")}\nUse run_specialist with exactly one of these keys.`
         : "\n\nNo specialist agents are configured. Do the work yourself with your available tools; do not claim to delegate.";
+  const skillBlocks = agentSkillTexts(input.definition.key)
+    .map(
+      (skill) =>
+        `\n\n# Skill: ${skill.name} (${skill.key})\n\n${skill.text}\n\nFollow this skill whenever the task matches its description.`,
+    )
+    .join("");
   return [
     input.definition.soul,
     input.systemPromptSuffix ? `\n\n${input.systemPromptSuffix}` : "",
     roster,
+    skillBlocks,
   ]
     .filter(Boolean)
     .join("");

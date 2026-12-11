@@ -1,0 +1,449 @@
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { caseSemanticHash } from "@reintest/shared/test-case-hash";
+import {
+  agentSessions,
+  environments,
+  executionCaseResults,
+  executionTouches,
+  executions,
+  planVersions,
+  plans,
+  resultSteps,
+  testCaseSteps,
+  testCases,
+} from "@reintest/db";
+import { db } from "../db.js";
+import { createRuntimeSession } from "./create-session.js";
+import { loadWorkspaceAgents } from "./registry.js";
+
+export interface CodegenCase {
+  caseKey: string;
+  resultId: string;
+}
+
+export interface CodegenGroupResult {
+  caseKey: string;
+  ok: boolean;
+  error?: string;
+  chars?: number;
+}
+
+async function loadCaseContext(projectId: string, caseKeys: string[]) {
+  const [plan] = await db
+    .select()
+    .from(plans)
+    .where(eq(plans.projectId, projectId))
+    .limit(1);
+  if (!plan) throw new Error("project has no plan");
+  const [active] = await db
+    .select()
+    .from(planVersions)
+    .where(
+      and(
+        eq(planVersions.planId, plan.id),
+        eq(planVersions.version, plan.activeVersion),
+        eq(planVersions.status, "applied"),
+      ),
+    )
+    .limit(1);
+  if (!active) throw new Error("project has no applied plan version");
+  const cases = await db
+    .select()
+    .from(testCases)
+    .where(
+      and(
+        eq(testCases.planVersionId, active.id),
+        inArray(testCases.caseKey, caseKeys),
+      ),
+    );
+  const ids = cases.map((item) => item.id);
+  const steps = ids.length
+    ? await db
+        .select()
+        .from(testCaseSteps)
+        .where(inArray(testCaseSteps.testCaseId, ids))
+        .orderBy(testCaseSteps.stepIndex)
+    : [];
+  const byCase = new Map<string, typeof steps>();
+  for (const step of steps) {
+    const testCase = cases.find((item) => item.id === step.testCaseId);
+    if (!testCase) continue;
+    const list = byCase.get(testCase.caseKey) ?? [];
+    list.push(step);
+    byCase.set(testCase.caseKey, list);
+  }
+  const [environment] = await db
+    .select()
+    .from(environments)
+    .where(eq(environments.projectId, projectId))
+    .limit(1);
+  const recentRuns = await db
+    .select({ id: executions.id })
+    .from(executions)
+    .where(eq(executions.projectId, projectId))
+    .orderBy(desc(executions.createdAt))
+    .limit(10);
+  const runIds = recentRuns.map((run) => run.id);
+  const results = runIds.length
+    ? await db
+        .select()
+        .from(executionCaseResults)
+        .where(
+          and(
+            inArray(executionCaseResults.executionId, runIds),
+            inArray(executionCaseResults.caseKey, caseKeys),
+          ),
+        )
+        .orderBy(desc(executionCaseResults.updatedAt))
+        .limit(30)
+    : [];
+  const resultsByCase = new Map<string, Array<(typeof results)[number]>>();
+  for (const result of results) {
+    const list = resultsByCase.get(result.caseKey) ?? [];
+    list.push(result);
+    resultsByCase.set(result.caseKey, list);
+  }
+  const resultIds = results.map((item) => item.id);
+  const observedSteps = resultIds.length
+    ? await db
+        .select()
+        .from(resultSteps)
+        .where(inArray(resultSteps.caseResultId, resultIds))
+        .orderBy(resultSteps.stepIndex)
+    : [];
+  const observedTouches = resultIds.length
+    ? await db
+        .select()
+        .from(executionTouches)
+        .where(inArray(executionTouches.caseResultId, resultIds))
+        .orderBy(executionTouches.seq)
+    : [];
+
+  return {
+    activeVersionId: active.id,
+    environment,
+    cases: cases.map((testCase) => ({
+      caseKey: testCase.caseKey,
+      title: testCase.title,
+      goal: testCase.description ?? "",
+      priority: testCase.priority,
+      runSettings: testCase.runSettings,
+      semanticHash: testCase.semanticHash,
+      hasCode: Boolean(testCase.generatedCode),
+      codeGeneratedAt: testCase.codeGeneratedAt?.toISOString() ?? null,
+      steps: (byCase.get(testCase.caseKey) ?? []).map((step) => ({
+        type: step.type,
+        description: step.description,
+      })),
+      observed: (() => {
+        const candidates = resultsByCase.get(testCase.caseKey) ?? [];
+        const hasTouches = (id: string) =>
+          observedTouches.some((touch) => touch.caseResultId === id);
+        const hasSteps = (id: string) =>
+          observedSteps.some((step) => step.caseResultId === id);
+        // Script-mode results only record "脚本执行通过", which loses the
+        // labels/URLs the generator needs. Score results by evidence richness
+        // (element touches + narrative text + localized characters) and pick
+        // the best one, preferring a passing run on ties.
+        const score = (item: (typeof candidates)[number]) => {
+          const stepText = observedSteps
+            .filter((step) => step.caseResultId === item.id)
+            .map((step) => step.actualAction ?? "")
+            .join(" ")
+            .replace(/脚本执行通过/g, "");
+          const localized = (stepText.match(/[一-龥]/g) ?? []).length;
+          return (
+            observedTouches.filter((touch) => touch.caseResultId === item.id)
+              .length *
+              100 +
+            stepText.length +
+            Math.min(localized, 200) * 5 +
+            (item.status === "passed" ? 10 : 0)
+          );
+        };
+        const result =
+          candidates.reduce<(typeof candidates)[number] | null>(
+            (best, item) => (!best || score(item) > score(best) ? item : best),
+            null,
+          ) ??
+          candidates.find((item) => item.status === "passed" && hasTouches(item.id)) ??
+          candidates.find((item) => hasTouches(item.id)) ??
+          candidates.find((item) => item.status === "passed" && hasSteps(item.id)) ??
+          candidates.find((item) => hasSteps(item.id));
+        if (!result) return null;
+        return {
+          status: result.status,
+          failureSignature: result.failureSignature,
+          steps: observedSteps
+            .filter((step) => step.caseResultId === result.id)
+            .map((step) => ({
+              stepIndex: step.stepIndex,
+              plannedType: step.plannedType,
+              status: step.status,
+              actualAction: step.actualAction,
+              pageUrl: step.pageUrl,
+              pageTitle: step.pageTitle,
+            })),
+          touches: observedTouches
+            .filter((touch) => touch.caseResultId === result.id)
+            .slice(0, 80)
+            .map((touch) => ({
+              seq: touch.seq,
+              action: touch.action,
+              pageUrl: touch.pageUrl,
+              elementMeta: touch.elementMeta,
+            })),
+        };
+      })(),
+    })),
+  };
+}
+
+type CaseContext = Awaited<ReturnType<typeof loadCaseContext>>["cases"][number];
+
+// Pi's model-runtime/session bootstrap touches process-wide paths (the
+// generated models.json, agent auth file, resource loader). Creating multiple
+// Pi sessions at the same instant can deadlock; session creation is cheap, so
+// serialize just the bootstrap while prompts still run concurrently.
+let createLock: Promise<unknown> = Promise.resolve();
+function withCreateLock<T>(task: () => Promise<T>): Promise<T> {
+  const next = createLock.then(task, task);
+  createLock = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+function buildTask(
+  item: CaseContext,
+  environment: { name: string; baseUrl: string } | undefined,
+): string {
+  const evidenceRule = item.observed
+    ? "Observed authenticated evidence is provided below (the most recent passing run with element data). Do NOT call browser_open, browser_read or read_web_page in this job; use the observed URLs, actions and element metadata as the source of truth. If the plan uses an English label but the evidence shows a localized label for the same element, use a regex that matches both. Do not re-explore the app."
+    : "No authenticated evidence exists for this new plan yet. Do NOT call browser_open, browser_read or read_web_page in this job: those tools have no test-account session and browsing the login page only wastes the generation budget. Use the plan's observed labels, short root-word regexes, and the platform's login placeholders instead of guessing a longer label.";
+  return [
+    "Generate ONE executable Playwright Python script for the applied test case below.",
+    "Follow the playwright-python-test-scripts skill in your system prompt exactly.",
+    evidenceRule,
+    "If the case expects an authenticated page, the runner may provide STORAGE_STATE. In that case the context is already logged in: implement the login plan step as a conditional (only fill credentials when STORAGE_STATE is unset) instead of logging in unconditionally.",
+    "When the script is ready, call save_test_code exactly once with {caseKey, code}. Never put the code in your chat reply.",
+    "Do not run tests and do not change the plan.",
+    "",
+    `Environment: ${environment?.name ?? "default"} · ${environment?.baseUrl ?? ""}`,
+    "",
+    JSON.stringify(item, null, 2),
+  ].join("\n");
+}
+
+async function generateScriptForCase(input: {
+  agents: Awaited<ReturnType<typeof loadWorkspaceAgents>>;
+  generator: Awaited<ReturnType<typeof loadWorkspaceAgents>>[number];
+  workspaceId: string;
+  projectId: string;
+  planVersionId: string;
+  environment: { name: string; baseUrl: string } | undefined;
+  force: boolean;
+  item: CaseContext;
+}): Promise<CodegenGroupResult> {
+  const { generator, agents, item } = input;
+  const currentHash = caseSemanticHash({
+    title: item.title,
+    description: item.goal,
+    steps: item.steps,
+  });
+  // A stored script is valid only for the definition it was compiled from.
+  // Legacy rows have no hash; adopt them and stamp the current definition.
+  if (
+    item.hasCode &&
+    !input.force &&
+    (item.semanticHash === null || item.semanticHash === currentHash)
+  ) {
+    if (item.semanticHash === null) {
+      await db
+        .update(testCases)
+        .set({ semanticHash: currentHash })
+        .where(
+          and(
+            eq(testCases.caseKey, item.caseKey),
+            eq(testCases.planVersionId, input.planVersionId),
+          ),
+        );
+    }
+    return { caseKey: item.caseKey, ok: true };
+  }
+  const startedAt = new Date();
+  const [sessionRow] = await db
+    .insert(agentSessions)
+    .values({
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      title: `脚本生成 · ${item.caseKey}`,
+      status: "running",
+    })
+    .returning({ id: agentSessions.id });
+  if (!sessionRow) {
+    return { caseKey: item.caseKey, ok: false, error: "无法创建脚本生成会话" };
+  }
+
+  const session = await withCreateLock(() =>
+    createRuntimeSession({
+      definition: generator,
+      agents,
+      sessionId: sessionRow.id,
+      workspaceId: input.workspaceId,
+      inMemory: true,
+      depth: 1,
+    }),
+  );
+  try {
+    const timeoutMs = Math.max(
+      60_000,
+      Number(process.env.CODEGEN_CASE_TIMEOUT_MS) || 240_000,
+    );
+    let timer: NodeJS.Timeout | undefined;
+    let stopPolling = false;
+    const prompt = session.prompt(buildTask(item, input.environment));
+    // Pi can occasionally leave a request unresolved. Do not let one hung
+    // model call hold the codegen worker slot forever.
+    prompt.catch(() => undefined);
+    // Once save_test_code has persisted a fresh script, the job is done. Stop
+    // waiting for the model to finish its closing prose; it sometimes never
+    // returns, which used to keep the case pending long after the code existed.
+    const savedEarly = (async () => {
+      while (!stopPolling) {
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        if (stopPolling) return;
+        let generatedAt: Date | null = null;
+        try {
+          const [row] = await db
+            .select({ generatedAt: testCases.codeGeneratedAt })
+            .from(testCases)
+            .where(
+              and(
+                eq(testCases.caseKey, item.caseKey),
+                eq(testCases.planVersionId, input.planVersionId),
+              ),
+            )
+            .limit(1);
+          generatedAt = row?.generatedAt ?? null;
+        } catch {
+          // A transient DB hiccup must not abort a model call that may still
+          // be running; retry on the next poll tick.
+          continue;
+        }
+        if (
+          generatedAt &&
+          generatedAt.getTime() >= startedAt.getTime() - 1_000
+        ) {
+          return "saved";
+        }
+      }
+      return "stopped";
+    })();
+    try {
+      const outcome = await Promise.race([
+        prompt.then(() => "done"),
+        savedEarly,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("脚本生成超时（模型未返回）")),
+            timeoutMs,
+          );
+        }),
+      ]);
+      stopPolling = true;
+      if (outcome === "saved") {
+        await Promise.resolve(session.abort()).catch(() => undefined);
+      }
+    } finally {
+      stopPolling = true;
+      if (timer) clearTimeout(timer);
+    }
+  } catch (error) {
+    await Promise.resolve(session.abort()).catch(() => undefined);
+    return {
+      caseKey: item.caseKey,
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    await session.dispose().catch(() => undefined);
+    await db
+      .delete(agentSessions)
+      .where(eq(agentSessions.id, sessionRow.id))
+      .catch(() => undefined);
+  }
+
+  const [saved] = await db
+    .select({
+      code: testCases.generatedCode,
+      generatedAt: testCases.codeGeneratedAt,
+    })
+    .from(testCases)
+    .where(
+      and(
+        eq(testCases.caseKey, item.caseKey),
+        eq(testCases.planVersionId, input.planVersionId),
+      ),
+    )
+    .limit(1);
+  const fresh =
+    saved?.code &&
+    saved.generatedAt &&
+    saved.generatedAt.getTime() >= startedAt.getTime() - 1_000;
+  return fresh
+    ? { caseKey: item.caseKey, ok: true, chars: saved!.code!.length }
+    : {
+        caseKey: item.caseKey,
+        ok: false,
+        error: "agent did not save a fresh script",
+      };
+}
+
+export async function generateScriptsForGroup(input: {
+  workspaceId: string;
+  projectId: string;
+  caseKeys: string[];
+  force?: boolean;
+}): Promise<CodegenGroupResult[]> {
+  const agents = await loadWorkspaceAgents(input.workspaceId);
+  const generator = agents.find((agent) => agent.key === "generator" && agent.enabled);
+  if (!generator) throw new Error("generator agent is not configured");
+  const context = await loadCaseContext(input.projectId, input.caseKeys);
+  const contextByKey = new Map(context.cases.map((item) => [item.caseKey, item]));
+  const limit = Math.max(
+    1,
+    Math.min(6, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 4),
+  );
+  const results: CodegenGroupResult[] = [];
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < input.caseKeys.length) {
+      const index = cursor;
+      cursor += 1;
+      const caseKey = input.caseKeys[index]!;
+      const item = contextByKey.get(caseKey);
+      if (!item) {
+        results.push({ caseKey, ok: false, error: "test case not found" });
+        continue;
+      }
+      results.push(
+        await generateScriptForCase({
+          agents,
+          generator,
+          workspaceId: input.workspaceId,
+          projectId: input.projectId,
+          planVersionId: context.activeVersionId,
+          environment: context.environment,
+          force: Boolean(input.force),
+          item,
+        }),
+      );
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, input.caseKeys.length) }, () => worker()),
+  );
+  return results;
+}

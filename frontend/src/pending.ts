@@ -5,6 +5,11 @@ export interface ConfirmOverrides {
   type?: string;
   baseUrl?: string;
   environmentName?: string;
+  testAccount?: {
+    username?: string;
+    password?: string;
+    loginUrl?: string;
+  };
 }
 
 export interface AnswerPayload {
@@ -141,6 +146,16 @@ export function cleanOverrides(overrides: ConfirmOverrides): ConfirmOverrides {
   if (overrides.baseUrl?.trim()) cleaned.baseUrl = overrides.baseUrl.trim();
   if (overrides.environmentName?.trim()) {
     cleaned.environmentName = overrides.environmentName.trim();
+  }
+  const username = overrides.testAccount?.username?.trim();
+  const password = overrides.testAccount?.password;
+  const loginUrl = overrides.testAccount?.loginUrl?.trim();
+  if (username || password || loginUrl) {
+    cleaned.testAccount = {
+      ...(username ? { username } : {}),
+      ...(password ? { password } : {}),
+      ...(loginUrl ? { loginUrl } : {}),
+    };
   }
   return cleaned;
 }

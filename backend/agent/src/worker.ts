@@ -1,11 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { PgBoss } from "pg-boss";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   agentSessions,
+  executionCaseResults,
+  executions,
   pendingActions,
   projects,
   repoSnapshots,
+  testCaseSteps,
+  testCases,
 } from "@reintest/db";
 import { PENDING_RESULT_MARKER } from "@reintest/shared";
 import { db, pool } from "./db.js";
@@ -13,6 +17,7 @@ import { env } from "./env.js";
 import { createReintestSession } from "./session.js";
 import { appendAgentEvent } from "./pending.js";
 import { loadWorkspaceAgents, pickOrchestrator } from "./agents/registry.js";
+import { generateScriptsForGroup } from "./agents/codegen.js";
 import {
   summarizeMessage,
   summarizeToolArgs,
@@ -27,6 +32,8 @@ interface AgentRunJob {
 
 const QUEUE = "agent.run";
 const CONTROL_QUEUE = "agent.control";
+const CODEGEN_QUEUE = "codegen.run";
+const EXECUTION_CHAIN_QUEUE = "execution.chain";
 
 const runningSessions = new Map<
   string,
@@ -303,6 +310,154 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
   });
 }
 
+
+
+interface CodegenJob {
+  sessionId?: string;
+  workspaceId: string;
+  projectId: string;
+  executionId: string;
+  groupKey: string;
+  baseUrl: string;
+  force?: boolean;
+  cases: Array<{
+    caseKey: string;
+    resultId: string;
+    testCaseId: string;
+    steps: Array<{ type: string; description: string }>;
+  }>;
+}
+
+async function failCodegenCase(
+  executionId: string,
+  resultId: string,
+  message: string,
+): Promise<void> {
+  await db
+    .update(executionCaseResults)
+    .set({
+      status: "failed",
+      failureClass: "agent_error",
+      failureSignature: message,
+      failureError: message,
+      updatedAt: new Date(),
+    })
+    .where(eq(executionCaseResults.id, resultId));
+  const [updated] = await db
+    .update(executions)
+    .set({
+      completedCount: sql`${executions.completedCount} + 1`,
+      updatedAt: new Date(),
+    })
+    .where(eq(executions.id, executionId))
+    .returning();
+  if (updated) {
+    await db
+      .update(executions)
+      .set({
+        status:
+          updated.completedCount >= updated.expectedCount ? "completed" : "running",
+        updatedAt: new Date(),
+      })
+      .where(eq(executions.id, executionId));
+  }
+}
+
+async function handleCodegen(job: CodegenJob): Promise<void> {
+  await db
+    .update(executions)
+    .set({ status: "running", updatedAt: new Date() })
+    .where(eq(executions.id, job.executionId))
+    .catch(() => undefined);
+
+  const results = await generateScriptsForGroup({
+    workspaceId: job.workspaceId,
+    projectId: job.projectId,
+    caseKeys: job.cases.map((item) => item.caseKey),
+    force: Boolean(job.force),
+  }).catch((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    return job.cases.map((item) => ({
+      caseKey: item.caseKey,
+      ok: false,
+      error: message,
+    }));
+  });
+
+  const failed = job.cases.filter(
+    (item) => !results.find((entry) => entry.caseKey === item.caseKey)?.ok,
+  );
+  for (const item of failed) {
+    const result = results.find((entry) => entry.caseKey === item.caseKey);
+    await failCodegenCase(
+      job.executionId,
+      item.resultId,
+      `脚本生成失败：${result?.error ?? "unknown error"}`,
+    );
+  }
+
+  const ready = job.cases.filter((item) =>
+    results.find((entry) => entry.caseKey === item.caseKey)?.ok,
+  );
+  if (!ready.length) {
+    console.log(
+      `[agent] codegen ${job.groupKey} -> 0/${job.cases.length} scripts`,
+    );
+    return;
+  }
+
+  const rows = await db
+    .select({ id: testCases.id, code: testCases.generatedCode })
+    .from(testCases)
+    .where(
+      inArray(
+        testCases.id,
+        ready.map((item) => item.testCaseId),
+      ),
+    );
+  const codeById = new Map(rows.map((row) => [row.id, row.code]));
+  const chainCases = ready
+    .map((item) => ({
+      caseResultId: item.resultId,
+      caseKey: item.caseKey,
+      steps: item.steps,
+      code: codeById.get(item.testCaseId) ?? null,
+    }))
+    .filter((item) => item.code);
+  if (!chainCases.length) {
+    for (const item of ready) {
+      await failCodegenCase(job.executionId, item.resultId, "脚本生成后未保存");
+    }
+    return;
+  }
+
+  try {
+    await boss.send(
+      EXECUTION_CHAIN_QUEUE,
+      {
+        executionId: job.executionId,
+        projectId: job.projectId,
+        baseUrl: job.baseUrl,
+        cases: chainCases,
+      },
+      { retryLimit: 1, retryDelay: 2, expireInSeconds: 1800 },
+    );
+  } catch (error) {
+    for (const item of chainCases) {
+      await failCodegenCase(
+        job.executionId,
+        item.caseResultId,
+        `无法启动脚本运行：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return;
+  }
+
+  console.log(
+    `[agent] codegen ${job.groupKey} -> ${results.filter((item) => item.ok).length}/${job.cases.length} scripts`,
+  );
+}
+
 const boss = new PgBoss({
   connectionString: env.databaseUrl,
   schema: "pgboss",
@@ -317,6 +472,8 @@ boss.on("error", (error: Error) => {
 await boss.start();
 await boss.createQueue(QUEUE);
 await boss.createQueue(CONTROL_QUEUE);
+await boss.createQueue(CODEGEN_QUEUE);
+await boss.createQueue(EXECUTION_CHAIN_QUEUE);
 await boss.work<{ sessionId: string; action: string }>(CONTROL_QUEUE, async (jobs) => {
   for (const job of jobs) {
     if (job.data.action !== "abort") continue;
@@ -338,7 +495,22 @@ await boss.work<AgentRunJob>(QUEUE, async (jobs) => {
   }
 });
 
-console.log("[agent] worker ready, queue:", QUEUE);
+const codegenConcurrency = Math.max(
+  1,
+  Math.min(8, Number(process.env.CODEGEN_CONCURRENCY) || 4),
+);
+for (let index = 0; index < codegenConcurrency; index += 1) {
+  await boss.work<CodegenJob>(CODEGEN_QUEUE, async (jobs) => {
+    for (const job of jobs) {
+      console.log("[agent] codegen", job.id, job.data.groupKey);
+      await handleCodegen(job.data).catch((error) => {
+        console.error("[agent] codegen job failed", job.data.groupKey, error);
+      });
+    }
+  });
+}
+
+console.log("[agent] worker ready, queues:", QUEUE, CODEGEN_QUEUE);
 
 const shutdown = async (signal: string) => {
   console.log("[agent] shutting down", signal);

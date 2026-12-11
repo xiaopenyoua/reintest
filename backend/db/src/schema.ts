@@ -227,6 +227,7 @@ export const agents = pgTable(
       .notNull(),
     isOrchestrator: boolean("is_orchestrator").notNull().default(false),
     isBuiltin: boolean("is_builtin").notNull().default(false),
+    isCustomized: boolean("is_customized").notNull().default(false),
     enabled: boolean("enabled").notNull().default(true),
     version: integer("version").notNull().default(1),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),

@@ -1,6 +1,7 @@
 export * from "./agent-types.js";
 export * from "./agent-tools.js";
 export * from "./agent-defaults.js";
+export * from "./agent-skills.js";
 
 export type MembershipRole = "owner" | "admin" | "member" | "viewer";
 
@@ -105,6 +106,11 @@ export interface ConfirmPendingRequest {
     type?: string;
     baseUrl?: string;
     environmentName?: string;
+    testAccount?: {
+      username?: string;
+      password?: string;
+      loginUrl?: string;
+    };
   };
 }
 

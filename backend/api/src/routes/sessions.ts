@@ -1,10 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { rm, stat } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, notLike, or, sql } from "drizzle-orm";
 import {
   agentSessions,
   memberships,
@@ -177,7 +177,15 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           eq(memberships.userId, auth.user.id),
         ),
       )
-      .where(eq(agentSessions.projectId, projectId))
+      .where(
+        and(
+          eq(agentSessions.projectId, projectId),
+          or(
+            isNull(agentSessions.title),
+            notLike(agentSessions.title, "脚本生成 · %"),
+          ),
+        ),
+      )
       .orderBy(asc(agentSessions.createdAt));
     return rows.map(({ session }) => toSummary(session));
   });
@@ -188,6 +196,41 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     const session = await findSessionForUser(sessionId, auth.user.id);
     if (!session) return reply.code(404).send({ error: "not_found" });
     return toSummary(session);
+  });
+
+  app.delete("/v1/sessions/:sessionId", async (request, reply) => {
+    const auth = request.auth!;
+    const { sessionId } = request.params as { sessionId: string };
+    const session = await findSessionForUser(sessionId, auth.user.id);
+    if (!session) return reply.code(404).send({ error: "not_found" });
+    const membership = requireWorkspaceRole(auth, session.workspaceId, [
+      "owner",
+      "admin",
+      "member",
+    ]);
+    if (!membership) return reply.code(403).send({ error: "forbidden" });
+
+    if (session.status === "running") {
+      await sendAgentControl({ sessionId, action: "abort" }).catch(() => undefined);
+    }
+
+    const piSessionFile = session.piSessionFile;
+    // Delete DB rows first. session_events and pending_actions cascade.
+    await db.delete(agentSessions).where(eq(agentSessions.id, sessionId));
+
+    // Remove the local Pi transcript and exploration screenshots. Only paths
+    // inside the agent data directory are touched.
+    const backendRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const sessionRoot = resolve(backendRoot, "agent", "data", "sessions") + sep;
+    if (piSessionFile && resolve(piSessionFile).startsWith(sessionRoot)) {
+      await rm(resolve(piSessionFile), { force: true }).catch(() => undefined);
+    }
+    await rm(resolve(backendRoot, "agent", "data", "exploration", sessionId), {
+      recursive: true,
+      force: true,
+    }).catch(() => undefined);
+
+    return reply.code(204).send();
   });
 
   app.post("/v1/sessions/:sessionId/internal-message", async (request, reply) => {

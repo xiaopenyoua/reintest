@@ -159,11 +159,22 @@ button:disabled { cursor: not-allowed; }
 .dark-primary:hover { background: #35353a; }
 .session-list { display: grid; gap: 2px; }
 .session-item {
-  display: flex; gap: 8px; align-items: flex-start; border: 0; background: transparent;
-  color: var(--sidebar-text); border-radius: 7px; padding: 8px; text-align: left; width: 100%;
+  display: flex; gap: 2px; align-items: flex-start; border-radius: 7px;
+  color: var(--sidebar-text); width: 100%;
+}
+.session-open {
+  display: flex; gap: 8px; align-items: flex-start; flex: 1; min-width: 0;
+  border: 0; background: transparent; color: inherit; padding: 8px; text-align: left;
+  border-radius: 7px;
 }
 .session-item:hover { background: var(--sidebar-hover); }
 .session-item.active { background: #1f1f23; outline: 1px solid #333338; }
+.session-delete {
+  border: 0; background: transparent; color: var(--sidebar-muted);
+  padding: 8px 7px; border-radius: 6px; opacity: 0.55; flex: 0 0 auto;
+}
+.session-item:hover .session-delete, .session-delete:focus-visible { opacity: 1; }
+.session-delete:hover { background: #3a2020; color: #f87171; }
 .session-text { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .session-title { font-size: 12px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .session-sub { font-size: 11px; color: var(--sidebar-muted); }
@@ -470,10 +481,19 @@ body.resizing-columns, body.resizing-columns * {
   margin: 0 6px;
 }
 .panel-tabs-scroll {
-  display: flex; align-items: center; gap: 2px; min-width: 0;
-  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1 1 auto;
+  overflow: hidden;
 }
-.panel-tabs-scroll::-webkit-scrollbar { display: none; }
+.panel-page-tab {
+  flex: 1 1 0; min-width: 0; max-width: 220px; white-space: nowrap;
+}
+.panel-page-tab--pinned {
+  flex: 0 0 auto; max-width: 160px;
+}
+.panel-page-label {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.panel-page-close { flex: 0 0 auto; }
 .tab-live-dot {
   position: absolute; top: 4px; right: 4px; width: 5px; height: 5px;
   border-radius: 50%; background: var(--blue);
@@ -522,6 +542,8 @@ body.resizing-columns, body.resizing-columns * {
 .env-text { flex: 1; display: grid; gap: 2px; font-size: 11.5px; }
 .env-text span { color: var(--muted); }
 .env-account { display: flex; align-items: center; gap: 4px; }
+.env-account-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px; margin-top: 4px; }
+.env-account-fields .setup-input { min-width: 0; }
 .env-account i { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); }
 .muted-icon { color: var(--text-faint); }
 .context-tabs { display: flex; background: var(--seg); border-radius: 7px; padding: 2px; margin-bottom: 7px; }
@@ -549,6 +571,9 @@ body.resizing-columns, body.resizing-columns * {
 .plan-count { font-size: 11.5px; color: var(--muted); }
 .plan-count .blue { color: var(--blue); }
 .plan-actions { display: flex; gap: 6px; align-items: center; }
+.plan-environment-picker { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); }
+.plan-environment-picker .setup-input { height: 28px; padding: 0 6px; font-size: 11.5px; }
+.plan-change-actions .setup-input { height: 28px; padding: 0 6px; font-size: 11.5px; max-width: 150px; }
 .plan-tree { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
 .plan-group-head { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 4px 4px 9px; border-bottom: 1px solid var(--border-weak); }
 .plan-group-name { font-weight: 600; }
@@ -630,6 +655,16 @@ body.resizing-columns, body.resizing-columns * {
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(15, 18, 25, 0.35);
   display: grid; place-items: center; z-index: 50;
+}
+.confirm-dialog {
+  width: 420px; max-width: calc(100vw - 40px); background: var(--card);
+  border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(15, 18, 25, 0.22);
+}
+.confirm-dialog-body { padding: 18px 18px 10px; display: grid; gap: 8px; }
+.confirm-dialog-body p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.confirm-dialog-actions {
+  display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px;
 }
 .repo-modal {
   width: 560px; max-width: calc(100vw - 40px); max-height: 70vh;

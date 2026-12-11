@@ -222,6 +222,21 @@
 .agent-tool-item em { font-style: normal; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; color: var(--text-faint); }
 .agent-tool-item small { color: var(--muted); font-size: 10px; line-height: 1.45; }
 
+.agent-skills { display: grid; gap: 8px; }
+.agent-skill-card {
+  border: 1px solid var(--border-weak);
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 10px 12px;
+  display: grid;
+  gap: 4px;
+}
+.agent-skill-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-skill-head strong { font-size: 11.5px; }
+.agent-skill-head code { font-size: 9.5px; color: var(--text-faint); background: var(--seg); border-radius: 4px; padding: 1px 4px; }
+.agent-skill-card p { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.55; }
+.agent-skill-card small { color: var(--text-faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; }
+
 .agent-subagents { display: grid; gap: 7px; }
 .agent-subagent-row {
   display: grid;

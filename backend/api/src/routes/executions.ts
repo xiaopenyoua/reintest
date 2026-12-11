@@ -255,11 +255,17 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       : previous;
     if (!selected.length) return reply.code(400).send({ error: "nothing_to_rerun" });
 
-    const [environment] = await db
-      .select()
-      .from(environments)
-      .where(eq(environments.projectId, found.project.id))
-      .limit(1);
+    const [environment] = found.execution.environmentId
+      ? await db
+          .select()
+          .from(environments)
+          .where(eq(environments.id, found.execution.environmentId))
+          .limit(1)
+      : await db
+          .select()
+          .from(environments)
+          .where(eq(environments.projectId, found.project.id))
+          .limit(1);
 
     const caseKeys = selected.map((item) => item.caseKey);
     const planCases = await db
@@ -267,6 +273,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         id: testCases.id,
         caseKey: testCases.caseKey,
         runSettings: testCases.runSettings,
+        generatedCode: testCases.generatedCode,
       })
       .from(testCases)
       .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
@@ -277,6 +284,9 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
     const caseIdByKey = new Map(planCases.map((row) => [row.caseKey, row.id]));
     const settingsByKey = new Map(
       planCases.map((row) => [row.caseKey, row.runSettings ?? null]),
+    );
+    const codeByKey = new Map(
+      planCases.map((row) => [row.caseKey, row.generatedCode ?? null]),
     );
 
     const [execution] = await db
@@ -323,6 +333,8 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
           baseUrl: environment?.baseUrl ?? "",
           runSettings: settingsByKey.get(item.caseKey) ?? null,
           steps: steps.map((step) => ({ type: step.type, description: step.description })),
+          scriptMode: Boolean(codeByKey.get(item.caseKey)),
+          code: codeByKey.get(item.caseKey) ?? undefined,
         });
       } catch (error) {
         warning = error instanceof Error ? error.message : String(error);

@@ -1,6 +1,6 @@
 # 自动化测试与验证能力记录
 
-> 日期：2026-12-09  
+> 日期：2026-12-10  
 > 目的：记录改造前已有的自动化能力、本次新增的可重复检查，以及仍需外部环境的手工/集成验证。
 
 ## 1. 改造前已有能力
@@ -33,6 +33,7 @@ pnpm check:agents
 - soul 非空；工具全部属于 `AGENT_TOOL_CATALOG`；
 - 子 Agent 引用存在且非自引用；
 - 15 个平台工具工厂与目录一一对应；
+- planner 注入 `natural-language-test-cases`，generator 注入 `playwright-python-test-scripts`，healer 同时注入两者；skill 文件可读取且内容不包含任何 agent 角色名。
 
 ### 2.2 调度事件解析检查
 
@@ -60,6 +61,27 @@ pnpm db:migrate      # 部署前置；0017/0018 为加法迁移
 
 ## 3. 本次执行过的集成验证
 
+> 2026-12-10 架构变更补充：脚本生成改为 generator Agent + `save_test_code`，执行改为 `run_script_case.py`；plan apply 按依赖链派发 `codegen.run`，脚本 ready 后才派发 `execution.chain`。以下新增验证用于该链路。
+
+| 验证 | 方式 | 结果 |
+| --- | --- | --- |
+| 调度链推断 | 合成用例：显式 `dependsOn`、同一资源写操作、`isolationScope=auth`、只读独立用例 | 输出 `["A","B"],["C","D"],["E"],["F","G"]`，独立用例不被错误串行 |
+| 先写脚本后出结果（首次生成） | 清空 2 条用例的 `generated_code`，走 `codegen.run → execution.chain` | 脚本落库时间早于结果写入；runner 执行生成脚本；未出现“结果先于脚本” |
+| 已有脚本复用 | 3 条用例保留脚本，只派发 codegen/execution | codegen 不再调用模型，立即进入 `execution.chain`；3 条结果在秒级完成 |
+| 脚本链并发 | 7 条已生成脚本的用例在目标环境执行 | 独立 chain 由 3 个 runner worker 并发；单条脚本失败映射到对应结果，不阻塞其他 chain |
+| 本地化标签补全 | 证据含 `「儀表板」，即 Dashboard`、`「客戶」，与「Clients」` | `save_test_code` 把精确英文 locator 重写为双语 regex；本地/目标实例的中英文界面都可匹配 |
+| 脚本失败步骤落库 | 失败脚本 + traceback 行号 | `run_script_case.py` 通过 traceback 定位最近的 `@@ts-step`，之前的步骤标 passed、当前步骤标 failed；runner 在结算结果前 await 事件写入，避免步骤丢失 |
+| 脚本语义哈希复用 | `caseSemanticHash`：空白变化、步骤/标题/描述变化、priority 变化 | 空白与 runtime knobs 不改变 hash；步骤/标题/描述变化得到新 hash；plain rerun 复用不调模型 |
+| 真实脚本执行取证 | 本地 `nav-clients` + `dashboard-stats-blocks`，两用例均已有脚本，走 codegen 复用 + `execution.chain` | 2 条通过；总耗时 17 秒；8 条 `execution_touches`，8 张步骤截图，2 个 `.webm` 视频；地图/回放数据完整 |
+| Runner 注入自测 | 合成 example.com 脚本成功与失败各一次 | 成功：2 touches、JPEG+HTML、候选元素、video、steps passed；失败：1 touch、步骤映射正确、failureClass=test_fragility |
+| Playwright 导入归一化 | 合成 `import playwright` + `playwright.async_api.*` 脚本 | 注入层自动补 `from playwright import async_api`，脚本可执行 |
+| 多环境选择 | 项目添加第二个环境后：`plan/apply` 不传环境返回 400 `environment_required`；传第二环境执行 | 400 正确；执行记录 `environment_id` 为第二环境；第二环境配置账号后脚本执行通过并产生 4 条 touches |
+| 单用例/批量运行环境 | `/test-cases/:key/run` 传 `environmentId` | execution 记录对应环境，脚本模式通过 |
+| 对话账号密码保护 | 临时 pending `create_project` 只含 username，调用 confirm | 400 `test_account_password_required`，不再静默创建无账号环境 |
+| 会话真删除 | UI 自定义 ConfirmDialog 删除临时会话（DB 行 + 事件 + 本地 Pi 文件 + exploration 目录） | 全部删除；侧栏移除；不使用 `window.confirm` |
+| 前端运行时 | 浏览器打开 Reintest 首页控制台 | 仅 Vite debug，无 `node:crypto` externalized 错误；构建产物无 `node:crypto` |
+| 类型/结构门禁 | `pnpm test` | shared/db/api/agent/runner/web typecheck、`check:agents`、`check:dispatch` 全部通过 |
+
 | 验证 | 方式 | 结果 |
 | --- | --- | --- |
 | 默认 soul/工具与 HEAD 逐字节一致 | 临时脚本读取 `git show HEAD:backend/agent/src/session.ts` 对比 `DEFAULT_*` | 一致（orchestrator 5733 字符；4 个 specialist 与 ROLE_TOOLS 全同） |
@@ -72,6 +94,13 @@ pnpm db:migrate      # 部署前置；0017/0018 为加法迁移
 | 每个 Agent 独立模型（真实执行） | 临时 Agent `model=qwen4-35b`，`LLM_BASE_URL=http://10.36.240.2:4000` | echo 调用成功并返回 `model ok`，证明 Agent 自己的 model 生效、provider 地址来自配置 |
 | 前端构建 | `pnpm --filter @reintest/web build` | 通过 |
 | 预览 UI | browser-skill（`?preview=1`） | Agent 编辑器 5 个定义、工具分组、编排图；项目页无调度 tab、会话页有「Agent 调度」并能渲染动画图 |
+| 测试账号写入链路 | 临时 Fastify `inject`：draft project + session + pending(`create_project` 仅带 username) → confirm 时传 `overrides.testAccount.password` | 200/202；`environments.auth_type=basic`；`secrets` 写入 username/password（AES-GCM 可解密）；`pending_actions.args`/`result`/`session_events` 均无明文密码；draft 变为 created；重复 confirm 不新建项目、不重复 enqueue；临时数据已清理 |
+| 运行器登录上下文 | 真实 BookStack `http://localhost:8080` + 已存账号 | 存储账号可登录并生成 storage state（2 cookies）；匿名 AUTH 用例不注入登录态，内容用例注入后断言页头 Books/Shelves/Settings/Admin 通过 |
+| 计划占位符替换 | 真实 BookStack：`${BASE_URL}`、`${BOOKSTACK_ADMIN_EMAIL}`、`${BOOKSTACK_ADMIN_PASSWORD}` | 提示词中凭据被规范化为 `${TEST_USERNAME}`/`${TEST_PASSWORD}`，仅在 Playwright `fill` 时解析为真实值；登录成功，事件与步骤描述保留占位符，不泄露密码 |
+| 登录凭据不进入 LLM | 捕获日志/事件检查 | ACTION/ASSERT 提示仅含 `${TEST_*}`；密码输入框在观察快照中显示为 `(value hidden)`；无明文凭据写入事件、步骤或结果 |
+| 代码生成与缓存 | 真实 LLM：`startCodeGeneration` 生成脚本，含每个计划步骤的 `@@ts-step`；再次请求命中缓存 | 通过 Python 语法 + 结构校验（锚点数量/类型、`await expect`、async 生命周期、禁用 API）；代码路由 POST/GET 均 200，缺失用例 404 |
+| 竞品用例 Skill 回测 | `pnpm test:skill`：12 条 TestSprite 自然语言用例，逐条 fresh-context 调用 `generatePlaywrightCode`，不提供竞品脚本 | 12/12 生成；每条 anchors 与计划步骤数一致；均有 `async def run_test` + `asyncio.run`；0 个 `asyncio.sleep`、0 个 XPath 主定位器；语法全部通过；报告见 `docs/agents/competitor-test-set/skill-regression.md` |
+| 竞品测试集整理 | 浏览器逐条阅读 TestSprite 12 个用例与脚本 | `docs/agents/competitor-test-set/` 保存 12 用例、10 个可导出脚本、规律与局限；2 个失败用例无导出脚本 |
 
 ## 4. 仍需手工/外部环境的验证
 
@@ -96,6 +125,7 @@ pnpm test          # = pnpm -r typecheck && pnpm check:agents && pnpm check:disp
 pnpm -r typecheck
 pnpm check:agents
 pnpm check:dispatch
+pnpm test:skill     # 12 competitor cases -> fresh-context script generation
 ```
 
 涉及运行时/工具改动时追加：

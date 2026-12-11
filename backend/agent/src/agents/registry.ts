@@ -1,7 +1,9 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { agents } from "@reintest/db";
 import {
   DEFAULT_AGENTS,
+  DEFAULT_AGENTS_VERSION,
+  skillsForAgentKey,
   type AgentSummary,
 } from "@reintest/shared";
 import { db } from "../db.js";
@@ -19,6 +21,7 @@ function toDefinition(row: AgentRow): AgentSummary {
     model: row.model,
     soul: row.soul,
     tools: Array.isArray(row.tools) ? row.tools : [],
+    skills: skillsForAgentKey(row.key),
     subagents: Array.isArray(row.subagents) ? row.subagents : [],
     isOrchestrator: row.isOrchestrator,
     isBuiltin: row.isBuiltin,
@@ -42,11 +45,12 @@ export function fallbackAgents(workspaceId: string): AgentSummary[] {
     model: null,
     soul: agent.soul,
     tools: agent.tools,
+    skills: skillsForAgentKey(agent.key),
     subagents: agent.subagents,
     isOrchestrator: agent.isOrchestrator,
     isBuiltin: true,
     enabled: true,
-    version: 1,
+    version: DEFAULT_AGENTS_VERSION,
     createdAt: epoch,
     updatedAt: epoch,
   }));
@@ -65,18 +69,51 @@ function sortAgents(rows: AgentSummary[]): AgentSummary[] {
 
 export async function ensureWorkspaceAgents(workspaceId: string): Promise<void> {
   const existing = await db
-    .select({ key: agents.key })
+    .select({
+      key: agents.key,
+      version: agents.version,
+      isBuiltin: agents.isBuiltin,
+      isCustomized: agents.isCustomized,
+    })
     .from(agents)
     .where(eq(agents.workspaceId, workspaceId));
-  const keys = new Set(existing.map((row) => row.key));
-  const missing = DEFAULT_AGENTS.filter((agent) => !keys.has(agent.key));
-  if (!missing.length) return;
-  await db
-    .insert(agents)
-    .values(
-      missing.map((agent) => ({
-        workspaceId,
-        key: agent.key,
+  const byKey = new Map(existing.map((row) => [row.key, row]));
+  const missing = DEFAULT_AGENTS.filter((agent) => !byKey.has(agent.key));
+  if (missing.length) {
+    await db
+      .insert(agents)
+      .values(
+        missing.map((agent) => ({
+          workspaceId,
+          key: agent.key,
+          name: agent.name,
+          description: agent.description,
+          runtime: agent.runtime,
+          soul: agent.soul,
+          tools: agent.tools,
+          subagents: agent.subagents,
+          isOrchestrator: agent.isOrchestrator,
+          isBuiltin: true,
+          version: DEFAULT_AGENTS_VERSION,
+        })),
+      )
+      .onConflictDoNothing();
+  }
+
+  // Roll prompt/tool fixes forward. User-edited built-ins are marked
+  // is_customized and left untouched, regardless of their optimistic version.
+  const stale = DEFAULT_AGENTS.filter((agent) => {
+    const row = byKey.get(agent.key);
+    return (
+      row?.isBuiltin &&
+      !row.isCustomized &&
+      row.version !== DEFAULT_AGENTS_VERSION
+    );
+  });
+  for (const agent of stale) {
+    await db
+      .update(agents)
+      .set({
         name: agent.name,
         description: agent.description,
         runtime: agent.runtime,
@@ -84,10 +121,18 @@ export async function ensureWorkspaceAgents(workspaceId: string): Promise<void> 
         tools: agent.tools,
         subagents: agent.subagents,
         isOrchestrator: agent.isOrchestrator,
-        isBuiltin: true,
-      })),
-    )
-    .onConflictDoNothing();
+        version: DEFAULT_AGENTS_VERSION,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(agents.workspaceId, workspaceId),
+          eq(agents.key, agent.key),
+          eq(agents.isBuiltin, true),
+          eq(agents.isCustomized, false),
+        ),
+      );
+  }
 }
 
 /**
