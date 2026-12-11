@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "564b0cea-6ad5-48e6-8f9b-7fc4b0696831",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/candidate.json",
+  "output": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
+  "specification": {
+    "sha256": "aada373c42232c4c54edec36edd6083f6c2ccfc50866ea7e79ad6dbb073fa84c",
+    "bytes": 19112
+  },
+  "artifact": {
+    "sha256": "96857c131dff4057388557011046b58ce636a440c5a2270ddeefc8d0710ab278",
+    "bytes": 802995
+  }
+}

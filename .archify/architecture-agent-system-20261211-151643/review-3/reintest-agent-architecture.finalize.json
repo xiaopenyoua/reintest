@@ -5,16 +5,16 @@
   "status": "pass",
   "type": "architecture",
   "quality": "showcase",
-  "startedAt": "2026-12-09T07:03:10.790Z",
+  "startedAt": "2026-12-11T07:40:58.751Z",
   "specification": {
-    "path": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/candidate.json",
-    "sha256": "3052bd6224075faebaf8633fcd53d24f56da597f4abdf0d2e9147c88fdfe1c27",
-    "bytes": 9672
+    "path": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/candidate.json",
+    "sha256": "aada373c42232c4c54edec36edd6083f6c2ccfc50866ea7e79ad6dbb073fa84c",
+    "bytes": 19112
   },
   "artifact": {
-    "path": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.html",
-    "sha256": "a4cbf0f2ab4b3f46d2a5be7875f975d6428bbcc241fa7f93b5421658e39808cf",
-    "bytes": 788512
+    "path": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
+    "sha256": "96857c131dff4057388557011046b58ce636a440c5a2270ddeefc8d0710ab278",
+    "bytes": 802995
   },
   "stages": {
     "validate": {
@@ -27,10 +27,12 @@
         "/Users/wangq/.claude/skills/archify/bin/archify.mjs",
         "deliver",
         "architecture",
-        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/candidate.json",
-        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.html",
+        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/candidate.json",
+        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
         "--quality",
         "showcase",
+        "--repo-root",
+        "/Volumes/ssd/projects-work/reintest",
         "--json"
       ],
       "receipt": {
@@ -38,8 +40,8 @@
         "ok": true,
         "command": "validate",
         "specification": {
-          "sha256": "3052bd6224075faebaf8633fcd53d24f56da597f4abdf0d2e9147c88fdfe1c27",
-          "bytes": 9672
+          "sha256": "aada373c42232c4c54edec36edd6083f6c2ccfc50866ea7e79ad6dbb073fa84c",
+          "bytes": 19112
         },
         "validation": {
           "checksPassed": 9,
@@ -54,33 +56,35 @@
     "deliver": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 1291,
+      "durationMs": 610,
       "command": [
         "/Users/wangq/.nvm/versions/node/v24.13.0/bin/node",
         "/Users/wangq/.claude/skills/archify/bin/archify.mjs",
         "deliver",
         "architecture",
-        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/candidate.json",
-        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.html",
+        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/candidate.json",
+        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
         "--quality",
         "showcase",
+        "--repo-root",
+        "/Volumes/ssd/projects-work/reintest",
         "--json"
       ],
       "receipt": {
         "schemaVersion": 1,
-        "receiptId": "0409ab3b-76c1-4060-aa9c-1f675f83a171",
+        "receiptId": "564b0cea-6ad5-48e6-8f9b-7fc4b0696831",
         "ok": true,
         "command": "deliver",
         "type": "architecture",
-        "input": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/candidate.json",
-        "output": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.html",
+        "input": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/candidate.json",
+        "output": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
         "specification": {
-          "sha256": "3052bd6224075faebaf8633fcd53d24f56da597f4abdf0d2e9147c88fdfe1c27",
-          "bytes": 9672
+          "sha256": "aada373c42232c4c54edec36edd6083f6c2ccfc50866ea7e79ad6dbb073fa84c",
+          "bytes": 19112
         },
         "artifact": {
-          "sha256": "a4cbf0f2ab4b3f46d2a5be7875f975d6428bbcc241fa7f93b5421658e39808cf",
-          "bytes": 788512
+          "sha256": "96857c131dff4057388557011046b58ce636a440c5a2270ddeefc8d0710ab278",
+          "bytes": 802995
         },
         "validation": {
           "checksPassed": 9,
@@ -89,6 +93,12 @@
           "compositionStatus": "pass",
           "errors": 0,
           "warnings": 0
+        },
+        "evidence": {
+          "verified": true,
+          "repository": "https://github.com/xiaopenyoua/reintest",
+          "revision": "aa46ab5ee331ab44702e5a712ee5479afc34dc93",
+          "references": 40
         },
         "update": {
           "status": "unavailable",
@@ -106,20 +116,20 @@
     "check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 298,
+      "durationMs": 1085,
       "command": [
         "/Users/wangq/.nvm/versions/node/v24.13.0/bin/node",
         "/Users/wangq/.claude/skills/archify/bin/archify.mjs",
         "check",
-        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.html",
+        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
         "--require-provenance"
       ],
       "receipt": {
         "ok": true,
-        "file": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.html",
+        "file": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
         "artifact": {
-          "sha256": "a4cbf0f2ab4b3f46d2a5be7875f975d6428bbcc241fa7f93b5421658e39808cf",
-          "bytes": 788512
+          "sha256": "96857c131dff4057388557011046b58ce636a440c5a2270ddeefc8d0710ab278",
+          "bytes": 802995
         },
         "checks": [
           {
@@ -180,22 +190,22 @@
           },
           "metrics": {
             "properCrossings": 0,
-            "resolvedCrossovers": 4,
+            "resolvedCrossovers": 1,
             "ambiguousCorridors": 0,
             "arrowheadCollisions": 0,
             "containerBorderRuns": 0,
             "labelRouteClearanceIssues": 0,
             "labelCanvasOverflowIssues": 0,
-            "minLabelRouteClearance": 4.5,
+            "minLabelRouteClearance": 16,
             "desktopReadabilityIssues": 0,
             "viewportHeightIssues": 0,
-            "minProjectedNodeTextPx": 6.083615819209039,
-            "maxBends": 4,
-            "routesOverSuggestedBends": 4,
-            "maxStretch": 1.449,
-            "routesOverSuggestedStretch": 1,
-            "minSegmentPx": 24,
-            "minInteriorSegmentPx": 31,
+            "minProjectedNodeTextPx": 6.002229654403568,
+            "maxBends": 3,
+            "routesOverSuggestedBends": 1,
+            "maxStretch": 1,
+            "routesOverSuggestedStretch": 0,
+            "minSegmentPx": 20,
+            "minInteriorSegmentPx": 42,
             "shortSegmentCount": 0,
             "shortEndpointSegmentCount": 0,
             "shortInteriorSegmentCount": 0,
@@ -211,153 +221,49 @@
             "crossings": [
               {
                 "left": {
-                  "id": "agent-pg",
-                  "from": "agent",
+                  "id": "worker-pg",
+                  "from": "worker",
                   "to": "pg",
-                  "label": "事件 · 计划 · 审批",
-                  "collectionIndex": 5,
-                  "artifactIndex": 6
+                  "label": "事件 · 快照",
+                  "collectionIndex": 17,
+                  "artifactIndex": 18
                 },
                 "right": {
-                  "id": "boss-runner",
-                  "from": "boss",
+                  "id": "queue-runner",
+                  "from": "queue",
                   "to": "runner",
                   "label": "execution.run",
-                  "collectionIndex": 16,
-                  "artifactIndex": 17
-                },
-                "point": [
-                  1070,
-                  626
-                ]
-              },
-              {
-                "left": {
-                  "id": "agent-discovery",
-                  "from": "agent",
-                  "to": "discovery",
-                  "label": "spawn",
-                  "collectionIndex": 6,
-                  "artifactIndex": 7
-                },
-                "right": {
-                  "id": "agent-analyzer",
-                  "from": "agent",
-                  "to": "analyzer",
-                  "label": "spawn",
-                  "collectionIndex": 8,
-                  "artifactIndex": 9
-                },
-                "point": [
-                  1049,
-                  352
-                ],
-                "sharedNode": "agent"
-              },
-              {
-                "left": {
-                  "id": "agent-planner",
-                  "from": "agent",
-                  "to": "planner",
-                  "label": "spawn",
-                  "collectionIndex": 7,
-                  "artifactIndex": 8
-                },
-                "right": {
-                  "id": "agent-analyzer",
-                  "from": "agent",
-                  "to": "analyzer",
-                  "label": "spawn",
-                  "collectionIndex": 8,
-                  "artifactIndex": 9
-                },
-                "point": [
-                  1063,
-                  352
-                ],
-                "sharedNode": "agent"
-              },
-              {
-                "left": {
-                  "id": "gitea-tools-gitea",
-                  "from": "gitea-tools",
-                  "to": "gitea",
-                  "label": "REST API",
-                  "collectionIndex": 14,
-                  "artifactIndex": 15
-                },
-                "right": {
-                  "id": "engine-target",
-                  "from": "engine",
-                  "to": "target",
-                  "label": "Playwright 执行",
                   "collectionIndex": 18,
                   "artifactIndex": 19
                 },
                 "point": [
-                  1537,
-                  570
+                  750,
+                  524
                 ]
               }
             ],
             "detours": [
               {
                 "relationship": {
-                  "id": "agent-healer",
-                  "from": "agent",
-                  "to": "healer",
-                  "label": "spawn",
-                  "collectionIndex": 9,
-                  "artifactIndex": 10
-                },
-                "bends": 3,
-                "stretch": 1.267
-              },
-              {
-                "relationship": {
-                  "id": "boss-runner",
-                  "from": "boss",
-                  "to": "runner",
-                  "label": "execution.run",
-                  "collectionIndex": 16,
-                  "artifactIndex": 17
+                  "id": "worker-pg",
+                  "from": "worker",
+                  "to": "pg",
+                  "label": "事件 · 快照",
+                  "collectionIndex": 17,
+                  "artifactIndex": 18
                 },
                 "bends": 3,
                 "stretch": 1
-              },
-              {
-                "relationship": {
-                  "id": "engine-target",
-                  "from": "engine",
-                  "to": "target",
-                  "label": "Playwright 执行",
-                  "collectionIndex": 18,
-                  "artifactIndex": 19
-                },
-                "bends": 4,
-                "stretch": 1.449
-              },
-              {
-                "relationship": {
-                  "id": "boss-api-schedule",
-                  "from": "boss",
-                  "to": "api",
-                  "label": "schedule.tick",
-                  "collectionIndex": 20,
-                  "artifactIndex": 21
-                },
-                "bends": 3,
-                "stretch": 1.291
               }
             ]
           },
           "leadingSpace": {
             "measured": true,
-            "emptyTopPx": 30,
-            "emptyTopRatio": 0.037,
-            "occupiedTop": 30,
+            "emptyTopPx": 180,
+            "emptyTopRatio": 0.169,
+            "occupiedTop": 180,
             "viewBoxTop": 0,
-            "canvasHeight": 814,
+            "canvasHeight": 1068,
             "typicalNodeHeight": 80,
             "reviewSuggested": false
           },
@@ -367,7 +273,7 @@
             "availableDiagramWidth": 1346,
             "actualBudgetPx": 1346,
             "actualReaderWidth": 1376,
-            "desiredReaderWidth": 1689.375,
+            "desiredReaderWidth": 1711.875,
             "viewportCap": 1376,
             "limit": "viewport-cap",
             "requestedTargetPx": 7.5,
@@ -376,31 +282,33 @@
             "hardFloorMet": true,
             "minimumOwner": {
               "kind": "edge",
-              "id": "users-web",
-              "from": "users",
-              "to": "web"
+              "id": "web-api",
+              "from": "web",
+              "to": "api"
             },
             "minimumSourceTextPx": 8,
-            "minimumProjectedTextPx": 6.083615819209039,
-            "semanticTextCount": 58
+            "minimumProjectedTextPx": 6.002229654403568,
+            "semanticTextCount": 62
           },
           "issues": []
         },
         "provenance": "current",
-        "deliveryReceiptId": "0409ab3b-76c1-4060-aa9c-1f675f83a171"
+        "deliveryReceiptId": "564b0cea-6ad5-48e6-8f9b-7fc4b0696831"
       }
     },
     "browser-check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 1206,
+      "durationMs": 2136,
       "command": [
         "/Users/wangq/.nvm/versions/node/v24.13.0/bin/node",
         "/Users/wangq/.claude/skills/archify/bin/archify.mjs",
         "browser-check",
-        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.html",
+        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
         "--json",
-        "--require-provenance"
+        "--require-provenance",
+        "--out-dir",
+        "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/review-3"
       ],
       "execution": "in-process",
       "receipt": {
@@ -411,11 +319,11 @@
         "status": "pass",
         "visualReview": "not-requested",
         "provenance": "current",
-        "deliveryReceiptId": "0409ab3b-76c1-4060-aa9c-1f675f83a171",
+        "deliveryReceiptId": "564b0cea-6ad5-48e6-8f9b-7fc4b0696831",
         "artifact": {
-          "path": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.html",
-          "sha256": "a4cbf0f2ab4b3f46d2a5be7875f975d6428bbcc241fa7f93b5421658e39808cf",
-          "bytes": 788512
+          "path": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/reintest-agent-architecture.html",
+          "sha256": "96857c131dff4057388557011046b58ce636a440c5a2270ddeefc8d0710ab278",
+          "bytes": 802995
         },
         "state": {
           "detail": "read",
@@ -437,13 +345,13 @@
               "innerWidth": 1440,
               "innerHeight": 900,
               "scrollWidth": 1440,
-              "scrollHeight": 900,
+              "scrollHeight": 944,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
               "readerWidth": 1376,
@@ -452,21 +360,21 @@
                 "bodyPaddingPx": 12,
                 "headerPx": 52,
                 "diagramChromePx": 78,
-                "svgPx": 619,
+                "svgPx": 801,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 6.083615819209039,
-              "minimumProjectedNonEdgeTextPx": 6.844067796610169,
-              "minimumProjectedEdgeTextPx": 6.083615819209039,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 6.002229654403568,
+              "minimumProjectedNonEdgeTextPx": 6.302341137123746,
+              "minimumProjectedEdgeTextPx": 6.002229654403568,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -489,13 +397,13 @@
               "innerWidth": 1600,
               "innerHeight": 1000,
               "scrollWidth": 1600,
-              "scrollHeight": 1000,
+              "scrollHeight": 1105,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
               "readerWidth": 1536,
@@ -504,21 +412,21 @@
                 "bodyPaddingPx": 64,
                 "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 693,
+                "svgPx": 897,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 6.806779661016949,
-              "minimumProjectedNonEdgeTextPx": 7.657627118644068,
-              "minimumProjectedEdgeTextPx": 6.806779661016949,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 6.7157190635451505,
+              "minimumProjectedNonEdgeTextPx": 7.051505016722408,
+              "minimumProjectedEdgeTextPx": 6.7157190635451505,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -541,36 +449,36 @@
               "innerWidth": 1920,
               "innerHeight": 1080,
               "scrollWidth": 1920,
-              "scrollHeight": 1080,
+              "scrollHeight": 1210,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
-              "readerWidth": 1856,
-              "diagramWidth": 1826,
+              "readerWidth": 1712,
+              "diagramWidth": 1682,
               "pageComposition": {
                 "bodyPaddingPx": 64,
                 "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 840,
+                "svgPx": 1001,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 8,
-              "minimumProjectedNonEdgeTextPx": 9,
-              "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 7.500557413600892,
+              "minimumProjectedNonEdgeTextPx": 7.875585284280937,
+              "minimumProjectedEdgeTextPx": 7.500557413600892,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -602,27 +510,27 @@
               "readerOverflow": null,
               "readerFit": "intrinsic-height",
               "ok": true,
-              "readerWidth": 1920,
-              "diagramWidth": 1870,
+              "readerWidth": 1868,
+              "diagramWidth": 1818,
               "pageComposition": {
                 "bodyPaddingPx": 64,
                 "headerPx": 68,
                 "diagramChromePx": 94,
-                "svgPx": 860,
+                "svgPx": 1082,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
+              "viewBoxWidth": 1794,
               "minimumProjectedNodeTextPx": 8,
-              "minimumProjectedNonEdgeTextPx": 9,
+              "minimumProjectedNonEdgeTextPx": 8.4,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "聊天",
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -698,13 +606,13 @@
               "innerWidth": 1440,
               "innerHeight": 900,
               "scrollWidth": 1440,
-              "scrollHeight": 900,
+              "scrollHeight": 944,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
               "readerWidth": 1376,
@@ -713,21 +621,21 @@
                 "bodyPaddingPx": 12,
                 "headerPx": 52,
                 "diagramChromePx": 78,
-                "svgPx": 619,
+                "svgPx": 801,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 6.083615819209039,
-              "minimumProjectedNonEdgeTextPx": 6.844067796610169,
-              "minimumProjectedEdgeTextPx": 6.083615819209039,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 6.002229654403568,
+              "minimumProjectedNonEdgeTextPx": 6.302341137123746,
+              "minimumProjectedEdgeTextPx": 6.002229654403568,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -750,13 +658,13 @@
               "innerWidth": 1600,
               "innerHeight": 1000,
               "scrollWidth": 1600,
-              "scrollHeight": 1000,
+              "scrollHeight": 1105,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
               "readerWidth": 1536,
@@ -765,21 +673,21 @@
                 "bodyPaddingPx": 64,
                 "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 693,
+                "svgPx": 897,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 6.806779661016949,
-              "minimumProjectedNonEdgeTextPx": 7.657627118644068,
-              "minimumProjectedEdgeTextPx": 6.806779661016949,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 6.7157190635451505,
+              "minimumProjectedNonEdgeTextPx": 7.051505016722408,
+              "minimumProjectedEdgeTextPx": 6.7157190635451505,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -802,36 +710,36 @@
               "innerWidth": 1920,
               "innerHeight": 1080,
               "scrollWidth": 1920,
-              "scrollHeight": 1080,
+              "scrollHeight": 1210,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
-              "readerWidth": 1856,
-              "diagramWidth": 1826,
+              "readerWidth": 1712,
+              "diagramWidth": 1682,
               "pageComposition": {
                 "bodyPaddingPx": 64,
                 "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 840,
+                "svgPx": 1001,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 8,
-              "minimumProjectedNonEdgeTextPx": 9,
-              "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 7.500557413600892,
+              "minimumProjectedNonEdgeTextPx": 7.875585284280937,
+              "minimumProjectedEdgeTextPx": 7.500557413600892,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -863,27 +771,27 @@
               "readerOverflow": null,
               "readerFit": "intrinsic-height",
               "ok": true,
-              "readerWidth": 1920,
-              "diagramWidth": 1870,
+              "readerWidth": 1868,
+              "diagramWidth": 1818,
               "pageComposition": {
                 "bodyPaddingPx": 64,
                 "headerPx": 68,
                 "diagramChromePx": 94,
-                "svgPx": 860,
+                "svgPx": 1082,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
+              "viewBoxWidth": 1794,
               "minimumProjectedNodeTextPx": 8,
-              "minimumProjectedNonEdgeTextPx": 9,
+              "minimumProjectedNonEdgeTextPx": 8.4,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "聊天",
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -911,13 +819,13 @@
               "innerWidth": 1440,
               "innerHeight": 900,
               "scrollWidth": 1440,
-              "scrollHeight": 900,
+              "scrollHeight": 944,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
               "readerWidth": 1376,
@@ -926,21 +834,21 @@
                 "bodyPaddingPx": 12,
                 "headerPx": 52,
                 "diagramChromePx": 78,
-                "svgPx": 619,
+                "svgPx": 801,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 6.083615819209039,
-              "minimumProjectedNonEdgeTextPx": 6.844067796610169,
-              "minimumProjectedEdgeTextPx": 6.083615819209039,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 6.002229654403568,
+              "minimumProjectedNonEdgeTextPx": 6.302341137123746,
+              "minimumProjectedEdgeTextPx": 6.002229654403568,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -963,13 +871,13 @@
               "innerWidth": 1600,
               "innerHeight": 1000,
               "scrollWidth": 1600,
-              "scrollHeight": 1000,
+              "scrollHeight": 1105,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
               "readerWidth": 1536,
@@ -978,21 +886,21 @@
                 "bodyPaddingPx": 64,
                 "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 693,
+                "svgPx": 897,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 6.806779661016949,
-              "minimumProjectedNonEdgeTextPx": 7.657627118644068,
-              "minimumProjectedEdgeTextPx": 6.806779661016949,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 6.7157190635451505,
+              "minimumProjectedNonEdgeTextPx": 7.051505016722408,
+              "minimumProjectedEdgeTextPx": 6.7157190635451505,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -1015,36 +923,36 @@
               "innerWidth": 1920,
               "innerHeight": 1080,
               "scrollWidth": 1920,
-              "scrollHeight": 1080,
+              "scrollHeight": 1210,
               "overflowX": false,
-              "overflowY": false,
-              "verticalScrollAccepted": false,
-              "overflowDisposition": "contained",
+              "overflowY": true,
+              "verticalScrollAccepted": true,
+              "overflowDisposition": "readable-vertical-scroll",
               "readerLayout": "adaptive",
-              "readerOverflow": null,
+              "readerOverflow": "authored",
               "readerFit": "intrinsic-height",
               "ok": true,
-              "readerWidth": 1856,
-              "diagramWidth": 1826,
+              "readerWidth": 1712,
+              "diagramWidth": 1682,
               "pageComposition": {
                 "bodyPaddingPx": 64,
                 "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 840,
+                "svgPx": 1001,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
-              "minimumProjectedNodeTextPx": 8,
-              "minimumProjectedNonEdgeTextPx": 9,
-              "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "聊天",
+              "viewBoxWidth": 1794,
+              "minimumProjectedNodeTextPx": 7.500557413600892,
+              "minimumProjectedNonEdgeTextPx": 7.875585284280937,
+              "minimumProjectedEdgeTextPx": 7.500557413600892,
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -1076,27 +984,27 @@
               "readerOverflow": null,
               "readerFit": "intrinsic-height",
               "ok": true,
-              "readerWidth": 1920,
-              "diagramWidth": 1870,
+              "readerWidth": 1868,
+              "diagramWidth": 1818,
               "pageComposition": {
                 "bodyPaddingPx": 64,
                 "headerPx": 68,
                 "diagramChromePx": 94,
-                "svgPx": 860,
+                "svgPx": 1082,
                 "cardsPx": 0,
-                "viewBoxHeight": 814
+                "viewBoxHeight": 1068
               },
-              "viewBoxWidth": 1770,
+              "viewBoxWidth": 1794,
               "minimumProjectedNodeTextPx": 8,
-              "minimumProjectedNonEdgeTextPx": 9,
+              "minimumProjectedNonEdgeTextPx": 8.4,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "聊天",
+              "minimumProjectedNodeText": "REST / SSE",
               "minimumProjectedNodeTextDetail": "edge",
               "minimumProjectedNodeTextOwner": {
                 "kind": "edge",
-                "id": "users-web",
-                "from": "users",
-                "to": "web"
+                "id": "web-api",
+                "from": "web",
+                "to": "api"
               },
               "minimumRequiredNodeTextPx": 6,
               "readabilityOk": true,
@@ -1120,7 +1028,8 @@
           "contactSheet": null
         },
         "sidecars": {
-          "receipt": "reintest-agent-roles.browser-check.json",
+          "directory": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/review-3",
+          "receipt": "reintest-agent-architecture.browser-check.json",
           "files": []
         }
       }
@@ -1128,23 +1037,23 @@
   },
   "diagnostics": [],
   "evidence": {
-    "receipt": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.finalize.json",
-    "summaryReceipt": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.finalize-summary.json",
-    "browserCheckReceipt": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-roles-20261209-150234/reintest-agent-roles.browser-check.json"
+    "receipt": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/review-3/reintest-agent-architecture.finalize.json",
+    "summaryReceipt": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/review-3/reintest-agent-architecture.finalize-summary.json",
+    "browserCheckReceipt": "/Volumes/ssd/projects-work/reintest/.archify/architecture-agent-system-20261211-151643/review-3/reintest-agent-architecture.browser-check.json"
   },
   "visualReview": "not-requested",
-  "finishedAt": "2026-12-09T07:03:13.916Z",
-  "durationMs": 3125,
+  "finishedAt": "2026-12-11T07:41:03.039Z",
+  "durationMs": 4287,
   "update": {
     "status": "update_available",
     "installedVersion": "3.0.1",
     "availableVersion": "3.3.5",
     "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.5",
     "severity": "normal",
-    "checkedAt": "2026-12-09T06:33:19.532Z",
+    "checkedAt": "2026-12-11T07:31:11.614Z",
     "source": "cache",
     "noticeRequired": true,
-    "noticeText": "Archify update: 3.0.1 → 3.3.5. A previous check at 2026-12-09T06:33:19.532Z found a newer release. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.5. The installed Skill has not changed; ask to snooze or ignore this reminder.",
+    "noticeText": "Archify update: 3.0.1 → 3.3.5. A previous check at 2026-12-11T07:31:11.614Z found a newer release. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.5. The installed Skill has not changed; ask to snooze or ignore this reminder.",
     "eventKey": "archify@sha256:9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
   }
 }
