@@ -58,6 +58,7 @@ import {
 } from "../project-route";
 import { useAppData } from "../app-data";
 import { Composer } from "../components/Composer";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { SLASH_COMMANDS } from "../commands";
 import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
@@ -5004,7 +5005,10 @@ function PlanPanel({
   status,
   diff,
   onChanged,
-  onOpenCase,
+  onNotify,
+  onGroupRemoved,
+  editorRequest,
+  onEditorRequestHandled,
   projectId,
   environments = [],
   environmentId,
@@ -5018,13 +5022,15 @@ function PlanPanel({
   status?: string | null;
   diff?: { added: number; changed: number; removed: number; unchanged: number } | null;
   onChanged?: () => void;
-  onOpenCase?: (caseKey: string, title: string) => void;
+  onNotify?: (message: string) => void;
+  onGroupRemoved?: (groupKey: string) => void;
+  editorRequest?: number;
+  onEditorRequestHandled?: () => void;
   environments?: Array<{ id?: string; name: string; baseUrl: string }>;
   environmentId?: string;
   onEnvironmentChange?: (id: string) => void;
 }) {
-  const [editMode, setEditMode] = useState(false);
-  const showSelection = status === "proposed" || status == null || editMode;
+  const showSelection = status === "proposed" || status == null;
   const [checked, setChecked] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const group of plan) {
@@ -5034,14 +5040,6 @@ function PlanPanel({
     return initial;
   });
   const [openCases, setOpenCases] = useState<Record<string, boolean>>({});
-  const [addOpen, setAddOpen] = useState<"test" | "usecase" | null>(null);
-  const [addTitle, setAddTitle] = useState("");
-  const [addPriority, setAddPriority] = useState("Medium");
-  const [addGoal, setAddGoal] = useState("");
-  const [addCategory, setAddCategory] = useState("");
-  const [categoryName, setCategoryName] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorTab, setEditorTab] = useState<"form" | "yaml">("form");
   const [draft, setDraft] = useState<PlanGroup[]>([]);
@@ -5053,11 +5051,20 @@ function PlanPanel({
   const [expandedCases, setExpandedCases] = useState<Record<string, boolean>>({});
   const [openEditorMenu, setOpenEditorMenu] = useState<number | null>(null);
   const [groupMenuKey, setGroupMenuKey] = useState<string | null>(null);
+  const [pendingDeleteGroup, setPendingDeleteGroup] = useState<PlanGroup | null>(null);
+  const [pendingDeleteEditorGroup, setPendingDeleteEditorGroup] = useState<{
+    index: number;
+    title: string;
+    count: number;
+  } | null>(null);
+  const [discardEditorConfirm, setDiscardEditorConfirm] = useState(false);
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [groupBusy, setGroupBusy] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
+  const editorRequestRef = useRef(0);
+  const openEditorRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (!groupMenuKey) return;
@@ -5082,6 +5089,20 @@ function PlanPanel({
       return next;
     });
   }, [plan]);
+
+  // /cases 的“编辑测试计划”会请求 /plan 打开编辑态；/plan 默认仍是列表态。
+  // 请求只消费一次：打开后通知父组件清零，避免面板重新挂载时再次进入编辑态。
+  useEffect(() => {
+    if (!editorRequest) {
+      editorRequestRef.current = 0;
+      return;
+    }
+    if (editorRequest === editorRequestRef.current) return;
+    if (status !== "applied" || !planVersionId || plan.length === 0) return;
+    editorRequestRef.current = editorRequest;
+    openEditorRef.current();
+    onEditorRequestHandled?.();
+  }, [editorRequest, status, planVersionId, plan.length, onEditorRequestHandled]);
 
   const total = plan.reduce((sum, group) => sum + group.cases.length, 0);
   const selectedKeys = plan
@@ -5120,42 +5141,6 @@ function PlanPanel({
       </div>
     );
   }
-
-  const openAdd = (mode: "test" | "usecase", categorySlug?: string) => {
-    setAddOpen(mode);
-    setAddTitle("");
-    setAddPriority("Medium");
-    setAddGoal("");
-    setAddCategory(categorySlug ?? plan[0]?.slug ?? "");
-    setCategoryName("");
-    setAddError(null);
-  };
-
-  const createTest = async () => {
-    if (!projectId || !addTitle.trim() || adding) return;
-    setAdding(true);
-    setAddError(null);
-    try {
-      const response = await authFetch(`/api/v1/projects/${projectId}/test-cases`, {
-        method: "POST",
-        body: JSON.stringify({
-          title: addTitle.trim(),
-          priority: addPriority,
-          description: addGoal,
-          categorySlug: addCategory || null,
-          steps: [],
-        }),
-      });
-      if (!response.ok) {
-        setAddError(`创建失败：${response.status}`);
-        return;
-      }
-      setAddOpen(null);
-      onChanged?.();
-    } finally {
-      setAdding(false);
-    }
-  };
 
   const planToYaml = (groups: PlanGroup[]) => {
     const header = [
@@ -5328,6 +5313,7 @@ function PlanPanel({
     setExpandedCases(firstKey ? { [firstKey]: true } : {});
     setEditorOpen(true);
   };
+  openEditorRef.current = openEditor;
 
   const patchCase = (groupIndex: number, caseIndex: number, patch: Partial<PlanGroup["cases"][number]>) => {
     setDraft((previous) =>
@@ -5450,14 +5436,30 @@ function PlanPanel({
     }
   };
 
-  const deleteGroup = async (group: PlanGroup) => {
-    if (!window.confirm(`删除用例集「${group.title}」及其中的 ${group.cases.length} 条测试吗？`)) {
-      return;
-    }
+  const deleteGroup = (group: PlanGroup) => {
+    setGroupMenuKey(null);
+    setPendingDeleteGroup(group);
+  };
+
+  const confirmDeleteGroup = async () => {
+    const group = pendingDeleteGroup;
+    if (!group) return;
     const groupKey = group.slug ?? group.title;
     const next = plan.filter((item) => (item.slug ?? item.title) !== groupKey);
     const removed = group.cases.map((item) => item.key);
-    if (await persistGroups(next, removed)) setGroupMenuKey(null);
+    if (!(await persistGroups(next, removed))) {
+      setPendingDeleteGroup(null);
+      setGroupError("删除用例集失败，请重试");
+      onNotify?.("删除用例集失败，请重试");
+      return;
+    }
+    setPendingDeleteGroup(null);
+    onGroupRemoved?.(groupKey);
+    onNotify?.(
+      removed.length > 0
+        ? `已删除用例集「${group.title}」及 ${removed.length} 条测试`
+        : `已删除用例集「${group.title}」`,
+    );
   };
 
   const saveEditor = async () => {
@@ -5528,28 +5530,9 @@ function PlanPanel({
       }
       setEditorOpen(false);
       onChanged?.();
+      onNotify?.("测试计划已保存");
     } finally {
       setEditorSaving(false);
-    }
-  };
-
-  const createUseCase = async () => {
-    if (!projectId || !categoryName.trim() || adding) return;
-    setAdding(true);
-    setAddError(null);
-    try {
-      const response = await authFetch(`/api/v1/projects/${projectId}/plan/categories`, {
-        method: "POST",
-        body: JSON.stringify({ name: categoryName.trim() }),
-      });
-      if (!response.ok) {
-        setAddError(`创建失败：${response.status}`);
-        return;
-      }
-      setAddOpen(null);
-      onChanged?.();
-    } finally {
-      setAdding(false);
     }
   };
 
@@ -5607,7 +5590,8 @@ function PlanPanel({
               disabled={editorSaving}
               onClick={() => {
                 const current = editorTab === "yaml" ? yamlText : planToYaml(draft);
-                if (current !== editorBaseline && !window.confirm("放弃未保存的修改？")) {
+                if (current !== editorBaseline) {
+                  setDiscardEditorConfirm(true);
                   return;
                 }
                 setEditorOpen(false);
@@ -5695,16 +5679,11 @@ function PlanPanel({
                           role="menuitem"
                           onClick={() => {
                             setOpenEditorMenu(null);
-                            if (
-                              !window.confirm(
-                                `删除用例集「${group.title}」及其中的测试吗？`,
-                              )
-                            ) {
-                              return;
-                            }
-                            setDraft((previous) =>
-                              previous.filter((_, index) => index !== groupIndex),
-                            );
+                            setPendingDeleteEditorGroup({
+                              index: groupIndex,
+                              title: group.title,
+                              count: group.cases.length,
+                            });
                           }}
                         >
                           <Trash2 size={13} /> 删除用例集
@@ -5880,6 +5859,42 @@ function PlanPanel({
             </button>
           </div>
         )}
+
+        {pendingDeleteEditorGroup && (
+          <ConfirmDialog
+            title="删除用例集"
+            message={
+              pendingDeleteEditorGroup.count > 0
+                ? `将删除用例集「${pendingDeleteEditorGroup.title}」及其中的 ${pendingDeleteEditorGroup.count} 条测试，保存后生效。`
+                : `将删除用例集「${pendingDeleteEditorGroup.title}」，保存后生效。`
+            }
+            confirmLabel="删除"
+            danger
+            onConfirm={() => {
+              const target = pendingDeleteEditorGroup;
+              setDraft((previous) =>
+                previous.filter((_, index) => index !== target.index),
+              );
+              setPendingDeleteEditorGroup(null);
+              onNotify?.(`已从计划中移除用例集「${target.title}」，保存后生效`);
+            }}
+            onCancel={() => setPendingDeleteEditorGroup(null)}
+          />
+        )}
+
+        {discardEditorConfirm && (
+          <ConfirmDialog
+            title="放弃修改"
+            message="还有未保存的修改，确定离开编辑吗？"
+            confirmLabel="放弃"
+            danger
+            onConfirm={() => {
+              setDiscardEditorConfirm(false);
+              setEditorOpen(false);
+            }}
+            onCancel={() => setDiscardEditorConfirm(false)}
+          />
+        )}
       </div>
     );
   }
@@ -5922,7 +5937,7 @@ function PlanPanel({
           )}
           <InfoTip title="关于测试计划">
             应用前这里是提案，勾选后才会写入项目。应用后每条用例都带有目标与步骤；
-            用例集右上角的菜单可以重命名、删除或继续添加测试。
+            用例集右上角的菜单可以重命名或删除。
           </InfoTip>
           {showSelection ? (
             <>
@@ -5943,24 +5958,10 @@ function PlanPanel({
             </>
           ) : (
             <>
-              <button className="secondary-button" onClick={() => setEditMode(true)}>
-                选择要应用的用例
-              </button>
               {status === "applied" && (
-                <>
-                  <button className="secondary-button" onClick={openEditor}>
-                    编辑测试计划
-                  </button>
-                  <button className="secondary-button" onClick={() => openAdd("test")}>
-                    添加测试
-                  </button>
-                  <button
-                    className="secondary-button"
-                    onClick={() => openAdd("usecase")}
-                  >
-                    添加用例集
-                  </button>
-                </>
+                <button className="secondary-button" onClick={openEditor}>
+                  编辑测试计划
+                </button>
               )}
               <button
                 className="primary-button"
@@ -6070,16 +6071,6 @@ function PlanPanel({
                         <button
                           type="button"
                           className="page-menu-item"
-                          onClick={() => {
-                            setGroupMenuKey(null);
-                            openAdd("test", group.slug);
-                          }}
-                        >
-                          <strong>添加测试</strong>
-                        </button>
-                        <button
-                          type="button"
-                          className="page-menu-item"
                           disabled={groupBusy}
                           onClick={() => void deleteGroup(group)}
                         >
@@ -6128,16 +6119,6 @@ function PlanPanel({
                             />
                           )}
                         </button>
-                        {status === "applied" && !showSelection && onOpenCase && (
-                          <button
-                            type="button"
-                            className="icon-button ghost"
-                            title="编辑用例"
-                            onClick={() => onOpenCase(item.key, item.title)}
-                          >
-                            <Pencil size={12} />
-                          </button>
-                        )}
                       </div>
                       {expanded && hasDetail && (
                         <div className="plan-case-detail">
@@ -6177,97 +6158,22 @@ function PlanPanel({
         })}
       </div>
 
-      {addOpen && (
-        <div className="modal-backdrop" onClick={() => setAddOpen(null)}>
-          <div
-            className="repo-modal workspace-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="modal-head">
-              <strong>{addOpen === "test" ? "添加测试" : "添加用例集"}</strong>
-            </div>
-            <div className="workspace-modal-body">
-              {addOpen === "test" ? (
-                <>
-                  <label className="settings-field">
-                    <span>名称</span>
-                    <input
-                      className="setup-input"
-                      value={addTitle}
-                      placeholder="这条测试验证什么"
-                      onChange={(event) => setAddTitle(event.target.value)}
-                    />
-                  </label>
-                  <label className="settings-field">
-                    <span>用例集</span>
-                    <select
-                      className="setup-input"
-                      value={addCategory}
-                      onChange={(event) => setAddCategory(event.target.value)}
-                    >
-                      {plan
-                        .filter((group) => group.slug)
-                        .map((group) => (
-                          <option key={group.slug} value={group.slug}>
-                            {group.title}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <label className="settings-field">
-                    <span>优先级</span>
-                    <select
-                      className="setup-input"
-                      value={addPriority}
-                      onChange={(event) => setAddPriority(event.target.value)}
-                    >
-                      <option value="High">High</option>
-                      <option value="Medium">Medium</option>
-                      <option value="Low">Low</option>
-                    </select>
-                  </label>
-                  <label className="settings-field">
-                    <span>目标</span>
-                    <textarea
-                      className="setup-input"
-                      rows={3}
-                      value={addGoal}
-                      onChange={(event) => setAddGoal(event.target.value)}
-                    />
-                  </label>
-                </>
-              ) : (
-                <label className="settings-field">
-                  <span>用例集名称</span>
-                  <input
-                    className="setup-input"
-                    value={categoryName}
-                    placeholder="例如：结算流程"
-                    onChange={(event) => setCategoryName(event.target.value)}
-                  />
-                </label>
-              )}
-              {addError && <div className="global-error">{addError}</div>}
-              <div className="modal-actions">
-                <button className="secondary-button" onClick={() => setAddOpen(null)}>
-                  取消
-                </button>
-                <button
-                  className="primary-button"
-                  disabled={
-                    adding ||
-                    (addOpen === "test" ? !addTitle.trim() : !categoryName.trim())
-                  }
-                  onClick={() =>
-                    void (addOpen === "test" ? createTest() : createUseCase())
-                  }
-                >
-                  {adding ? "创建中…" : "创建"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {pendingDeleteGroup && (
+        <ConfirmDialog
+          title="删除用例集"
+          message={
+            pendingDeleteGroup.cases.length > 0
+              ? `将删除用例集「${pendingDeleteGroup.title}」及其中的 ${pendingDeleteGroup.cases.length} 条测试，此操作不可撤销。`
+              : `将删除用例集「${pendingDeleteGroup.title}」。`
+          }
+          confirmLabel="删除"
+          danger
+          busy={groupBusy}
+          onConfirm={() => void confirmDeleteGroup()}
+          onCancel={() => {
+            if (!groupBusy) setPendingDeleteGroup(null);
+          }}
+        />
       )}
     </div>
   );
@@ -7455,8 +7361,11 @@ export function ProjectPage({
     label?: string;
   } | null>(null);
   const [planRefresh, setPlanRefresh] = useState(0);
+  const [planEditorRequest, setPlanEditorRequest] = useState(0);
   const [dismissedPlanVersions, setDismissedPlanVersions] = useState<string[]>([]);
   const panelSeqRef = useRef(0);
+
+  const clearPlanEditorRequest = useCallback(() => setPlanEditorRequest(0), []);
 
   const openPage = useCallback(
     (page: PanelPageState) => {
@@ -7611,7 +7520,10 @@ export function ProjectPage({
               })}`,
             })
           }
-          onEditPlan={() => openPanel("plan")}
+          onEditPlan={() => {
+            setPlanEditorRequest((value) => value + 1);
+            openPanel("plan");
+          }}
           onRunAll={() =>
             void handleApplyPlan(true, realPlanVersionId, undefined, true)
           }
@@ -8781,14 +8693,18 @@ export function ProjectPage({
             diff={isPreview ? null : realPlanDiff}
             projectId={projectId}
             onChanged={() => setPlanRefresh((value) => value + 1)}
-            onOpenCase={(caseKey, title) =>
-              openPage({
-                id: `case:${caseKey}`,
-                kind: "testCase",
-                caseKey,
-                label: title,
-              })
+            onNotify={(message) =>
+              setToast({ id: `plan-${Date.now()}`, text: message })
             }
+            onGroupRemoved={(groupKey) =>
+              setRealPlan((previous) =>
+                previous.filter(
+                  (item) => (item.slug ?? item.title) !== groupKey,
+                ),
+              )
+            }
+            editorRequest={planEditorRequest}
+            onEditorRequestHandled={clearPlanEditorRequest}
             onApply={(run, keys) =>
               void handleApplyPlan(run, realPlanVersionId, keys, true)
             }

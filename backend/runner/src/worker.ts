@@ -3,8 +3,12 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
-import { PgBoss } from "pg-boss";
-import { and, eq, sql } from "drizzle-orm";
+import {
+  closeQueueSystem,
+  createWorker,
+  QUEUES,
+} from "@reintest/queue";
+import { and, eq, notInArray, sql } from "drizzle-orm";
 import {
   artifacts,
   executionCaseResults,
@@ -16,7 +20,6 @@ import {
   users,
 } from "@reintest/db";
 import { db, pool } from "./db.js";
-import { env } from "./env.js";
 import {
   AuthSetupError,
   loadEnvironmentVariablesForExecution,
@@ -254,7 +257,11 @@ async function enqueueTeamRunSync(
   }
 }
 
-async function handleJob(job: ExecutionRunJob): Promise<void> {  const caseDir = resolve(resultRoot, job.executionId, job.caseResultId);
+async function handleJob(
+  job: ExecutionRunJob,
+  options: { force?: boolean } = {},
+): Promise<void> {
+  const caseDir = resolve(resultRoot, job.executionId, job.caseResultId);
   const outputDir = resolve(caseDir, "engine");
   const storageStatePath = resolve(caseDir, "storage-state.json");
   // Only the starting auth state matters. A logout case mentions the login
@@ -274,8 +281,50 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {  const caseDir =
   let failureCause: string | null = null;
   let failureFixPrompt: string | null = null;
   let authFailure: string | null = null;
+  let claimEpoch: number | null = null;
 
   try {
+    const [current] = await db
+      .select({
+        status: executionCaseResults.status,
+        epoch: executionCaseResults.epoch,
+      })
+      .from(executionCaseResults)
+      .where(eq(executionCaseResults.id, job.caseResultId))
+      .limit(1);
+    if (!current) {
+      console.warn("[runner] case result disappeared", job.caseResultId);
+      return;
+    }
+    if (
+      !options.force &&
+      ["passed", "failed", "skipped"].includes(current.status)
+    ) {
+      console.log("[runner] skip terminal case", job.caseKey, current.status);
+      return;
+    }
+    const [claimed] = await db
+      .update(executionCaseResults)
+      .set({
+        status: "running",
+        epoch: sql`${executionCaseResults.epoch} + 1`,
+        failureSignature: null,
+        failureClass: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(executionCaseResults.id, job.caseResultId),
+          eq(executionCaseResults.epoch, current.epoch),
+        ),
+      )
+      .returning({ epoch: executionCaseResults.epoch });
+    if (!claimed) {
+      console.log("[runner] claim lost; another worker owns", job.caseKey);
+      return;
+    }
+    claimEpoch = claimed.epoch;
+
     await rm(caseDir, { recursive: true, force: true });
     await mkdir(outputDir, { recursive: true });
     await db.delete(resultSteps).where(eq(resultSteps.caseResultId, job.caseResultId));
@@ -283,13 +332,14 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {  const caseDir =
       .delete(executionTouches)
       .where(eq(executionTouches.caseResultId, job.caseResultId));
     await db
-      .update(executionCaseResults)
-      .set({ status: "running", failureSignature: null, failureClass: null })
-      .where(eq(executionCaseResults.id, job.caseResultId));
-    await db
       .update(executions)
       .set({ status: "running", updatedAt: new Date() })
-      .where(eq(executions.id, job.executionId));
+      .where(
+        and(
+          eq(executions.id, job.executionId),
+          notInArray(executions.status, ["completed", "failed", "cancelled"]),
+        ),
+      );
 
     const account = await loadTestAccountForExecution(job.executionId, job.projectId);
     const environmentVariables = await loadEnvironmentVariablesForExecution(
@@ -501,50 +551,116 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {  const caseDir =
     await rm(storageStatePath, { force: true }).catch(() => undefined);
   }
 
-  await db
-    .update(executionCaseResults)
-    .set({
-      status,
-      failureClass: status === "failed" ? failureClass : null,
-      failureSignature: status === "failed" ? failureSignature : null,
-      failureError: status === "failed" ? failureError : null,
-      failureCause: status === "failed" ? failureCause : null,
-      failureFixPrompt: status === "failed" ? failureFixPrompt : null,
-      updatedAt: new Date(),
-    })
-    .where(eq(executionCaseResults.id, job.caseResultId));
+  if (claimEpoch === null) return;
 
-  const [updated] = await db
-    .update(executions)
-    .set({
-      completedCount: sql`${executions.completedCount} + 1`,
-      updatedAt: new Date(),
-    })
-    .where(eq(executions.id, job.executionId))
-    .returning();
+  // Finalize the case, bump the counter and derive the terminal state in one
+  // transaction: a crash between these writes must not strand the execution.
+  const outcome = await db.transaction(async (tx) => {
+    const [finalized] = await tx
+      .update(executionCaseResults)
+      .set({
+        status,
+        failureClass: status === "failed" ? failureClass : null,
+        failureSignature: status === "failed" ? failureSignature : null,
+        failureError: status === "failed" ? failureError : null,
+        failureCause: status === "failed" ? failureCause : null,
+        failureFixPrompt: status === "failed" ? failureFixPrompt : null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(executionCaseResults.id, job.caseResultId),
+          eq(executionCaseResults.epoch, claimEpoch),
+        ),
+      )
+      .returning({ id: executionCaseResults.id });
+    if (!finalized) return null;
 
-  if (updated) {
-    const nextStatus =
-      updated.completedCount >= updated.expectedCount ? "completed" : "running";
-    await db
+    const [execution] = await tx
+      .update(executions)
+      .set({
+        completedCount: sql`${executions.completedCount} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(eq(executions.id, job.executionId))
+      .returning();
+    if (!execution) return null;
+
+    let nextStatus: "completed" | "failed" | "running" =
+      execution.completedCount >= execution.expectedCount ? "completed" : "running";
+    if (nextStatus === "completed") {
+      const [counts] = await tx
+        .select({
+          failed: sql<number>`count(*) filter (where ${executionCaseResults.status} = 'failed')::int`,
+        })
+        .from(executionCaseResults)
+        .where(eq(executionCaseResults.executionId, job.executionId));
+      if (Number(counts?.failed ?? 0) > 0) nextStatus = "failed";
+    }
+    const [updated] = await tx
       .update(executions)
       .set({ status: nextStatus, updatedAt: new Date() })
-      .where(eq(executions.id, job.executionId));
-    if (nextStatus === "completed") {
-      await writeExecutionReport(job.executionId).catch((error) => {
-        console.error("[runner] failed to write run report", error);
-      });
-      await enqueueTeamRunSync(job.executionId, job.projectId);
-    }
+      .where(
+        and(
+          eq(executions.id, job.executionId),
+          notInArray(executions.status, ["completed", "failed", "cancelled"]),
+        ),
+      )
+      .returning({ status: executions.status });
+    return {
+      status: updated?.status ?? execution.status,
+      nextStatus,
+    };
+  });
+
+  if (!outcome) {
+    console.log("[runner] lease lost before finalize", job.caseKey);
+    return;
+  }
+
+  if (outcome.nextStatus === "completed" || outcome.nextStatus === "failed") {
+    await writeExecutionReport(job.executionId).catch((error) => {
+      console.error("[runner] failed to write run report", error);
+    });
+    await enqueueTeamRunSync(job.executionId, job.projectId);
   }
 
   console.log(
-    `[runner] ${job.caseKey} -> ${status}; execution ${job.executionId} ${updated?.status ?? "unknown"}`,
+    `[runner] ${job.caseKey} -> ${status}; execution ${job.executionId} ${outcome.status}`,
     resultHolder.finish?.videoPath ?? "",
   );
 }
 
+async function withCaseLock<T>(
+  caseResultId: string,
+  fn: () => Promise<T>,
+): Promise<T | null> {
+  const client = await pool.connect();
+  try {
+    const result = await client.query<{ locked: boolean }>(
+      "select pg_try_advisory_lock(hashtext($1)) as locked",
+      [caseResultId],
+    );
+    if (!result.rows[0]?.locked) return null;
+    return await fn();
+  } finally {
+    await client
+      .query("select pg_advisory_unlock(hashtext($1))", [caseResultId])
+      .catch(() => undefined);
+    client.release();
+  }
+}
+
 async function handleCaseWithRetry(job: ExecutionRunJob): Promise<void> {
+  const ran = await withCaseLock(job.caseResultId, () =>
+    handleCaseWithRetryLocked(job),
+  );
+  if (ran === null) {
+    console.log("[runner] case lock busy; skipping duplicate delivery", job.caseKey);
+  }
+}
+
+async function handleCaseWithRetryLocked(job: ExecutionRunJob): Promise<void> {
   await handleJob(job);
   const [row] = await db
     .select({
@@ -570,7 +686,7 @@ async function handleCaseWithRetry(job: ExecutionRunJob): Promise<void> {
       updatedAt: new Date(),
     })
     .where(eq(executions.id, job.executionId));
-  await handleJob(job);
+  await handleJob(job, { force: true });
 }
 
 async function handleChain(job: ExecutionChainJob): Promise<void> {
@@ -591,41 +707,41 @@ async function handleChain(job: ExecutionChainJob): Promise<void> {
   }
 }
 
-const boss = new PgBoss({
-  connectionString: env.databaseUrl,
-  schema: "pgboss",
-  useListenNotify: true,
-  max: Math.max(1, Number(process.env.PG_BOSS_POOL_MAX) || 2),
-});
-boss.on("error", (error: Error) => console.error("[runner] pg-boss error", error));
-
-await boss.start();
-await boss.createQueue("execution.run");
-await boss.createQueue("execution.chain");
-
 const executionConcurrency = Math.max(
   1,
   Math.min(8, Number(process.env.EXECUTION_CONCURRENCY) || 3),
 );
-for (let index = 0; index < executionConcurrency; index += 1) {
-  await boss.work<ExecutionRunJob>("execution.run", async (jobs) => {
-    for (const job of jobs) {
-      console.log("[runner] job", job.id, job.data.caseKey);
-      await handleCaseWithRetry(job.data);
-    }
-  });
-  await boss.work<ExecutionChainJob>("execution.chain", async (jobs) => {
-    for (const job of jobs) {
-      console.log(
-        "[runner] chain",
-        job.id,
-        job.data.executionId,
-        job.data.cases.map((item) => item.caseKey).join(" -> "),
-      );
-      await handleChain(job.data);
-    }
-  });
-}
+
+const workerOptions = {
+  concurrency: executionConcurrency,
+  lockDuration: 120_000,
+  stalledInterval: 30_000,
+  maxStalledCount: 5,
+};
+
+createWorker<ExecutionRunJob>(
+  QUEUES.executionRun,
+  async (job) => {
+    console.log("[runner] job", job.id, job.data.caseKey);
+    await handleCaseWithRetry(job.data);
+  },
+  workerOptions,
+);
+
+createWorker<ExecutionChainJob>(
+  QUEUES.executionChain,
+  async (job) => {
+    console.log(
+      "[runner] chain",
+      job.id,
+      job.data.executionId,
+      job.data.cases.map((item) => item.caseKey).join(" -> "),
+    );
+    await handleChain(job.data);
+  },
+  workerOptions,
+);
+
 console.log(
   "[runner] worker ready, queues: execution.run execution.chain",
   "concurrency:",
@@ -634,7 +750,7 @@ console.log(
 
 const shutdown = async (signal: string) => {
   console.log("[runner] shutting down", signal);
-  await boss.stop({ graceful: true });
+  await closeQueueSystem();
   await pool.end();
   process.exit(0);
 };

@@ -21,7 +21,7 @@ import type {
 import { db } from "../db.js";
 import { env } from "../env.js";
 import { requireWorkspaceRole } from "../auth.js";
-import { sendAgentControl, sendAgentRun } from "../queue.js";
+import { kickQueuedJob, sendAgentControl, sendAgentRun, writeAgentRunJob } from "../queue.js";
 
 const CreateDraftSessionBody = Type.Object({
   projectId: Type.String({ format: "uuid" }),
@@ -297,7 +297,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       const session = await findSessionForUser(sessionId, auth.user.id);
       if (!session) return reply.code(404).send({ error: "not_found" });
 
-      const seq = await db.transaction(async (tx) => {
+      const { seq, outboxId } = await db.transaction(async (tx) => {
         const [updated] = await tx
           .update(agentSessions)
           .set({
@@ -315,15 +315,16 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           actor: "user",
           payload: { text },
         });
-        return updated.lastSeq;
+        const outboxId = await writeAgentRunJob(tx, {
+          sessionId,
+          text,
+          jobId: `session:${sessionId}:turn:${updated.lastSeq}`,
+        });
+        return { seq: updated.lastSeq, outboxId };
       });
 
-      try {
-        await sendAgentRun({ sessionId, text });
-      } catch (error) {
-        request.log.error({ err: error, sessionId }, "failed to enqueue agent run");
-        return reply.code(503).send({ error: "queue_unavailable", seq });
-      }
+      // The wake-up is durable now; delivery is best effort and relay-backed.
+      void kickQueuedJob(outboxId);
 
       return reply.code(202).send({ seq });
     },

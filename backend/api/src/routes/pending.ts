@@ -248,6 +248,7 @@ async function enqueueResume(
       sessionId: session.id,
       text: resumeText(pending, decision, result),
       kind: "pending_result",
+      jobId: `session:${session.id}:pending:${pending.id}:v${pending.version}`,
     });
     return true;
   } catch (error) {

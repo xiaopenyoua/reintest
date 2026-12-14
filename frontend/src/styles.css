@@ -2146,7 +2146,7 @@ button.run-page-link:hover { background: var(--surface-2); }
 }
 .plan-editor-summary .plan-editor-actions { margin-left: auto; }
 .plan-editor-bar {
-  display: flex; align-items: center; gap: 14px; margin-bottom: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 10px;
 }
 .plan-editor-actions { display: flex; gap: 8px; }
 .plan-editor-groups { display: grid; gap: 14px; }
@@ -2189,7 +2189,8 @@ button.run-page-link:hover { background: var(--surface-2); }
 .plan-editor-delete-test { justify-self: start; margin-top: 4px; }
 .plan-editor-add { margin-top: 2px; }
 .plan-yaml {
-  width: 100%; min-height: 520px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  width: 100%; height: calc(100vh - 190px); min-height: 420px; resize: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px; line-height: 1.55; white-space: pre;
 }
 /* Project insights panel page */
@@ -2730,6 +2731,9 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
 .test-case-modal { width: min(720px, calc(100vw - 40px)); }
 .test-case-body {
   display: grid; gap: 12px; padding: 14px 16px; max-height: 62vh; overflow: auto;
+}
+.test-case-modal .modal-actions {
+  padding: 12px 16px; border-top: 1px solid var(--border);
 }
 .test-case-goal { resize: vertical; font-size: 12px; }
 .test-case-steps-head {

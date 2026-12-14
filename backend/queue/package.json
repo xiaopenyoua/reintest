@@ -1,0 +1,26 @@
+{
+  "name": "@reintest/queue",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "smoke": "tsx scripts/smoke.ts",
+    "smoke:outbox": "tsx scripts/outbox-smoke.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@reintest/db": "workspace:*",
+    "bullmq": "6.7.14",
+    "drizzle-orm": "0.45.4",
+    "ioredis": "6.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "dotenv": "18.0.10",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

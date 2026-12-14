@@ -14,6 +14,7 @@
   "dependencies": {
     "@fastify/cors": "11.4.3",
     "@reintest/db": "workspace:*",
+    "@reintest/queue": "workspace:*",
     "@reintest/runtime-config": "workspace:*",
     "@reintest/shared": "workspace:*",
     "dotenv": "18.0.10",
@@ -21,7 +22,6 @@
     "fastify": "5.12.8",
     "jose": "6.3.0",
     "pg": "8.23.1",
-    "pg-boss": "12.41.0",
     "typebox": "1.4.8",
     "undici": "8.14.1"
   },

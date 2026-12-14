@@ -674,3 +674,26 @@ export const teamSyncOutbox = pgTable(
     index("team_sync_outbox_project_idx").on(t.projectId),
   ],
 );
+
+export const jobOutbox = pgTable(
+  "job_outbox",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    queueName: text("queue_name").notNull(),
+    jobName: text("job_name").notNull(),
+    jobId: text("job_id"),
+    payload: jsonb("payload").$type<Record<string, unknown>>().default({}).notNull(),
+    options: jsonb("options").$type<Record<string, unknown>>().default({}).notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastError: text("last_error"),
+    ...timestamps,
+  },
+  (t) => [
+    index("job_outbox_drain_idx").on(t.status, t.nextAttemptAt),
+    index("job_outbox_job_id_idx").on(t.jobId),
+  ],
+);

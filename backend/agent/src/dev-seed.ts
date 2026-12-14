@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { PgBoss } from "pg-boss";
 import { eq } from "drizzle-orm";
 import {
   agentSessions,
@@ -8,8 +7,8 @@ import {
   users,
   workspaces,
 } from "@reintest/db";
+import { enqueueDurable, closeQueueSystem, QUEUES } from "@reintest/queue";
 import { db, pool } from "./db.js";
-import { env } from "./env.js";
 
 const sub = "dev-agent-test";
 
@@ -65,22 +64,17 @@ const [session] = await db
   .returning();
 if (!session) throw new Error("failed to create session");
 
-const boss = new PgBoss({
-  connectionString: env.databaseUrl,
-  schema: "pgboss",
-  useListenNotify: true,
-  max: Math.max(1, Number(process.env.PG_BOSS_POOL_MAX) || 2),
-});
-await boss.start();
-await boss.send(
-  "agent.run",
-  {
+await enqueueDurable(db, {
+  queueName: QUEUES.agentRun,
+  jobName: "agent.run",
+  payload: {
     sessionId: session.id,
     text: "Use the echo tool with 'hello worker', then reply with exactly what it echoed.",
   },
-  { retryLimit: 2, retryDelay: 2, expireInSeconds: 600 },
-);
-await boss.stop({ graceful: true });
+  jobId: `agent.run:${session.id}:${randomUUID()}`,
+  options: { attempts: 3, backoff: { type: "exponential", delay: 2_000 } },
+});
+await closeQueueSystem();
 await pool.end();
 
 console.log(
@@ -96,3 +90,4 @@ console.log(
     2,
   ),
 );
+process.exit(0);

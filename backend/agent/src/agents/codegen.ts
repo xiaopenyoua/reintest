@@ -608,13 +608,16 @@ async function generateScriptForCase(input: {
       };
 }
 
-export async function generateScriptsForGroup(input: {
-  workspaceId: string;
-  projectId: string;
-  caseKeys: string[];
-  force?: boolean;
-  environmentId?: string | null;
-}): Promise<CodegenGroupResult[]> {
+export async function generateScriptsForGroup(
+  input: {
+    workspaceId: string;
+    projectId: string;
+    caseKeys: string[];
+    force?: boolean;
+    environmentId?: string | null;
+  },
+  hooks?: { onCaseStart?: (caseKey: string) => Promise<void> | void },
+): Promise<CodegenGroupResult[]> {
   const agents = await loadWorkspaceAgents(input.workspaceId);
   const generator = agents.find((agent) => agent.key === "generator" && agent.enabled);
   if (!generator) throw new Error("generator agent is not configured");
@@ -644,6 +647,7 @@ export async function generateScriptsForGroup(input: {
         results.push({ caseKey, ok: false, error: "test case not found" });
         continue;
       }
+      await Promise.resolve(hooks?.onCaseStart?.(caseKey)).catch(() => undefined);
       const caseStarted = Date.now();
       const stages: CodegenStage[] = [];
       const currentHash = caseSemanticHash({
