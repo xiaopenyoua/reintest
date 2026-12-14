@@ -31,6 +31,8 @@ export interface CodegenRunJob {
   projectId: string;
   executionId: string;
   groupKey: string;
+  /** Stable id for one serial execution chain (sibling chains run in parallel). */
+  chainId?: string;
   baseUrl: string;
   environmentId?: string | null;
   force?: boolean;

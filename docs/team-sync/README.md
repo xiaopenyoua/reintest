@@ -69,6 +69,7 @@ Keycloak realm=project（同一 realm，不同 client）
 语义写死：
 
 - `qa_cases.case_id` 是文本业务键，等于 reintest `caseKey`。
+- 用例没有版本号：`caseKey` 是唯一身份，编辑原地更新；本地 `plan_versions` 只是提案/审计快照，不参与 team 身份，也不复制出"用例版本"。
 - `qa_run_results.case_id` / `qa_run_steps.case_id` 是 `qa_cases.id`（UUID），不是 caseKey。
 - 用例重命名保持身份：`qa_cases.case_id` 原地更新，`qa_cases.id` 不变。
 - 用例删除为软删除：`deleted_at` 非空，历史运行仍可 join。

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Copy, GitBranch, KeyRound, Plus, Users } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
 import { AgentSettingsPanel } from "../components/AgentSettingsPanel";
@@ -59,23 +59,33 @@ function formatTime(value: string | null): string {
   return value ? new Date(value).toLocaleString("zh-CN") : "—";
 }
 
+const SETTINGS_TABS: SettingsTab[] = [
+  "general",
+  "agents",
+  "members",
+  "usage",
+  "integrations",
+  "apiKeys",
+];
+
 export function SettingsPage() {
   const data = useAppData();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<SettingsTab>(() => {
-    const requested = searchParams.get("tab");
-    const allowed: SettingsTab[] = [
-      "general",
-      "agents",
-      "members",
-      "usage",
-      "integrations",
-      "apiKeys",
-    ];
-    return allowed.includes(requested as SettingsTab)
-      ? (requested as SettingsTab)
-      : "general";
-  });
+  const tab = useMemo<SettingsTab>(() => {
+    const match = location.pathname.match(/^\/settings(?:\/([^/]+))?\/?$/);
+    const requested = match?.[1] as SettingsTab | undefined;
+    return requested && SETTINGS_TABS.includes(requested) ? requested : "general";
+  }, [location.pathname]);
+
+  // 旧链接 /settings?tab=xxx 迁移到 /settings/xxx。
+  useEffect(() => {
+    const requested = searchParams.get("tab") as SettingsTab | null;
+    if (requested && SETTINGS_TABS.includes(requested)) {
+      navigate(`/settings/${requested}`, { replace: true });
+    }
+  }, [searchParams, navigate]);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [keys, setKeys] = useState<ApiKeyRow[]>([]);
@@ -102,7 +112,7 @@ export function SettingsPage() {
     ) {
       return;
     }
-    setTab(next);
+    navigate(`/settings/${next}`);
     if (tab === "agents") setAgentDirty(false);
   };
 

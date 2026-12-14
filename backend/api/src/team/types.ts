@@ -26,6 +26,13 @@ export interface TeamCaseStepPayload {
   description: string;
 }
 
+/** Row returned by team `GET /qa/cases` (only identity/source are needed). */
+export interface TeamCaseRef {
+  case_id: string;
+  source?: string | null;
+  deleted_at?: string | null;
+}
+
 export interface TeamCasePayload {
   case_id: string;
   name: string;

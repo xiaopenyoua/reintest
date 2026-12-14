@@ -9,6 +9,7 @@ import {
   useLocation,
   useNavigate,
   useParams,
+  useSearchParams,
 } from "react-router-dom";
 import type { MeResponse, SessionSummary } from "@reintest/shared";
 import { X } from "lucide-react";
@@ -30,20 +31,24 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ActivityPage } from "./pages/ActivityPage";
 import { applyTheme, readTheme, type Theme } from "./theme";
+import {
+  legacyViewFromQuery,
+  parseProjectPath,
+  projectViewPath,
+  type ProjectView,
+} from "./project-route";
 
 function Layout() {
   const data = useAppData();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const projectId = useMemo(() => {
-    const match = location.pathname.match(/^\/projects\/([^/]+)/);
-    return match?.[1] === "new" ? undefined : match?.[1];
-  }, [location.pathname]);
-  const sessionId = useMemo(() => {
-    const match = location.pathname.match(/\/sessions\/([^/]+)/);
-    return match?.[1];
-  }, [location.pathname]);
+  const parsedProject = useMemo(
+    () => parseProjectPath(location.pathname),
+    [location.pathname],
+  );
+  const projectId = parsedProject?.projectId;
+  const sessionId = parsedProject?.sessionId;
   const project = data.projectRows.find((row) => row.id === projectId);
   const [statsRefresh, setStatsRefresh] = useState(0);
   useEffect(() => {
@@ -81,16 +86,17 @@ function Layout() {
   }, [projectId, statsRefresh]);
 
   const navKey = (() => {
-    const page = new URLSearchParams(location.search).get("page");
     if (projectId) {
-      if (page === "sources") return "sources";
-      if (page === "runs" || page === "run") return "testRuns";
-      if (page === "testCases") return "testCases";
-      if (page === "insights") return "insights";
-      if (page === "activity") return "activity";
+      const view = parsedProject?.view;
+      if (view?.kind === "sources") return "sources";
+      if (view?.kind === "runs" || view?.kind === "run") return "testRuns";
+      if (view?.kind === "testCases" || view?.kind === "testCase") return "testCases";
+      if (view?.kind === "insights") return "insights";
+      if (view?.kind === "activity") return "activity";
+      if (view?.kind === "settings") return "settings";
       return undefined;
     }
-    if (location.pathname.startsWith("/home")) return "home";
+    if (location.pathname === "/" || location.pathname.startsWith("/home")) return "home";
     if (location.pathname.startsWith("/get-started")) return "getStarted";
     if (location.pathname.startsWith("/test-lists")) return "testLists";
     if (location.pathname.startsWith("/test-schedules")) return "testSchedules";
@@ -187,11 +193,11 @@ function Layout() {
 
   const handleProjectAction = async (id: string, action: ProjectMenuAction) => {
     if (action === "testRuns") {
-      navigate(`/projects/${id}?page=runs`);
+      navigate(projectViewPath(id, { kind: "runs" }));
       return;
     }
     if (action === "insights") {
-      navigate(`/projects/${id}?page=insights`);
+      navigate(projectViewPath(id, { kind: "insights" }));
       return;
     }
     if (action === "share") {
@@ -217,19 +223,19 @@ function Layout() {
       return;
     }
     if (action === "sources") {
-      navigate(`/projects/${id}?page=sources`);
+      navigate(projectViewPath(id, { kind: "sources" }));
       return;
     }
     if (action === "testCases") {
-      navigate(`/projects/${id}?page=testCases`);
+      navigate(projectViewPath(id, { kind: "testCases" }));
       return;
     }
     if (action === "settings") {
-      navigate(`/projects/${id}?page=settings`);
+      navigate(projectViewPath(id, { kind: "settings" }));
       return;
     }
     if (action === "activity") {
-      navigate(`/projects/${id}?page=activity`);
+      navigate(projectViewPath(id, { kind: "activity" }));
       return;
     }
     navigate(`/projects/${id}`);
@@ -291,31 +297,35 @@ function Layout() {
         onProject={(id) => navigate(`/projects/${id}`)}
         onProjectAction={(id, action) => void handleProjectAction(id, action)}
         onNewSession={() => projectId && navigate(`/projects/${projectId}`)}
-        onTestRuns={() => projectId && navigate(`/projects/${projectId}?page=runs`)}
+        onTestRuns={() =>
+          projectId && navigate(projectViewPath(projectId, { kind: "runs", sessionId }))
+        }
         onNav={(key) => {
           if (!projectId) return;
+          const scoped = (view: ProjectView) =>
+            navigate(projectViewPath(projectId, { ...view, sessionId }));
           if (key === "sources") {
-            navigate(`/projects/${projectId}?page=sources`);
+            scoped({ kind: "sources" });
             return;
           }
           if (key === "testRuns") {
-            navigate(`/projects/${projectId}?page=runs`);
+            scoped({ kind: "runs" });
             return;
           }
           if (key === "insights") {
-            navigate(`/projects/${projectId}?page=insights`);
+            scoped({ kind: "insights" });
             return;
           }
           if (key === "testCases") {
-            navigate(`/projects/${projectId}?page=testCases`);
+            scoped({ kind: "testCases" });
             return;
           }
           if (key === "activity") {
-            navigate(`/projects/${projectId}?page=activity`);
+            scoped({ kind: "activity" });
             return;
           }
           if (key === "settings") {
-            navigate(`/projects/${projectId}?page=settings`);
+            scoped({ kind: "settings" });
             return;
           }
           if (key === "share") {
@@ -458,7 +468,7 @@ function Layout() {
             className="app-toast-action"
             onClick={() => {
               navigate(
-                `/projects/${runNotice.projectId}?page=run&runId=${runNotice.id}`,
+                projectViewPath(runNotice.projectId, { kind: "run", runId: runNotice.id }),
               );
               setRunNotice(null);
             }}
@@ -511,7 +521,19 @@ function ProjectRoute() {
   const data = useAppData();
   const navigate = useNavigate();
   const { projectId, sessionId } = useParams();
+  const [searchParams] = useSearchParams();
   const project = data.projectRows.find((row) => row.id === projectId);
+  // 旧链接（?page=…&runId=…&tab=…）统一迁移到 path 路由。
+  useEffect(() => {
+    if (!projectId || data.isPreview) return;
+    const view = legacyViewFromQuery(
+      searchParams.get("page"),
+      searchParams.get("runId"),
+      searchParams.get("tab"),
+      sessionId,
+    );
+    if (view) navigate(projectViewPath(projectId, view), { replace: true });
+  }, [projectId, sessionId, searchParams, navigate, data.isPreview]);
   useEffect(() => {
     if (!projectId) {
       setProjectStats({ cases: 0, runs: 0 });
@@ -541,24 +563,6 @@ function ProjectRoute() {
     };
   }, [projectId]);
 
-  const navKey = (() => {
-    const page = new URLSearchParams(location.search).get("page");
-    if (projectId) {
-      if (page === "sources") return "sources";
-      if (page === "runs" || page === "run") return "testRuns";
-      if (page === "testCases") return "testCases";
-      if (page === "insights") return "insights";
-      if (page === "activity") return "activity";
-      return undefined;
-    }
-    if (location.pathname.startsWith("/home")) return "home";
-    if (location.pathname.startsWith("/get-started")) return "getStarted";
-    if (location.pathname.startsWith("/test-lists")) return "testLists";
-    if (location.pathname.startsWith("/test-schedules")) return "testSchedules";
-    if (location.pathname.startsWith("/settings")) return "settings";
-    if (location.pathname.startsWith("/activity")) return "activity";
-    return "allProjects";
-  })();
   const [toast, setToast] = useState<string | null>(null);
   const [projectStats, setProjectStats] = useState<{ cases: number; runs: number }>({
     cases: 0,
@@ -649,32 +653,23 @@ function ProjectRoute() {
   );
 }
 
-// 独立运行详情页已删除；旧链接统一回到项目页的运行面板。
-function RunRedirect() {
-  const { projectId, runId } = useParams();
-  if (!projectId || !runId) return null;
-  return <Navigate to={`/projects/${projectId}?page=run&runId=${runId}`} replace />;
-}
-
 export function AppRoutes() {
   return (
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
         <Route path="projects" element={<ProjectsRoute />} />
-        <Route path="home" element={<HomePage />} />
+        <Route path="home" element={<Navigate to="/" replace />} />
         <Route path="get-started" element={<GetStartedPage />} />
         <Route path="test-lists" element={<TestListsPage />} />
         <Route path="test-lists/:listId" element={<TestListDetailPage />} />
         <Route path="test-schedules" element={<TestSchedulesPage />} />
-        <Route path="settings" element={<SettingsPage />} />
+        <Route path="settings/*" element={<SettingsPage />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="activity" element={<ActivityPage />} />
         <Route path="projects/new" element={<Navigate to="/projects" replace />} />
-        <Route path="projects/:projectId" element={<ProjectRoute />} />
-        <Route path="projects/:projectId/sessions/:sessionId" element={<ProjectRoute />} />
-        <Route path="projects/:projectId/runs" element={<RunsPage />} />
-        <Route path="projects/:projectId/runs/:runId" element={<RunRedirect />} />
+        <Route path="projects/:projectId/sessions/:sessionId/*" element={<ProjectRoute />} />
+        <Route path="projects/:projectId/*" element={<ProjectRoute />} />
       </Route>
     </Routes>
   );

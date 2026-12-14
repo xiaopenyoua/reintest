@@ -33,6 +33,7 @@ interface ExecutionRow {
   passed?: number;
   failed?: number;
   total?: number;
+  stats?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -25,11 +25,30 @@ export interface CodegenCase {
   resultId: string;
 }
 
+function truncate(value: string | undefined, max = 300): string | undefined {
+  if (!value) return undefined;
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+export interface CodegenStage {
+  key: string;
+  label: string;
+  status: "ok" | "error" | "skipped" | "running";
+  durationMs?: number;
+  detail?: string;
+}
+
 export interface CodegenGroupResult {
   caseKey: string;
   ok: boolean;
   error?: string;
   chars?: number;
+  reused?: boolean;
+  model?: string | null;
+  stages?: CodegenStage[];
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
 }
 
 async function loadCaseContext(
@@ -625,6 +644,8 @@ export async function generateScriptsForGroup(input: {
         results.push({ caseKey, ok: false, error: "test case not found" });
         continue;
       }
+      const caseStarted = Date.now();
+      const stages: CodegenStage[] = [];
       const currentHash = caseSemanticHash({
         title: item.title,
         description: item.goal,
@@ -641,22 +662,40 @@ export async function generateScriptsForGroup(input: {
       if (reusable) {
         // Natural-language definition unchanged: reuse the compiled script.
         // Do not open the app or call the model just to re-ground it.
-        result = { caseKey, ok: true, chars: 0 };
+        stages.push({ key: "reuse", label: "复用已有脚本", status: "ok" });
+        result = { caseKey, ok: true, chars: 0, reused: true };
       } else {
         if (credentials) {
           const observedUrls = [
             ...(item.observed?.steps ?? []).map((step) => step.pageUrl),
             ...(item.observed?.touches ?? []).map((touch) => touch.pageUrl),
           ].filter((url): url is string => Boolean(url));
+          const groundingStarted = Date.now();
           grounding = await groundCasePages({
             credentials,
             steps: item.steps,
             observedUrls,
             needsLoggedOut,
           }).catch(() => "");
+          stages.push({
+            key: "grounding",
+            label: "页面取证",
+            status: grounding ? "ok" : "skipped",
+            durationMs: Date.now() - groundingStarted,
+            detail: grounding
+              ? `${grounding.length} 字符页面证据`
+              : "未取得页面证据",
+          });
           console.log(
             `[codegen] grounding ${caseKey} chars=${grounding.length}`,
           );
+        } else {
+          stages.push({
+            key: "grounding",
+            label: "页面取证",
+            status: "skipped",
+            detail: "没有测试账号",
+          });
         }
         const written = await writeScript({
           item,
@@ -666,6 +705,15 @@ export async function generateScriptsForGroup(input: {
           model: generator.model,
           grounding,
         });
+        stages.push({
+          key: "generate",
+          label: "模型生成脚本",
+          status: written.ok ? "ok" : "error",
+          durationMs: written.durationMs,
+          detail: truncate(
+            written.ok ? `${written.attempts ?? 1} 次模型调用` : written.error,
+          ),
+        });
         if (!written.ok || !written.code) {
           result = {
             caseKey,
@@ -673,11 +721,19 @@ export async function generateScriptsForGroup(input: {
             error: written.error ?? "script generation failed",
           };
         } else {
+          const persistStarted = Date.now();
           const saved = await persistGeneratedCode({
             workspaceId: input.workspaceId,
             projectId: input.projectId,
             caseKey,
             code: written.code,
+          });
+          stages.push({
+            key: "persist",
+            label: "保存脚本",
+            status: saved.ok ? "ok" : "error",
+            durationMs: Date.now() - persistStarted,
+            detail: saved.ok ? undefined : truncate(saved.error),
           });
           result = saved.ok
             ? { caseKey, ok: true, chars: written.code.length }
@@ -697,7 +753,15 @@ export async function generateScriptsForGroup(input: {
               ok: false,
               output: error instanceof Error ? error.message : String(error),
             }));
+          const verifyStarted = Date.now();
           let verdict = await check();
+          stages.push({
+            key: "verify",
+            label: "实跑校验",
+            status: verdict.ok ? "ok" : "error",
+            durationMs: Date.now() - verifyStarted,
+            detail: verdict.ok ? undefined : truncate(verdict.output),
+          });
           console.log(`[codegen] verify ${caseKey} ok=${verdict.ok}`);
           for (let attempt = 0; !verdict.ok && attempt < 2; attempt += 1) {
             if (!grounding && credentials) {
@@ -705,12 +769,19 @@ export async function generateScriptsForGroup(input: {
                 ...(item.observed?.steps ?? []).map((step) => step.pageUrl),
                 ...(item.observed?.touches ?? []).map((touch) => touch.pageUrl),
               ].filter((url): url is string => Boolean(url));
+              const groundingStarted = Date.now();
               grounding = await groundCasePages({
                 credentials,
                 steps: item.steps,
                 observedUrls,
                 needsLoggedOut,
               }).catch(() => "");
+              stages.push({
+                key: `reground-${attempt + 1}`,
+                label: `补充页面取证 #${attempt + 1}`,
+                status: grounding ? "ok" : "skipped",
+                durationMs: Date.now() - groundingStarted,
+              });
             }
             const repaired = await writeScript({
               item,
@@ -720,6 +791,13 @@ export async function generateScriptsForGroup(input: {
               model: generator.model,
               grounding,
               repair: { code, failure: verdict.output },
+            });
+            stages.push({
+              key: `repair-${attempt + 1}`,
+              label: `修复脚本 #${attempt + 1}`,
+              status: repaired.ok ? "ok" : "error",
+              durationMs: repaired.durationMs,
+              detail: truncate(repaired.error),
             });
             if (!repaired.ok || !repaired.code) {
               result = {
@@ -744,7 +822,15 @@ export async function generateScriptsForGroup(input: {
               result = { caseKey, ok: false, error: "repair did not save a script" };
               break;
             }
+            const reverifyStarted = Date.now();
             verdict = await check();
+            stages.push({
+              key: `reverify-${attempt + 1}`,
+              label: `再次校验 #${attempt + 1}`,
+              status: verdict.ok ? "ok" : "error",
+              durationMs: Date.now() - reverifyStarted,
+              detail: verdict.ok ? undefined : truncate(verdict.output),
+            });
             console.log(
               `[codegen] repair ${caseKey} attempt=${attempt + 1} ok=${verdict.ok}`,
             );
@@ -758,6 +844,11 @@ export async function generateScriptsForGroup(input: {
           }
         }
       }
+      result.model = generator.model ?? null;
+      result.stages = stages;
+      result.startedAt = new Date(caseStarted).toISOString();
+      result.finishedAt = new Date().toISOString();
+      result.durationMs = Date.now() - caseStarted;
       results.push(result);
     }
   };

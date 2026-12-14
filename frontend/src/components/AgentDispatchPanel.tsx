@@ -1,4 +1,5 @@
 import { createElement, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Activity,
   Bot,
@@ -47,7 +48,7 @@ import "./agent-dispatch.css";
 
 type Tone = "cyan" | "violet" | "emerald" | "amber" | "rose" | "blue";
 
-interface DispatchNodeData extends Record<string, unknown> {
+export interface DispatchNodeData extends Record<string, unknown> {
   label: string;
   role: string;
   status: RunStatus;
@@ -57,12 +58,17 @@ interface DispatchNodeData extends Record<string, unknown> {
   toolCount: number;
   runningTool?: string;
   duration?: string;
+  /** Overrides the role line (used by the test-run dispatch graph). */
+  sub?: string;
+  /** Overrides the model suffix (used by the test-run dispatch graph). */
+  subExtra?: string;
 }
 
-interface DispatchEdgeData extends Record<string, unknown> {
+export interface DispatchEdgeData extends Record<string, unknown> {
   active: boolean;
   error: boolean;
   delay: number;
+  label?: string;
 }
 
 function statusIcon(status: RunStatus, size = 11) {
@@ -160,17 +166,19 @@ function DispatchNode({ data }: NodeProps<Node<DispatchNodeData>>) {
       </span>
       <span className="dd-node-main">
         <span className="dd-node-top">
-          <strong>{data.label}</strong>
+          <strong title={data.label}>{data.label}</strong>
           <span className={`dd-status ${data.status}`}>
             {statusIcon(data.status, 10)}
           </span>
         </span>
         <span
           className="dd-node-sub"
-          title={`${data.isRoot ? "orchestrator" : data.role} · ${data.model ?? "inherit"}`}
+          title={`${data.sub ?? (data.isRoot ? "orchestrator" : data.role)} · ${
+            data.subExtra ?? data.model ?? "inherit"
+          }`}
         >
-          {data.isRoot ? "ORCHESTRATOR" : data.role.toUpperCase()}
-          <em>{shortModel(data.model)}</em>
+          {data.sub ?? (data.isRoot ? "ORCHESTRATOR" : data.role.toUpperCase())}
+          <em>{data.subExtra ?? shortModel(data.model)}</em>
         </span>
         <span className="dd-node-meta">
           <span className="dd-chip">
@@ -232,7 +240,7 @@ function DispatchEdge(props: EdgeProps) {
         y={labelY - 4}
         textAnchor="middle"
       >
-        RUN_SPECIALIST
+        {data.label ?? "RUN_SPECIALIST"}
       </text>
     </>
   );
@@ -240,6 +248,9 @@ function DispatchEdge(props: EdgeProps) {
 
 const nodeTypes = { dispatch: DispatchNode };
 const edgeTypes = { dispatch: DispatchEdge };
+
+export const dispatchNodeTypes = nodeTypes;
+export const dispatchEdgeTypes = edgeTypes;
 
 function graphFor(parsed: ParsedDispatch, now: number) {
   const runs = parsed.order
@@ -336,7 +347,19 @@ export function AgentDispatchPanel({
   sessionId?: string;
 }) {
   const parsed = useMemo(() => parseDispatch(events), [events]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedId = searchParams.get("agent");
+  const setSelectedId = (runId: string | null) => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (runId) next.set("agent", runId);
+        else next.delete("agent");
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const [openTools, setOpenTools] = useState<Record<string, boolean>>({});
   const [now, setNow] = useState(() => Date.now());
   const { nodes, edges, root, row, visible } = graphFor(parsed, now);

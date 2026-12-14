@@ -1372,7 +1372,15 @@ body.resizing-columns, body.resizing-columns * {
 .run-success-actions .secondary-button { display: inline-flex; align-items: center; gap: 6px; }
 .run-header-card {
   border: 1px solid var(--border); border-radius: 10px;
-  overflow: hidden; margin-bottom: 16px; background: var(--card);
+  margin-bottom: 16px; background: var(--card);
+}
+.run-header-card > :first-child {
+  border-top-left-radius: 9px;
+  border-top-right-radius: 9px;
+}
+.run-header-card > :last-child {
+  border-bottom-left-radius: 9px;
+  border-bottom-right-radius: 9px;
 }
 .run-header-summary {
   padding: 14px 18px; background: var(--seg);

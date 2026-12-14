@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   BookOpen,
   Bot,
@@ -223,7 +224,19 @@ export function AgentSettingsPanel({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [catalog, setCatalog] = useState<AgentCatalogResponse | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedId = searchParams.get("agent");
+  const setSelectedId = (agentId: string | null) => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (agentId) next.set("agent", agentId);
+        else next.delete("agent");
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const [draft, setDraft] = useState<AgentSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);

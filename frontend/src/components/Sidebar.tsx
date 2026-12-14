@@ -33,6 +33,7 @@ import type { SessionRow } from "../data/mock";
 import { useNavigate } from "react-router-dom";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
+import { projectViewPath } from "../project-route";
 
 const GUIDE_HIDDEN_KEY = "reintest:guideHidden";
 const CHECKLIST_TASKS = ["选择第一个项目", "运行第一次测试", "关联代码仓", "确认团队权限"];
@@ -796,7 +797,7 @@ export function Sidebar({
                     if (item.runId && item.projectId) {
                       navigate(`/projects/${item.projectId}/runs/${item.runId}`);
                     } else if (item.projectId) {
-                      navigate(`/projects/${item.projectId}?page=activity`);
+                      navigate(projectViewPath(item.projectId, { kind: "activity" }));
                     }
                   }}
                 >

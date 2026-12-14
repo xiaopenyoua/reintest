@@ -2,6 +2,7 @@ import { TeamApiError } from "./errors.js";
 import { teamEnv } from "./env.js";
 import type {
   TeamCasePayload,
+  TeamCaseRef,
   TeamProject,
   TeamReportPayload,
   TeamRunPayload,
@@ -108,6 +109,15 @@ export function fetchProjects(
 
 function qaBase(projectId: string): string {
   return `/api/v1/project/${encodeURIComponent(projectId)}/qa`;
+}
+
+/** GET /api/v1/project/:id/qa/cases — live cases visible in team. */
+export function fetchCases(
+  token: string,
+  workspaceSlug: string,
+  projectId: string,
+): Promise<TeamCaseRef[]> {
+  return request(`${qaBase(projectId)}/cases`, { token, workspaceSlug });
 }
 
 export function syncCase(

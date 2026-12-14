@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowDown,
@@ -48,12 +48,21 @@ import type {
   SessionEvent,
 } from "@reintest/shared";
 import { authFetch } from "../keycloak";
+import {
+  parseProjectPath,
+  projectBasePath,
+  projectViewPath,
+  type ProjectCaseTab,
+  type ProjectPanelTab,
+  type ProjectView,
+} from "../project-route";
 import { useAppData } from "../app-data";
 import { Composer } from "../components/Composer";
 import { SLASH_COMMANDS } from "../commands";
 import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
 import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
+import { RunDispatchView } from "../components/RunDispatchView";
 import { EnvironmentDialog } from "../components/EnvironmentDialog";
 import {
   EditEnvironmentDialog,
@@ -79,6 +88,49 @@ import {
 } from "../pending";
 import { mockQuestionPending, type PlanGroup, type SessionRow } from "../data/mock";
 import { mockDispatchEvents } from "../data/mock-dispatch";
+
+/** 页面内筛选/视图用 query 参数表达；默认值不写进 URL，切换用 replace 不污染历史。 */
+function useViewParam(
+  name: string,
+  fallback: string,
+  allowed: readonly string[],
+): [string, (value: string) => void] {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const raw = searchParams.get(name);
+  const value = raw && allowed.includes(raw) ? raw : fallback;
+  const setValue = useCallback(
+    (next: string) => {
+      setSearchParams(
+        (previous) => {
+          const params = new URLSearchParams(previous);
+          if (next === fallback) params.delete(name);
+          else params.set(name, next);
+          return params;
+        },
+        { replace: true },
+      );
+    },
+    [name, fallback, setSearchParams],
+  );
+  return [value, setValue];
+}
+
+const CASE_STATUS_TABS = [
+  "all",
+  "planned",
+  "generated",
+  "running",
+  "passed",
+  "failed",
+  "blocked",
+] as const;
+const RUN_STATUS_FILTERS = ["all", "completed", "failed", "running"] as const;
+const RUN_SOURCE_FILTERS = ["all", "manual", "schedule", "api"] as const;
+const RUN_SORT_DIRS = ["desc", "asc"] as const;
+const INSIGHT_TABS = ["all", "covered", "planned", "gap"] as const;
+const RUN_VIEWS = ["map", "list", "dispatch"] as const;
+const CASE_RESULT_TABS = ["analysis", "runlog", "console"] as const;
+const CASE_VIEWS = ["replay", "recording"] as const;
 
 interface ProjectPageProps {
   projectId?: string;
@@ -231,9 +283,9 @@ function RunsPanel({
 }) {
   const [rows, setRows] = useState<PanelRunRow[]>([]);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [sourceFilter, setSourceFilter] = useState("all");
-  const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
+  const [statusFilter, setStatusFilter] = useViewParam("status", "all", RUN_STATUS_FILTERS);
+  const [sourceFilter, setSourceFilter] = useViewParam("source", "all", RUN_SOURCE_FILTERS);
+  const [sortDir, setSortDir] = useViewParam("sort", "desc", RUN_SORT_DIRS);
   const [filterOpen, setFilterOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const filterRef = useRef<HTMLDivElement | null>(null);
@@ -392,7 +444,7 @@ function RunsPanel({
           <button
             type="button"
             className="runs-sort-button"
-            onClick={() => setSortDir((value) => (value === "desc" ? "asc" : "desc"))}
+            onClick={() => setSortDir(sortDir === "desc" ? "asc" : "desc")}
           >
             运行
             {sortDir === "desc" ? <ArrowDown size={12} /> : <ArrowUp size={12} />}
@@ -482,10 +534,11 @@ function RunPanel({
   const [detail, setDetail] = useState<ExecutionDetail | null>(null);
   const [busy, setBusy] = useState(false);
   const [rerunOpen, setRerunOpen] = useState(false);
-  const [view, setView] = useState<"map" | "list">("map");
+  const [view, setView] = useViewParam("view", "map", RUN_VIEWS);
   const [hoverCaseKey, setHoverCaseKey] = useState<string | null>(null);
   const [selectedPage, setSelectedPage] = useState<string | null>(null);
   const [selectedElement, setSelectedElement] = useState<string | null>(null);
+  const sessionId = useProjectSessionId();
 
   useEffect(() => {
     setSelectedPage(null);
@@ -646,7 +699,11 @@ function RunPanel({
       const created = (await response.json()) as { executionId: string };
       // 重跑后留在当前运行面板，只切换 runId，不再跳到独立运行详情页。
       navigate(
-        `/projects/${detail.execution.projectId}?page=run&runId=${created.executionId}`,
+        projectViewPath(detail.execution.projectId, {
+          kind: "run",
+          runId: created.executionId,
+          sessionId,
+        }),
         { replace: true },
       );
     } finally {
@@ -655,7 +712,11 @@ function RunPanel({
   };
 
   return (
-    <div className="panel-body run-tab-panel">
+    <div
+      className={`panel-body run-tab-panel ${
+        view === "dispatch" ? "run-tab-panel--dispatch" : ""
+      }`}
+    >
       <div className="run-header-card">
         {running && detail ? (
           <>
@@ -672,7 +733,10 @@ function RunPanel({
                   className="secondary-button"
                   onClick={() =>
                     navigate(
-                      `/projects/${detail.execution.projectId}?page=testCases`,
+                      projectViewPath(detail.execution.projectId, {
+                        kind: "testCases",
+                        sessionId,
+                      }),
                     )
                   }
                 >
@@ -852,7 +916,10 @@ function RunPanel({
                 onClick={() =>
                   detail &&
                   navigate(
-                    `/projects/${detail.execution.projectId}?page=testCases`,
+                    projectViewPath(detail.execution.projectId, {
+                      kind: "testCases",
+                      sessionId,
+                    }),
                   )
                 }
               >
@@ -880,10 +947,20 @@ function RunPanel({
         >
           地图视图
         </button>
+        <button
+          role="tab"
+          aria-selected={view === "dispatch"}
+          className={`run-view-tab ${view === "dispatch" ? "active" : ""}`}
+          onClick={() => setView("dispatch")}
+        >
+          运行调度
+        </button>
       </div>
 
       {detail ? (
-        view === "map" ? (
+        view === "dispatch" ? (
+          <RunDispatchView detail={detail} now={now} />
+        ) : view === "map" ? (
           <div className="run-live-layout">
             <RunMap
               runId={runId}
@@ -995,8 +1072,84 @@ interface PanelPageState {
     | "settings";
   runId?: string;
   caseKey?: string;
+  caseTab?: ProjectCaseTab;
   settingsTab?: "general" | "environment" | "behavior" | "testFiles" | "notifications";
   label?: string;
+}
+
+function panelPageIdFor(view: ProjectView): string | null {
+  switch (view.kind) {
+    case "panel":
+      return null;
+    case "sources":
+      return "sources";
+    case "runs":
+      return "runs";
+    case "run":
+      return `run:${view.runId}`;
+    case "testCases":
+      return "testCases";
+    case "testCase":
+      return `case:${view.caseKey}`;
+    case "insights":
+      return "insights";
+    case "activity":
+      return "activity";
+    case "settings":
+      return "settings";
+  }
+}
+
+function panelPageFromView(view: ProjectView): PanelPageState | null {
+  const id = panelPageIdFor(view);
+  if (!id) return null;
+  if (view.kind === "run") return { id, kind: "run", runId: view.runId };
+  if (view.kind === "testCase") {
+    return { id, kind: "testCase", caseKey: view.caseKey, caseTab: view.caseTab };
+  }
+  if (view.kind === "settings") {
+    return { id, kind: "settings", settingsTab: view.settingsTab ?? "general" };
+  }
+  if (view.kind === "sources") return { id, kind: "sources" };
+  if (view.kind === "runs") return { id, kind: "runs" };
+  if (view.kind === "testCases") return { id, kind: "testCases" };
+  if (view.kind === "insights") return { id, kind: "insights" };
+  if (view.kind === "activity") return { id, kind: "activity" };
+  return null;
+}
+
+function useProjectSessionId(): string | undefined {
+  const location = useLocation();
+  return useMemo(
+    () => parseProjectPath(location.pathname)?.sessionId,
+    [location.pathname],
+  );
+}
+
+function viewFromPanelPage(
+  page: PanelPageState,
+  sessionId?: string,
+): ProjectView | null {
+  switch (page.kind) {
+    case "sources":
+      return { kind: "sources", sessionId };
+    case "runs":
+      return { kind: "runs", sessionId };
+    case "run":
+      return page.runId ? { kind: "run", runId: page.runId, sessionId } : null;
+    case "testCases":
+      return { kind: "testCases", sessionId };
+    case "testCase":
+      return page.caseKey
+        ? { kind: "testCase", caseKey: page.caseKey, caseTab: page.caseTab, sessionId }
+        : null;
+    case "insights":
+      return { kind: "insights", sessionId };
+    case "activity":
+      return { kind: "activity", sessionId };
+    case "settings":
+      return { kind: "settings", settingsTab: page.settingsTab, sessionId };
+  }
 }
 
 interface ProjectCaseRow {
@@ -1150,19 +1303,20 @@ function PanelPageSummary({
 function ProjectSettingsPanel({
   projectId,
   projectName,
-  initialTab,
+  tab,
+  onTabChange,
   onEnvironmentsChanged,
   onEnvironmentActivated,
 }: {
   projectId?: string;
   projectName: string;
-  initialTab?: "general" | "environment" | "behavior" | "testFiles" | "notifications";
+  tab: "general" | "environment" | "behavior" | "testFiles" | "notifications";
+  onTabChange: (
+    tab: "general" | "environment" | "behavior" | "testFiles" | "notifications",
+  ) => void;
   onEnvironmentsChanged?: () => void;
   onEnvironmentActivated?: (environmentId: string) => void;
 }) {
-  const [tab, setTab] = useState<
-    "general" | "environment" | "behavior" | "testFiles" | "notifications"
-  >(initialTab ?? "general");
   const [behavior, setBehavior] = useState({
     autoRunOnApply: false,
     retries: 0,
@@ -1174,10 +1328,6 @@ function ProjectSettingsPanel({
   const [editingEnvironment, setEditingEnvironment] = useState<
     EnvironmentRecord | null | undefined
   >(undefined);
-
-  useEffect(() => {
-    if (initialTab) setTab(initialTab);
-  }, [initialTab]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -1233,7 +1383,7 @@ function ProjectSettingsPanel({
           role="tab"
           aria-selected={tab === "general"}
           className={`test-cases-tab ${tab === "general" ? "active" : ""}`}
-          onClick={() => setTab("general")}
+          onClick={() => onTabChange("general")}
         >
           常规
         </button>
@@ -1241,7 +1391,7 @@ function ProjectSettingsPanel({
           role="tab"
           aria-selected={tab === "environment"}
           className={`test-cases-tab ${tab === "environment" ? "active" : ""}`}
-          onClick={() => setTab("environment")}
+          onClick={() => onTabChange("environment")}
         >
           环境
         </button>
@@ -1249,7 +1399,7 @@ function ProjectSettingsPanel({
           role="tab"
           aria-selected={tab === "behavior"}
           className={`test-cases-tab ${tab === "behavior" ? "active" : ""}`}
-          onClick={() => setTab("behavior")}
+          onClick={() => onTabChange("behavior")}
         >
           运行行为
         </button>
@@ -1257,7 +1407,7 @@ function ProjectSettingsPanel({
           role="tab"
           aria-selected={tab === "testFiles"}
           className={`test-cases-tab ${tab === "testFiles" ? "active" : ""}`}
-          onClick={() => setTab("testFiles")}
+          onClick={() => onTabChange("testFiles")}
         >
           测试文件
         </button>
@@ -1265,7 +1415,7 @@ function ProjectSettingsPanel({
           role="tab"
           aria-selected={tab === "notifications"}
           className={`test-cases-tab ${tab === "notifications" ? "active" : ""}`}
-          onClick={() => setTab("notifications")}
+          onClick={() => onTabChange("notifications")}
         >
           通知
         </button>
@@ -1629,9 +1779,7 @@ function InsightsPanel({ projectId }: { projectId?: string }) {
     Array<{ id: string; status: string; passed: number; failed: number; total: number; createdAt: string }>
   >([]);
   const [cases, setCases] = useState<ProjectCaseRow[]>([]);
-  const [coverageTab, setCoverageTab] = useState<"all" | "covered" | "planned" | "gap">(
-    "all",
-  );
+  const [coverageTab, setCoverageTab] = useViewParam("tab", "all", INSIGHT_TABS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1934,12 +2082,16 @@ function InsightsPanel({ projectId }: { projectId?: string }) {
 function TestCasePanel({
   projectId,
   caseKey,
+  caseTab,
+  onCaseTabChange,
   onDeleted,
   onOpenRun,
   environmentId: activeEnvironmentId,
 }: {
   projectId?: string;
   caseKey: string;
+  caseTab?: ProjectCaseTab;
+  onCaseTabChange?: (tab: ProjectCaseTab) => void;
   onDeleted: () => void;
   onOpenRun: (runId: string, createdAt: string) => void;
   environmentId?: string;
@@ -1977,9 +2129,12 @@ function TestCasePanel({
   const [codeGeneratedAt, setCodeGeneratedAt] = useState<string | null>(null);
   const [codeLoading, setCodeLoading] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"preview" | "code" | "history">("preview");
-  const [resultTab, setResultTab] = useState<"analysis" | "runlog" | "console">("analysis");
-  const [view, setView] = useState<"replay" | "recording">("replay");
+  const [tab, setTab] = useState<ProjectCaseTab>(caseTab ?? "preview");
+  useEffect(() => {
+    if (caseTab) setTab(caseTab);
+  }, [caseTab]);
+  const [resultTab, setResultTab] = useViewParam("result", "analysis", CASE_RESULT_TABS);
+  const [view, setView] = useViewParam("view", "replay", CASE_VIEWS);
   const [speed, setSpeed] = useState(1);
   const [latest, setLatest] = useState<{
     runId: string;
@@ -2905,7 +3060,11 @@ function TestCasePanel({
             role="tab"
             aria-selected={tab === entry.key}
             className={`run-view-tab ${tab === entry.key ? "active" : ""}`}
-            onClick={() => setTab(entry.key as typeof tab)}
+            onClick={() => {
+              const next = entry.key as ProjectCaseTab;
+              setTab(next);
+              onCaseTabChange?.(next);
+            }}
           >
             {entry.label}
           </button>
@@ -3462,7 +3621,7 @@ function TestCasesPanel({
   const [cases, setCases] = useState<ProjectCaseRow[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [statusTab, setStatusTab] = useState("all");
+  const [statusTab, setStatusTab] = useViewParam("status", "all", CASE_STATUS_TABS);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [sortKey, setSortKey] = useState<"caseKey" | "status" | "name" | "priority">("caseKey");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -7150,21 +7309,20 @@ export function ProjectPage({
 }: ProjectPageProps) {
   const data = useAppData();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const [pages, setPages] = useState<PanelPageState[]>([]);
   const [pagesReady, setPagesReady] = useState(false);
-  const [activePage, setActivePage] = useState<string | null>(null);
-  const requestedTab = searchParams.get("tab");
-  const initialTab =
-    requestedTab === "setup" ||
-    requestedTab === "exploration" ||
-    requestedTab === "plan" ||
-    (requestedTab === "agents" && mode === "session")
-      ? requestedTab
+  const parsedView = useMemo(
+    () => parseProjectPath(location.pathname)?.view,
+    [location.pathname],
+  );
+  const view: ProjectView = parsedView ?? { kind: "panel", panel: "setup" };
+  const activePage = panelPageIdFor(view);
+  const lastPanelTabRef = useRef<ProjectPanelTab>("setup");
+  const panelTab: ProjectPanelTab =
+    view.kind === "panel" && (mode === "session" || view.panel !== "agents")
+      ? view.panel
       : "setup";
-  const [panelTab, setPanelTab] = useState<
-    "setup" | "exploration" | "plan" | "agents"
-  >(initialTab);
   const [value, setValue] = useState("");
   const [agentModel, setAgentModel] = useState("");
   const [composerAttachments, setComposerAttachments] = useState<ComposerAttachment[]>([]);
@@ -7218,7 +7376,11 @@ export function ProjectPage({
           .join("\n")}`
       : text;
   const [collapsed, setCollapsed] = useState(
-    () => mode === "session" && !searchParams.get("page"),
+    () =>
+      mode === "session" &&
+      view.kind === "panel" &&
+      view.panel === "setup" &&
+      !/\/setup\/?$/.test(location.pathname),
   );
   const [chatWidth, setChatWidth] = useState(() => {
     const saved = Number(window.localStorage.getItem("reintest:chatWidth"));
@@ -7296,24 +7458,47 @@ export function ProjectPage({
   const [dismissedPlanVersions, setDismissedPlanVersions] = useState<string[]>([]);
   const panelSeqRef = useRef(0);
 
-  const openPage = useCallback((page: PanelPageState) => {
-    setPages((previous) =>
-      previous.some((item) => item.id === page.id) ? previous : [...previous, page],
-    );
-    setActivePage(page.id);
-    setCollapsed(false);
-  }, []);
+  const openPage = useCallback(
+    (page: PanelPageState) => {
+      setPages((previous) =>
+        previous.some((item) => item.id === page.id)
+          ? previous.map((item) =>
+              item.id === page.id
+                ? { ...item, ...page, label: page.label ?? item.label }
+                : item,
+            )
+          : [...previous, page],
+      );
+      setCollapsed(false);
+      if (!projectId) return;
+      const target = viewFromPanelPage(page, sessionId);
+      if (target) navigate(projectViewPath(projectId, target));
+    },
+    [projectId, sessionId, navigate],
+  );
+
+  const openPanel = useCallback(
+    (panel: ProjectPanelTab, replace = false) => {
+      setCollapsed(false);
+      if (!projectId) return;
+      navigate(projectViewPath(projectId, { kind: "panel", panel, sessionId }), {
+        replace,
+      });
+    },
+    [projectId, sessionId, navigate],
+  );
 
   const closePage = (id: string) => {
     setPages((previous) => previous.filter((item) => item.id !== id));
-    setActivePage((current) => (current === id ? null : current));
-    const param = searchParams.get("page");
-    if (param && (id === param || (param === "run" && id.startsWith("run:")))) {
-      const next = new URLSearchParams(searchParams);
-      next.delete("page");
-      next.delete("runId");
-      setSearchParams(next, { replace: true });
-    }
+    if (id !== activePage || !projectId) return;
+    navigate(
+      projectViewPath(projectId, {
+        kind: "panel",
+        panel: lastPanelTabRef.current,
+        sessionId,
+      }),
+      { replace: true },
+    );
   };
 
   const pageLabel = (page: PanelPageState): string => {
@@ -7335,10 +7520,7 @@ export function ProjectPage({
       const raw = sessionStorage.getItem(`reintest:pages:${projectId}`);
       if (raw) {
         const parsed = JSON.parse(raw) as PanelPageState[];
-        if (Array.isArray(parsed) && parsed.length) {
-          setPages(parsed);
-          setActivePage(parsed[0]!.id);
-        }
+        if (Array.isArray(parsed) && parsed.length) setPages(parsed);
       }
     } catch {
       // ignore malformed state
@@ -7362,22 +7544,25 @@ export function ProjectPage({
   }, [pages, projectId, pagesReady]);
 
   useEffect(() => {
-    const param = searchParams.get("page");
-    const runParam = searchParams.get("runId");
-    if (param === "sources") openPage({ id: "sources", kind: "sources" });
-    else if (param === "runs") openPage({ id: "runs", kind: "runs" });
-    else if (param === "testCases") openPage({ id: "testCases", kind: "testCases" });
-    else if (param === "insights") openPage({ id: "insights", kind: "insights" });
-    else if (param === "activity") openPage({ id: "activity", kind: "activity" });
-    else if (param === "settings") openPage({ id: "settings", kind: "settings" });
-    else if (param === "run" && runParam)
-      openPage({ id: `run:${runParam}`, kind: "run", runId: runParam, label: "运行" });
-  }, [searchParams, openPage]);
+    if (view.kind === "panel") lastPanelTabRef.current = view.panel;
+  }, [view]);
+
+  useEffect(() => {
+    if (activePage) setCollapsed(false);
+  }, [activePage]);
+
+  // 直接访问/刷新某个页面时，把它补进打开的 tab 列表。
+  useEffect(() => {
+    if (!projectId || !pagesReady) return;
+    const page = panelPageFromView(view);
+    if (!page) return;
+    setPages((previous) =>
+      previous.some((item) => item.id === page.id) ? previous : [...previous, page],
+    );
+  }, [projectId, pagesReady, view]);
 
   const renderActivePage = () => {
-    const page = pages.find((item) => item.id === activePage);
-    if (!page) return null;
-    if (page.kind === "sources") {
+    if (view.kind === "sources") {
       return (
         <SourcesPanel
           repoSummary={repoSummary}
@@ -7386,24 +7571,27 @@ export function ProjectPage({
         />
       );
     }
-    if (page.kind === "settings") {
+    if (view.kind === "settings") {
       return (
         <ProjectSettingsPanel
           projectId={projectId}
           projectName={projectName}
-          initialTab={page.settingsTab}
+          tab={view.settingsTab ?? "general"}
+          onTabChange={(settingsTab) =>
+            openPage({ id: "settings", kind: "settings", settingsTab })
+          }
           onEnvironmentsChanged={() => setEnvironmentRefresh((value) => value + 1)}
           onEnvironmentActivated={changeEnvironment}
         />
       );
     }
-    if (page.kind === "activity") {
+    if (view.kind === "activity") {
       return <ProjectActivityPanel projectId={projectId} />;
     }
-    if (page.kind === "insights") {
+    if (view.kind === "insights") {
       return <InsightsPanel projectId={projectId} />;
     }
-    if (page.kind === "testCases") {
+    if (view.kind === "testCases") {
       return (
         <TestCasesPanel
           projectId={projectId}
@@ -7423,10 +7611,7 @@ export function ProjectPage({
               })}`,
             })
           }
-          onEditPlan={() => {
-            setActivePage(null);
-            setPanelTab("plan");
-          }}
+          onEditPlan={() => openPanel("plan")}
           onRunAll={() =>
             void handleApplyPlan(true, realPlanVersionId, undefined, true)
           }
@@ -7444,13 +7629,22 @@ export function ProjectPage({
         />
       );
     }
-    if (page.kind === "testCase" && page.caseKey) {
+    if (view.kind === "testCase") {
       return (
         <TestCasePanel
           projectId={projectId}
-          caseKey={page.caseKey}
+          caseKey={view.caseKey}
+          caseTab={view.caseTab}
+          onCaseTabChange={(caseTab) =>
+            openPage({
+              id: `case:${view.caseKey}`,
+              kind: "testCase",
+              caseKey: view.caseKey,
+              caseTab,
+            })
+          }
           environmentId={applyEnvironmentId}
-          onDeleted={() => closePage(page.id)}
+          onDeleted={() => closePage(activePage ?? "")}
           onOpenRun={(runId, createdAt) =>
             openPage({
               id: `run:${runId}`,
@@ -7465,7 +7659,7 @@ export function ProjectPage({
         />
       );
     }
-    if (page.kind === "runs") {
+    if (view.kind === "runs") {
       return (
         <RunsPanel
           projectId={projectId}
@@ -7483,9 +7677,10 @@ export function ProjectPage({
         />
       );
     }
-    return page.runId ? (
+    if (view.kind !== "run") return null;
+    return (
       <RunPanel
-        runId={page.runId}
+        runId={view.runId}
         onOpenCase={(caseKey, title) =>
           openPage({
             id: `case:${caseKey}`,
@@ -7495,7 +7690,7 @@ export function ProjectPage({
           })
         }
       />
-    ) : null;
+    );
   };
 
   const isRealSession = !isPreview && mode === "session" && Boolean(sessionId);
@@ -7708,11 +7903,11 @@ export function ProjectPage({
     panelSeqRef.current = last.seq;
     const tab = last.payload.tab;
     if (tab === "setup" || tab === "exploration" || tab === "plan") {
-      setPanelTab(tab);
+      openPanel(tab, true);
     }
     if (last.payload.expanded === false) setCollapsed(true);
     if (last.payload.expanded === true) setCollapsed(false);
-  }, [events]);
+  }, [events, openPanel]);
 
   const displayPlan = isPreview ? plan : realPlan;
 
@@ -7842,7 +8037,11 @@ export function ProjectPage({
           {
             id: `plan-${Date.now()}`,
             text: `已保存 ${count} 条测试用例，Agent 正在总结…`,
-            href: `/projects/${projectId}?tab=plan`,
+            href: projectViewPath(projectId!, {
+              kind: "panel",
+              panel: "plan",
+              sessionId,
+            }),
             label: "查看计划",
           },
         ]);
@@ -8058,12 +8257,10 @@ export function ProjectPage({
   };
 
   useEffect(() => {
-    setPanelTab(initialTab);
-  }, [mode, requestedTab]);
-
-  useEffect(() => {
-    if (mode !== "session" && panelTab === "agents") setPanelTab("setup");
-  }, [mode, panelTab]);
+    if (mode !== "session" && view.kind === "panel" && view.panel === "agents") {
+      openPanel("setup", true);
+    }
+  }, [mode, view, openPanel]);
 
   const latestProposal = [...events]
     .reverse()
@@ -8244,10 +8441,7 @@ export function ProjectPage({
                 onRetry={(item) =>
                   retrySend({ raw: item.raw, attachments: item.attachments })
                 }
-                onViewBrowser={() => {
-                  setPanelTab("exploration");
-                  setCollapsed(false);
-                }}
+                onViewBrowser={() => openPanel("exploration")}
               />
             )}
             {activePlanProposal && (
@@ -8259,10 +8453,7 @@ export function ProjectPage({
                 <div className="plan-change-actions">
                   <button
                     className="secondary-button"
-                    onClick={() => {
-                      setPanelTab("plan");
-                      setCollapsed(false);
-                    }}
+                    onClick={() => openPanel("plan")}
                   >
                     查看变更
                   </button>
@@ -8295,7 +8486,7 @@ export function ProjectPage({
                   busy={isPreview ? false : pendingState.busy}
                   error={isPreview ? null : pendingState.error}
                   overrides={overrides}
-                  onReview={() => setPanelTab("setup")}
+                  onReview={() => openPanel("setup")}
                   onConfirm={() => void handleConfirm()}
                   onReject={() => void handleReject()}
                   onAnswer={(payload) => void handleAnswer(payload)}
@@ -8390,10 +8581,7 @@ export function ProjectPage({
               className={`panel-tab icon-only ${panelTab === "setup" && !activePage ? "active" : ""}`}
               title="设置"
               aria-label="设置"
-              onClick={() => {
-                setActivePage(null);
-                setPanelTab("setup");
-              }}
+              onClick={() => openPanel("setup")}
             >
               <LayoutGrid size={15} />
             </button>
@@ -8401,10 +8589,7 @@ export function ProjectPage({
               className={`panel-tab icon-only ${panelTab === "exploration" && !activePage ? "active" : ""}`}
               title={isRunning ? "探索，Agent 正在这里工作" : "探索"}
               aria-label="探索"
-              onClick={() => {
-                setActivePage(null);
-                setPanelTab("exploration");
-              }}
+              onClick={() => openPanel("exploration")}
             >
               <Compass size={15} />
               {isRunning && <span className="tab-live-dot" />}
@@ -8413,10 +8598,7 @@ export function ProjectPage({
               className={`panel-tab icon-only ${panelTab === "plan" && !activePage ? "active" : ""}`}
               title="计划"
               aria-label="计划"
-              onClick={() => {
-                setActivePage(null);
-                setPanelTab("plan");
-              }}
+              onClick={() => openPanel("plan")}
             >
               <ListTree size={15} />
               {displayPlan.length > 0 && realPlanStatus === "proposed" && (
@@ -8430,10 +8612,7 @@ export function ProjectPage({
                 className={`panel-tab icon-only ${panelTab === "agents" && !activePage ? "active" : ""}`}
                 title="Agent 调度"
                 aria-label="Agent 调度"
-                onClick={() => {
-                  setActivePage(null);
-                  setPanelTab("agents");
-                }}
+                onClick={() => openPanel("agents")}
               >
                 <Network size={15} />
                 {isRunning && <span className="tab-live-dot" />}
@@ -8451,7 +8630,7 @@ export function ProjectPage({
                   className="panel-page-label"
                   role="tab"
                   aria-selected={activePage === page.id}
-                  onClick={() => setActivePage(page.id)}
+                  onClick={() => openPage(page)}
                 >
                   {pageLabel(page)}
                 </button>
@@ -8483,44 +8662,25 @@ export function ProjectPage({
                       key: "sources",
                       label: "来源",
                       hint: "Agent 理解你的应用所读的内容。来源越好，测试越好。",
-                      run: () => {
-                        const next = new URLSearchParams(searchParams);
-                        next.set("page", "sources");
-                        setSearchParams(next, { replace: true });
-                      },
+                      run: () => openPage({ id: "sources", kind: "sources" }),
                     },
                     {
                       key: "testCases",
                       label: "测试用例",
                       hint: "按使用场景分组的所有测试，以及它们的最新结果。",
-                      run: () => {
-                        openPage({ id: "testCases", kind: "testCases" });
-                        const next = new URLSearchParams(searchParams);
-                        next.set("page", "testCases");
-                        setSearchParams(next, { replace: true });
-                      },
+                      run: () => openPage({ id: "testCases", kind: "testCases" }),
                     },
                     {
                       key: "testRuns",
                       label: "测试运行",
                       hint: "历史运行。打开一次查看结果或重新运行。",
-                      run: () => {
-                        openPage({ id: "runs", kind: "runs" });
-                        const next = new URLSearchParams(searchParams);
-                        next.set("page", "runs");
-                        setSearchParams(next, { replace: true });
-                      },
+                      run: () => openPage({ id: "runs", kind: "runs" }),
                     },
                     {
                       key: "insights",
                       label: "洞察",
                       hint: "这个项目的测试进行得如何，以及下一步该做什么。",
-                      run: () => {
-                        openPage({ id: "insights", kind: "insights" });
-                        const next = new URLSearchParams(searchParams);
-                        next.set("page", "insights");
-                        setSearchParams(next, { replace: true });
-                      },
+                      run: () => openPage({ id: "insights", kind: "insights" }),
                     },
                   ].map((item) => (
                     <button
@@ -8592,7 +8752,7 @@ export function ProjectPage({
             environmentCount={environmentCount}
             onManageSettings={(tab) =>
               openPage({
-                id: `settings:${tab}`,
+                id: "settings",
                 kind: "settings",
                 settingsTab: tab,
                 label: "设置",

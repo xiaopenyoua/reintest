@@ -17,7 +17,10 @@ import { env } from "./env.js";
 import { createReintestSession } from "./session.js";
 import { appendAgentEvent } from "./pending.js";
 import { loadWorkspaceAgents, pickOrchestrator } from "./agents/registry.js";
-import { generateScriptsForGroup } from "./agents/codegen.js";
+import {
+  generateScriptsForGroup,
+  type CodegenGroupResult,
+} from "./agents/codegen.js";
 import { loadEnvironmentContext } from "./environment-context.js";
 import {
   summarizeMessage,
@@ -331,6 +334,7 @@ interface CodegenJob {
   projectId: string;
   executionId: string;
   groupKey: string;
+  chainId?: string;
   baseUrl: string;
   environmentId?: string | null;
   force?: boolean;
@@ -377,6 +381,30 @@ async function failCodegenCase(
   }
 }
 
+async function writeCodegenStats(
+  executionId: string,
+  entries: Record<string, Record<string, unknown>>,
+): Promise<void> {
+  if (!Object.keys(entries).length) return;
+  await db
+    .execute(
+      sql`
+        update executions
+        set stats = jsonb_set(
+          coalesce(stats, '{}'::jsonb),
+          '{codegen}',
+          coalesce(stats -> 'codegen', '{}'::jsonb) || ${JSON.stringify(entries)}::jsonb,
+          true
+        ),
+        updated_at = now()
+        where id = ${executionId}
+      `,
+    )
+    .catch((error) => {
+      console.error("[agent] failed to persist codegen stats", error);
+    });
+}
+
 async function handleCodegen(job: CodegenJob): Promise<void> {
   await db
     .update(executions)
@@ -384,13 +412,31 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
     .where(eq(executions.id, job.executionId))
     .catch(() => undefined);
 
+  const codegenStartedAt = new Date().toISOString();
+  await writeCodegenStats(
+    job.executionId,
+    Object.fromEntries(
+      job.cases.map((item, index) => [
+        item.caseKey,
+        {
+          status: "running",
+          startedAt: codegenStartedAt,
+          chainId: job.chainId ?? job.groupKey,
+          groupKey: job.groupKey,
+          orderIndex: index,
+          chainSize: job.cases.length,
+        },
+      ]),
+    ),
+  );
+
   const results = await generateScriptsForGroup({
     workspaceId: job.workspaceId,
     projectId: job.projectId,
     caseKeys: job.cases.map((item) => item.caseKey),
     force: Boolean(job.force),
     environmentId: job.environmentId,
-  }).catch((error) => {
+  }).catch((error): CodegenGroupResult[] => {
     const message = error instanceof Error ? error.message : String(error);
     return job.cases.map((item) => ({
       caseKey: item.caseKey,
@@ -398,6 +444,30 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
       error: message,
     }));
   });
+
+  await writeCodegenStats(
+    job.executionId,
+    Object.fromEntries(
+      results.map((item) => [
+        item.caseKey,
+        {
+          status: item.ok ? (item.reused ? "reused" : "done") : "error",
+          chainId: job.chainId ?? job.groupKey,
+          groupKey: job.groupKey,
+          orderIndex: job.cases.findIndex((entry) => entry.caseKey === item.caseKey),
+          chainSize: job.cases.length,
+          reused: item.reused ?? false,
+          model: item.model ?? null,
+          error: item.error ?? null,
+          chars: item.chars ?? 0,
+          stages: item.stages ?? [],
+          startedAt: item.startedAt ?? codegenStartedAt,
+          finishedAt: item.finishedAt ?? new Date().toISOString(),
+          durationMs: item.durationMs ?? null,
+        },
+      ]),
+    ),
+  );
 
   const failed = job.cases.filter(
     (item) => !results.find((entry) => entry.caseKey === item.caseKey)?.ok,

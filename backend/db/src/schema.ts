@@ -668,7 +668,7 @@ export const teamSyncOutbox = pgTable(
   },
   (t) => [
     uniqueIndex("team_sync_outbox_pending_uq")
-      .on(t.entityType, t.entityId, t.operation)
+      .on(t.entityType, t.entityId, t.operation, t.projectId)
       .where(sql`"status" = 'pending'`),
     index("team_sync_outbox_drain_idx").on(t.userId, t.status, t.nextAttemptAt),
     index("team_sync_outbox_project_idx").on(t.projectId),

@@ -1,0 +1,2 @@
+DROP INDEX "team_sync_outbox_pending_uq";--> statement-breakpoint
+CREATE UNIQUE INDEX "team_sync_outbox_pending_uq" ON "team_sync_outbox" USING btree ("entity_type","entity_id","operation","project_id") WHERE "status" = 'pending';

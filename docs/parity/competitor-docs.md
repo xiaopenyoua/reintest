@@ -277,7 +277,7 @@
 ```
 
 要点：
-- `caseKey` 稳定标识、`slug` 人类可读编号、`hash` 内容指纹（疑似 sha256）、`version` 版本。
+- `caseKey` 稳定标识、`slug` 人类可读编号、`hash` 内容指纹（疑似 sha256）、`version` 定义字段（实测均为 `v1.0`，不是用户可见的用例版本入口）。
 - `testStatus`（最近结果）与 `processStatus`（Idle/生成中/运行中）分离；`statusByEnvironment[]` 支持同一用例多环境不同结果。
 - `strategy.categories[].caseKeys` 是覆盖模型骨架，不只是分组；Insights 的 Gap 用它和实际用例对账（【推断】基于结构证据）。
 - `strategy.integrations[]` 为跨端点集成链留位（API 项目）。
@@ -404,6 +404,7 @@ YAML 规则：plain line = action，`assert:` = assertion；复制已有 case �
 - **Plain rerun**：从保存脚本重放，不改测试定义，不产生新版本。
 - **Edit Steps & Rerun**：从选中步骤起可改 text、toggle Action/Assert、增删步；之前步骤锁定但**仍执行**；保存后成为测试新定义，产生新版本并立即跑。
 - 适用于 standalone UI case；API 测试、integration chain、只读视图（viewer/历史版本）、运行中不可用。
+- **注意**：这里的"版本历史"只出现在官方文档，v4.0 实测 UI 的用例详情只有 Preview / Code / History(runs)，没有版本入口；`GET /test-plan` 的 `version` 均为 `v1.0`。不要把 History tab 误认为用例版本。
 - 锁定 ≠ 跳过：每次 run 从全新浏览器开始，锁定步照常执行。
 - Run settings 可覆盖 Step timeout 与 Device（默认 Inherit from project / Full HD 1920×1080），保存在测试上，与 plan 分离（【实测确认】）。
 
@@ -705,7 +706,7 @@ YAML 规则：plain line = action，`assert:` = assertion；复制已有 case �
 | EX-05 | 测试执行 | 失败详情 Error/Cause/Fix + 手工触发 Agent 分析 | P0 |
 | EX-06 | 测试执行 | AI judge 对照 pass criterion + 三类归因 | P0 |
 | EX-07 | 测试执行 | Auto-Heal（UI rerun，live 重决策，不改保存测试） | P0 |
-| EX-08 | 测试执行 | Edit Steps & Rerun + 版本历史 + Always use planned steps | P1 |
+| EX-08 | 测试执行 | Edit Steps & Rerun + Always use planned steps（"版本历史"仅文档提及，UI 未暴露） | P1 |
 | EX-09 | 测试执行 | Test Report（AI summary/fix prompt/root-cause 分组/PDF） | P1 |
 | EX-10 | 测试执行 | Run Behavior（viewport/login once/max concurrency） | P1 |
 | EX-11 | 测试执行 | 运行编排关闭栅栏 + analyze 租约（expectedResultCount/qualityScore） | P1 |

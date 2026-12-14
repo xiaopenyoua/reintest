@@ -80,6 +80,23 @@ async function loadActiveVersion(
   return active ?? null;
 }
 
+/**
+ * caseKeys of the project's current case pool (active applied plan version).
+ * Returns null when the project has no active applied version, so callers can
+ * distinguish "not applied yet" from "applied with zero cases".
+ */
+async function loadActiveCaseKeys(
+  projectId: string,
+): Promise<string[] | null> {
+  const active = await loadActiveVersion(projectId);
+  if (!active) return null;
+  const rows = await db
+    .select({ caseKey: testCases.caseKey })
+    .from(testCases)
+    .where(eq(testCases.planVersionId, active.id));
+  return rows.map((row) => row.caseKey);
+}
+
 function categoryName(
   version: typeof planVersions.$inferSelect,
   slug: string | null,
@@ -130,7 +147,9 @@ async function buildCasePayload(
       description: step.description,
     })),
     source: "reintest",
-    source_ref: testCase.id,
+    // Identity is case_id (caseKey). The local row id changes whenever a plan
+    // version is materialized, so it must not be part of the mirrored identity.
+    source_ref: null,
   };
 }
 
@@ -468,6 +487,45 @@ export async function syncCaseNow(
   }
 }
 
+/**
+ * Soft-delete team cases that no longer belong to the project's current case
+ * pool. `GET /qa/cases` also returns manual/testhub cases, so only rows with
+ * source='reintest' are candidates.
+ */
+async function removeStaleTeamCases(
+  actor: TeamSyncActor,
+  workspaceId: string,
+  slug: string,
+  projectId: string,
+  localKeys: Set<string>,
+): Promise<number> {
+  const token = actor.token;
+  if (!token) return 0;
+  const teamCases = await teamClient.fetchCases(token, slug, projectId);
+  let deleted = 0;
+  for (const row of teamCases) {
+    if (row.source !== "reintest") continue;
+    if (!row.case_id || localKeys.has(row.case_id)) continue;
+    try {
+      await teamClient.deleteCase(token, slug, projectId, row.case_id);
+      deleted += 1;
+    } catch (error) {
+      // Another request may have deleted it first; that is already the goal.
+      if (error instanceof TeamApiError && error.kind === "not_found") continue;
+      await enqueueSync({
+        userId: actor.userId,
+        workspaceId,
+        projectId,
+        entityType: "case",
+        entityId: row.case_id,
+        operation: "delete",
+        tokenExpiresAt: tokenExpiry(token),
+      });
+    }
+  }
+  return deleted;
+}
+
 /** Sync every case in the project's active applied plan version. */
 export async function syncActiveCasesNow(
   actor: TeamSyncActor,
@@ -479,15 +537,70 @@ export async function syncActiveCasesNow(
   for (const caseKey of removedCaseKeys) {
     await syncCaseNow(actor, projectId, workspaceId, caseKey, "delete");
   }
-  const active = await loadActiveVersion(projectId);
-  if (!active) return;
-  const cases = await db
-    .select({ caseKey: testCases.caseKey })
-    .from(testCases)
-    .where(eq(testCases.planVersionId, active.id));
-  for (const row of cases) {
-    await syncCaseNow(actor, projectId, workspaceId, row.caseKey, "upsert");
+  const caseKeys = await loadActiveCaseKeys(projectId);
+  if (!caseKeys) return;
+  for (const caseKey of caseKeys) {
+    await syncCaseNow(actor, projectId, workspaceId, caseKey, "upsert");
   }
+  if (actor.token) {
+    try {
+      const { slug } = await loadProjectContext(projectId);
+      await removeStaleTeamCases(
+        actor,
+        workspaceId,
+        slug,
+        projectId,
+        new Set(caseKeys),
+      );
+    } catch (error) {
+      console.warn(
+        "[api] team case reconciliation deferred",
+        projectId,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+}
+
+const reconcilingCases = new Set<string>();
+const lastCaseReconcileAt = new Map<string, number>();
+
+/**
+ * Fire-and-forget stale-case cleanup used on read paths. Only deletes team
+ * rows that are no longer in the local pool; missing/updated cases are still
+ * handled by the write paths and the outbox.
+ */
+export function triggerCaseReconcile(
+  actor: TeamSyncActor,
+  projectId: string,
+  workspaceId: string,
+): void {
+  if (!teamEnv.syncEnabled || !actor.token) return;
+  if (reconcilingCases.has(projectId)) return;
+  const now = Date.now();
+  if (now - (lastCaseReconcileAt.get(projectId) ?? 0) < 60_000) return;
+  lastCaseReconcileAt.set(projectId, now);
+  reconcilingCases.add(projectId);
+  void (async () => {
+    const caseKeys = await loadActiveCaseKeys(projectId);
+    if (!caseKeys) return;
+    const { slug } = await loadProjectContext(projectId);
+    await removeStaleTeamCases(
+      actor,
+      workspaceId,
+      slug,
+      projectId,
+      new Set(caseKeys),
+    );
+  })()
+    .catch((error) => {
+      console.warn(
+        "[api] team case reconcile failed",
+        projectId,
+        error instanceof Error ? error.message : error,
+      );
+    })
+    .finally(() => reconcilingCases.delete(projectId));
 }
 
 /** Sync a run (and its results/report when present); failures go to the outbox. */

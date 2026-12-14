@@ -325,7 +325,7 @@ export function HomePage() {
       body: "成员能看到运行结果，也能把失败交给自己的编码 Agent 处理。",
       action: "查看成员",
       done: teamCount > 1,
-      run: () => navigate("/settings?tab=members"),
+      run: () => navigate("/settings/members"),
     },
   ];
   const completed = tasks.filter((task) => task.done).length;

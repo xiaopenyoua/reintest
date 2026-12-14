@@ -312,10 +312,16 @@ export async function writeScript(input: WriterInput): Promise<{
   ok: boolean;
   code?: string;
   error?: string;
+  model?: string;
+  attempts?: number;
+  durationMs?: number;
 }> {
+  const startedAt = Date.now();
   const model = input.model || process.env.LLM_MODEL || "DeepSeek-V4.1-Flash-1017";
   let previousError: string | undefined;
+  let attempts = 0;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    attempts += 1;
     let raw: string;
     try {
       raw = await chat(buildPrompt(input, previousError), model);
@@ -323,6 +329,9 @@ export async function writeScript(input: WriterInput): Promise<{
       return {
         ok: false,
         error: error instanceof Error ? error.message : String(error),
+        model,
+        attempts,
+        durationMs: Date.now() - startedAt,
       };
     }
     const code = stripFence(raw);
@@ -332,11 +341,22 @@ export async function writeScript(input: WriterInput): Promise<{
       continue;
     }
     const structure = validateStructure(code, input.item.steps);
-    if (structure.ok) return { ok: true, code };
+    if (structure.ok) {
+      return {
+        ok: true,
+        code,
+        model,
+        attempts,
+        durationMs: Date.now() - startedAt,
+      };
+    }
     previousError = structure.error;
   }
   return {
     ok: false,
     error: `generated code did not pass validation: ${previousError ?? "unknown error"}`,
+    model,
+    attempts,
+    durationMs: Date.now() - startedAt,
   };
 }

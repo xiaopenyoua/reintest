@@ -45,6 +45,7 @@ export async function enqueueSync(input: EnqueueInput): Promise<void> {
           eq(teamSyncOutbox.entityType, input.entityType),
           eq(teamSyncOutbox.entityId, input.entityId),
           eq(teamSyncOutbox.operation, input.operation),
+          eq(teamSyncOutbox.projectId, input.projectId),
           eq(teamSyncOutbox.status, "pending"),
         ),
       )

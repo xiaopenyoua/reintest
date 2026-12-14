@@ -40,6 +40,7 @@ import {
   syncActiveCasesNow,
   syncCaseNow,
   syncExecutionNow,
+  triggerCaseReconcile,
 } from "../team/dispatcher.js";
 
 const CreateEnvironmentBody = Type.Object({
@@ -990,6 +991,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           projectId,
           executionId: execution.id,
           groupKey: testCase.categorySlug ?? "default",
+          chainId: `case:${testCase.caseKey}`,
           baseUrl: environment?.baseUrl ?? "",
           environmentId: environment?.id ?? null,
           cases: [
@@ -1537,6 +1539,20 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       return { planVersionId: null, version: 0, status: "none", strategy: null, cases: [] };
     }
 
+    // Read paths are the only place a live user JWT is guaranteed. Reconcile
+    // the team mirror here (throttled) so cases removed by a plan version
+    // switch in older builds are cleaned up without a manual migration.
+    // Viewers must not issue team writes.
+    const actor = teamActor(request);
+    const canWrite = requireWorkspaceRole(auth, project.workspaceId, [
+      "owner",
+      "admin",
+      "member",
+    ]);
+    if (actor && canWrite) {
+      triggerCaseReconcile(actor, projectId, project.workspaceId);
+    }
+
     const versions = await db
       .select()
       .from(planVersions)
@@ -1877,10 +1893,8 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
             and(
               eq(planVersions.planId, version.plan.id),
               eq(planVersions.status, "applied"),
-              eq(planVersions.id, version.version.id),
             ),
-          )
-          .then(() => undefined);
+          );
         await tx
           .update(planVersions)
           .set({ status: "applied" })
@@ -2040,12 +2054,13 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         // Queue in the background so the browser can open the run tab as soon
         // as the execution row exists; the UI already shows pending cases.
         void Promise.allSettled(
-          result.groups.map((group) =>
+          result.groups.map((group, groupIndex) =>
             sendCodegenRun({
               workspaceId: project.workspaceId,
               projectId,
               executionId: result.executionId,
               groupKey: group.groupKey,
+              chainId: `${result.executionId}:chain:${groupIndex}`,
               baseUrl: result.baseUrl,
               environmentId: result.environmentId,
               cases: group.cases,

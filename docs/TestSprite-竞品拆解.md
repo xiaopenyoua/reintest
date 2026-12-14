@@ -567,7 +567,7 @@ flowchart LR
 注：实测 API 返回的是裸 UUID；存储层 caseKeys 带 `CASE#` 前缀，前端用 `replace(/^CASE#/,"")` 去掉（bundle 确认）。
 
 设计要点：
-- **caseKey 稳定**，slug 是人类可读编号；`hash` 是内容指纹（疑似 sha256）；`version` 支持版本历史。
+- **caseKey 稳定**，slug 是人类可读编号；`hash` 是内容指纹（疑似 sha256）；`version` 是定义字段（实测 11 条用例全部为 `v1.0`），**不是用户可见的用例版本入口**。用例详情的 History tab 是运行历史（Status/Environment/Ran），不是版本历史；官方 Edit & Rerun 文档提到编辑步骤会产生新 version、历史版本只读，但当前 v4.0 UI 未暴露入口。复刻时不要建"用例版本"概念，用例按稳定 caseKey 原地更新。
 - **步骤只有两类**：action / assertion。这让计划既可读又可生成代码，不绑定选择器。
 - **状态按环境拆分**：同一用例可在 staging/prod 有不同结果。
 - **计划是 proposal-first**：Agent 的改动先形成 pending proposal/draft，不直接改已生效 plan；`proposedTestCases[]` 可能是另一条读投影，不能当作唯一提案通道。
