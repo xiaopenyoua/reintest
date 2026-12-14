@@ -58,6 +58,53 @@ async function pickEnvironment(
   return fromRun ?? rows[0];
 }
 
+export interface EnvironmentCredentials {
+  id: string;
+  name: string;
+  baseUrl: string;
+  loginUrl: string | null;
+  username: string | null;
+  password: string | null;
+  variables: Record<string, unknown>;
+}
+
+export async function loadEnvironmentCredentials(
+  projectId: string,
+  preferredId: string | null | undefined,
+): Promise<EnvironmentCredentials | null> {
+  const current = await pickEnvironment(projectId, preferredId);
+  if (!current) return null;
+  const secretRows = await db
+    .select()
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.environmentId, current.id),
+        inArray(secrets.kind, ["username", "password"]),
+      ),
+    );
+  const decrypt = (kind: string) => {
+    const row = secretRows.find((item) => item.kind === kind);
+    if (!row) return null;
+    try {
+      return decryptSecret(row.ciphertext, row.iv);
+    } catch {
+      return null;
+    }
+  };
+  const variables = (current.variables ?? {}) as Record<string, unknown>;
+  const login = variables.login as { url?: unknown } | undefined;
+  return {
+    id: current.id,
+    name: current.name,
+    baseUrl: current.baseUrl,
+    loginUrl: typeof login?.url === "string" ? login.url : null,
+    username: decrypt("username"),
+    password: decrypt("password"),
+    variables,
+  };
+}
+
 export async function loadEnvironmentContext(
   projectId: string,
   preferredId: string | null | undefined,

@@ -942,6 +942,45 @@ function escapeRegex(value: string): string {
  * Extract English↔localized label pairs from observed run narratives, e.g.
  * 「儀表板」，即 Dashboard 的繁体中文等价文案 or 「付款」(Paid).
  */
+const COMMON_LABELS: Array<[string, string]> = [
+  ["log in", "登录"],
+  ["login", "登录"],
+  ["sign in", "登录"],
+  ["log out", "退出登录"],
+  ["logout", "退出登录"],
+  ["email", "邮箱"],
+  ["password", "密码"],
+  ["remember me", "记住我"],
+  ["forgot password", "忘记密码"],
+  ["reset password", "重置密码"],
+  ["books", "书籍"],
+  ["shelves", "书架"],
+  ["search", "搜索"],
+  ["settings", "设置"],
+  ["my account", "我的账户"],
+  ["profile", "个人资料"],
+  ["save", "保存"],
+  ["create", "创建"],
+  ["delete", "删除"],
+  ["edit", "编辑"],
+  ["view", "查看"],
+  ["name", "名称"],
+  ["description", "描述"],
+  ["admin", "管理员"],
+  ["users", "用户"],
+  ["roles", "角色"],
+  ["import", "导入"],
+  ["export", "导出"],
+];
+
+function withCommonLabels(pairs: Map<string, string>): Map<string, string> {
+  const merged = new Map(pairs);
+  for (const [english, localized] of COMMON_LABELS) {
+    if (!merged.has(english)) merged.set(english, localized);
+  }
+  return merged;
+}
+
 function extractLabelPairs(texts: string[]): Map<string, string> {
   const pairs = new Map<string, string>();
   const add = (english: string, localized: string) => {
@@ -985,25 +1024,73 @@ function appendLocalized(pattern: string, pairs: Map<string, string>): string {
  */
 function enrichLocators(code: string, pairs: Map<string, string>): string {
   if (!pairs.size) return code;
-  let next = code.replace(
-    /re\.compile\(\s*r?(["'])([^"']+)\1/g,
-    (match, quote: string, pattern: string) => {
-      const enriched = appendLocalized(pattern, pairs);
-      return enriched === pattern
-        ? match
-        : match.replace(`${quote}${pattern}${quote}`, `${quote}${enriched}${quote}`);
-    },
-  );
-  next = next.replace(
-    /(get_by_(?:role|label|placeholder|text)\([^)]*?)(["'])([^"']+)\2/g,
-    (match, prefix: string, _quote: string, value: string) => {
-      if (/[一-龥]/.test(value)) return match;
-      const localized = pairs.get(value.trim().toLowerCase());
-      if (!localized) return match;
-      return `${prefix}re.compile(r"${escapeRegex(value)}|${escapeRegex(localized)}", re.I)`;
-    },
-  );
-  return next;
+  const enrichLine = (line: string): string => {
+    let next = line.replace(
+      /re\.compile\(\s*r?(["'])([^"']+)\1/g,
+      (match, quote: string, pattern: string) => {
+        const enriched = appendLocalized(pattern, pairs);
+        return enriched === pattern
+          ? match
+          : match.replace(`${quote}${pattern}${quote}`, `${quote}${enriched}${quote}`);
+      },
+    );
+    next = next.replace(
+      /(get_by_(?:role|label|placeholder|text)\([^)]*?)(["'])([^"']+)\2/g,
+      (match, prefix: string, _quote: string, value: string) => {
+        if (/[一-龥]/.test(value)) return match;
+        const localized = pairs.get(value.trim().toLowerCase());
+        if (!localized) return match;
+        return `${prefix}re.compile(r"${escapeRegex(value)}|${escapeRegex(localized)}", re.I)`;
+      },
+    );
+    return next;
+  };
+  return code
+    .split("\n")
+    .map((line) =>
+      /^\s*#\s*@@ts-step/.test(line) ? line : enrichLine(line),
+    )
+    .join("\n");
+}
+
+function hardenGeneratedCode(code: string): string {
+  // Styled checkboxes are often hidden native inputs: asserting visibility is
+  // a test bug, not a product bug. Generic for any app that hides them.
+  return code
+    .split("\n")
+    .map((line) => {
+      if (/^\s*#\s*@@ts-step/.test(line)) return line;
+      let next = line.replace(
+        /expect\(\s*([^)]*(?:checkbox|remember)[^)]*)\).to_be_visible\(/gi,
+        "expect($1).to_be_attached(",
+      );
+      next = next.replace(
+        /\.check\(\s*timeout\s*=\s*([0-9_]+)\s*\)/g,
+        ".check(force=True, timeout=$1)",
+      );
+      next = next.replace(/\.check\(\s*\)/g, ".check(force=True)");
+      // Login submits often trigger a full-page navigation that Playwright's
+      // click() waits on; under load that wait can exceed the action timeout
+      // even though navigation completed. Do not block the click; the next
+      // URL/assertion step already waits for the resulting state.
+      if (
+        /(log\s*\?in|sign\s*\?in|登录|submit|log_in|login)/i.test(next) &&
+        /page|locator|button|\b[a-z_]+\b/.test(next) &&
+        next.includes(".click(") &&
+        !next.includes("no_wait_after")
+      ) {
+        next = next.replace(
+          /\.click\(\s*\)/,
+          ".click(no_wait_after=True)",
+        );
+        next = next.replace(
+          /\.click\(\s*(?!no_wait_after)([^)]*)\)/,
+          ".click(no_wait_after=True, $1)",
+        );
+      }
+      return next;
+    })
+    .join("\n");
 }
 
 async function evidenceTextForCase(
@@ -1155,12 +1242,16 @@ export function createSaveTestCodeTool(
         .from(testCaseSteps)
         .where(eq(testCaseSteps.testCaseId, testCase.id))
         .orderBy(testCaseSteps.stepIndex);
-      const labelPairs = extractLabelPairs(
-        await evidenceTextForCase(session.projectId, params.caseKey),
+      const labelPairs = withCommonLabels(
+        extractLabelPairs(
+          await evidenceTextForCase(session.projectId, params.caseKey),
+        ),
       );
-      const code = enrichLocators(params.code, labelPairs).replace(
-        /from\s+playwright\.async\s+import/g,
-        "from playwright.async_api import",
+      const code = hardenGeneratedCode(
+        enrichLocators(params.code, labelPairs).replace(
+          /from\s+playwright\.async\s+import/g,
+          "from playwright.async_api import",
+        ),
       );
       const anchors = new Map<number, string>();
       for (const match of code.matchAll(/^\s*#\s*@@ts-step\s+(\{.*\})\s*$/gm)) {
@@ -1218,7 +1309,7 @@ export function createSaveTestCodeTool(
         } as never;
       }
       if (
-        /wait_for_timeout|networkidle|time\.sleep|asyncio\.sleep|sync_api|pytest|\.or_\s*\(/.test(
+        /wait_for_timeout|networkidle|time\.sleep|asyncio\.sleep|from\s+playwright\.sync_api|pytest|\.or_\s*\(/.test(
           code,
         )
       ) {

@@ -1,0 +1,342 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+
+const SKILL_DIR = fileURLToPath(
+  new URL("../../skills/playwright-python-test-scripts", import.meta.url),
+);
+
+let skillCache: string | null = null;
+function playwrightSkill(): string {
+  if (skillCache !== null) return skillCache;
+  try {
+    const parts = [readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8").trim()];
+    try {
+      for (const name of readdirSync(join(SKILL_DIR, "references"))
+        .filter((item) => item.endsWith(".md"))
+        .sort()) {
+        parts.push(
+          `\n\n## Reference: ${name}\n\n${readFileSync(
+            join(SKILL_DIR, "references", name),
+            "utf8",
+          ).trim()}`,
+        );
+      }
+    } catch {
+      // references are optional
+    }
+    skillCache = parts.join("\n");
+    return skillCache;
+  } catch {
+    skillCache = "";
+    return "";
+  }
+}
+
+function providerBaseUrl(): string {
+  const fromEnv = (process.env.LLM_BASE_URL ?? "").replace(/\/+$/, "");
+  if (fromEnv) return fromEnv;
+  try {
+    const configPath = fileURLToPath(
+      new URL("../../config/models.json", import.meta.url),
+    );
+    const parsed = JSON.parse(readFileSync(configPath, "utf8")) as {
+      providers?: Record<string, { baseUrl?: string }>;
+    };
+    for (const provider of Object.values(parsed.providers ?? {})) {
+      if (provider.baseUrl) return provider.baseUrl.replace(/\/+$/, "");
+    }
+  } catch {
+    // fall through
+  }
+  throw new Error("LLM base URL is not configured");
+}
+
+export interface WriterStep {
+  type: string;
+  description: string;
+}
+
+export interface WriterTouch {
+  action?: string | null;
+  pageUrl?: string | null;
+  elementMeta?: unknown;
+}
+
+export interface WriterObserved {
+  status?: string;
+  steps?: Array<{
+    stepIndex?: number;
+    plannedType?: string | null;
+    actualAction?: string | null;
+    pageUrl?: string | null;
+    pageTitle?: string | null;
+  }>;
+  touches?: WriterTouch[];
+}
+
+export interface WriterCase {
+  caseKey: string;
+  title: string;
+  goal: string;
+  priority: string | null;
+  steps: WriterStep[];
+  observed: WriterObserved | null;
+}
+
+export interface WriterInput {
+  item: WriterCase;
+  environmentName: string;
+  baseUrl: string;
+  environmentText?: string | null;
+  repair?: { code: string; failure: string };
+  model?: string | null;
+  grounding?: string;
+}
+
+function validPython(code: string): { ok: boolean; error?: string } {
+  const result = spawnSync(
+    "python3",
+    ["-c", "import ast,sys; ast.parse(sys.stdin.read())"],
+    { input: code, encoding: "utf8", timeout: 10_000 },
+  );
+  if (result.status === 0) return { ok: true };
+  return { ok: false, error: (result.stderr || "python syntax error").slice(0, 600) };
+}
+
+function validateStructure(
+  code: string,
+  steps: WriterStep[],
+): { ok: boolean; error?: string } {
+  const forbidden: Array<[RegExp, string]> = [
+    [/\bwait_for_timeout\s*\(/, "wait_for_timeout is forbidden"],
+    [/\bnetworkidle\b/, "networkidle is forbidden"],
+    [/\btime\.sleep\s*\(/, "time.sleep is forbidden"],
+    [/\basyncio\.sleep\s*\(/, "asyncio.sleep is forbidden"],
+    [/\bfrom\s+playwright\.sync_api\b/, "sync_api is forbidden"],
+    [/\bimport\s+pytest\b/, "pytest is forbidden"],
+    [/\.or_\s*\(/, ".or_() fallback locators are forbidden"],
+    [/^\s*(?:TODO|FIXME)\b/m, "TODO placeholder remains"],
+  ];
+  for (const [pattern, error] of forbidden) {
+    if (pattern.test(code)) return { ok: false, error };
+  }
+  if (!/\basync\s+def\s+run_test\s*\(/.test(code)) {
+    return { ok: false, error: "missing async def run_test()" };
+  }
+  if (!/\basyncio\.run\s*\(\s*run_test\s*\(\s*\)\s*\)/.test(code)) {
+    return { ok: false, error: "missing asyncio.run(run_test())" };
+  }
+  if (
+    !/\bfrom\s+playwright\s+import\s+async_api\b/.test(code) &&
+    !/\bfrom\s+playwright\.async_api\s+import\b/.test(code)
+  ) {
+    return { ok: false, error: "missing Playwright async API import" };
+  }
+  if (!/\bawait\s+expect\s*\(/.test(code)) {
+    return { ok: false, error: "no awaited Playwright expect() assertion" };
+  }
+  if (!/\bfinally\s*:/.test(code) || !/\bcontext\.close\s*\(/.test(code)) {
+    return { ok: false, error: "missing finally context.close() cleanup" };
+  }
+  const anchors = new Map<number, string>();
+  const anchorMatches: Array<{ index: number; start: number }> = [];
+  for (const match of code.matchAll(/^\s*#\s*@@ts-step\s+(\{.*\})\s*$/gm)) {
+    let parsed: { i?: unknown; type?: unknown };
+    try {
+      parsed = JSON.parse(match[1]!) as { i?: unknown; type?: unknown };
+    } catch {
+      return { ok: false, error: "invalid @@ts-step JSON anchor" };
+    }
+    const index = Number(parsed.i);
+    if (!Number.isInteger(index) || index < 0) {
+      return { ok: false, error: "invalid @@ts-step index" };
+    }
+    if (anchors.has(index)) {
+      return { ok: false, error: `duplicate @@ts-step index ${index}` };
+    }
+    anchors.set(index, String(parsed.type ?? ""));
+    anchorMatches.push({ index, start: match.index ?? 0 });
+  }
+  if (anchors.size !== steps.length) {
+    return {
+      ok: false,
+      error: `expected ${steps.length} @@ts-step anchors, got ${anchors.size}`,
+    };
+  }
+  for (let index = 0; index < steps.length; index += 1) {
+    if (!anchors.has(index)) {
+      return { ok: false, error: `missing @@ts-step index ${index}` };
+    }
+    const expectedType = steps[index]!.type === "assertion" ? "assertion" : "action";
+    if (anchors.get(index) && anchors.get(index) !== expectedType) {
+      return {
+        ok: false,
+        error: `@@ts-step ${index} type ${anchors.get(index)} != ${expectedType}`,
+      };
+    }
+    if (expectedType === "assertion") {
+      const position = anchorMatches.findIndex((entry) => entry.index === index);
+      const start = anchorMatches[position]?.start ?? 0;
+      const end = anchorMatches[position + 1]?.start ?? code.length;
+      if (!/\bawait\s+expect\s*\(/.test(code.slice(start, end))) {
+        return { ok: false, error: `assertion step ${index} has no awaited expect()` };
+      }
+    }
+  }
+  return { ok: true };
+}
+
+function buildPrompt(input: WriterInput, previousError?: string): string {
+  const evidence = {
+    caseKey: input.item.caseKey,
+    title: input.item.title,
+    goal: input.item.goal,
+    planSteps: input.item.steps,
+    environment: { name: input.environmentName, baseUrl: input.baseUrl },
+    observedRun: {
+      steps: (input.item.observed?.steps ?? []).slice(0, 40),
+      touches: (input.item.observed?.touches ?? []).slice(-80),
+    },
+  };
+  const repair = input.repair
+    ? [
+        "## Repair pass",
+        "The previous script failed live verification against the real environment.",
+        "Failure output (trimmed):",
+        "```",
+        input.repair.failure.slice(-4000),
+        "```",
+        "Previous script:",
+        "```python",
+        input.repair.code,
+        "```",
+        "Fix the script so it passes verification without weakening the planned coverage. Prefer the observed element metadata and role/label locators with bilingual regex alternatives. Do not delete an assertion just to go green; replace an unobserved micro-label with the closest stable observable (URL, heading, role, or visible text) that proves the same behavior.",
+        "",
+      ].join("\n")
+    : "";
+  return [
+    "You are the 🎭 generator agent from the Playwright Test Agents pipeline: convert one approved natural-language test case into one standalone executable Playwright Python script, grounded in observed page evidence.",
+    "Output ONLY Python source. No markdown fences, no explanation.",
+    "Start with `# plan: <caseKey>` and `# case: <title>`, then imports.",
+    "Use playwright.async_api with `async def run_test() -> None:` and `asyncio.run(run_test())` at the end.",
+    "Include the full browser lifecycle shell with try/finally closing context, browser and playwright.",
+    "Put the initial page.goto inside the first action step anchor; do not navigate before step 0.",
+    "If login is required, use TEST_USERNAME/TEST_PASSWORD and BASE_URL from env. If STORAGE_STATE is set the context is already logged in: branch so credentials are only filled when STORAGE_STATE is unset.",
+    "Every plan step gets exactly one `# @@ts-step {json}` anchor with {i,type,action,selector,desc,input}. Indices are zero-based and contiguous. Credential values in metadata must be the literal names TEST_USERNAME/TEST_PASSWORD, never real secrets.",
+    "",
+    "## Reliability rules (critical)",
+    "- Observed elementMeta is authoritative: prefer get_by_role(role, name=...) with a short regex, then get_by_label, then get_by_test_id, then a stable CSS selector from evidence.",
+    "- Use the page's actual language. If evidence shows Chinese labels, write Chinese or a bilingual regex like re.compile(r'Log ?In|登录', re.I). Never invent a translated label.",
+    "- If evidence lacks a label, use a short root-word regex, never a long guessed phrase.",
+    "- Never assert that a hidden native checkbox is visible. Use to_be_attached/toBeChecked or check(force=True).",
+    "- For account/user menus, click the visible trigger by role, then click the menu link by role/href; wait for the menu item before clicking.",
+    "- Assert the core user-visible outcome (URL, title, heading, primary text, row state), not every decorative control named in the plan step. If a step lists several labels and evidence only proves some, assert the observed ones and the behavioral outcome.",
+    "- Do not use wait_for_timeout, networkidle, time.sleep, asyncio.sleep, sync_api, pytest, TODO, or .or_(). Use retrying expect() with 15s timeouts.",
+    "- Use exactly one semantic locator per action; alternation is allowed only for genuine language variants or dynamic text.",
+    "- A failing required assertion must stay failing; never weaken it to hide a product defect.",
+    "",
+    playwrightSkill(),
+    "",
+    repair,
+    input.grounding
+      ? [
+          "## Live grounding (authoritative; captured from the real page just now)",
+          "Use only roles, labels, headings and hrefs that appear here when writing locators and assertions. If a control named in the plan is absent, assert the closest observed behavior or outcome instead. Never invent a label that is not present here.",
+          input.grounding,
+          "",
+        ].join("\n")
+      : "",
+    "Test case evidence (observed run data is authoritative for selectors and labels):",
+    JSON.stringify(evidence, null, 2),
+    previousError
+      ? `\nThe previous attempt failed validation: ${previousError}\nReturn corrected Python only.`
+      : "",
+  ].join("\n");
+}
+
+async function chat(prompt: string, model: string): Promise<string> {
+  const apiKey = process.env.LLM_API_KEY ?? "";
+  if (!apiKey) throw new Error("LLM_API_KEY is not configured");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 210_000);
+  try {
+    const response = await fetch(`${providerBaseUrl()}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a production Playwright Python test generator. Return a complete executable script only.",
+          },
+          { role: "user", content: prompt },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`LLM request failed: ${response.status}`);
+    }
+    const body = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = body.choices?.[0]?.message?.content ?? "";
+    if (!content.trim()) throw new Error("LLM returned empty code");
+    return content;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function stripFence(text: string): string {
+  return text
+    .replace(/^```(?:python)?\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+}
+
+/**
+ * Direct, grounded script writing with static validation. It is intentionally
+ * a single model call (plus at most one structural retry), so generation is
+ * several times faster than booting a full tool-using agent session per case.
+ */
+export async function writeScript(input: WriterInput): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+}> {
+  const model = input.model || process.env.LLM_MODEL || "DeepSeek-V4.1-Flash-1017";
+  let previousError: string | undefined;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let raw: string;
+    try {
+      raw = await chat(buildPrompt(input, previousError), model);
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    const code = stripFence(raw);
+    const syntax = validPython(code);
+    if (!syntax.ok) {
+      previousError = `Python syntax error: ${syntax.error}`;
+      continue;
+    }
+    const structure = validateStructure(code, input.item.steps);
+    if (structure.ok) return { ok: true, code };
+    previousError = structure.error;
+  }
+  return {
+    ok: false,
+    error: `generated code did not pass validation: ${previousError ?? "unknown error"}`,
+  };
+}

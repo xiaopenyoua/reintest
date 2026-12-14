@@ -230,6 +230,10 @@ def classify_failure(status, signature, stderr):
         return "script_error"
     if any(token in text for token in environment_tokens):
         return "environment_issue"
+    if 'unexpected value "http' in text and "/login" in text:
+        # An authenticated page unexpectedly landing on /login is a session
+        # setup failure, not evidence that the tested feature is broken.
+        return "environment_issue"
     if "assertionerror" in text:
         locator_miss = (
             "element(s) not found",

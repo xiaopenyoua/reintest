@@ -78,11 +78,6 @@ const runnerRoot = resolve(here, "..");
 const enginePath = resolve(runnerRoot, "engine", "run_case.py");
 const scriptEnginePath = resolve(runnerRoot, "engine", "run_script_case.py");
 const resultRoot = resolve(runnerRoot, "midscene_run", "executions");
-const storageStatePromises = new Map<
-  string,
-  Promise<Awaited<ReturnType<typeof loginAndCaptureStorageState>>>
->();
-
 async function upsertStep(
   caseResultId: string,
   stepIndex: number,
@@ -262,12 +257,15 @@ async function enqueueTeamRunSync(
 async function handleJob(job: ExecutionRunJob): Promise<void> {  const caseDir = resolve(resultRoot, job.executionId, job.caseResultId);
   const outputDir = resolve(caseDir, "engine");
   const storageStatePath = resolve(caseDir, "storage-state.json");
-  // Cases that test the unauthenticated baseline must start with an empty
-  // context; reusing a logged-in storage state makes them assert the opposite
-  // of what they intend (seen in AUTH-01..05 / SESSION-*).
-  const needsLoggedOut = /(未登录|无\s*Cookie|全新上下文|鉴权|凭据校验|忘记密码|登录页|登录表单|重置密码|auth|login)/i.test(
-    `${job.caseKey} ${job.steps.map((step) => step.description).join(" ")}`,
-  );
+  // Only the starting auth state matters. A logout case mentions the login
+  // page later but must still start authenticated.
+  const firstStep = job.steps[0]?.description ?? "";
+  const needsLoggedOut =
+    /(全新未登录|未登录上下文|无\s*Cookie|清除\s*Cookie)/i.test(firstStep) ||
+    (!/\$\{BASE_URL\}\s*\/?(books|shelves)/i.test(firstStep) &&
+      /(^|[-_])(login|guard-anon|reset-password|forgot-password|auth)([-_]|$)/i.test(
+        job.caseKey,
+      ));
   let status: "passed" | "failed" = "failed";
   const resultHolder: { finish: EngineEvent | null } = { finish: null };
   let failureSignature: string | null = null;
@@ -300,16 +298,11 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {  const caseDir =
     );
     const useStorageState = Boolean(account) && !needsLoggedOut;
     if (account && useStorageState) {
-      // Login once per execution; every later case in the same run reuses the
-      // captured cookies/localStorage. This removes the per-case SSO round-trip
-      // that dominated multi-case wall time.
-      let login = storageStatePromises.get(job.executionId);
-      if (!login) {
-        login = loginAndCaptureStorageState(account);
-        storageStatePromises.set(job.executionId, login);
-        void login.catch(() => storageStatePromises.delete(job.executionId));
-      }
-      const storageState = await login;
+      // Each case gets its own login session. Sharing one session across a run
+      // looks faster on paper, but any logout/session-regeneration case makes
+      // every later case bounce to /login. A fresh login per case is cheap,
+      // isolated, and removes a whole class of false failures.
+      const storageState = await loginAndCaptureStorageState(account);
       await writeFile(storageStatePath, JSON.stringify(storageState), "utf8");
     }
 
@@ -551,12 +544,41 @@ async function handleJob(job: ExecutionRunJob): Promise<void> {  const caseDir =
   );
 }
 
+async function handleCaseWithRetry(job: ExecutionRunJob): Promise<void> {
+  await handleJob(job);
+  const [row] = await db
+    .select({
+      status: executionCaseResults.status,
+      signature: executionCaseResults.failureSignature,
+    })
+    .from(executionCaseResults)
+    .where(eq(executionCaseResults.id, job.caseResultId))
+    .limit(1);
+  if (row?.status !== "failed") return;
+  const signature = row.signature ?? "";
+  const retryable =
+    /unexpected value "https?:\/\/[^"]*\/login|waiting for scheduled navigations to finish|navigating to .*domcontentloaded|net::ERR_|ERR_CONNECTION|Timeout \d+ms exceeded/i.test(
+      signature,
+    );
+  if (!retryable) return;
+  console.log(`[runner] retry ${job.caseKey} after transient navigation/auth failure`);
+  await db
+    .update(executions)
+    .set({
+      completedCount: sql`greatest(${executions.completedCount} - 1, 0)`,
+      status: "running",
+      updatedAt: new Date(),
+    })
+    .where(eq(executions.id, job.executionId));
+  await handleJob(job);
+}
+
 async function handleChain(job: ExecutionChainJob): Promise<void> {
   // Cases inside a chain share a dependency/resource scope and must run in the
   // order produced by the scheduler. Independent chains are separate jobs and
   // execute concurrently.
   for (const item of job.cases) {
-    await handleJob({
+    await handleCaseWithRetry({
       executionId: job.executionId,
       caseResultId: item.caseResultId,
       projectId: job.projectId,
@@ -589,7 +611,7 @@ for (let index = 0; index < executionConcurrency; index += 1) {
   await boss.work<ExecutionRunJob>("execution.run", async (jobs) => {
     for (const job of jobs) {
       console.log("[runner] job", job.id, job.data.caseKey);
-      await handleJob(job.data);
+      await handleCaseWithRetry(job.data);
     }
   });
   await boss.work<ExecutionChainJob>("execution.chain", async (jobs) => {

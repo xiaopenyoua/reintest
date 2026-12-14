@@ -2605,3 +2605,22 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
 }
 .run-error-card strong { font-size: 12.5px; }
 .run-error-card span { font-size: 11.5px; color: var(--text-soft); }
+
+/* Failure report: TestSprite-style verdict, expected/actual and observations */
+.case-report-heading { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.case-report-heading strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.case-report-heading code { font-size: 10.5px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
+.case-report-facts { border-top: 1px solid var(--border); padding: 10px 12px 12px; display: grid; gap: 8px; }
+.case-report-fact-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; align-items: start; }
+.case-report-fact-row span { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding-top: 2px; }
+.case-report-fact-row p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-body); overflow-wrap: anywhere; }
+.case-report-fact-row.actual p { color: var(--red); }
+.case-report-facts h4 { margin: 4px 0 0; font-size: 11.5px; color: var(--text-soft); }
+.case-report-facts ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.case-report-facts li { font-size: 11.5px; line-height: 1.45; color: var(--text-soft); overflow-wrap: anywhere; }
+.case-report-log { padding: 12px 14px 16px; display: grid; gap: 4px; max-height: 66vh; overflow: auto; }
+.case-report-log-row { display: grid; grid-template-columns: 32px 68px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); font-size: 11.5px; }
+.case-report-log-row.failed { border-color: var(--red); background: color-mix(in srgb, var(--red) 6%, var(--card)); }
+.case-report-log-action { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-body); }
+.case-report-log-row code { font-size: 10.5px; color: var(--muted); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.case-report-trace { margin: 8px 0 0; padding: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; font-size: 10.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }

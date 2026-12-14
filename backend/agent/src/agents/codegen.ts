@@ -14,8 +14,11 @@ import {
 import { db } from "../db.js";
 import { createRuntimeSession } from "./create-session.js";
 import { loadWorkspaceAgents } from "./registry.js";
-import { loadEnvironmentContext } from "../environment-context.js";
+import { loadEnvironmentContext, loadEnvironmentCredentials } from "../environment-context.js";
 import { createSaveTestCodeTool } from "../tools.js";
+import { verifyGeneratedScript } from "../script-verify.js";
+import { writeScript } from "./script-writer.js";
+import { groundCasePages } from "./grounding.js";
 
 export interface CodegenCase {
   caseKey: string;
@@ -219,16 +222,35 @@ function withCreateLock<T>(task: () => Promise<T>): Promise<T> {
 function buildTask(
   item: CaseContext,
   environment: Awaited<ReturnType<typeof loadEnvironmentContext>>,
+  repair?: { code: string; failure: string },
 ): string {
   const evidenceRule = item.observed
     ? "Observed authenticated evidence is provided below (the most recent passing run with element data). Do NOT call browser_open, browser_read or read_web_page in this job; use the observed URLs, actions and element metadata as the source of truth. If the plan uses an English label but the evidence shows a localized label for the same element, use a regex that matches both. Do not re-explore the app."
     : "No authenticated evidence exists for this new plan yet. Do NOT call browser_open, browser_read or read_web_page in this job: those tools have no test-account session and browsing the login page only wastes the generation budget. Use the plan's observed labels, short root-word regexes, and the platform's login placeholders instead of guessing a longer label.";
+  const repairRule = repair
+    ? [
+        "## Repair pass",
+        "The previous script failed live verification against the real environment.",
+        "Failure output (trimmed):",
+        "```",
+        repair.failure.slice(-4000),
+        "```",
+        "Previous script:",
+        "```python",
+        repair.code,
+        "```",
+        "Fix the script so it passes verification without weakening the planned coverage. Prefer role/label locators with regex alternatives, assert attached instead of visible for hidden native checkboxes, and click the visible label or use force=True for styled controls. Do not delete a required assertion just to make the script green; if the page genuinely lacks an expected control, assert the closest stable observable (URL, heading, or visible text) that still proves the same behavior.",
+        "",
+      ].join("\n")
+    : "";
   return [
     "Generate ONE executable Playwright Python script for the applied test case below.",
     "Follow the playwright-python-test-scripts skill in your system prompt exactly.",
     evidenceRule,
+    repairRule,
     "Do not call get_project_context, get_run_context or any Gitea/repository tool in this job. The complete case, plan step and environment evidence are already below. Call save_test_code directly once the script is ready.",
     "If the case expects an authenticated page, the runner may provide STORAGE_STATE. In that case the context is already logged in: implement the login plan step as a conditional (only fill credentials when STORAGE_STATE is unset) instead of logging in unconditionally.",
+    "Reliability rules: never assert that a hidden native checkbox is visible; use to_be_attached or check(force=True). Never require every decorative label in a plan step when the page uses a different locale; prefer URL, heading and role-based regexes. Use href-based locators for navigation links.",
     "When the script is ready, call save_test_code exactly once with {caseKey, code}. Never put the code in your chat reply.",
     "Do not run tests and do not change the plan.",
     "",
@@ -248,6 +270,86 @@ function extractPythonScript(text: string): string | null {
     .filter((candidate) => /\basync\s+def\s+run_test\s*\(/.test(candidate))
     .sort((left, right) => right.length - left.length)[0];
   return script?.trim() || null;
+}
+
+async function loadSavedCode(
+  caseKey: string,
+  planVersionId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ code: testCases.generatedCode })
+    .from(testCases)
+    .where(
+      and(eq(testCases.caseKey, caseKey), eq(testCases.planVersionId, planVersionId)),
+    )
+    .limit(1);
+  return row?.code ?? null;
+}
+
+async function persistGeneratedCode(input: {
+  workspaceId: string;
+  projectId: string;
+  caseKey: string;
+  code: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const [sessionRow] = await db
+    .insert(agentSessions)
+    .values({
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      title: `脚本保存 · ${input.caseKey}`,
+      status: "running",
+    })
+    .returning({ id: agentSessions.id });
+  if (!sessionRow) return { ok: false, error: "无法创建脚本保存会话" };
+  try {
+    const tool = createSaveTestCodeTool(sessionRow.id);
+    const saved = (await tool
+      .execute(
+        "direct-codegen",
+        { caseKey: input.caseKey, code: input.code } as never,
+        undefined as never,
+        undefined as never,
+        undefined as never,
+      )
+      .catch((error) => ({
+        details: { ok: false },
+        content: [
+          {
+            text: error instanceof Error ? error.message : String(error),
+          },
+        ],
+      }))) as
+      | {
+          details?: { ok?: boolean };
+          content?: Array<{ text?: string }>;
+        }
+      | null;
+    if (saved?.details?.ok) return { ok: true };
+    return {
+      ok: false,
+      error: saved?.content?.map((item) => item.text).filter(Boolean).join(" ") ||
+        "save_test_code rejected the script",
+    };
+  } finally {
+    await db
+      .delete(agentSessions)
+      .where(eq(agentSessions.id, sessionRow.id))
+      .catch(() => undefined);
+  }
+}
+
+function caseNeedsLoggedOut(item: CaseContext): boolean {
+  // Only the *starting* auth state matters here. A logout case legitimately
+  // mentions the login page later, but must start authenticated.
+  const first = item.steps[0]?.description ?? "";
+  if (/(全新未登录|未登录上下文|无\s*Cookie|清除\s*Cookie)/i.test(first)) return true;
+  if (/\$\{BASE_URL\}\s*\/?books|\$\{BASE_URL\}\s*\/?shelves/i.test(first)) {
+    return false;
+  }
+  return /(^|[-_])(login|guard-anon|reset-password|forgot-password|auth)([-_]|$)/i.test(
+    item.caseKey,
+  );
 }
 
 async function hasFreshScript(
@@ -284,6 +386,7 @@ async function generateScriptForCase(input: {
   environment: Awaited<ReturnType<typeof loadEnvironmentContext>>;
   force: boolean;
   item: CaseContext;
+  repair?: { code: string; failure: string };
 }): Promise<CodegenGroupResult> {
   const { generator, agents, item } = input;
   const currentHash = caseSemanticHash({
@@ -352,7 +455,7 @@ async function generateScriptForCase(input: {
     );
     let timer: NodeJS.Timeout | undefined;
     let stopPolling = false;
-    const prompt = session.prompt(buildTask(item, input.environment));
+    const prompt = session.prompt(buildTask(item, input.environment, input.repair));
     // Pi can occasionally leave a request unresolved. Do not let one hung
     // model call hold the codegen worker slot forever.
     prompt.catch(() => undefined);
@@ -502,6 +605,10 @@ export async function generateScriptsForGroup(input: {
     input.environmentId,
   );
   const contextByKey = new Map(context.cases.map((item) => [item.caseKey, item]));
+  const credentials = await loadEnvironmentCredentials(
+    input.projectId,
+    input.environmentId,
+  );
   const limit = Math.max(
     1,
     Math.min(4, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 3),
@@ -518,22 +625,123 @@ export async function generateScriptsForGroup(input: {
         results.push({ caseKey, ok: false, error: "test case not found" });
         continue;
       }
-      const options = {
-        agents,
-        generator,
-        workspaceId: input.workspaceId,
-        projectId: input.projectId,
-        planVersionId: context.activeVersionId,
-        environment: context.environment,
-        force: Boolean(input.force),
-        item,
-      };
-      let result = await generateScriptForCase(options);
-      if (!result.ok && /did not save/i.test(result.error ?? "")) {
-        // Empty model responses are usually transient gateway/concurrency
-        // pressure. Retry once after a short backoff before failing the case.
-        await new Promise((resolve) => setTimeout(resolve, 2000 + index * 250));
-        result = await generateScriptForCase(options);
+      const currentHash = caseSemanticHash({
+        title: item.title,
+        description: item.goal,
+        steps: item.steps,
+      });
+      const reusable =
+        item.hasCode &&
+        !input.force &&
+        (item.semanticHash === null || item.semanticHash === currentHash);
+      let result: CodegenGroupResult;
+      const needsLoggedOut = caseNeedsLoggedOut(item);
+      let grounding = "";
+      if (credentials) {
+        const observedUrls = [
+          ...(item.observed?.steps ?? []).map((step) => step.pageUrl),
+          ...(item.observed?.touches ?? []).map((touch) => touch.pageUrl),
+        ].filter((url): url is string => Boolean(url));
+        grounding = await groundCasePages({
+          credentials,
+          steps: item.steps,
+          observedUrls,
+          needsLoggedOut,
+        }).catch(() => "");
+        console.log(
+          `[codegen] grounding ${caseKey} chars=${grounding.length}`,
+        );
+      }
+      if (reusable) {
+        result = { caseKey, ok: true, chars: 0 };
+      } else {
+        const written = await writeScript({
+          item,
+          environmentName: context.environment?.name ?? "default",
+          baseUrl: context.environment?.baseUrl ?? "",
+          environmentText: context.environment?.text,
+          model: generator.model,
+          grounding,
+        });
+        if (!written.ok || !written.code) {
+          result = {
+            caseKey,
+            ok: false,
+            error: written.error ?? "script generation failed",
+          };
+        } else {
+          const saved = await persistGeneratedCode({
+            workspaceId: input.workspaceId,
+            projectId: input.projectId,
+            caseKey,
+            code: written.code,
+          });
+          result = saved.ok
+            ? { caseKey, ok: true, chars: written.code.length }
+            : { caseKey, ok: false, error: saved.error };
+        }
+      }
+      if (result.ok && credentials) {
+        let code = await loadSavedCode(caseKey, context.activeVersionId);
+        if (code) {
+          const check = () =>
+            verifyGeneratedScript({
+              caseKey,
+              code: code!,
+              credentials,
+              needsLoggedOut,
+            }).catch((error) => ({
+              ok: false,
+              output: error instanceof Error ? error.message : String(error),
+            }));
+          let verdict = await check();
+          console.log(`[codegen] verify ${caseKey} ok=${verdict.ok}`);
+          for (let attempt = 0; !verdict.ok && attempt < 2; attempt += 1) {
+            const repaired = await writeScript({
+              item,
+              environmentName: context.environment?.name ?? "default",
+              baseUrl: context.environment?.baseUrl ?? "",
+              environmentText: context.environment?.text,
+              model: generator.model,
+              grounding,
+              repair: { code, failure: verdict.output },
+            });
+            if (!repaired.ok || !repaired.code) {
+              result = {
+                caseKey,
+                ok: false,
+                error: repaired.error ?? "script repair failed",
+              };
+              break;
+            }
+            const saved = await persistGeneratedCode({
+              workspaceId: input.workspaceId,
+              projectId: input.projectId,
+              caseKey,
+              code: repaired.code,
+            });
+            if (!saved.ok) {
+              result = { caseKey, ok: false, error: saved.error };
+              break;
+            }
+            code = await loadSavedCode(caseKey, context.activeVersionId);
+            if (!code) {
+              result = { caseKey, ok: false, error: "repair did not save a script" };
+              break;
+            }
+            verdict = await check();
+            console.log(
+              `[codegen] repair ${caseKey} attempt=${attempt + 1} ok=${verdict.ok}`,
+            );
+            result = verdict.ok
+              ? { caseKey, ok: true, chars: code.length }
+              : {
+                  caseKey,
+                  ok: false,
+                  error: `live verification failed: ${verdict.output.slice(-600)}`,
+                };
+          }
+        }
       }
       results.push(result);
     }

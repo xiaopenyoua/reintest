@@ -121,6 +121,46 @@ function formatTime(value: string): string {
   return new Date(value).toLocaleString("zh-CN");
 }
 
+function failureFacts(
+  item: ExecutionDetail["cases"][number],
+  failedStep: ResultStep | undefined,
+): { expected: string; actual: string; selector: string; observations: string[] } {
+  const error = item.failureError ?? "";
+  const actual = (() => {
+    const value = error.match(/Actual value:\s*([^\n]+)/i);
+    if (value?.[1]) return value[1].trim();
+    const unexpected = error.match(/unexpected value\s+"([^"]*)"/i);
+    if (unexpected?.[1]) return unexpected[1];
+    const first = error.split("\n").find((line) => /AssertionError|TimeoutError|Error:/.test(line));
+    return first?.trim().slice(0, 500) ?? "—";
+  })();
+  const selector = (() => {
+    const waiting = error.match(/waiting for (.+)/i);
+    return waiting?.[1]?.trim().slice(0, 300) ?? "—";
+  })();
+  const observations: string[] = [];
+  if (failedStep) {
+    observations.push(
+      `第 ${failedStep.stepIndex + 1} 步失败：${
+        failedStep.plannedType === "assertion" ? "断言" : "操作"
+      }`,
+    );
+    observations.push(`预期动作：${failedStep.actualAction ?? "—"}`);
+    if (failedStep.pageUrl) observations.push(`失败页面：${failedStep.pageUrl}`);
+    if (failedStep.pageTitle) observations.push(`页面标题：${failedStep.pageTitle}`);
+    if (failedStep.screenshotPath) observations.push("已捕获失败步骤截图");
+    if (failedStep.htmlPath) observations.push("已捕获失败步骤 DOM 快照");
+  }
+  if (selector !== "—") observations.push(`失败定位器：${selector}`);
+  if (item.failureCause) observations.push(`初步原因：${item.failureCause.slice(0, 600)}`);
+  return {
+    expected: failedStep?.actualAction ?? item.failureSignature ?? "—",
+    actual,
+    selector,
+    observations,
+  };
+}
+
 function durationText(createdAt?: string, updatedAt?: string): string | null {
   if (!createdAt || !updatedAt) return null;
   const diff = new Date(updatedAt).getTime() - new Date(createdAt).getTime();
@@ -1506,7 +1546,7 @@ function CaseReportModal({
   artifacts: ExecutionDetail["artifacts"];
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<"steps" | "video" | "code">("steps");
+  const [tab, setTab] = useState<"steps" | "log" | "video" | "code">("steps");
   const [selectedIndex, setSelectedIndex] = useState(() => {
     const failedIndex = (item.steps ?? []).findIndex((step) => step.status === "failed");
     return failedIndex >= 0 ? failedIndex : 0;
@@ -1580,10 +1620,17 @@ function CaseReportModal({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-head">
-          <strong>{item.title ?? item.caseKey}</strong>
+          <div className="case-report-heading">
+            <span className={`badge ${item.status === "failed" ? "badge-fail" : "badge-pass"}`}>
+              {item.status === "failed" ? "Failed" : "Passed"}
+            </span>
+            <strong>{item.title ?? item.caseKey}</strong>
+            <code>{item.caseKey}</code>
+          </div>
           <div className="run-view-tabs" role="tablist">
             {[
               { key: "steps", label: "步骤" },
+              { key: "log", label: "运行日志" },
               { key: "video", label: "视频" },
               { key: "code", label: "代码" },
             ].map((entry) => (
@@ -1657,9 +1704,62 @@ function CaseReportModal({
                   ) : (
                     <div className="explore-empty">该步骤没有可用的页面快照。</div>
                   )}
+                  {item.status === "failed" && (() => {
+                    const facts = failureFacts(
+                      item,
+                      item.steps?.find((entry) => entry.status === "failed"),
+                    );
+                    return (
+                      <div className="case-report-facts">
+                        <div className="case-report-fact-row">
+                          <span>Expected</span>
+                          <p>{facts.expected}</p>
+                        </div>
+                        <div className="case-report-fact-row actual">
+                          <span>Actual</span>
+                          <p>{facts.actual}</p>
+                        </div>
+                        <h4>Observations</h4>
+                        <ul>
+                          {facts.observations.map((entry, index) => (
+                            <li key={index}>{entry}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
                 </>
               ) : null}
             </div>
+          </div>
+        )}
+
+        {tab === "log" && (
+          <div className="case-report-log">
+            {(item.steps ?? []).map((entry, index) => (
+              <div
+                key={entry.id}
+                className={`case-report-log-row ${entry.status === "failed" ? "failed" : ""}`}
+              >
+                <span className="muted">#{index + 1}</span>
+                <span className={statusClass(entry.status)}>
+                  {STATUS_LABEL[entry.status] ?? entry.status}
+                </span>
+                <span className="case-report-log-action">
+                  {entry.actualAction ?? "—"}
+                </span>
+                {entry.pageUrl && <code>{pathLabel(entry.pageUrl)}</code>}
+                {entry.durationMs != null && (
+                  <span className="muted">{entry.durationMs} ms</span>
+                )}
+              </div>
+            ))}
+            {item.failureError && (
+              <pre className="case-report-trace">{item.failureError}</pre>
+            )}
+            {!(item.steps ?? []).length && (
+              <div className="explore-empty">这次运行还没有步骤记录。</div>
+            )}
           </div>
         )}
 

@@ -1006,6 +1006,48 @@ const CASE_STATUS_LABEL: Record<string, string> = {
   not_run: "未运行",
 };
 
+function failureFactsFromRun(run: {
+  failureSignature: string | null;
+  failureError: string | null;
+  failureCause: string | null;
+  steps: Array<{
+    plannedType: string | null;
+    actualAction: string | null;
+    status: string;
+    pageUrl?: string | null;
+  }>;
+}): { expected: string; actual: string; observations: string[] } {
+  const error = run.failureError ?? "";
+  const failedStep = run.steps.find((step) => step.status === "failed");
+  const actual =
+    error.match(/Actual value:\s*([^\n]+)/i)?.[1]?.trim() ??
+    error.match(/unexpected value\s+"([^"]*)"/i)?.[1] ??
+    error
+      .split("\n")
+      .find((line) => /AssertionError|TimeoutError|Error:/.test(line))
+      ?.trim()
+      .slice(0, 500) ??
+    "—";
+  const observations: string[] = [];
+  if (failedStep) {
+    observations.push(
+      `第 ${run.steps.indexOf(failedStep) + 1} 步失败：${
+        failedStep.plannedType === "assertion" ? "断言" : "操作"
+      }`,
+    );
+    observations.push(`预期动作：${failedStep.actualAction ?? "—"}`);
+    if (failedStep.pageUrl) observations.push(`失败页面：${failedStep.pageUrl}`);
+  }
+  const waiting = error.match(/waiting for (.+)/i)?.[1]?.trim();
+  if (waiting) observations.push(`失败定位器：${waiting.slice(0, 300)}`);
+  if (run.failureCause) observations.push(`初步原因：${run.failureCause.slice(0, 600)}`);
+  return {
+    expected: failedStep?.actualAction ?? run.failureSignature ?? "—",
+    actual,
+    observations,
+  };
+}
+
 function caseBadge(status: string): string {
   if (status === "passed" || status === "success" || status === "succeeded") {
     return "badge badge-pass";
@@ -1926,6 +1968,7 @@ function TestCasePanel({
       actualAction: string | null;
       status: string;
       durationMs: number | null;
+      pageUrl?: string | null;
     }>;
     artifacts: Array<{ id: string; kind: string; resultId?: string | null }>;
   } | null>(null);
@@ -2021,6 +2064,7 @@ function TestCasePanel({
                   actualAction: string | null;
                   status: string;
                   durationMs: number | null;
+                  pageUrl?: string | null;
                 }>;
               }>;
               artifacts?: Array<{
@@ -2661,6 +2705,27 @@ function TestCasePanel({
               )}
               {latest.status === "failed" && (
                 <div className="case-report-errors">
+                  {(() => {
+                    const facts = failureFactsFromRun(latest);
+                    return (
+                      <div className="case-report-facts">
+                        <div className="case-report-fact-row">
+                          <span>Expected</span>
+                          <p>{facts.expected}</p>
+                        </div>
+                        <div className="case-report-fact-row actual">
+                          <span>Actual</span>
+                          <p>{facts.actual}</p>
+                        </div>
+                        <h4>Observations</h4>
+                        <ul>
+                          {facts.observations.map((entry, index) => (
+                            <li key={index}>{entry}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
                   {(latest.failureSignature || latest.failureError) && (
                     <section>
                       <h4>Error</h4>
