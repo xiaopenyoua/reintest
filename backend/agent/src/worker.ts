@@ -159,6 +159,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       runtime: "pi",
       model: orchestrator.model,
       version: orchestrator.version,
+      tools: orchestrator.tools,
       configHash,
       parentRunId: null,
       depth: 0,

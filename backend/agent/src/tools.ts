@@ -748,7 +748,13 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
         } as never;
       }
 
-      const planVersion = await db.transaction(async (tx) => {
+      const {
+        planVersion,
+        proposedCount,
+        preservedCount,
+        totalCount,
+        caseKeys,
+      } = await db.transaction(async (tx) => {
         const [inserted] = await tx
           .insert(plans)
           .values({ projectId })
@@ -772,14 +778,145 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
           .orderBy(desc(planVersions.version))
           .limit(1);
         const version = (latest?.version ?? 0) + 1;
-        const hash = createHash("sha256").update(JSON.stringify(params)).digest("hex");
-        const categories = params.useCases.map((useCase, index) => ({
-          slug: `${slugify(useCase.title)}-${index + 1}`,
-          name: useCase.title,
-          caseKeys: useCase.cases.map(
-            (item, caseIndex) => item.key ?? `${slugify(useCase.title)}-${index + 1}-${caseIndex + 1}`,
-          ),
-        }));
+
+        // A proposal is incremental: keep every case from the currently applied
+        // plan and add/overwrite only what the agent proposed. Otherwise each
+        // apply would archive the old version and silently drop earlier cases.
+        const [active] = plan.activeVersion
+          ? await tx
+              .select()
+              .from(planVersions)
+              .where(
+                and(
+                  eq(planVersions.planId, plan.id),
+                  eq(planVersions.version, plan.activeVersion),
+                  eq(planVersions.status, "applied"),
+                ),
+              )
+              .limit(1)
+          : [];
+        const activeCases = active
+          ? await tx
+              .select()
+              .from(testCases)
+              .where(eq(testCases.planVersionId, active.id))
+          : [];
+        const activeSteps = activeCases.length
+          ? await tx
+              .select()
+              .from(testCaseSteps)
+              .where(
+                inArray(
+                  testCaseSteps.testCaseId,
+                  activeCases.map((row) => row.id),
+                ),
+              )
+              .orderBy(testCaseSteps.stepIndex)
+          : [];
+        const activeStepsByCase = new Map<
+          string,
+          Array<{ type: string; description: string }>
+        >();
+        for (const step of activeSteps) {
+          const list = activeStepsByCase.get(step.testCaseId) ?? [];
+          list.push({ type: step.type, description: step.description });
+          activeStepsByCase.set(step.testCaseId, list);
+        }
+
+        const proposedCases = params.useCases.flatMap((useCase, index) => {
+          const categorySlug = `${slugify(useCase.title)}-${index + 1}`;
+          return useCase.cases.map((item, caseIndex) => {
+            const caseKey =
+              item.key ?? `${categorySlug}-${caseIndex + 1}`;
+            return {
+              caseKey,
+              categorySlug,
+              title: item.title,
+              description: item.description ?? null,
+              priority: item.priority ?? "Medium",
+              steps: item.steps,
+              semanticHash: caseSemanticHash({
+                title: item.title,
+                description: item.description ?? null,
+                steps: item.steps,
+              }),
+              dependsOn: item.dependsOn ?? [],
+              mutates: item.mutates ?? [],
+              isolationScope: item.isolationScope ?? null,
+              orderIndex: caseIndex,
+            };
+          });
+        });
+        const proposedKeys = new Set(proposedCases.map((item) => item.caseKey));
+        const preservedCases = activeCases
+          .filter((row) => !proposedKeys.has(row.caseKey))
+          .map((row) => ({
+            caseKey: row.caseKey,
+            categorySlug: row.categorySlug ?? "plan",
+            title: row.title,
+            description: row.description,
+            priority: row.priority ?? "Medium",
+            steps: activeStepsByCase.get(row.id) ?? [],
+            semanticHash: row.semanticHash,
+            generatedCode: row.generatedCode,
+            codeGeneratedAt: row.codeGeneratedAt,
+            runSettings: row.runSettings,
+          }));
+
+        const categories = new Map<
+          string,
+          { slug: string; name: string; caseKeys: string[] }
+        >();
+        const activeStrategy = (active?.strategy ?? {}) as {
+          categories?: Array<{ slug?: unknown; name?: unknown }>;
+        };
+        for (const category of activeStrategy.categories ?? []) {
+          if (
+            typeof category.slug !== "string" ||
+            typeof category.name !== "string"
+          ) {
+            continue;
+          }
+          categories.set(category.slug, {
+            slug: category.slug,
+            name: category.name,
+            caseKeys: [],
+          });
+        }
+        for (const [index, useCase] of params.useCases.entries()) {
+          const slug = `${slugify(useCase.title)}-${index + 1}`;
+          if (!categories.has(slug)) {
+            categories.set(slug, {
+              slug,
+              name: useCase.title,
+              caseKeys: [],
+            });
+          }
+        }
+        for (const item of [...proposedCases, ...preservedCases]) {
+          const slug = item.categorySlug ?? "plan";
+          if (!categories.has(slug)) {
+            categories.set(slug, { slug, name: slug, caseKeys: [] });
+          }
+          categories.get(slug)!.caseKeys.push(item.caseKey);
+        }
+
+        const hash = createHash("sha256")
+          .update(
+            JSON.stringify({
+              proposed: proposedCases,
+              preserved: preservedCases.map((item) => ({
+                caseKey: item.caseKey,
+                title: item.title,
+                description: item.description,
+                priority: item.priority,
+                categorySlug: item.categorySlug,
+                steps: item.steps,
+                semanticHash: item.semanticHash,
+              })),
+            }),
+          )
+          .digest("hex");
 
         const [created] = await tx
           .insert(planVersions)
@@ -787,7 +924,7 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
             planId: plan.id,
             version,
             hash,
-            strategy: { categories },
+            strategy: { categories: [...categories.values()] },
             status: "proposed",
           })
           .returning();
@@ -836,98 +973,135 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
           }
         }
 
-        for (const [index, useCase] of params.useCases.entries()) {
-          const categorySlug = `${slugify(useCase.title)}-${index + 1}`;
-          for (const [caseIndex, item] of useCase.cases.entries()) {
-            const caseKey =
-              item.key ?? `${slugify(useCase.title)}-${index + 1}-${caseIndex + 1}`;
-            const semanticHash = caseSemanticHash({
-              title: item.title,
-              description: item.description ?? null,
-              steps: item.steps,
-            });
-            const previousCase = previousByKey.get(caseKey);
-            let reused:
-              | { generatedCode: string; codeGeneratedAt: Date | null }
-              | undefined;
-            if (
-              previousCase?.generatedCode &&
-              previousCase.semanticHash === semanticHash
-            ) {
+        for (const item of proposedCases) {
+          const semanticHash = item.semanticHash;
+          const previousCase = previousByKey.get(item.caseKey);
+          let reused:
+            | { generatedCode: string; codeGeneratedAt: Date | null }
+            | undefined;
+          if (
+            previousCase?.generatedCode &&
+            previousCase.semanticHash === semanticHash
+          ) {
+            reused = {
+              generatedCode: previousCase.generatedCode,
+              codeGeneratedAt: previousCase.codeGeneratedAt,
+            };
+          } else {
+            // Fallback: a previous version may have compiled the same case
+            // under a different key. Only reuse when every match agrees.
+            const candidates = bySemanticHash.get(semanticHash) ?? [];
+            const codes = new Set(
+              candidates.map((candidate) => candidate.generatedCode),
+            );
+            if (candidates.length > 0 && codes.size === 1) {
               reused = {
-                generatedCode: previousCase.generatedCode,
-                codeGeneratedAt: previousCase.codeGeneratedAt,
+                generatedCode: candidates[0]!.generatedCode!,
+                codeGeneratedAt: candidates[0]!.codeGeneratedAt,
               };
-            } else {
-              // Fallback: a previous version may have compiled the same case
-              // under a different key. Only reuse when every match agrees.
-              const candidates = bySemanticHash.get(semanticHash) ?? [];
-              const codes = new Set(
-                candidates.map((candidate) => candidate.generatedCode),
-              );
-              if (candidates.length > 0 && codes.size === 1) {
-                reused = {
-                  generatedCode: candidates[0]!.generatedCode!,
-                  codeGeneratedAt: candidates[0]!.codeGeneratedAt,
-                };
-              }
-            }
-            const [testCase] = await tx
-              .insert(testCases)
-              .values({
-                planVersionId: created.id,
-                caseKey,
-                semanticHash,
-                slug: caseKey,
-                title: item.title,
-                description: item.description ?? null,
-                priority: item.priority ?? "Medium",
-                categorySlug,
-                generatedCode: reused?.generatedCode ?? null,
-                codeGeneratedAt: reused?.codeGeneratedAt ?? null,
-                runSettings: {
-                  dependsOn: item.dependsOn ?? [],
-                  mutates: item.mutates ?? [],
-                  isolationScope: item.isolationScope ?? null,
-                  orderIndex: caseIndex,
-                },
-              })
-              .returning();
-            if (!testCase) throw new Error("failed to create test case");
-            for (const [stepIndex, step] of item.steps.entries()) {
-              await tx.insert(testCaseSteps).values({
-                testCaseId: testCase.id,
-                stepIndex,
-                type: step.type,
-                description: step.description,
-              });
             }
           }
+          const [testCase] = await tx
+            .insert(testCases)
+            .values({
+              planVersionId: created.id,
+              caseKey: item.caseKey,
+              semanticHash,
+              slug: item.caseKey,
+              title: item.title,
+              description: item.description,
+              priority: item.priority,
+              categorySlug: item.categorySlug,
+              generatedCode: reused?.generatedCode ?? null,
+              codeGeneratedAt: reused?.codeGeneratedAt ?? null,
+              runSettings: {
+                dependsOn: item.dependsOn,
+                mutates: item.mutates,
+                isolationScope: item.isolationScope,
+                orderIndex: item.orderIndex,
+              },
+            })
+            .returning();
+          if (!testCase) throw new Error("failed to create test case");
+          for (const [stepIndex, step] of item.steps.entries()) {
+            await tx.insert(testCaseSteps).values({
+              testCaseId: testCase.id,
+              stepIndex,
+              type: step.type,
+              description: step.description,
+            });
+          }
         }
-        return created;
+
+        // Preserve previously applied cases (including their compiled scripts)
+        // so an incremental proposal never deletes existing coverage.
+        for (const item of preservedCases) {
+          const [testCase] = await tx
+            .insert(testCases)
+            .values({
+              planVersionId: created.id,
+              caseKey: item.caseKey,
+              semanticHash: item.semanticHash,
+              slug: item.caseKey,
+              title: item.title,
+              description: item.description,
+              priority: item.priority,
+              categorySlug: item.categorySlug,
+              generatedCode: item.generatedCode,
+              codeGeneratedAt: item.codeGeneratedAt,
+              runSettings: item.runSettings,
+            })
+            .returning();
+          if (!testCase) throw new Error("failed to preserve test case");
+          for (const [stepIndex, step] of item.steps.entries()) {
+            await tx.insert(testCaseSteps).values({
+              testCaseId: testCase.id,
+              stepIndex,
+              type: step.type,
+              description: step.description,
+            });
+          }
+        }
+
+        return {
+          planVersion: created,
+          proposedCount: proposedCases.length,
+          preservedCount: preservedCases.length,
+          totalCount: proposedCases.length + preservedCases.length,
+          caseKeys: [
+            ...proposedCases.map((item) => item.caseKey),
+            ...preservedCases.map((item) => item.caseKey),
+          ],
+        };
       });
 
       await appendAgentEvent(sessionId, "panel_state", { tab: "plan", expanded: true });
-      const total = params.useCases.reduce((sum, useCase) => sum + useCase.cases.length, 0);
+      const total = totalCount;
       await appendAgentEvent(sessionId, "plan_proposal", {
         planVersionId: planVersion.id,
         version: planVersion.version,
         total,
-        caseKeys: params.useCases.flatMap((useCase, index) =>
-          useCase.cases.map(
-            (item, caseIndex) =>
-              item.key ?? `${slugify(useCase.title)}-${index + 1}-${caseIndex + 1}`,
-          ),
-        ),
+        changes: proposedCount,
+        preserved: preservedCount,
+        caseKeys,
       });
       return {
         content: [
           {
             type: "text",
-            text: `已生成 ${total} 条测试用例的提案（plan version ${planVersion.version}）。请在右侧“计划”面板审阅；尚未应用或运行。`,
+            text:
+              preservedCount > 0
+                ? `已提出 ${proposedCount} 条新增/修改用例，并保留已应用的 ${preservedCount} 条，共 ${total} 条（plan version ${planVersion.version}）。请在右侧“计划”面板审阅；尚未应用或运行。`
+                : `已生成 ${total} 条测试用例的提案（plan version ${planVersion.version}）。请在右侧“计划”面板审阅；尚未应用或运行。`,
           },
         ],
-        details: { planVersionId: planVersion.id, version: planVersion.version, total },
+        details: {
+          planVersionId: planVersion.id,
+          version: planVersion.version,
+          total,
+          changes: proposedCount,
+          preserved: preservedCount,
+        },
       };
     },
   };

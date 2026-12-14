@@ -1,12 +1,24 @@
-import { useEffect, useMemo, useState } from "react";
+import { createElement, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Bot,
   CheckCircle2,
+  ChevronDown,
   CircleDashed,
+  Code2,
+  Compass,
+  FileText,
+  GitBranch,
+  Globe,
+  ListTree,
   Loader2,
+  MessageCircle,
   Network,
+  Save,
+  Settings2,
+  Wrench,
   XCircle,
+  Zap,
 } from "lucide-react";
 import {
   Background,
@@ -16,7 +28,9 @@ import {
   MarkerType,
   Position,
   ReactFlow,
+  getSmoothStepPath,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
@@ -25,48 +39,209 @@ import type { SessionEvent } from "@reintest/shared";
 import {
   parseDispatch,
   type DispatchRun,
+  type DispatchTool,
   type ParsedDispatch,
   type RunStatus,
 } from "../agent-dispatch-data";
 import "./agent-dispatch.css";
 
+type Tone = "cyan" | "violet" | "emerald" | "amber" | "rose" | "blue";
+
 interface DispatchNodeData extends Record<string, unknown> {
   label: string;
   role: string;
   status: RunStatus;
-  tool?: string;
+  model?: string;
+  tone: Tone;
+  isRoot: boolean;
+  toolCount: number;
+  runningTool?: string;
+  duration?: string;
 }
 
-function statusIcon(status: RunStatus) {
-  if (status === "error") return <XCircle size={11} />;
-  if (status === "running") return <Loader2 size={11} className="spin" />;
-  if (status === "done") return <CheckCircle2 size={11} />;
-  return <CircleDashed size={11} />;
+interface DispatchEdgeData extends Record<string, unknown> {
+  active: boolean;
+  error: boolean;
+  delay: number;
+}
+
+function statusIcon(status: RunStatus, size = 11) {
+  if (status === "error") return <XCircle size={size} />;
+  if (status === "running") return <Loader2 size={size} className="spin" />;
+  if (status === "done") return <CheckCircle2 size={size} />;
+  return <CircleDashed size={size} />;
+}
+
+function statusLabel(status: RunStatus): string {
+  if (status === "error") return "失败";
+  if (status === "running") return "运行中";
+  if (status === "done") return "完成";
+  return "等待";
+}
+
+function roleTone(role: string): Tone {
+  switch (role) {
+    case "orchestrator":
+      return "cyan";
+    case "discovery":
+      return "emerald";
+    case "planner":
+      return "violet";
+    case "generator":
+      return "amber";
+    case "healer":
+      return "rose";
+    default:
+      return "blue";
+  }
+}
+
+function shortModel(model: string | undefined): string {
+  if (!model) return "inherit";
+  const tail = model.includes("/") ? model.split("/").at(-1)! : model;
+  return tail.length > 16 ? `${tail.slice(0, 15)}…` : tail;
+}
+
+function formatDuration(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m${seconds.toString().padStart(2, "0")}s`;
+}
+
+function runElapsed(run: DispatchRun, now: number): number | undefined {
+  if (run.durationMs !== undefined) return run.durationMs;
+  const start = new Date(run.startedAt).getTime();
+  if (run.endedAt) return new Date(run.endedAt).getTime() - start;
+  return run.status === "running" ? now - start : undefined;
+}
+
+function toolElapsed(tool: DispatchTool, now: number): number | undefined {
+  const start = new Date(tool.startedAt).getTime();
+  if (tool.endedAt) return new Date(tool.endedAt).getTime() - start;
+  return tool.status === "running" ? now - start : undefined;
+}
+
+function oneLine(text: string, max = 240): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+function toolIcon(name: string) {
+  if (name.startsWith("browser_")) return <Globe size={11} />;
+  if (name.startsWith("gitea_") || name.includes("repo")) return <Code2 size={11} />;
+  if (name === "read_web_page") return <Compass size={11} />;
+  if (name === "propose_test_plan") return <ListTree size={11} />;
+  if (name === "save_test_code") return <Save size={11} />;
+  if (name === "AskUserQuestion") return <MessageCircle size={11} />;
+  if (name === "run_specialist") return <GitBranch size={11} />;
+  if (name === "get_project_context" || name === "get_run_context")
+    return <FileText size={11} />;
+  if (name === "create_environment" || name === "update_environment")
+    return <Settings2 size={11} />;
+  if (name === "control_panel") return <Settings2 size={11} />;
+  if (name === "echo") return <Zap size={11} />;
+  return <Wrench size={11} />;
 }
 
 function DispatchNode({ data }: NodeProps<Node<DispatchNodeData>>) {
   return (
-    <div className={`dispatch-node status-${data.status}`}>
-      <Handle type="target" position={Position.Top} className="dispatch-handle" />
-      <span className="dispatch-node-icon">
-        <Bot size={13} />
+    <div
+      className={`dd-node ${data.isRoot ? "root" : ""} tone-${data.tone} status-${data.status}`}
+    >
+      {!data.isRoot && (
+        <Handle type="target" position={Position.Top} className="dd-handle" />
+      )}
+      <span className="dd-node-halo" aria-hidden="true" />
+      <span className="dd-node-avatar">
+        <Bot size={data.isRoot ? 16 : 13} />
       </span>
-      <span className="dispatch-node-body">
-        <strong>{data.label}</strong>
-        <span>{data.role}</span>
-        {data.tool && <em>{data.tool}</em>}
+      <span className="dd-node-main">
+        <span className="dd-node-top">
+          <strong>{data.label}</strong>
+          <span className={`dd-status ${data.status}`}>
+            {statusIcon(data.status, 10)}
+          </span>
+        </span>
+        <span
+          className="dd-node-sub"
+          title={`${data.isRoot ? "orchestrator" : data.role} · ${data.model ?? "inherit"}`}
+        >
+          {data.isRoot ? "ORCHESTRATOR" : data.role.toUpperCase()}
+          <em>{shortModel(data.model)}</em>
+        </span>
+        <span className="dd-node-meta">
+          <span className="dd-chip">
+            <Wrench size={8} />
+            {data.toolCount}
+          </span>
+          {data.runningTool ? (
+            <span className="dd-live">{data.runningTool}</span>
+          ) : (
+            <span className="dd-idle">{data.duration || "READY"}</span>
+          )}
+        </span>
       </span>
-      <span className={`dispatch-node-state ${data.status}`}>
-        {statusIcon(data.status)}
-      </span>
-      <Handle type="source" position={Position.Bottom} className="dispatch-handle" />
+      {data.isRoot && (
+        <Handle type="source" position={Position.Bottom} className="dd-handle" />
+      )}
     </div>
   );
 }
 
-const nodeTypes = { dispatch: DispatchNode };
+function DispatchEdge(props: EdgeProps) {
+  const data = (props.data ?? {}) as DispatchEdgeData;
+  const [path, labelX, labelY] = getSmoothStepPath({
+    sourceX: props.sourceX,
+    sourceY: props.sourceY,
+    sourcePosition: props.sourcePosition,
+    targetX: props.targetX,
+    targetY: props.targetY,
+    targetPosition: props.targetPosition,
+    borderRadius: 18,
+    offset: 24,
+  });
 
-function graphFor(parsed: ParsedDispatch, selectedId: string | null) {
+  return (
+    <>
+      <path
+        className={`dd-edge-base ${data.error ? "error" : ""} ${data.active ? "active" : ""}`}
+        d={path}
+        markerEnd={props.markerEnd}
+      />
+      <path
+        className={`dd-edge-flow ${data.active ? "active" : ""}`}
+        d={path}
+        aria-hidden="true"
+      />
+      {data.active && (
+        <circle r={2.4} className="dd-edge-packet" aria-hidden="true">
+          {createElement("animateMotion", {
+            dur: "1.8s",
+            begin: `${data.delay ?? 0}s`,
+            repeatCount: "indefinite",
+            path,
+          })}
+        </circle>
+      )}
+      <text
+        className={`dd-edge-label ${data.error ? "error" : ""}`}
+        x={labelX}
+        y={labelY - 4}
+        textAnchor="middle"
+      >
+        RUN_SPECIALIST
+      </text>
+    </>
+  );
+}
+
+const nodeTypes = { dispatch: DispatchNode };
+const edgeTypes = { dispatch: DispatchEdge };
+
+function graphFor(parsed: ParsedDispatch, now: number) {
   const runs = parsed.order
     .map((id) => parsed.runs.get(id))
     .filter((run): run is DispatchRun => Boolean(run));
@@ -79,11 +254,12 @@ function graphFor(parsed: ParsedDispatch, selectedId: string | null) {
     ? runs.filter((run) => run !== root && run.parentRunId === root.runId)
     : [];
   const visible = root ? [root, ...row] : [];
+
   const perRow = 4;
-  const firstRowCount = Math.min(perRow, row.length);
-  const span = Math.max(0, (firstRowCount - 1) * 175);
-  const childStartX = 30;
-  const rootX = childStartX + span / 2;
+  const gapX = 210;
+  const gapY = 172;
+  const firstRowCount = Math.max(1, Math.min(perRow, row.length));
+  const rootX = ((firstRowCount - 1) * gapX) / 2;
 
   const nodes: Node<DispatchNodeData>[] = [];
   if (root) {
@@ -95,7 +271,12 @@ function graphFor(parsed: ParsedDispatch, selectedId: string | null) {
         label: root.name,
         role: root.role,
         status: root.status,
-        tool: root.tools.find((tool) => tool.status === "running")?.name,
+        model: root.model,
+        tone: roleTone(root.role),
+        isRoot: true,
+        toolCount: root.tools.length,
+        runningTool: root.tools.find((tool) => tool.status === "running")?.name,
+        duration: formatDuration(runElapsed(root, now)),
       },
     });
   }
@@ -103,50 +284,48 @@ function graphFor(parsed: ParsedDispatch, selectedId: string | null) {
   row.forEach((run, index) => {
     const rowIndex = Math.floor(index / perRow);
     const inRow = Math.min(perRow, row.length - rowIndex * perRow);
-    const rowSpan = Math.max(0, (inRow - 1) * 175);
-    const rowStartX = childStartX + (span - rowSpan) / 2;
+    const rowSpan = Math.max(0, (inRow - 1) * gapX);
+    const rowStartX = rootX - rowSpan / 2;
     nodes.push({
       id: run.runId,
       type: "dispatch",
       position: {
-        x: rowStartX + (index % perRow) * 175,
-        y: 150 + rowIndex * 95,
+        x: rowStartX + (index % perRow) * gapX,
+        y: 196 + rowIndex * gapY,
       },
       data: {
         label: run.name,
         role: run.role,
         status: run.status,
-        tool: run.tools.find((tool) => tool.status === "running")?.name,
+        model: run.model,
+        tone: roleTone(run.role),
+        isRoot: false,
+        toolCount: run.tools.length,
+        runningTool: run.tools.find((tool) => tool.status === "running")?.name,
+        duration: formatDuration(runElapsed(run, now)),
       },
     });
   });
 
-  const edges: Edge[] = row.map((run) => {
+  const edges: Edge<DispatchEdgeData>[] = row.map((run, index) => {
     const active = run.status === "running";
+    const error = run.status === "error";
     return {
       id: `${root?.runId ?? "root"}->${run.runId}`,
       source: root?.runId ?? run.runId,
       target: run.runId,
-      animated: active,
-      markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
-      style: {
-        stroke: active
-          ? "var(--blue)"
-          : run.status === "error"
-            ? "var(--red)"
-            : "var(--border-strong)",
-        strokeWidth: active ? 1.8 : 1.2,
+      type: "dispatch",
+      data: { active, error, delay: index * 0.28 },
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 12,
+        height: 12,
+        color: error ? "#fb7185" : active ? "#22d3ee" : "#3b4d6b",
       },
     };
   });
 
   return { nodes, edges, root, row, visible };
-}
-
-function formatDuration(ms: number | undefined): string {
-  if (ms === undefined) return "";
-  if (ms < 1000) return `${ms}ms`;
-  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
 }
 
 export function AgentDispatchPanel({
@@ -158,9 +337,14 @@ export function AgentDispatchPanel({
 }) {
   const parsed = useMemo(() => parseDispatch(events), [events]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [openTools, setOpenTools] = useState<Record<string, boolean>>({});
   const [now, setNow] = useState(() => Date.now());
-  const { nodes, edges, root, row, visible } = graphFor(parsed, selectedId);
-  const hasRunning = visible.some((run) => run.status === "running");
+  const { nodes, edges, root, row, visible } = graphFor(parsed, now);
+  const hasRunning = visible.some(
+    (run) =>
+      run.status === "running" ||
+      run.tools.some((tool) => tool.status === "running"),
+  );
 
   useEffect(() => {
     if (!hasRunning) return;
@@ -171,20 +355,25 @@ export function AgentDispatchPanel({
   const selected =
     visible.find((run) => run.runId === selectedId) ?? root ?? row[0];
 
-  const summary = {
-    total: new Set(visible.map((run) => run.key)).size,
-    running: visible.filter((run) => run.status === "running").length,
-    errors: visible.filter((run) => run.status === "error").length,
-    toolCalls: visible.reduce((count, run) => count + run.tools.length, 0),
-  };
-  const runningCount = summary.running;
-  const totalToolCalls = summary.toolCalls;
-  const liveDot = hasRunning;
+  const totalToolCalls = visible.reduce(
+    (count, run) => count + run.tools.length,
+    0,
+  );
+  const runningCount = visible.filter((run) => run.status === "running").length;
+  const errorCount = visible.filter((run) => run.status === "error").length;
+  const turnStart = root ? new Date(root.startedAt).getTime() : undefined;
+  const turnEnd = root?.endedAt ? new Date(root.endedAt).getTime() : undefined;
+  const turnElapsed =
+    turnStart !== undefined ? (turnEnd ?? now) - turnStart : undefined;
+  const live = hasRunning;
 
   if (!sessionId) {
     return (
       <div className="panel-body dispatch-panel">
-        <div className="dispatch-empty">选择一个会话后查看 Agent 调度。</div>
+        <div className="dd-empty">
+          <Network size={20} />
+          <strong>选择一个会话后查看 Agent 调度。</strong>
+        </div>
       </div>
     );
   }
@@ -192,10 +381,14 @@ export function AgentDispatchPanel({
   if (!visible.length) {
     return (
       <div className="panel-body dispatch-panel">
-        <div className="dispatch-empty">
-          <Network size={20} />
-          <strong>还没有 Agent 调度记录</strong>
-          <span>在左侧发送一条消息，这里会实时画主 Agent 与子 Agent 的委派关系。</span>
+        <div className="dd-empty">
+          <span className="dd-empty-radar" aria-hidden="true">
+            <Network size={22} />
+          </span>
+          <strong>等待调度信号</strong>
+          <span>
+            发送一条消息，主 Agent 与子 Agent 的委派关系、工具调用会在这里实时展开。
+          </span>
         </div>
       </div>
     );
@@ -203,128 +396,277 @@ export function AgentDispatchPanel({
 
   return (
     <div className="panel-body dispatch-panel">
-      <div className="dispatch-summary">
-        <span className={`dispatch-live-dot ${liveDot ? "running" : ""}`} />
-        <strong>
-          {liveDot ? "正在调度" : "调度已完成"} · {summary.total} 个 Agent
-        </strong>
-        <span className="dispatch-summary-meta">
-          {runningCount} 运行中
-          {summary.errors ? ` · ${summary.errors} 出错` : ""} · {totalToolCalls} 次工具调用
-        </span>
-      </div>
+      <div className="dd-deck">
+        <header className="dd-head">
+          <div className="dd-head-left">
+            <span className="dd-head-mark">
+              <Network size={15} />
+            </span>
+            <span className="dd-head-text">
+              <span className="dd-kicker">AGENT ORCHESTRATION</span>
+              <strong>{live ? "LIVE DISPATCH TRACE" : "DISPATCH TRACE"}</strong>
+            </span>
+          </div>
+          <span className={`dd-live-pill ${live ? "on" : ""}`}>
+            <i />
+            {live ? "LIVE" : "IDLE"}
+          </span>
+        </header>
 
-      <div
-        className="dispatch-graph"
-        role="img"
-        aria-label={`Agent 调度图：${visible
-          .map((run) => `${run.name}(${run.status})`)
-          .join("，")}`}
-      >
-        <ReactFlow
-          key={nodes.map((node) => node.id).join("|")}
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          fitView
-          minZoom={0.4}
-          maxZoom={1.4}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          elementsSelectable={false}
-          proOptions={{ hideAttribution: true }}
-          onNodeClick={(_, node) => setSelectedId(node.id)}
+        <div className="dd-stats">
+          <span>
+            <em>AGENTS</em>
+            <strong>{visible.length}</strong>
+          </span>
+          <span>
+            <em>ACTIVE</em>
+            <strong>{runningCount}</strong>
+          </span>
+          <span>
+            <em>TOOLS</em>
+            <strong>{totalToolCalls}</strong>
+          </span>
+          <span>
+            <em>TIME</em>
+            <strong>{formatDuration(turnElapsed) || "—"}</strong>
+          </span>
+          {errorCount > 0 && (
+            <span className="warn">
+              <em>ERRORS</em>
+              <strong>{errorCount}</strong>
+            </span>
+          )}
+        </div>
+
+        <div
+          className="dd-graph"
+          role="img"
+          aria-label={`Agent 调度图：${visible
+            .map((run) => `${run.name}(${statusLabel(run.status)})`)
+            .join("，")}`}
         >
-          <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          <Controls showInteractive={false} position="top-left" />
-        </ReactFlow>
-      </div>
-
-      <div className="dispatch-runs">
-        {visible.map((run) => {
-          const id = run.runId;
-          const elapsed =
-            run.durationMs ??
-            (run.endedAt
-              ? new Date(run.endedAt).getTime() - new Date(run.startedAt).getTime()
-              : run.status === "running"
-                ? now - new Date(run.startedAt).getTime()
-                : undefined);
-          return (
-            <button
-              key={id}
-              className={`dispatch-run-row ${selected?.runId === id ? "active" : ""}`}
-              onClick={() => setSelectedId(id)}
-            >
-              <span className={`dispatch-run-state ${run.status}`}>
-                {statusIcon(run.status)}
-              </span>
-              <span className="dispatch-run-body">
-                <strong>{run.name}</strong>
-                <span>
-                  {run.role}
-                  {run.depth > 0 ? " · 子 Agent" : " · 主 Agent"}
-                </span>
-              </span>
-              {run.tools.some((tool) => tool.status === "running") && (
-                <span className="dispatch-run-tool">
-                  <Loader2 size={10} className="spin" />
-                  {run.tools.find((tool) => tool.status === "running")?.name}
-                </span>
-              )}
-              <span className="dispatch-run-duration">
-                {formatDuration(elapsed)}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {selected && (
-        <div className="dispatch-detail">
-          <div className="dispatch-detail-head">
-            <span className={`dispatch-run-state ${selected.status}`}>
-              {statusIcon(selected.status)}
-            </span>
-            <strong>{selected.name}</strong>
-            <span className="dispatch-detail-meta">
-              {selected.runtime === "pi" ? "Pi Agent SDK" : selected.runtime} ·{" "}
-              {selected.depth === 0 ? "主 Agent" : "子 Agent"}
+          <div className="dd-graph-chrome" aria-hidden="true">
+            <span>TOPOLOGY</span>
+            <span>
+              NODES {visible.length} · EDGES {row.length}
             </span>
           </div>
-          {selected.task && (
-            <pre className="dispatch-task">{selected.task}</pre>
-          )}
-          {selected.error && (
-            <div className="dispatch-error">{selected.error}</div>
-          )}
-          <div className="dispatch-tools">
-            {selected.tools.length ? (
-              selected.tools.map((tool) => (
-                <div className="dispatch-tool" key={tool.id}>
-                  <span className={`dispatch-run-state ${tool.status}`}>
-                    {statusIcon(tool.status)}
+          <ReactFlow
+            key={nodes.map((node) => node.id).join("|")}
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            fitView
+            fitViewOptions={{ padding: 0.22 }}
+            minZoom={0.38}
+            maxZoom={1.25}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            elementsSelectable
+            proOptions={{ hideAttribution: true }}
+            onNodeClick={(_, node) => setSelectedId(node.id)}
+            onPaneClick={() => setSelectedId(null)}
+          >
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={18}
+              size={1}
+              color="#cad8e8"
+            />
+            <Controls showInteractive={false} position="bottom-right" />
+          </ReactFlow>
+          <span className="dd-graph-scan" aria-hidden="true" />
+        </div>
+
+        <div className="dd-agents">
+          {visible.map((run) => {
+            const activeTool = run.tools.find(
+              (tool) => tool.status === "running",
+            );
+            return (
+              <button
+                key={run.runId}
+                type="button"
+                className={`dd-agent-card tone-${roleTone(run.role)} ${
+                  selected?.runId === run.runId ? "active" : ""
+                } status-${run.status}`}
+                onClick={() => setSelectedId(run.runId)}
+              >
+                <span className="dd-agent-glyph">
+                  {statusIcon(run.status, 11)}
+                </span>
+                <span className="dd-agent-body">
+                  <strong>{run.name}</strong>
+                  <span>
+                    {run.depth === 0 ? "主 Agent" : "子 Agent"} · {run.role}
                   </span>
-                  <code>{tool.name}</code>
-                  {tool.detail && <span>{tool.detail}</span>}
-                </div>
-              ))
-            ) : (
-              <span className="muted small">还没有工具调用。</span>
+                  <em
+                    title={activeTool?.name ?? `${run.tools.length} 次工具`}
+                  >
+                    {activeTool
+                      ? activeTool.name
+                      : `${run.tools.length} 次工具 · ${formatDuration(runElapsed(run, now)) || "—"}`}
+                  </em>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {selected && (
+          <section className="dd-detail" key={selected.runId}>
+            <div className="dd-detail-head">
+              <span className={`dd-detail-avatar tone-${roleTone(selected.role)}`}>
+                <Bot size={13} />
+              </span>
+              <span className="dd-detail-title">
+                <strong>{selected.name}</strong>
+                <span>
+                  {selected.depth === 0 ? "主 Agent" : "子 Agent"} ·{" "}
+                  {selected.role}
+                </span>
+              </span>
+              <span className={`dd-status ${selected.status}`}>
+                {statusIcon(selected.status, 11)}
+                {statusLabel(selected.status)}
+              </span>
+            </div>
+
+            <div className="dd-detail-chips">
+              <span>RUNTIME {selected.runtime}</span>
+              <span title={selected.model ?? "inherit"}>
+                MODEL {selected.model ?? "inherit"}
+              </span>
+              <span>VERSION v{selected.version ?? "—"}</span>
+              <span>
+                TOOLS {selected.tools.length}
+                {selected.toolsConfigured.length
+                  ? `/${selected.toolsConfigured.length}`
+                  : ""}
+              </span>
+              <span>
+                TIME {formatDuration(runElapsed(selected, now)) || "—"}
+              </span>
+            </div>
+
+            {selected.task && (
+              <div className="dd-block">
+                <span className="dd-block-label">TASK</span>
+                <pre className="dd-task">{selected.task}</pre>
+              </div>
             )}
-          </div>
-        </div>
-      )}
 
-      {parsed.orphanTools.length > 0 && (
-        <div className="dispatch-orphans">
-          {parsed.orphanTools.length} 个旧格式工具事件未关联 Agent
-        </div>
-      )}
+            {selected.summary && (
+              <div className="dd-block">
+                <span className="dd-block-label">RESULT</span>
+                <pre className="dd-result">{selected.summary}</pre>
+              </div>
+            )}
 
-      <div className="dispatch-hint">
-        <Activity size={12} /> 数据来自会话事件流（SSE），用于观察调度，不影响 Agent
-        执行。
+            {selected.error && <div className="dd-error">{selected.error}</div>}
+
+            <div className="dd-tool-head">
+              <span>TOOL TRACE</span>
+              <span>{selected.tools.length} calls · 点击展开</span>
+            </div>
+            <ol className="dd-tool-list">
+              {selected.tools.length ? (
+                selected.tools.map((tool, index) => {
+                  const expanded = Boolean(openTools[tool.id]);
+                  const toggle = () =>
+                    setOpenTools((previous) => ({
+                      ...previous,
+                      [tool.id]: !previous[tool.id],
+                    }));
+                  const collapsedPreview = tool.args || tool.detail || "";
+                  return (
+                    <li
+                      className={`dd-tool ${tool.status} ${expanded ? "open" : ""}`}
+                      key={tool.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={expanded}
+                      onClick={toggle}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          toggle();
+                        }
+                      }}
+                    >
+                      <span className="dd-tool-index">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <span className="dd-tool-icon">{toolIcon(tool.name)}</span>
+                      <span className="dd-tool-body">
+                        <span className="dd-tool-top">
+                          <code title={tool.name}>{tool.name}</code>
+                          <span className="dd-tool-duration">
+                            {formatDuration(toolElapsed(tool, now)) || "—"}
+                          </span>
+                          <span className={`dd-dot ${tool.status}`} />
+                          <span className="dd-tool-chevron">
+                            <ChevronDown size={10} />
+                          </span>
+                        </span>
+                        {!expanded && collapsedPreview && (
+                          <span className="dd-tool-line" title={collapsedPreview}>
+                            <b>›</b>
+                            {oneLine(collapsedPreview, 120)}
+                          </span>
+                        )}
+                        {expanded && (
+                          <span
+                            className="dd-tool-expand"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {tool.args && (
+                              <>
+                                <span className="dd-tool-field">参数</span>
+                                <pre className="dd-tool-full">{tool.args}</pre>
+                              </>
+                            )}
+                            {tool.detail && (
+                              <>
+                                <span className="dd-tool-field">结果</span>
+                                <pre className="dd-tool-full result">
+                                  {tool.detail}
+                                </pre>
+                              </>
+                            )}
+                            {!tool.args && !tool.detail && (
+                              <span className="dd-tool-line">没有更多详情。</span>
+                            )}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })
+              ) : (
+                <li className="dd-tool-empty">还没有工具调用。</li>
+              )}
+              {selected.tools.length > 0 && (
+                <li className="dd-tool-tail" aria-hidden="true">
+                  <span />
+                  TRACE END
+                  <span />
+                </li>
+              )}
+            </ol>
+          </section>
+        )}
+
+        <footer className="dd-foot">
+          <Activity size={11} />
+          <span>SSE session_events · 只读调度投影</span>
+          {parsed.orphanTools.length > 0 && (
+            <span className="dd-orphans">
+              {parsed.orphanTools.length} 个旧工具事件未关联
+            </span>
+          )}
+        </footer>
       </div>
     </div>
   );

@@ -111,12 +111,31 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
 
 export const AGENT_TOOL_NAMES = AGENT_TOOL_CATALOG.map((tool) => tool.name);
 
-/** Tools every orchestrator starts with (matching the pre-refactor fullTools). */
-export const DEFAULT_ORCHESTRATOR_TOOLS = [...AGENT_TOOL_NAMES];
+/**
+ * The orchestrator keeps the conversational tools but hands live browsing and
+ * deep repository inspection to the discovery specialist. This keeps a single
+ * owner for the live browser and guarantees exploration is delegated.
+ */
+const DISCOVERY_OWNED_TOOLS = new Set([
+  "browser_open",
+  "browser_click",
+  "browser_read",
+  "gitea_tree",
+  "gitea_read_file",
+  "gitea_search_code",
+]);
+
+/** Tools every orchestrator starts with. */
+export const DEFAULT_ORCHESTRATOR_TOOLS = AGENT_TOOL_NAMES.filter(
+  (name) => !DISCOVERY_OWNED_TOOLS.has(name),
+);
 
 export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   discovery: [
     "read_web_page",
+    "browser_open",
+    "browser_click",
+    "browser_read",
     "get_project_context",
     "update_environment",
     "gitea_tree",

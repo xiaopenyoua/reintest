@@ -13,6 +13,7 @@ import {
   Compass,
   ExternalLink,
   Filter,
+  Flag,
   Globe2,
   ImageOff,
   Info,
@@ -21,17 +22,23 @@ import {
   ListTree,
   Loader2,
   Maximize2,
+  MonitorPlay,
   MoreHorizontal,
+  MousePointer2,
   Network,
   PanelRightClose,
   PanelRightOpen,
+  Pause,
   Pencil,
   SlidersHorizontal,
   Play,
   Plus,
   Search,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Trash2,
+  Video,
   X,
 } from "lucide-react";
 import type {
@@ -1970,7 +1977,10 @@ function TestCasePanel({
   const [codeGeneratedAt, setCodeGeneratedAt] = useState<string | null>(null);
   const [codeLoading, setCodeLoading] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"preview" | "runlog" | "code" | "history">("preview");
+  const [tab, setTab] = useState<"preview" | "code" | "history">("preview");
+  const [resultTab, setResultTab] = useState<"analysis" | "runlog" | "console">("analysis");
+  const [view, setView] = useState<"replay" | "recording">("replay");
+  const [speed, setSpeed] = useState(1);
   const [latest, setLatest] = useState<{
     runId: string;
     createdAt: string;
@@ -1981,17 +1991,27 @@ function TestCasePanel({
     failureCause: string | null;
     failureFixPrompt: string | null;
     steps: Array<{
+      id?: string;
+      stepIndex?: number;
       plannedType: string | null;
       actualAction: string | null;
       status: string;
       durationMs: number | null;
       pageUrl?: string | null;
+      pageTitle?: string | null;
+      screenshotPath?: string | null;
     }>;
     artifacts: Array<{ id: string; kind: string; resultId?: string | null }>;
   } | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoError, setVideoError] = useState(false);
-  const [videoStepIndex, setVideoStepIndex] = useState(0);
+  const [activeStepIndex, setActiveStepIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [replayImage, setReplayImage] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playerRef = useRef<HTMLDivElement | null>(null);
+  const replayImageCache = useRef(new Map<string, string>());
+  const autoplayedResult = useRef<string | null>(null);
   const [history, setHistory] = useState<
     Array<{
       id: string;
@@ -2077,11 +2097,15 @@ function TestCasePanel({
                 failureCause?: string | null;
                 failureFixPrompt?: string | null;
                 steps: Array<{
+                  id?: string;
+                  stepIndex?: number;
                   plannedType: string | null;
                   actualAction: string | null;
                   status: string;
                   durationMs: number | null;
                   pageUrl?: string | null;
+                  pageTitle?: string | null;
+                  screenshotPath?: string | null;
                 }>;
               }>;
               artifacts?: Array<{
@@ -2412,6 +2436,193 @@ function TestCasePanel({
     }
   };
 
+  const actionSteps = latest?.steps ?? [];
+  const actionCount = actionSteps.length;
+  const currentAction = actionSteps[Math.min(activeStepIndex, Math.max(actionCount - 1, 0))];
+  const actionTypeAt = (index: number) =>
+    actionSteps[index]?.plannedType ??
+    (actionCount === steps.length ? (steps[index]?.type ?? null) : null);
+  const failedActionIndex = actionSteps.findIndex((step) => step.status === "failed");
+  const hasRecording = Boolean(videoUrl);
+  const projectTitle = data.projectRows.find((row) => row.id === projectId)?.name;
+  const currentPageTitle = currentAction?.pageTitle ?? null;
+  const currentHost =
+    (currentAction?.pageUrl ? hostOf(currentAction.pageUrl) : "") ||
+    hostOf(environments.find((environment) => environment.id === envId)?.baseUrl ?? "");
+  const deviceLabel =
+    runSettings?.device === "desktop"
+      ? "Desktop 1920 × 1080"
+      : runSettings?.device === "laptop"
+        ? "Laptop 1440 × 900"
+        : runSettings?.device === "mobile"
+          ? "Mobile 390 × 844"
+          : "项目默认";
+  const environmentLabel =
+    environments.find((environment) => environment.id === envId)?.name ?? "default";
+
+  const videoTimeForStep = (index: number) => {
+    const durations = actionSteps.map((step) => Math.max(0, step.durationMs ?? 0));
+    const totalMs = durations.reduce((sum, value) => sum + value, 0);
+    if (totalMs > 0) {
+      return durations.slice(0, index).reduce((sum, value) => sum + value, 0) / 1000;
+    }
+    const video = videoRef.current;
+    if (video && Number.isFinite(video.duration) && video.duration > 0) {
+      return (video.duration * index) / Math.max(actionCount, 1);
+    }
+    return 0;
+  };
+
+  const selectActionStep = (index: number) => {
+    if (!actionCount) return;
+    setActiveStepIndex(Math.min(Math.max(index, 0), actionCount - 1));
+    setView("replay");
+    setPlaying(false);
+    if (videoRef.current && !videoRef.current.paused) videoRef.current.pause();
+  };
+
+  const switchToReplay = () => {
+    if (!actionCount) return;
+    setView("replay");
+    if (activeStepIndex >= actionCount - 1) setActiveStepIndex(0);
+    setPlaying(true);
+  };
+
+  const goToAdjacentAction = (delta: number) => {
+    if (!actionCount) return;
+    const next = Math.min(Math.max(activeStepIndex + delta, 0), actionCount - 1);
+    const wasRecording = view === "recording";
+    setActiveStepIndex(next);
+    if (wasRecording) {
+      setView("replay");
+      setPlaying(true);
+      if (videoRef.current && !videoRef.current.paused) videoRef.current.pause();
+    } else if (next >= actionCount - 1) {
+      setPlaying(false);
+    }
+  };
+
+  const togglePlayback = () => {
+    if (view === "recording") {
+      switchToReplay();
+      return;
+    }
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (activeStepIndex >= actionCount - 1) setActiveStepIndex(0);
+    setPlaying(true);
+  };
+
+  const toggleFullscreen = () => {
+    const node = playerRef.current;
+    if (!node) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    } else {
+      void node.requestFullscreen?.().catch(() => undefined);
+    }
+  };
+
+  useEffect(() => {
+    if (!hasRecording && view === "recording") setView("replay");
+  }, [hasRecording, view]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video) video.playbackRate = speed;
+  }, [speed, view, videoUrl]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (view !== "recording") {
+      if (video && !video.paused) video.pause();
+      return;
+    }
+    setPlaying(false);
+    if (!video) return;
+    video.currentTime = videoTimeForStep(activeStepIndex);
+    video.playbackRate = speed;
+    void video.play().catch(() => undefined);
+    // Only react to view/video changes; step changes in recording mode are driven by the video.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, videoUrl]);
+
+  useEffect(() => {
+    if (tab !== "preview" || view !== "replay" || !latest) return;
+    let source: (typeof actionSteps)[number] | null = null;
+    for (let index = Math.min(activeStepIndex, actionCount - 1); index >= 0; index -= 1) {
+      const step = actionSteps[index];
+      if (step?.screenshotPath && step.id) {
+        source = step;
+        break;
+      }
+    }
+    if (!source?.id) return;
+    const key = `${latest.runId}:${source.id}`;
+    const cached = replayImageCache.current.get(key);
+    if (cached) {
+      setReplayImage(cached);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const response = await authFetch(
+        `/api/v1/executions/${latest.runId}/steps/${source.id}/asset?kind=screenshot`,
+      );
+      if (!response.ok || cancelled) return;
+      const url = URL.createObjectURL(await response.blob());
+      if (cancelled) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      replayImageCache.current.set(key, url);
+      setReplayImage(url);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, view, latest, activeStepIndex, actionSteps]);
+
+  useEffect(() => {
+    const cache = replayImageCache.current;
+    return () => {
+      for (const url of cache.values()) URL.revokeObjectURL(url);
+      cache.clear();
+      setReplayImage(null);
+    };
+  }, [latest?.runId]);
+
+  useEffect(() => {
+    if (tab !== "preview" || view !== "replay" || !playing || !actionCount) return;
+    if (activeStepIndex >= actionCount - 1) return;
+    const step = actionSteps[activeStepIndex];
+    const dwellMs =
+      (step?.durationMs && step.durationMs > 200 ? Math.min(step.durationMs, 5000) : 1000) / speed;
+    const timer = window.setTimeout(() => {
+      setActiveStepIndex((previous) => Math.min(previous + 1, actionCount - 1));
+    }, dwellMs);
+    return () => window.clearTimeout(timer);
+  }, [tab, view, playing, activeStepIndex, speed, latest, actionCount, actionSteps]);
+
+  useEffect(() => {
+    if (playing && actionCount > 0 && activeStepIndex >= actionCount - 1) setPlaying(false);
+  }, [playing, activeStepIndex, actionCount]);
+
+  useEffect(() => {
+    setPlaying(false);
+    setActiveStepIndex(0);
+    setView("replay");
+  }, [latest?.resultId]);
+
+  useEffect(() => {
+    if (!latest || latest.steps.length < 2) return;
+    if (autoplayedResult.current === latest.resultId) return;
+    autoplayedResult.current = latest.resultId;
+    setPlaying(true);
+  }, [latest]);
+
   return (
     <div className="panel-body test-case-page">
       <div className="test-case-page-head">
@@ -2686,12 +2897,7 @@ function TestCasePanel({
       <div className="run-view-tabs test-case-page-tabs" role="tablist">
         {[
           { key: "preview", label: "预览" },
-          ...(latest
-            ? [
-                { key: "runlog", label: "运行日志" },
-                { key: "code", label: "代码" },
-              ]
-            : []),
+          ...(latest ? [{ key: "code", label: "代码" }] : []),
           { key: "history", label: `历史 ${history.length}` },
         ].map((entry) => (
           <button
@@ -2710,136 +2916,374 @@ function TestCasePanel({
         <div className="test-case-preview">
           {latest ? (
             <>
-              <div className="run-summary-row">
-                <span className={caseBadge(latest.status)}>
-                  {CASE_STATUS_LABEL[latest.status] ?? latest.status}
-                </span>
-                <span className="muted">
-                  {new Date(latest.createdAt).toLocaleString("zh-CN")} ·{" "}
-                  {environments.find((environment) => environment.id === envId)?.name ??
-                    "default"}
-                </span>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => navigate(`/projects/${projectId}/runs/${latest.runId}`)}
-                >
-                  查看完整运行
-                </button>
-              </div>
-              {videoUrl ? (
-                <div className="test-case-video-wrap">
-                  <video
-                    src={videoUrl}
-                    controls
-                    className="case-report-video-player"
-                    onTimeUpdate={(event) => {
-                      const time = event.currentTarget.currentTime * 1000;
-                      let cumulative = 0;
-                      let index = 0;
-                      for (const [stepIndex, step] of latest.steps.entries()) {
-                        cumulative += Math.max(0, step.durationMs ?? 0);
-                        if (time <= cumulative) {
-                          index = stepIndex;
-                          break;
-                        }
-                        index = stepIndex;
-                      }
-                      setVideoStepIndex(index);
-                    }}
-                  />
-                  {latest.steps[videoStepIndex] && (
-                    <span className="test-case-step-hud">
-                      #{videoStepIndex + 1} / {latest.steps.length}{" "}
-                      {latest.steps[videoStepIndex]?.actualAction ?? ""}
-                    </span>
+              <div className="test-case-player" ref={playerRef}>
+                <div className="test-case-player-head">
+                  <span className="test-case-player-title">
+                    {projectTitle ?? "用例"}
+                    {currentPageTitle ? `: ${currentPageTitle}` : ""}
+                  </span>
+                  {currentHost && <span className="test-case-player-host">{currentHost}</span>}
+                </div>
+                <div className="test-case-player-stage">
+                  {view === "recording" && videoUrl ? (
+                    <video
+                      ref={videoRef}
+                      src={videoUrl}
+                      className="test-case-player-video"
+                      controls
+                    />
+                  ) : replayImage ? (
+                    <img src={replayImage} alt="" className="test-case-player-image" />
+                  ) : (
+                    <div className="test-case-player-blank">
+                      {videoError ? "运行录像加载失败。" : "这一步没有页面截图。"}
+                    </div>
                   )}
-                  {latest.steps.length > 0 && (
-                    <span className="test-case-step-counter">
-                      {videoStepIndex + 1} / {latest.steps.length}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div className="test-case-preview-fallback">
-                  {videoError
-                    ? "运行录像加载失败。"
-                    : latest.artifacts.some(
-                        (entry) =>
-                          entry.kind === "video" && entry.resultId === latest.resultId,
-                      )
-                      ? "正在加载运行录像…"
-                      : latest.status === "passed"
-                        ? "用例已通过，没有检测到错误。"
-                        : "该用例没有录制视频。"}
-                </div>
-              )}
-              {latest.status === "passed" && (
-                <div className="test-case-pass-banner">
-                  <CheckCircle2 size={15} />
-                  <strong>测试通过</strong>
-                  <span>没有检测到错误。</span>
-                </div>
-              )}
-              {latest.status === "failed" && (
-                <div className="case-report-errors">
-                  {(() => {
-                    const facts = failureFactsFromRun(latest);
-                    return (
-                      <div className="case-report-facts">
-                        <div className="case-report-fact-row">
-                          <span>Expected</span>
-                          <p>{facts.expected}</p>
+                  {view === "replay" && (
+                    <>
+                      {currentAction?.status === "failed" && (
+                        <div className="test-case-player-wash" />
+                      )}
+                      {currentAction && (
+                        <div
+                          className={`test-case-player-caption ${
+                            currentAction.status === "failed" ? "failed" : ""
+                          }`}
+                        >
+                          <span className={`test-case-caption-icon ${currentAction.status}`}>
+                            {actionTypeAt(activeStepIndex) === "assertion" ? (
+                              <Flag size={12} />
+                            ) : (
+                              <MousePointer2 size={12} />
+                            )}
+                          </span>
+                          <span className="test-case-caption-step">#{activeStepIndex + 1}</span>
+                          <span className="test-case-caption-text">
+                            {currentAction.actualAction ?? "（没有记录实际动作）"}
+                          </span>
+                          {currentAction.status === "failed" && latest.failureError && (
+                            <span className="test-case-caption-error">{latest.failureError}</span>
+                          )}
                         </div>
-                        <div className="case-report-fact-row actual">
-                          <span>Actual</span>
-                          <p>{facts.actual}</p>
-                        </div>
-                        <h4>Observations</h4>
-                        <ul>
-                          {facts.observations.map((entry, index) => (
-                            <li key={index}>{entry}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    );
-                  })()}
-                  {(latest.failureSignature || latest.failureError) && (
-                    <section>
-                      <h4>Error</h4>
-                      <p>{latest.failureError || latest.failureSignature}</p>
-                    </section>
+                      )}
+                      {currentAction?.status === "failed" ? (
+                        <span className="test-case-player-badge failed" title="失败">
+                          <X size={12} />
+                        </span>
+                      ) : (
+                        actionCount > 0 &&
+                        !playing &&
+                        activeStepIndex >= actionCount - 1 &&
+                        latest.status === "passed" && (
+                          <span className="test-case-player-badge">
+                            <CheckCircle2 size={12} /> 通过 · {actionCount} 个动作
+                          </span>
+                        )
+                      )}
+                      <button
+                        type="button"
+                        className="test-case-player-fullscreen"
+                        title="全屏"
+                        aria-label="全屏"
+                        onClick={toggleFullscreen}
+                      >
+                        <Maximize2 size={13} />
+                      </button>
+                    </>
                   )}
-                  {latest.failureCause && (
-                    <section>
-                      <h4>Cause</h4>
-                      <p>{latest.failureCause}</p>
-                    </section>
-                  )}
-                  {latest.failureFixPrompt && (
-                    <section>
-                      <h4>Fix</h4>
-                      <p>{latest.failureFixPrompt}</p>
-                    </section>
-                  )}
-                  {latest.failureFixPrompt && (
+                </div>
+                <div className="test-case-player-controls">
+                  <div className="test-case-controls-left">
                     <button
                       type="button"
-                      className="secondary-button"
-                      onClick={() =>
-                        void navigator.clipboard
-                          ?.writeText(latest.failureFixPrompt ?? "")
-                          .catch(() => undefined)
-                      }
+                      className="test-case-control-button"
+                      title="上一步"
+                      aria-label="上一步"
+                      disabled={activeStepIndex <= 0}
+                      onClick={() => goToAdjacentAction(-1)}
                     >
-                      复制修复提示
+                      <SkipBack size={15} />
                     </button>
+                    <button
+                      type="button"
+                      className="test-case-control-button primary"
+                      title={
+                        view === "recording" ? "切换到步骤回放" : playing ? "暂停" : "播放"
+                      }
+                      aria-label={
+                        view === "recording" ? "切换到步骤回放" : playing ? "暂停" : "播放"
+                      }
+                      onClick={togglePlayback}
+                    >
+                      {view === "recording" ? (
+                        <Play size={15} />
+                      ) : playing ? (
+                        <Pause size={15} />
+                      ) : (
+                        <Play size={15} />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="test-case-control-button"
+                      title="下一步"
+                      aria-label="下一步"
+                      disabled={activeStepIndex >= actionCount - 1}
+                      onClick={() => goToAdjacentAction(1)}
+                    >
+                      <SkipForward size={15} />
+                    </button>
+                    <span className="test-case-controls-count">
+                      {actionCount ? `${activeStepIndex + 1} / ${actionCount}` : "0 / 0"}
+                    </span>
+                  </div>
+                  <div className="test-case-controls-right">
+                    <button
+                      type="button"
+                      className="test-case-speed"
+                      title="播放速度"
+                      onClick={() => setSpeed((value) => (value === 1 ? 2 : value === 2 ? 4 : 1))}
+                    >
+                      {speed}×
+                    </button>
+                    {hasRecording && (
+                      <div className="test-case-view-toggle" role="group" aria-label="视图">
+                        <button
+                          type="button"
+                          className={view === "replay" ? "active" : ""}
+                          title="逐步回放"
+                          aria-label="逐步回放"
+                          aria-pressed={view === "replay"}
+                          onClick={switchToReplay}
+                        >
+                          <MonitorPlay size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={view === "recording" ? "active" : ""}
+                          title="屏幕录像"
+                          aria-label="屏幕录像"
+                          aria-pressed={view === "recording"}
+                          onClick={() => setView("recording")}
+                        >
+                          <Video size={14} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="test-case-timeline" role="listbox" aria-label="步骤">
+                  {actionSteps.map((step, index) => {
+                    const state =
+                      step.status === "failed"
+                        ? "failed"
+                        : step.status === "skipped"
+                          ? "skipped"
+                          : "passed";
+                    return (
+                      <button
+                        key={`${index}-${step.status}`}
+                        type="button"
+                        role="option"
+                        aria-selected={index === activeStepIndex}
+                        aria-label={`#${index + 1} ${step.actualAction ?? ""}`}
+                        data-tip={`#${index + 1} ${step.actualAction ?? ""}`}
+                        className={`test-case-timeline-segment ${state} ${
+                          index === activeStepIndex ? "current" : ""
+                        }`}
+                        onClick={() => selectActionStep(index)}
+                      >
+                        {index === activeStepIndex ? index + 1 : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="test-case-result-tabs" role="tablist">
+                {[
+                  { key: "analysis", label: "分析" },
+                  { key: "runlog", label: `运行日志 ${actionCount}` },
+                  { key: "console", label: "控制台" },
+                ].map((entry) => (
+                  <button
+                    key={entry.key}
+                    role="tab"
+                    aria-selected={resultTab === entry.key}
+                    className={`test-case-result-tab ${resultTab === entry.key ? "active" : ""}`}
+                    onClick={() => setResultTab(entry.key as typeof resultTab)}
+                  >
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+
+              {resultTab === "analysis" && (
+                <div className="test-case-analysis">
+                  {latest.status === "passed" ? (
+                    <>
+                      <div className="test-case-analysis-banner pass">
+                        <CheckCircle2 size={14} />
+                        <strong>测试通过</strong>
+                        <span className="test-case-analysis-meta">
+                          {new Date(latest.createdAt).toLocaleString("zh-CN")} · {environmentLabel}
+                        </span>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => navigate(`/projects/${projectId}/runs/${latest.runId}`)}
+                        >
+                          查看完整运行
+                        </button>
+                      </div>
+                      <p className="test-case-analysis-note">没有检测到错误。</p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="test-case-analysis-banner fail">
+                        <X size={14} />
+                        <strong>测试失败</strong>
+                        <span className="test-case-analysis-meta">
+                          {new Date(latest.createdAt).toLocaleString("zh-CN")} · {environmentLabel}
+                        </span>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => navigate(`/projects/${projectId}/runs/${latest.runId}`)}
+                        >
+                          查看完整运行
+                        </button>
+                      </div>
+                      {(() => {
+                        const facts = failureFactsFromRun(latest);
+                        return (
+                          <div className="test-case-analysis-facts">
+                            <div className="test-case-fact">
+                              <h4>Expected</h4>
+                              <p>{facts.expected}</p>
+                              {failedActionIndex >= 0 && (
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  onClick={() => selectActionStep(failedActionIndex)}
+                                >
+                                  查看第 {failedActionIndex + 1} 步
+                                </button>
+                              )}
+                            </div>
+                            <div className="test-case-fact actual">
+                              <h4>Actual</h4>
+                              <p>{facts.actual}</p>
+                            </div>
+                            {facts.observations.length > 0 && (
+                              <div className="test-case-fact wide">
+                                <h4>Observations</h4>
+                                <ul>
+                                  {facts.observations.map((entry, index) => (
+                                    <li key={index}>{entry}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {(latest.failureSignature || latest.failureError) && (
+                              <section className="test-case-fact wide">
+                                <h4>Error</h4>
+                                <p>{latest.failureError || latest.failureSignature}</p>
+                              </section>
+                            )}
+                            {latest.failureCause && (
+                              <section className="test-case-fact wide">
+                                <h4>Cause</h4>
+                                <p>{latest.failureCause}</p>
+                              </section>
+                            )}
+                            {latest.failureFixPrompt && (
+                              <section className="test-case-fact wide">
+                                <h4>Fix</h4>
+                                <p>{latest.failureFixPrompt}</p>
+                                <button
+                                  type="button"
+                                  className="secondary-button"
+                                  onClick={() =>
+                                    void navigator.clipboard
+                                      ?.writeText(latest.failureFixPrompt ?? "")
+                                      .catch(() => undefined)
+                                  }
+                                >
+                                  复制修复提示
+                                </button>
+                              </section>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </>
+                  )}
+                  <div className="test-case-run-details">
+                    <span>运行详情</span>
+                    <span className="muted">
+                      {environmentLabel} · {deviceLabel}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {resultTab === "runlog" && (
+                <div className="test-case-runlog">
+                  {actionCount ? (
+                    <>
+                      <div className="test-case-runlog-head">
+                        {failedActionIndex >= 0
+                          ? `第 ${failedActionIndex + 1} 个动作失败`
+                          : `计划 ${steps.length} 步 · 执行 ${actionCount} 个动作`}
+                      </div>
+                      {actionSteps.map((step, index) => {
+                        const type = actionTypeAt(index);
+                        return (
+                          <button
+                            type="button"
+                            key={`${index}-${step.status}`}
+                            className={`test-case-runlog-row ${
+                              step.status === "failed" ? "failed" : ""
+                            } ${index === activeStepIndex ? "selected" : ""}`}
+                            onClick={() => selectActionStep(index)}
+                          >
+                            <span className={`test-case-runlog-status ${step.status}`}>
+                              {step.status === "failed" ? (
+                                <X size={11} />
+                              ) : (
+                                <CheckCircle2 size={11} />
+                              )}
+                            </span>
+                            <span className="test-case-runlog-index">#{index + 1}</span>
+                            <span className="test-case-runlog-text">
+                              {step.actualAction ?? "（没有记录实际动作）"}
+                            </span>
+                            {type && (
+                              <span className="test-case-runlog-type">
+                                {type === "assertion" ? (
+                                  <Flag size={11} />
+                                ) : (
+                                  <MousePointer2 size={11} />
+                                )}
+                                {type === "assertion" ? "断言" : "操作"}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    <div className="explore-empty">还没有运行日志。</div>
                   )}
                 </div>
               )}
-              <p className="muted">
-                这个用例有 {steps.length} 个步骤；每一步的实际动作可以在「运行日志」里查看。
-              </p>
+
+              {resultTab === "console" && (
+                <div className="explore-empty test-case-console">
+                  本次运行没有记录控制台日志。
+                </div>
+              )}
             </>
           ) : (
             <div className="test-case-preview-empty">
@@ -2847,29 +3291,6 @@ function TestCasePanel({
               <strong>还没有运行</strong>
               <p>运行这个测试后，这里会逐步展示执行过程。</p>
             </div>
-          )}
-        </div>
-      )}
-
-      {tab === "runlog" && (
-        <div className="test-case-runlog">
-          {latest?.steps.length ? (
-            latest.steps.map((step, index) => (
-              <div className="test-case-runlog-row" key={index}>
-                <span className="plan-step-index">{index + 1}</span>
-                <span className={caseBadge(step.status)}>
-                  {CASE_STATUS_LABEL[step.status] ?? step.status}
-                </span>
-                <span className="test-case-runlog-text">
-                  {step.actualAction ?? "（没有记录实际动作）"}
-                </span>
-                {step.durationMs ? (
-                  <span className="muted">{Math.round(step.durationMs)} ms</span>
-                ) : null}
-              </div>
-            ))
-          ) : (
-            <div className="explore-empty">还没有运行日志。</div>
           )}
         </div>
       )}
@@ -7956,7 +8377,13 @@ export function ProjectPage({
         />
       )}
 
-      <div className="workspace-panel">
+      <div
+        className={`workspace-panel ${
+          panelTab === "agents" && mode === "session" && !activePage
+            ? "workspace-panel--dispatch"
+            : ""
+        }`}
+      >
         <div className="panel-topbar">
           <div className="panel-tabs">
             <button

@@ -8,6 +8,9 @@ export interface DispatchTool {
   status: "running" | "done" | "error";
   startedAt: string;
   endedAt?: string;
+  /** Arguments summarized when the tool was invoked. */
+  args?: string;
+  /** Result/error summarized when the tool finished. */
   detail?: string;
 }
 
@@ -17,6 +20,9 @@ export interface DispatchRun {
   name: string;
   role: string;
   runtime: string;
+  model?: string;
+  version?: number;
+  toolsConfigured: string[];
   parentRunId: string | null;
   depth: number;
   status: RunStatus;
@@ -25,6 +31,7 @@ export interface DispatchRun {
   endedAt?: string;
   durationMs?: number;
   tools: DispatchTool[];
+  summary?: string;
   error?: string;
 }
 
@@ -71,6 +78,9 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
           name: "主 Agent",
           role: "orchestrator",
           runtime: "pi",
+          model: undefined,
+          version: undefined,
+          toolsConfigured: [],
           parentRunId: null,
           depth: 0,
           status: "running",
@@ -88,6 +98,12 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
         name: String(payload.agentName ?? payload.agentKey ?? "Agent"),
         role: String(payload.role ?? payload.agentKey ?? "agent"),
         runtime: String(payload.runtime ?? "pi"),
+        model: typeof payload.model === "string" ? payload.model : undefined,
+        version:
+          typeof payload.version === "number" ? payload.version : undefined,
+        toolsConfigured: Array.isArray(payload.tools)
+          ? payload.tools.filter((tool): tool is string => typeof tool === "string")
+          : [],
         parentRunId:
           typeof payload.parentRunId === "string" ? payload.parentRunId : null,
         depth: Number(payload.depth ?? 0),
@@ -106,6 +122,7 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
         run.endedAt = event.createdAt;
         run.durationMs =
           typeof payload.durationMs === "number" ? payload.durationMs : undefined;
+        if (typeof payload.summary === "string") run.summary = payload.summary;
         if (typeof payload.error === "string") run.error = payload.error;
         else if (status === "aborted") run.error = "运行被中止";
       }
@@ -131,6 +148,9 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
           runtime: "pi",
           parentRunId: legacyMain.runId,
           depth: 1,
+          model: undefined,
+          version: undefined,
+          toolsConfigured: [],
           status: "running",
           task,
           startedAt: event.createdAt,
@@ -148,7 +168,7 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
         name: toolName,
         status: "running",
         startedAt: event.createdAt,
-        detail: typeof payload.args === "string" ? payload.args : undefined,
+        args: typeof payload.args === "string" ? payload.args : undefined,
       });
       continue;
     }
