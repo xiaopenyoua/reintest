@@ -494,15 +494,22 @@ function RunPanel({
     let started = false;
     const controller = new AbortController();
     let lastReload = 0;
+    let inFlight = false;
     const load = async () => {
-      const response = await authFetch(`/api/v1/executions/${runId}`);
-      if (!response.ok || cancelled) return;
-      const body = (await response.json()) as ExecutionDetail;
-      setDetail(body);
-      runningRef.current =
-        body.execution.status === "dispatching" ||
-        body.execution.status === "running";
-      if (!runningRef.current) setNow(Date.now());
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const response = await authFetch(`/api/v1/executions/${runId}`);
+        if (!response.ok || cancelled) return;
+        const body = (await response.json()) as ExecutionDetail;
+        setDetail(body);
+        runningRef.current =
+          body.execution.status === "dispatching" ||
+          body.execution.status === "running";
+        if (!runningRef.current) setNow(Date.now());
+      } finally {
+        inFlight = false;
+      }
     };
     void load();
     const fallbackTimer = () => {
@@ -510,7 +517,10 @@ function RunPanel({
       started = true;
       fallback = window.setInterval(() => void load(), 1000);
     };
-    fallbackTimer();
+    // If the SSE handshake stalls, start the polling fallback after a grace
+    // period. While SSE is healthy it is the only trigger, so a slow detail
+    // request is never multiplied into a queue of overlapping requests.
+    const startup = window.setTimeout(() => fallbackTimer(), 4_000);
     void (async () => {
       try {
         const response = await authFetch(`/api/v1/executions/${runId}/live`, {
@@ -534,8 +544,14 @@ function RunPanel({
             buffer = buffer.slice(split + 2);
             split = buffer.indexOf("\n\n");
             if (!chunk.includes("event: snapshot")) continue;
+            if (fallback) {
+              window.clearInterval(fallback);
+              fallback = null;
+            }
+            started = true;
+            window.clearTimeout(startup);
             const nowMs = Date.now();
-            if (nowMs - lastReload < 300) continue;
+            if (nowMs - lastReload < 800) continue;
             lastReload = nowMs;
             void load();
           }
@@ -547,6 +563,7 @@ function RunPanel({
     return () => {
       cancelled = true;
       controller.abort();
+      window.clearTimeout(startup);
       if (fallback) window.clearInterval(fallback);
     };
   }, [runId]);
@@ -1991,7 +2008,7 @@ function TestCasePanel({
     if (!projectId) return;
     const [caseResponse, runResponse, envResponse] = await Promise.all([
       authFetch(`/api/v1/projects/${projectId}/test-cases`),
-      authFetch(`/api/v1/projects/${projectId}/executions?limit=10`),
+      authFetch(`/api/v1/projects/${projectId}/executions?limit=3`),
       authFetch(`/api/v1/projects/${projectId}/environments`),
     ]);
     if (envResponse.ok) {
@@ -2023,7 +2040,7 @@ function TestCasePanel({
           found.runSettings?.stepTimeoutMs ? String(found.runSettings.stepTimeoutMs) : "",
         );
         setDevice(found.runSettings?.device ?? "inherit");
-        setGeneratedCode(found.code ?? null);
+        setGeneratedCode(null);
         setCodeGeneratedAt(found.codeGeneratedAt ?? null);
         setCodeError(null);
         setSteps(
@@ -2045,7 +2062,7 @@ function TestCasePanel({
         createdAt: string;
       }>;
       const details = await Promise.all(
-        runRows.slice(0, 10).map(async (run) => {
+        runRows.slice(0, 3).map(async (run) => {
           const response = await authFetch(`/api/v1/executions/${run.id}`);
           if (!response.ok) return { run, detail: null };
           return {
@@ -2090,9 +2107,27 @@ function TestCasePanel({
           };
         }),
       );
-      const latestEntry = details.find(({ detail }) =>
+      const candidates = details.filter(({ detail }) =>
         detail?.cases.some((row) => row.caseKey === caseKey),
       );
+      // Prefer the newest run where this case actually finished. A freshly
+      // started run can contain the case as pending/running with no steps yet;
+      // selecting it would hide the previous run's log and evidence.
+      const latestEntry =
+        candidates.find(({ detail }) => {
+          const matchedCase = detail?.cases.find((row) => row.caseKey === caseKey);
+          return (
+            (matchedCase?.status === "passed" ||
+              matchedCase?.status === "failed" ||
+              matchedCase?.status === "skipped") &&
+            (matchedCase.steps?.length ?? 0) > 0
+          );
+        }) ??
+        candidates.find(({ detail }) => {
+          const status = detail?.cases.find((row) => row.caseKey === caseKey)?.status;
+          return status === "passed" || status === "failed" || status === "skipped";
+        }) ??
+        candidates[0];
       const latestDetail = latestEntry?.detail;
       const matched = latestDetail?.cases.find((row) => row.caseKey === caseKey);
       setLatest(
@@ -2117,6 +2152,50 @@ function TestCasePanel({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Hydrate the existing generated script when the Code tab is opened. The
+  // code was previously only populated after pressing 生成脚本, so a passed
+  // case showed an empty code tab even though the runner had used a script.
+  const codeHydrated = useRef(false);
+  useEffect(() => {
+    codeHydrated.current = false;
+  }, [caseKey]);
+  useEffect(() => {
+    if (tab !== "code") codeHydrated.current = false;
+  }, [tab]);
+  useEffect(() => {
+    if (
+      tab !== "code" ||
+      !projectId ||
+      generatedCode ||
+      codeLoading ||
+      codeHydrated.current
+    ) {
+      return;
+    }
+    codeHydrated.current = true;
+    setCodeLoading(true);
+    void (async () => {
+      try {
+        const response = await authFetch(
+          `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/code${
+            activeEnvironmentId
+              ? `?environmentId=${encodeURIComponent(activeEnvironmentId)}`
+              : ""
+          }`,
+        );
+        if (!response.ok) return;
+        const body = (await response.json()) as {
+          code: string | null;
+          generatedAt: string | null;
+        };
+        setGeneratedCode(body.code);
+        setCodeGeneratedAt(body.generatedAt);
+      } finally {
+        setCodeLoading(false);
+      }
+    })();
+  }, [tab, projectId, caseKey, activeEnvironmentId, generatedCode, codeLoading]);
 
   useEffect(() => {
     const artifact = latest?.artifacts.find(
@@ -2257,7 +2336,7 @@ function TestCasePanel({
     }
   };
 
-  const generateCode = async (force = false) => {
+  const generateCode = async () => {
     if (!projectId || codeLoading) return;
     setCodeLoading(true);
     setCodeError(null);
@@ -2267,7 +2346,6 @@ function TestCasePanel({
         {
           method: "POST",
           body: JSON.stringify({
-            force,
             ...(activeEnvironmentId ? { environmentId: activeEnvironmentId } : {}),
           }),
         },
@@ -2806,25 +2884,6 @@ function TestCasePanel({
                   : "由 Agent 根据测试计划与页面证据生成；运行时会先执行这份脚本"
                 : "还没有生成脚本。运行测试时会先由 Agent 写好脚本，再执行脚本。"}
             </p>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={codeLoading}
-              onClick={() => void generateCode(true)}
-            >
-              {codeLoading ? "生成中…" : generatedCode ? "重新生成" : "生成脚本"}
-            </button>
-            {generatedCode && (
-              <button
-                type="button"
-                className="text-button"
-                onClick={() =>
-                  void navigator.clipboard?.writeText(generatedCode).catch(() => undefined)
-                }
-              >
-                复制代码
-              </button>
-            )}
           </div>
           {codeError && <div className="global-error">生成失败：{codeError}</div>}
           {codeLoading ? (
@@ -2840,7 +2899,7 @@ function TestCasePanel({
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => void generateCode(false)}
+                onClick={() => void generateCode()}
               >
                 生成脚本
               </button>
@@ -3370,10 +3429,10 @@ function TestCasesPanel({
         <button
           type="button"
           className="primary-button"
-          disabled={!cases.length}
+          disabled={!cases.length || running}
           onClick={onRunAll}
         >
-          全部运行 {cases.length}
+          {running ? "运行中…" : `全部运行 ${cases.length}`}
         </button>
       </div>
 

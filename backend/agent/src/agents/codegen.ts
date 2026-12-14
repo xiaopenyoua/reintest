@@ -633,28 +633,31 @@ export async function generateScriptsForGroup(input: {
       const reusable =
         item.hasCode &&
         !input.force &&
-        (item.semanticHash === null || item.semanticHash === currentHash);
+        item.semanticHash !== null &&
+        item.semanticHash === currentHash;
       let result: CodegenGroupResult;
       const needsLoggedOut = caseNeedsLoggedOut(item);
       let grounding = "";
-      if (credentials) {
-        const observedUrls = [
-          ...(item.observed?.steps ?? []).map((step) => step.pageUrl),
-          ...(item.observed?.touches ?? []).map((touch) => touch.pageUrl),
-        ].filter((url): url is string => Boolean(url));
-        grounding = await groundCasePages({
-          credentials,
-          steps: item.steps,
-          observedUrls,
-          needsLoggedOut,
-        }).catch(() => "");
-        console.log(
-          `[codegen] grounding ${caseKey} chars=${grounding.length}`,
-        );
-      }
       if (reusable) {
+        // Natural-language definition unchanged: reuse the compiled script.
+        // Do not open the app or call the model just to re-ground it.
         result = { caseKey, ok: true, chars: 0 };
       } else {
+        if (credentials) {
+          const observedUrls = [
+            ...(item.observed?.steps ?? []).map((step) => step.pageUrl),
+            ...(item.observed?.touches ?? []).map((touch) => touch.pageUrl),
+          ].filter((url): url is string => Boolean(url));
+          grounding = await groundCasePages({
+            credentials,
+            steps: item.steps,
+            observedUrls,
+            needsLoggedOut,
+          }).catch(() => "");
+          console.log(
+            `[codegen] grounding ${caseKey} chars=${grounding.length}`,
+          );
+        }
         const written = await writeScript({
           item,
           environmentName: context.environment?.name ?? "default",
@@ -697,6 +700,18 @@ export async function generateScriptsForGroup(input: {
           let verdict = await check();
           console.log(`[codegen] verify ${caseKey} ok=${verdict.ok}`);
           for (let attempt = 0; !verdict.ok && attempt < 2; attempt += 1) {
+            if (!grounding && credentials) {
+              const observedUrls = [
+                ...(item.observed?.steps ?? []).map((step) => step.pageUrl),
+                ...(item.observed?.touches ?? []).map((touch) => touch.pageUrl),
+              ].filter((url): url is string => Boolean(url));
+              grounding = await groundCasePages({
+                credentials,
+                steps: item.steps,
+                observedUrls,
+                needsLoggedOut,
+              }).catch(() => "");
+            }
             const repaired = await writeScript({
               item,
               environmentName: context.environment?.name ?? "default",

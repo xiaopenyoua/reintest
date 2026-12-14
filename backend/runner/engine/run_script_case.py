@@ -397,7 +397,8 @@ def instrument(code, video_enabled):
 
 
 def _forward_script_output(stdout_text, secret):
-    """Re-emit touch events as NDJSON; send other script output to stderr."""
+    """Re-emit step/touch evidence; send ordinary stdout to stderr."""
+    emitted_steps = set()
     if isinstance(stdout_text, bytes):
         stdout_text = stdout_text.decode("utf-8", "replace")
     for raw_line in (stdout_text or "").splitlines():
@@ -409,10 +410,13 @@ def _forward_script_output(stdout_text, secret):
         except Exception:
             print(redact(line, secret)[:4000], file=sys.stderr, flush=True)
             continue
-        if isinstance(event, dict) and event.get("type") == "touch":
+        if isinstance(event, dict) and event.get("type") in ("touch", "step"):
             emit(event)
+            if event.get("type") == "step" and isinstance(event.get("stepIndex"), int):
+                emitted_steps.add(event["stepIndex"])
         else:
             print(redact(line, secret)[:4000], file=sys.stderr, flush=True)
+    return emitted_steps
 
 
 def _find_video(output_dir, video_dir):
@@ -480,6 +484,7 @@ def main():
     error = None
     stderr = ""
     video_path = None
+    emitted_steps = set()
     try:
         proc = subprocess.run(
             [sys.executable, str(instrumented_path)],
@@ -488,7 +493,7 @@ def main():
             text=True,
             timeout=job.get("timeoutSeconds") or 900,
         )
-        _forward_script_output(proc.stdout or "", secret)
+        emitted_steps = _forward_script_output(proc.stdout or "", secret)
         stderr = redact(proc.stderr or "", secret)[-8000:]
         if stderr:
             print(stderr, file=sys.stderr, flush=True)
@@ -499,7 +504,7 @@ def main():
             error = "\n".join(lines[-20:])[:3000]
     except subprocess.TimeoutExpired as exc:
         status = "failed"
-        _forward_script_output(exc.stdout or "", secret)
+        emitted_steps = _forward_script_output(exc.stdout or "", secret)
         stderr = redact(exc.stderr or "", secret)[-8000:]
         if stderr:
             print(stderr, file=sys.stderr, flush=True)
@@ -522,6 +527,8 @@ def main():
 
     if status == "passed" and steps:
         for index, entry in enumerate(steps):
+            if index in emitted_steps:
+                continue
             step = entry["data"]
             emit(
                 {
@@ -531,7 +538,7 @@ def main():
                     "plannedType": step.get("type") or "action",
                     "description": str(step.get("desc") or ""),
                     "status": "passed",
-                    "actualAction": "脚本执行通过",
+                    "actualAction": str(step.get("desc") or "脚本执行通过"),
                     "durationMs": None,
                 }
             )
@@ -540,6 +547,8 @@ def main():
         for index, entry in enumerate(steps):
             step = entry["data"]
             if index < failed_index:
+                if index in emitted_steps:
+                    continue
                 emit(
                     {
                         "type": "step",
@@ -548,7 +557,7 @@ def main():
                         "plannedType": step.get("type") or "action",
                         "description": str(step.get("desc") or ""),
                         "status": "passed",
-                        "actualAction": "脚本执行通过",
+                        "actualAction": str(step.get("desc") or "脚本执行通过"),
                         "durationMs": None,
                     }
                 )
@@ -561,7 +570,7 @@ def main():
                         "plannedType": step.get("type") or "action",
                         "description": str(step.get("desc") or ""),
                         "status": "failed",
-                        "actualAction": "脚本执行失败",
+                        "actualAction": str(step.get("desc") or "脚本执行失败"),
                         "error": signature,
                         "durationMs": int((time.time() - started) * 1000),
                     }

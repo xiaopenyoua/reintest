@@ -910,7 +910,6 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         caseKey: string;
       };
       const body = (request.body ?? {}) as {
-        force?: boolean;
         environmentId?: string;
       };
       const project = await findProjectForUser(projectId, auth.user.id);
@@ -947,7 +946,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           .where(and(eq(testCases.planVersionId, active.id), eq(testCases.caseKey, caseKey)))
           .limit(1);
         if (!testCase) return reply.code(404).send({ error: "not_found" });
-        if (testCase.generatedCode && !body.force) {
+        if (testCase.generatedCode) {
           return {
             code: testCase.generatedCode,
             generatedAt: testCase.codeGeneratedAt?.toISOString() ?? null,
@@ -993,7 +992,6 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           groupKey: testCase.categorySlug ?? "default",
           baseUrl: environment?.baseUrl ?? "",
           environmentId: environment?.id ?? null,
-          force: true,
           cases: [
             {
               caseKey: testCase.caseKey,
@@ -1684,7 +1682,15 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     if (!active) return { cases: [], lastRunAt: null };
 
     const caseRows = await db
-      .select()
+      .select({
+        id: testCases.id,
+        caseKey: testCases.caseKey,
+        title: testCases.title,
+        description: testCases.description,
+        priority: testCases.priority,
+        categorySlug: testCases.categorySlug,
+        codeGeneratedAt: testCases.codeGeneratedAt,
+      })
       .from(testCases)
       .where(eq(testCases.planVersionId, active.id))
       .limit(200);
@@ -1700,7 +1706,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       .from(executions)
       .where(eq(executions.projectId, projectId))
       .orderBy(desc(executions.createdAt))
-      .limit(50);
+      .limit(20);
     const recentRunOrder = new Map(recentRuns.map((run, index) => [run.id, index]));
     const results = recentRuns.length
       ? await db
@@ -1763,7 +1769,6 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           ? categoryNames.get(testCase.categorySlug) ?? null
           : null,
         steps: stepsByCase.get(testCase.id) ?? [],
-        code: testCase.generatedCode ?? null,
         codeGeneratedAt: testCase.codeGeneratedAt?.toISOString() ?? null,
         status: resultByKey.get(testCase.caseKey)?.status ?? "not_run",
         statusAt: resultByKey.get(testCase.caseKey)?.updatedAt?.toISOString() ?? null,
@@ -2014,22 +2019,29 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       });
       const actor = teamActor(request);
       if (actor) {
-        await syncActiveCasesNow(actor, projectId, project.workspaceId);
-        if (result.executionId) {
-          await syncExecutionNow(
-            actor,
-            projectId,
-            project.workspaceId,
-            result.executionId,
-          );
-        }
+        // Team mirroring is bookkeeping and must not delay the user's run tab.
+        void (async () => {
+          await syncActiveCasesNow(actor, projectId, project.workspaceId);
+          if (result.executionId) {
+            await syncExecutionNow(
+              actor,
+              projectId,
+              project.workspaceId,
+              result.executionId,
+            );
+          }
+        })().catch((error) => {
+          request.log.error({ err: error }, "team sync after plan apply failed");
+        });
       }
 
-      let enqueueWarning: string | null = null;
+      const enqueueWarning: string | null = null;
       if (result.executionId && "groups" in result) {
-        for (const group of result.groups) {
-          try {
-            await sendCodegenRun({
+        // Queue in the background so the browser can open the run tab as soon
+        // as the execution row exists; the UI already shows pending cases.
+        void Promise.allSettled(
+          result.groups.map((group) =>
+            sendCodegenRun({
               workspaceId: project.workspaceId,
               projectId,
               executionId: result.executionId,
@@ -2037,15 +2049,18 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
               baseUrl: result.baseUrl,
               environmentId: result.environmentId,
               cases: group.cases,
-            });
-          } catch (error) {
-            enqueueWarning = error instanceof Error ? error.message : String(error);
-            request.log.error(
-              { err: error, groupKey: group.groupKey },
-              "failed to enqueue codegen",
-            );
+            }),
+          ),
+        ).then((enqueued) => {
+          for (const [index, outcome] of enqueued.entries()) {
+            if (outcome.status === "rejected") {
+              request.log.error(
+                { err: outcome.reason, groupKey: result.groups[index]?.groupKey },
+                "failed to enqueue codegen",
+              );
+            }
           }
-        }
+        });
       }
 
       return reply.code(202).send({

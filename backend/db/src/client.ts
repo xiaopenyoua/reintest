@@ -3,10 +3,10 @@ import { Pool } from "pg";
 import * as schema from "./schema.js";
 
 export function createDb(connectionString: string) {
-  const max = Number(process.env.PG_POOL_MAX ?? 4);
+  const max = Number(process.env.PG_POOL_MAX ?? 16);
   const pool = new Pool({
     connectionString,
-    max: Number.isFinite(max) && max > 0 ? max : 4,
+    max: Number.isFinite(max) && max > 0 ? max : 16,
     connectionTimeoutMillis: 15_000,
   });
   pool.on("error", (error) => {

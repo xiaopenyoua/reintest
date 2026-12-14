@@ -176,63 +176,63 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       .where(eq(executionCaseResults.executionId, executionId))
       .orderBy(asc(executionCaseResults.createdAt));
     const caseIds = cases.map((item) => item.id);
-    const steps = caseIds.length
-      ? await db
-          .select()
-          .from(resultSteps)
-          .where(inArray(resultSteps.caseResultId, caseIds))
-          .orderBy(asc(resultSteps.stepIndex))
-      : [];
-    const touches = caseIds.length
-      ? await db
-          .select()
-          .from(executionTouches)
-          .where(inArray(executionTouches.caseResultId, caseIds))
-          .orderBy(asc(executionTouches.seq))
-      : [];
-    const files = caseIds.length
-      ? await db
-          .select()
-          .from(artifacts)
-          .where(eq(artifacts.executionId, executionId))
-      : [];
-
     const caseKeys = cases.map((item) => item.caseKey);
-    const planCaseRows = caseKeys.length
-      ? await db
-          .select({
-            caseKey: testCases.caseKey,
-            title: testCases.title,
-            priority: testCases.priority,
-            categorySlug: testCases.categorySlug,
-          })
-          .from(testCases)
-          .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
-          .innerJoin(plans, eq(plans.id, planVersions.planId))
-          .where(
-            and(
-              eq(plans.projectId, found.project.id),
-              eq(planVersions.status, "applied"),
-              eq(planVersions.version, plans.activeVersion),
-              inArray(testCases.caseKey, caseKeys),
-            ),
-          )
-      : [];
+    const [steps, touches, files, planCaseRows, environmentRow] = await Promise.all([
+      caseIds.length
+        ? db
+            .select()
+            .from(resultSteps)
+            .where(inArray(resultSteps.caseResultId, caseIds))
+            .orderBy(asc(resultSteps.stepIndex))
+        : Promise.resolve([]),
+      caseIds.length
+        ? db
+            .select()
+            .from(executionTouches)
+            .where(inArray(executionTouches.caseResultId, caseIds))
+            .orderBy(asc(executionTouches.seq))
+        : Promise.resolve([]),
+      caseIds.length
+        ? db
+            .select()
+            .from(artifacts)
+            .where(eq(artifacts.executionId, executionId))
+        : Promise.resolve([]),
+      caseKeys.length
+        ? db
+            .select({
+              caseKey: testCases.caseKey,
+              title: testCases.title,
+              priority: testCases.priority,
+              categorySlug: testCases.categorySlug,
+            })
+            .from(testCases)
+            .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
+            .innerJoin(plans, eq(plans.id, planVersions.planId))
+            .where(
+              and(
+                eq(plans.projectId, found.project.id),
+                eq(planVersions.status, "applied"),
+                eq(planVersions.version, plans.activeVersion),
+                inArray(testCases.caseKey, caseKeys),
+              ),
+            )
+        : Promise.resolve([]),
+      found.execution.environmentId
+        ? db
+            .select({ name: environments.name })
+            .from(environments)
+            .where(eq(environments.id, found.execution.environmentId))
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
     const caseMeta = new Map(planCaseRows.map((row) => [row.caseKey, row]));
 
     return {
       execution: {
         id: found.execution.id,
         projectId: found.execution.projectId,
-        environmentName: found.execution.environmentId
-          ? (
-              await db
-                .select({ name: environments.name })
-                .from(environments)
-                .where(eq(environments.id, found.execution.environmentId))
-                .limit(1)
-            )[0]?.name || "default"
-          : "default",
+        environmentName: environmentRow[0]?.name || "default",
         status: found.execution.status,
         expectedCount: found.execution.expectedCount,
         completedCount: found.execution.completedCount,
@@ -561,47 +561,53 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
     };
     timer = setInterval(async () => {
       try {
-        const [execution] = await db
-          .select({
-            status: executions.status,
-            expectedCount: executions.expectedCount,
-            completedCount: executions.completedCount,
-            updatedAt: executions.updatedAt,
-          })
-          .from(executions)
-          .where(eq(executions.id, executionId))
-          .limit(1);
+        const result = await db.execute<{
+          status: string;
+          expected_count: number;
+          completed_count: number;
+          cases_at: Date | string | null;
+          touch_at: Date | string | null;
+        }>(sql`
+          select
+            e.status,
+            e.expected_count,
+            e.completed_count,
+            (select max(r.updated_at) from execution_case_results r where r.execution_id = e.id) as cases_at,
+            (select max(t.created_at) from execution_touches t
+              join execution_case_results r on r.id = t.case_result_id
+              where r.execution_id = e.id) as touch_at
+          from executions e
+          where e.id = ${executionId}
+          limit 1
+        `);
+        const execution = (result as unknown as {
+          rows?: Array<{
+            status: string;
+            expected_count: number;
+            completed_count: number;
+            cases_at: Date | string | null;
+            touch_at: Date | string | null;
+          }>;
+        }).rows?.[0];
         if (!execution) {
           send("error", { error: "not_found" });
           close();
           return;
         }
-        const [casesAt] = await db
-          .select({ at: sql<Date | null>`max(${executionCaseResults.updatedAt})` })
-          .from(executionCaseResults)
-          .where(eq(executionCaseResults.executionId, executionId));
-        const [touchAt] = await db
-          .select({ at: sql<Date | null>`max(${executionTouches.createdAt})` })
-          .from(executionTouches)
-          .innerJoin(
-            executionCaseResults,
-            eq(executionCaseResults.id, executionTouches.caseResultId),
-          )
-          .where(eq(executionCaseResults.executionId, executionId));
         const next = [
           execution.status,
-          execution.completedCount,
-          iso(casesAt?.at) ?? "",
-          iso(touchAt?.at) ?? "",
+          execution.completed_count,
+          iso(execution.cases_at) ?? "",
+          iso(execution.touch_at) ?? "",
         ].join("|");
         if (next !== signature) {
           signature = next;
           send("snapshot", {
             status: execution.status,
-            expectedCount: execution.expectedCount,
-            completedCount: execution.completedCount,
-            casesAt: iso(casesAt?.at),
-            touchAt: iso(touchAt?.at),
+            expectedCount: execution.expected_count,
+            completedCount: execution.completed_count,
+            casesAt: iso(execution.cases_at),
+            touchAt: iso(execution.touch_at),
           });
         }
         if (
