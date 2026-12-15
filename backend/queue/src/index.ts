@@ -14,6 +14,7 @@ import type { Db } from "@reintest/db/client";
 export const QUEUES = {
   agentRun: "agent.run",
   agentControl: "agent.control",
+  healRequest: "heal.request",
   codegenRun: "codegen.run",
   executionRun: "execution.run",
   executionChain: "execution.chain",
@@ -26,6 +27,18 @@ export interface AgentRunJob {
   sessionId: string;
   text: string;
   kind?: "user_message" | "pending_result" | "internal";
+  /** Set by the heal preparation layer so the run can close its heal_runs row. */
+  healRunId?: string;
+}
+
+export interface HealRequestJob {
+  healRunId: string;
+  sessionId: string;
+  projectId: string;
+  executionId: string;
+  caseKey: string;
+  entry?: "button" | "chat";
+  createdBy?: string | null;
 }
 
 export interface AgentControlJob {
@@ -55,6 +68,12 @@ export interface CodegenRunJob {
   baseUrl: string;
   environmentId?: string | null;
   force?: boolean;
+  /** Deterministic class metadata used for scheduling/observability. */
+  classMeta?: {
+    accessMode: "read" | "write" | "mixed";
+    resources: string[];
+    dependsOn: string[];
+  };
   cases: Array<{
     caseKey: string;
     resultId: string;

@@ -7,7 +7,8 @@ export type ProjectSettingsTab =
   | "environment"
   | "behavior"
   | "testFiles"
-  | "notifications";
+  | "notifications"
+  | "context";
 
 interface ProjectScope {
   sessionId?: string;
@@ -38,6 +39,7 @@ const SETTINGS_TABS: ProjectSettingsTab[] = [
   "behavior",
   "testFiles",
   "notifications",
+  "context",
 ];
 
 export function parseProjectPath(pathname: string): ParsedProjectPath | null {

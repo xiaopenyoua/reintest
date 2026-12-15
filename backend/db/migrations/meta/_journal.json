@@ -162,6 +162,27 @@
       "when": 1797317700000,
       "tag": "0023_job_outbox",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797400000000,
+      "tag": "0024_project_context_heal",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797400100000,
+      "tag": "0025_heal_verification",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797400200000,
+      "tag": "0026_heal_approval",
+      "breakpoints": true
     }
   ]
 }

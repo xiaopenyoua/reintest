@@ -93,6 +93,8 @@ export interface WriterInput {
   repair?: { code: string; failure: string };
   model?: string | null;
   grounding?: string;
+  /** Active project-context memory for this project. */
+  projectMemory?: string;
 }
 
 function validPython(code: string): { ok: boolean; error?: string } {
@@ -185,6 +187,35 @@ function validateStructure(
       }
     }
   }
+  // Deterministic selector check: every action step must use a semantic
+  // locator (role/label/test-id/text/placeholder) or an explicit locator with
+  // a stable selector. Raw XPath is rejected because it drifts.
+  if (/xpath=|locator\(\s*["'`]\s*\/\//.test(code)) {
+    return { ok: false, error: "raw XPath locator is forbidden" };
+  }
+  const semanticLocator =
+    /(get_by_role|get_by_label|get_by_test_id|get_by_text|get_by_placeholder|locator\s*\()/;
+  for (const anchor of anchorMatches) {
+    if (anchors.get(anchor.index) !== "action") continue;
+    const position = anchorMatches.indexOf(anchor);
+    const end = anchorMatches[position + 1]?.start ?? code.length;
+    const slice = code.slice(anchor.start, end);
+    if (!semanticLocator.test(slice)) {
+      return {
+        ok: false,
+        error: `action step ${anchor.index} has no semantic locator`,
+      };
+    }
+  }
+  // Fixture/placeholder check: if the plan references a runner placeholder,
+  // the script must use it instead of inventing an app-specific name.
+  const planText = steps.map((step) => step.description).join("\n");
+  if (/\$\{BASE_URL\}/.test(planText) && !/\bBASE_URL\b/.test(code)) {
+    return { ok: false, error: "plan uses ${BASE_URL} but the script does not" };
+  }
+  if (/\$\{TEST_USERNAME\}/.test(planText) && !/\bTEST_USERNAME\b/.test(code)) {
+    return { ok: false, error: "plan uses ${TEST_USERNAME} but the script does not" };
+  }
   return { ok: true };
 }
 
@@ -248,6 +279,13 @@ function buildPrompt(input: WriterInput, previousError?: string): string {
           "",
         ].join("\n")
       : "",
+    input.projectMemory
+      ? [
+          "## Project context (curated memory; verify before relying on it)",
+          input.projectMemory,
+          "",
+        ].join("\n")
+      : "",
     "Test case evidence (observed run data is authoritative for selectors and labels):",
     JSON.stringify(evidence, null, 2),
     previousError
@@ -271,6 +309,8 @@ async function chat(prompt: string, model: string): Promise<string> {
       body: JSON.stringify({
         model,
         temperature: 0.1,
+        max_tokens: 8192,
+        reasoning_effort: "none",
         messages: [
           {
             role: "system",

@@ -1,0 +1,780 @@
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import {
+  environments,
+  executionCaseResults,
+  executionTouches,
+  executions,
+  healRuns,
+  planVersions,
+  plans,
+  projects,
+  resultSteps,
+  testCaseSteps,
+  testCases,
+} from "@reintest/db";
+import { enqueueDurable, QUEUES, stableJobId } from "@reintest/queue";
+import {
+  HEAL_MAX_ROUNDS,
+  classifyFailedCase,
+  type HealClassification,
+  type HealTarget,
+} from "@reintest/shared";
+import { db } from "./db.js";
+import { appendAgentEvent } from "./pending.js";
+import { projectContextForPrompt } from "./project-context.js";
+
+export const HEAL_REQUEST_MARKER = "[[reintest:heal_request]]";
+
+export interface HealEvidence {
+  executionId: string;
+  caseKey: string;
+  title: string;
+  goal: string;
+  steps: string[];
+  status: string;
+  failureClass: string | null;
+  failureSignature: string | null;
+  failureError: string | null;
+  failureCause: string | null;
+  failureFixPrompt: string | null;
+  observedSteps: string[];
+  observedTouches: string[];
+  projectMemory: string;
+  previousHeals: string[];
+  verificationFailures: string[];
+}
+
+export async function buildHealEvidence(
+  executionId: string,
+  caseKey: string,
+): Promise<HealEvidence | null> {
+  const [run] = await db
+    .select()
+    .from(executions)
+    .where(eq(executions.id, executionId))
+    .limit(1);
+  if (!run) return null;
+
+  const [caseResult] = await db
+    .select()
+    .from(executionCaseResults)
+    .where(
+      and(
+        eq(executionCaseResults.executionId, executionId),
+        eq(executionCaseResults.caseKey, caseKey),
+      ),
+    )
+    .limit(1);
+  if (!caseResult) return null;
+
+  const [plan] = await db
+    .select()
+    .from(plans)
+    .where(eq(plans.projectId, run.projectId))
+    .limit(1);
+  const active = plan
+    ? (
+        await db
+          .select()
+          .from(planVersions)
+          .where(
+            and(
+              eq(planVersions.planId, plan.id),
+              eq(planVersions.version, plan.activeVersion),
+              eq(planVersions.status, "applied"),
+            ),
+          )
+          .limit(1)
+      )[0]
+    : undefined;
+  const testCase = active
+    ? (
+        await db
+          .select()
+          .from(testCases)
+          .where(
+            and(
+              eq(testCases.planVersionId, active.id),
+              eq(testCases.caseKey, caseKey),
+            ),
+          )
+          .limit(1)
+      )[0]
+    : undefined;
+  const steps = testCase
+    ? await db
+        .select()
+        .from(testCaseSteps)
+        .where(eq(testCaseSteps.testCaseId, testCase.id))
+        .orderBy(testCaseSteps.stepIndex)
+    : [];
+  const observedSteps = await db
+    .select()
+    .from(resultSteps)
+    .where(eq(resultSteps.caseResultId, caseResult.id))
+    .orderBy(resultSteps.stepIndex)
+    .limit(40);
+  const touches = await db
+    .select()
+    .from(executionTouches)
+    .where(eq(executionTouches.caseResultId, caseResult.id))
+    .orderBy(desc(executionTouches.seq))
+    .limit(40);
+  const previous = await db
+    .select()
+    .from(healRuns)
+    .where(
+      and(eq(healRuns.projectId, run.projectId), eq(healRuns.caseKey, caseKey)),
+    )
+    .orderBy(desc(healRuns.createdAt))
+    .limit(5);
+
+  const projectMemory = await projectContextForPrompt(run.projectId);
+  const verifyIds = previous
+    .map((row) => row.verifyCaseResultId)
+    .filter((value): value is string => Boolean(value));
+  const verifyFailures = verifyIds.length
+    ? await db
+        .select()
+        .from(executionCaseResults)
+        .where(
+          and(
+            inArray(executionCaseResults.id, verifyIds),
+            ne(executionCaseResults.status, "passed"),
+          ),
+        )
+    : [];
+  const verificationFailures = verifyFailures.map((row) => {
+    const error = row.failureError ?? row.failureSignature ?? row.failureCause ?? "unknown error";
+    return `heal verification run ${row.executionId} failed (${row.failureClass ?? "unknown"}): ${error.slice(0, 1200)}`;
+  });
+
+  return {
+    executionId,
+    caseKey,
+    title: testCase?.title ?? caseKey,
+    goal: testCase?.description ?? "",
+    steps: steps.map((step) => `${step.type}: ${step.description}`),
+    status: caseResult.status,
+    failureClass: caseResult.failureClass,
+    failureSignature: caseResult.failureSignature,
+    failureError: caseResult.failureError,
+    failureCause: caseResult.failureCause,
+    failureFixPrompt: caseResult.failureFixPrompt,
+    observedSteps: observedSteps.map(
+      (step) =>
+        `#${step.stepIndex} ${step.status} ${step.actualAction ?? ""} ${step.pageUrl ?? ""}`.trim(),
+    ),
+    observedTouches: touches.map(
+      (touch) =>
+        `${touch.action ?? "touch"} ${touch.pageUrl ?? ""} ${JSON.stringify(
+          touch.elementMeta ?? {},
+        ).slice(0, 400)}`,
+    ),
+    projectMemory,
+    previousHeals: previous.map(
+      (row) => `${row.status} ${row.classification ?? ""} ${row.reason ?? ""}`.trim(),
+    ),
+    verificationFailures,
+  };
+}
+
+/** The message the orchestrator receives. It stays recognizable in the UI. */
+export function formatHealRequest(
+  healRunId: string,
+  evidence: HealEvidence,
+): string {
+  const payload = {
+    healRunId,
+    executionId: evidence.executionId,
+    caseKey: evidence.caseKey,
+    title: evidence.title,
+    failure: {
+      class: evidence.failureClass,
+      signature: evidence.failureSignature,
+      error: evidence.failureError,
+      cause: evidence.failureCause,
+      fixPrompt: evidence.failureFixPrompt,
+    },
+    case: {
+      title: evidence.title,
+      goal: evidence.goal,
+      steps: evidence.steps,
+    },
+    observed: {
+      steps: evidence.observedSteps,
+      touches: evidence.observedTouches,
+    },
+    previousHeals: evidence.previousHeals,
+    verificationFailures: evidence.verificationFailures,
+    projectMemory: evidence.projectMemory.slice(0, 3_000),
+  };
+  return [
+    HEAL_REQUEST_MARKER,
+    "运行页的「让 Agent 看看」触发了这次请求。请在本会话内调用",
+    'run_specialist({role:"healer"})，把下面的证据完整交给它。Healer 只能修改自然语言用例，',
+    "不能修改 Playwright Python 脚本；不要调用 save_test_code。",
+    "如果 previousHeals 中有上一轮修订、verificationFailures 非空，请把上一轮验证失败的原始错误一并交给 Healer，让它修正上一轮修订中仍不正确的断言或用例步骤。",
+    "拿到 Healer 结论后，用中文汇总 判定 / 根因 / 建议改动，并说明用户确认计划后会重新生成脚本。",
+    "",
+    "```json",
+    JSON.stringify(payload, null, 2),
+    "```",
+  ].join("\n");
+}
+
+export type HealPrepareResult =
+  | {
+      kind: "ready";
+      healRunId: string;
+      evidence: HealEvidence;
+      classification: HealClassification;
+      reason: string;
+      round: number;
+    }
+  | {
+      kind: "skipped" | "budget" | "in_progress" | "regenerating";
+      healRunId: string | null;
+      classification: HealClassification | null;
+      reason: string;
+      target: HealTarget;
+      round: number;
+    };
+
+export interface PrepareHealInput {
+  projectId: string;
+  executionId: string;
+  caseKey: string;
+  sessionId: string;
+  entry: "button" | "chat";
+  createdBy?: string | null;
+  /** Set when the API already reserved a row and enqueued heal.request. */
+  healRunId?: string;
+  healRow?: typeof healRuns.$inferSelect;
+}
+
+/**
+ * Preparation layer shared by the run-page button (agent worker job) and the
+ * chat tool. Classification, round budget and the one-active-per-case lock all
+ * live here so both entries behave identically.
+ */
+export async function prepareHeal(
+  input: PrepareHealInput,
+): Promise<HealPrepareResult> {
+  const evidence = await buildHealEvidence(input.executionId, input.caseKey);
+  if (!evidence) {
+    throw new Error("失败用例证据不存在");
+  }
+  const [caseResult] = await db
+    .select({
+      id: executionCaseResults.id,
+      executionId: executionCaseResults.executionId,
+    })
+    .from(executionCaseResults)
+    .where(
+      and(
+        eq(executionCaseResults.executionId, input.executionId),
+        eq(executionCaseResults.caseKey, input.caseKey),
+      ),
+    )
+    .limit(1);
+  if (!caseResult) throw new Error("失败用例结果不存在");
+  const [execution] = await db
+    .select({ projectId: executions.projectId })
+    .from(executions)
+    .where(eq(executions.id, input.executionId))
+    .limit(1);
+  if (execution?.projectId !== input.projectId) {
+    throw new Error("用例不属于当前项目");
+  }
+
+  const previous = await db
+    .select({ id: healRuns.id, status: healRuns.status })
+    .from(healRuns)
+    .where(
+      and(eq(healRuns.projectId, input.projectId), eq(healRuns.caseKey, input.caseKey)),
+    );
+  const attempted = previous.filter(
+    (row) => row.status !== "skipped" && row.id !== input.healRunId,
+  ).length;
+
+  const classification = classifyFailedCase({
+    failureClass: evidence.failureClass,
+    failureSignature: evidence.failureSignature,
+    failureError: evidence.failureError,
+    failureCause: evidence.failureCause,
+    scriptMode: true,
+    retried: false,
+  });
+
+  if (attempted >= HEAL_MAX_ROUNDS) {
+    const reason = `该用例已尝试修复 ${attempted} 轮，达到上限 ${HEAL_MAX_ROUNDS}，需人工介入。`;
+    if (input.healRow) {
+      await db
+        .update(healRuns)
+        .set({ status: "escalated", reason, classification: classification.classification, updatedAt: new Date() })
+        .where(eq(healRuns.id, input.healRow.id));
+    }
+    return {
+      kind: "budget",
+      healRunId: input.healRow?.id ?? null,
+      classification: classification.classification,
+      reason,
+      target: "user",
+      round: attempted,
+    };
+  }
+
+  let row = input.healRow;
+  if (!row) {
+    const inserted = await db
+      .insert(healRuns)
+      .values({
+        projectId: input.projectId,
+        executionId: input.executionId,
+        caseResultId: caseResult.id,
+        caseKey: input.caseKey,
+        sessionId: input.sessionId,
+        entry: input.entry,
+        status: "queued",
+        classification: classification.classification,
+        reason: classification.reason,
+        round: attempted + 1,
+        createdBy: input.createdBy ?? null,
+      })
+      .onConflictDoNothing()
+      .returning();
+    row = inserted[0];
+  } else {
+    const [updated] = await db
+      .update(healRuns)
+      .set({
+        classification: classification.classification,
+        reason: classification.reason,
+        round: attempted + 1,
+        sessionId: input.sessionId,
+        updatedAt: new Date(),
+      })
+      .where(eq(healRuns.id, row.id))
+      .returning();
+    row = updated ?? row;
+  }
+
+  if (!row) {
+    return {
+      kind: "in_progress",
+      healRunId: null,
+      classification: classification.classification,
+      reason: "该用例已有一个正在进行的修复会话，请等待它完成。",
+      target: classification.target,
+      round: attempted,
+    };
+  }
+
+  if (classification.target === "generator") {
+    // Script generation/compile failures are fixed by regenerating the script
+    // from the unchanged natural-language case. Start that verification run
+    // right away so the "让 Agent 看看" button actually repairs the case.
+    const [active] = await db
+      .select({ testCase: testCases, versionId: planVersions.id })
+      .from(testCases)
+      .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
+      .innerJoin(plans, eq(plans.id, planVersions.planId))
+      .where(
+        and(
+          eq(plans.projectId, input.projectId),
+          eq(planVersions.status, "applied"),
+          eq(planVersions.version, plans.activeVersion),
+          eq(testCases.caseKey, input.caseKey),
+        ),
+      )
+      .limit(1);
+    if (active) {
+      const started = await launchCaseVerification(row, active.testCase, active.versionId);
+      if (started) {
+        await appendAgentEvent(
+          input.sessionId,
+          "heal_generator_requested",
+          {
+            healRunId: row.id,
+            executionId: input.executionId,
+            caseKey: input.caseKey,
+            classification: classification.classification,
+            round: row.round,
+          },
+          "system",
+        ).catch(() => undefined);
+        if (input.entry === "button") {
+          await appendAgentEvent(
+            input.sessionId,
+            "user_message",
+            {
+              text: `让 Agent 修复失败用例：${input.caseKey}（重新生成脚本并验证）`,
+              healRunId: row.id,
+            },
+            "user",
+          ).catch(() => undefined);
+        }
+        return {
+          kind: "regenerating",
+          healRunId: row.id,
+          classification: classification.classification,
+          reason: classification.reason,
+          target: classification.target,
+          round: row.round,
+        };
+      }
+    }
+  }
+
+  if (classification.target !== "healer") {
+    await db
+      .update(healRuns)
+      .set({ status: "skipped", updatedAt: new Date() })
+      .where(eq(healRuns.id, row.id));
+    await appendAgentEvent(
+      input.sessionId,
+      "heal_skipped",
+      {
+        healRunId: row.id,
+        executionId: input.executionId,
+        caseKey: input.caseKey,
+        classification: classification.classification,
+        target: classification.target,
+        reason: classification.reason,
+      },
+      "system",
+    ).catch(() => undefined);
+    return {
+      kind: "skipped",
+      healRunId: row.id,
+      classification: classification.classification,
+      reason: classification.reason,
+      target: classification.target,
+      round: row.round,
+    };
+  }
+
+  await appendAgentEvent(
+    input.sessionId,
+    "heal_requested",
+    {
+      healRunId: row.id,
+      executionId: input.executionId,
+      caseKey: input.caseKey,
+      classification: classification.classification,
+      round: row.round,
+    },
+    "system",
+  ).catch(() => undefined);
+
+  if (input.entry === "button") {
+    // Render the request in the session chat like a normal user turn, so the
+    // run page and the agent conversation can be viewed side by side.
+    await appendAgentEvent(
+      input.sessionId,
+      "user_message",
+      { text: `让 Agent 修复失败用例：${input.caseKey}`, healRunId: row.id },
+      "user",
+    ).catch(() => undefined);
+  }
+
+  await db
+    .update(healRuns)
+    .set({ status: "running", updatedAt: new Date() })
+    .where(eq(healRuns.id, row.id))
+    .catch(() => undefined);
+
+  return {
+    kind: "ready",
+    healRunId: row.id,
+    evidence,
+    classification: classification.classification,
+    reason: classification.reason,
+    round: row.round,
+  };
+}
+
+type HealRow = typeof healRuns.$inferSelect;
+
+/**
+ * Find the plan revision the healer proposed during this heal round that
+ * actually changes the target case's natural-language definition.
+ */
+async function findHealerProposedVersion(row: HealRow): Promise<
+  | {
+      versionId: string;
+      version: number;
+    }
+  | null
+> {
+  const candidates = await db
+    .select({ version: planVersions, plan: plans })
+    .from(planVersions)
+    .innerJoin(plans, eq(plans.id, planVersions.planId))
+    .where(
+      and(
+        eq(plans.projectId, row.projectId),
+        eq(planVersions.status, "proposed"),
+      ),
+    )
+    .orderBy(desc(planVersions.version))
+    .limit(5);
+
+  for (const candidate of candidates) {
+    // Only proposals created during this heal round are candidates.
+    if (candidate.version.createdAt.getTime() < row.createdAt.getTime() - 5_000) {
+      continue;
+    }
+    const [newCase] = await db
+      .select()
+      .from(testCases)
+      .where(
+        and(
+          eq(testCases.planVersionId, candidate.version.id),
+          eq(testCases.caseKey, row.caseKey),
+        ),
+      )
+      .limit(1);
+    if (!newCase?.semanticHash) continue;
+
+    const [oldCase] = await db
+      .select({ semanticHash: testCases.semanticHash })
+      .from(testCases)
+      .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
+      .where(
+        and(
+          eq(planVersions.planId, candidate.plan.id),
+          eq(planVersions.version, candidate.plan.activeVersion),
+          eq(planVersions.status, "applied"),
+          eq(testCases.caseKey, row.caseKey),
+        ),
+      )
+      .limit(1);
+    if (oldCase?.semanticHash === newCase.semanticHash) continue;
+    return {
+      versionId: candidate.version.id,
+      version: candidate.version.version,
+    };
+  }
+  return null;
+}
+
+/**
+ * A healer that proposed an NL revision waits for the user's approval instead
+ * of auto-applying the plan. The chat renders the proposal card; applying it
+ * starts the verification run.
+ */
+async function holdHealForApproval(row: HealRow): Promise<boolean> {
+  const proposed = await findHealerProposedVersion(row);
+  if (!proposed) return false;
+  await db
+    .update(healRuns)
+    .set({
+      status: "awaiting_approval",
+      planVersionId: proposed.versionId,
+      reason: `${row.reason ?? ""}\n修改方案待用户确认。`.trim(),
+      updatedAt: new Date(),
+    })
+    .where(eq(healRuns.id, row.id));
+  if (row.sessionId) {
+    await appendAgentEvent(
+      row.sessionId,
+      "heal_awaiting_approval",
+      {
+        healRunId: row.id,
+        executionId: row.executionId,
+        caseKey: row.caseKey,
+        planVersionId: proposed.versionId,
+        version: proposed.version,
+      },
+      "system",
+    ).catch(() => undefined);
+  }
+  return true;
+}
+
+/**
+ * Create a one-case verification execution for the given natural-language
+ * test case, force-regenerate its script and enqueue it for execution.
+ */
+async function launchCaseVerification(
+  row: HealRow,
+  testCase: typeof testCases.$inferSelect,
+  planVersionId: string | null,
+): Promise<boolean> {
+  const steps = await db
+    .select()
+    .from(testCaseSteps)
+    .where(eq(testCaseSteps.testCaseId, testCase.id))
+    .orderBy(testCaseSteps.stepIndex);
+  const [original] = await db
+    .select({ environmentId: executions.environmentId })
+    .from(executions)
+    .where(eq(executions.id, row.executionId))
+    .limit(1);
+  const environment = original?.environmentId
+    ? (
+        await db
+          .select()
+          .from(environments)
+          .where(eq(environments.id, original.environmentId))
+          .limit(1)
+      )[0]
+    : undefined;
+  const [project] = await db
+    .select({ workspaceId: projects.workspaceId })
+    .from(projects)
+    .where(eq(projects.id, row.projectId))
+    .limit(1);
+  if (!project) return false;
+
+  const [execution] = await db
+    .insert(executions)
+    .values({
+      projectId: row.projectId,
+      environmentId: environment?.id ?? null,
+      status: "dispatching",
+      expectedCount: 1,
+      runSource: "heal",
+      idempotencyKey: `heal:${row.id}:${randomUUID()}`,
+    })
+    .returning();
+  if (!execution) return false;
+  const [caseResult] = await db
+    .insert(executionCaseResults)
+    .values({
+      executionId: execution.id,
+      caseKey: row.caseKey,
+      status: "pending",
+    })
+    .returning();
+  if (!caseResult) return false;
+
+  await db
+    .update(healRuns)
+    .set({
+      status: "verifying",
+      planVersionId,
+      verifyExecutionId: execution.id,
+      verifyCaseResultId: caseResult.id,
+      updatedAt: new Date(),
+    })
+    .where(eq(healRuns.id, row.id));
+
+  await enqueueDurable(db, {
+    queueName: QUEUES.codegenRun,
+    jobName: "codegen.run",
+    payload: {
+      workspaceId: project.workspaceId,
+      projectId: row.projectId,
+      executionId: execution.id,
+      groupKey: testCase.categorySlug ?? "heal",
+      chainId: `heal:${row.id}`,
+      baseUrl: environment?.baseUrl ?? "",
+      environmentId: environment?.id ?? null,
+      force: true,
+      cases: [
+        {
+          caseKey: row.caseKey,
+          resultId: caseResult.id,
+          testCaseId: testCase.id,
+          steps: steps.map((step) => ({
+            type: step.type,
+            description: step.description,
+          })),
+        },
+      ],
+    },
+    jobId: stableJobId("heal", row.id),
+    options: {
+      attempts: 2,
+      backoff: { type: "exponential", delay: 2_000 },
+      removeOnComplete: { count: 1_000 },
+      removeOnFail: { count: 5_000 },
+    },
+  });
+
+  if (row.sessionId) {
+    await appendAgentEvent(
+      row.sessionId,
+      "heal_verification_started",
+      {
+        healRunId: row.id,
+        executionId: execution.id,
+        caseKey: row.caseKey,
+        planVersionId,
+      },
+      "system",
+    ).catch(() => undefined);
+  }
+  return true;
+}
+
+/**
+ * Called when the agent run that owns the healing finishes. A completed run
+ * with a new plan revision enters verification; anything else is terminal.
+ */
+export async function finalizeHealRunsForSession(
+  sessionId: string,
+  status: "completed" | "failed",
+  error?: string | null,
+  healRunId?: string | null,
+): Promise<void> {
+  const rows = await db
+    .select()
+    .from(healRuns)
+    .where(
+      and(
+        eq(healRuns.sessionId, sessionId),
+        inArray(healRuns.status, ["queued", "running"]),
+        ...(healRunId ? [eq(healRuns.id, healRunId)] : []),
+      ),
+    )
+    .catch(() => []);
+  for (const row of rows) {
+    if (status === "failed") {
+      await db
+        .update(healRuns)
+        .set({ status: "failed", error: error ?? null, updatedAt: new Date() })
+        .where(eq(healRuns.id, row.id))
+        .catch(() => undefined);
+      continue;
+    }
+    let awaiting = false;
+    try {
+      awaiting = await holdHealForApproval(row);
+    } catch (proposalError) {
+      await db
+        .update(healRuns)
+        .set({
+          status: "failed",
+          error:
+            proposalError instanceof Error
+              ? proposalError.message
+              : String(proposalError),
+          updatedAt: new Date(),
+        })
+        .where(eq(healRuns.id, row.id))
+        .catch(() => undefined);
+      continue;
+    }
+    if (!awaiting) {
+      await db
+        .update(healRuns)
+        .set({
+          status: "completed",
+          error: null,
+          reason: `${row.reason ?? ""}\n未提交计划修订（或语义未变化），未进入验证。`.trim(),
+          updatedAt: new Date(),
+        })
+        .where(eq(healRuns.id, row.id))
+        .catch(() => undefined);
+    }
+  }
+}
+
+export function newHealRunId(): string {
+  return randomUUID();
+}

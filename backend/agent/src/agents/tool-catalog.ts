@@ -12,10 +12,16 @@ import {
 } from "../tools.js";
 import { createBrowserTool } from "../browser-tool.js";
 import { createWorkspaceSyncTool } from "../workspace-tools.js";
+import {
+  createProposeContextEntryTool,
+  createWriteProjectContextTool,
+} from "../context-tools.js";
+import { createRequestHealTool } from "../heal-tool.js";
 
 /** All platform tools, keyed by the name an agent definition stores. */
 export function createPlatformTools(
   sessionId: string,
+  agentKey = "orchestrator",
 ): Map<string, ToolDefinition> {
   const tools: ToolDefinition[] = [
     echoTool,
@@ -24,11 +30,14 @@ export function createPlatformTools(
     createControlPanelTool(sessionId),
     createGetProjectContextTool(sessionId),
     createGetRunContextTool(sessionId),
+    createRequestHealTool(sessionId),
     createProposeTestPlanTool(sessionId),
     createSaveTestCodeTool(sessionId),
     createUpdateEnvironmentTool(sessionId),
     createBrowserTool(sessionId),
     createWorkspaceSyncTool(sessionId),
+    createWriteProjectContextTool(sessionId, agentKey),
+    createProposeContextEntryTool(sessionId, agentKey),
   ];
   return new Map(tools.map((tool) => [tool.name, tool]));
 }

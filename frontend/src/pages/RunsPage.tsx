@@ -98,6 +98,19 @@ export interface ExecutionDetail {
     mime: string | null;
     resultId?: string | null;
   }>;
+  heals?: Array<{
+    id: string;
+    caseKey: string;
+    status: string;
+    classification: string | null;
+    reason: string | null;
+    round: number;
+    sessionId: string | null;
+    planVersionId: string | null;
+    verifyExecutionId: string | null;
+    error: string | null;
+    createdAt: string;
+  }>;
 }
 
 const STATUS_LABEL: Record<string, string> = {

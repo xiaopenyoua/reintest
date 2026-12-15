@@ -2820,3 +2820,15 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
 .case-report-log-action { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-body); }
 .case-report-log-row code { font-size: 10.5px; color: var(--muted); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .case-report-trace { margin: 8px 0 0; padding: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; font-size: 10.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+
+/* Project context (agent memory) */
+.project-context { display: grid; gap: 12px; }
+.project-context-editor { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.project-context-textarea { min-height: 96px; resize: vertical; font-family: inherit; line-height: 1.5; }
+.project-context-entry { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border); }
+.project-context-entry:first-of-type { border-top: 0; }
+.project-context-entry.proposed { padding: 10px; margin-top: 8px; border: 1px dashed var(--border); border-radius: 8px; background: color-mix(in srgb, var(--accent, #6366f1) 4%, var(--card)); }
+.project-context-entry-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.project-context-content { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.project-context-actions { display: flex; align-items: center; gap: 8px; }
+.settings-error { margin: 0; font-size: 12px; color: var(--red); }

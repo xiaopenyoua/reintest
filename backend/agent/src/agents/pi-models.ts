@@ -13,12 +13,20 @@ const GENERATED_PATH = fileURLToPath(
 export interface PiModelEntry {
   id: string;
   name?: string;
+  reasoning: boolean;
+  thinkingLevelMap: { off: string };
 }
 
 /**
  * Pi's official configuration is models.json; baseUrl is not env-interpolated
  * (verified against pi-coding-agent 1.8). Generate the official file from the
  * runtime provider env so .env remains the single source of truth.
+ *
+ * The hosted DeepSeek gateway enables reasoning by default, and long reasoning
+ * turns can take minutes and consume the whole completion budget without any
+ * answer. Reintest runs agents with thinkingLevel "off", so map that level to
+ * `reasoning_effort: "none"` for the gateway; otherwise the gateway ignores the
+ * session setting and thinks on every request.
  */
 export async function ensurePiModelsFile(
   provider: PiProviderConfig,
@@ -30,7 +38,12 @@ export async function ensurePiModelsFile(
   const models = new Map<string, PiModelEntry>();
   const add = (id: string | null | undefined, name?: string) => {
     if (!id || models.has(id)) return;
-    models.set(id, { id, ...(name ? { name } : {}) });
+    models.set(id, {
+      id,
+      ...(name ? { name } : {}),
+      reasoning: true,
+      thinkingLevelMap: { off: "none" },
+    });
   };
   if (catalog.status === "ok") {
     for (const model of catalog.models) add(model.id, model.name);

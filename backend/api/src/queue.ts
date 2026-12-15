@@ -14,6 +14,7 @@ import {
   type DbLike,
   type ExecutionChainJob,
   type ExecutionRunJob,
+  type HealRequestJob,
 } from "@reintest/queue";
 import { db, pool } from "./db.js";
 
@@ -24,11 +25,13 @@ export {
   type CodegenRunJob,
   type ExecutionChainJob,
   type ExecutionRunJob,
+  type HealRequestJob,
 };
 
 export const AGENT_RUN_QUEUE = QUEUES.agentRun;
 export const SCHEDULE_TICK_QUEUE = QUEUES.scheduleTick;
 export const AGENT_CONTROL_QUEUE = QUEUES.agentControl;
+export const HEAL_REQUEST_QUEUE = QUEUES.healRequest;
 export const EXECUTION_RUN_QUEUE = QUEUES.executionRun;
 export const CODEGEN_RUN_QUEUE = QUEUES.codegenRun;
 
@@ -77,8 +80,23 @@ export async function sendAgentRun(
   return enqueueDurable(db, {
     queueName: QUEUES.agentRun,
     jobName: "agent.run",
-    payload: { sessionId: job.sessionId, text: job.text, kind: job.kind },
+    payload: {
+      sessionId: job.sessionId,
+      text: job.text,
+      kind: job.kind,
+      healRunId: job.healRunId,
+    },
     jobId: job.jobId,
+    options: JOB_OPTIONS,
+  });
+}
+
+export async function sendHealRequest(job: HealRequestJob): Promise<string | null> {
+  return enqueueDurable(db, {
+    queueName: QUEUES.healRequest,
+    jobName: "heal.request",
+    payload: { ...job },
+    jobId: `heal.request:${job.healRunId}`,
     options: JOB_OPTIONS,
   });
 }

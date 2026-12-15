@@ -57,6 +57,13 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
+    name: "request_heal",
+    label: "准备 Healer 任务",
+    description:
+      "对失败用例执行确定性的修复准备层（失败分类、轮次预算、用例级锁），返回证据包；随后由主 Agent 调用 Healer。",
+    category: "platform",
+  },
+  {
     name: "propose_test_plan",
     label: "提交测试计划",
     description: "生成待审阅的测试计划版本（用例与步骤）。",
@@ -66,6 +73,20 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     name: "save_test_code",
     label: "保存测试脚本",
     description: "把已生成并自检过的 Playwright Python 脚本写入当前用例。",
+    category: "platform",
+  },
+  {
+    name: "write_project_context",
+    label: "写入项目上下文",
+    description:
+      "把已验证的项目事实（路由、账号、业务规则、测试数据、已知问题）写入项目上下文，作为后续所有 Agent 的记忆。",
+    category: "platform",
+  },
+  {
+    name: "propose_context_entry",
+    label: "提交上下文提案",
+    description:
+      "把修复经验作为上下文提案提交；只有用户在项目设置中确认后才会成为项目记忆。",
     category: "platform",
   },
   {
@@ -137,9 +158,12 @@ export const WORKSPACE_READ_TOOLS = [
 /**
  * Code exploration stays delegated to the discovery specialist: the
  * orchestrator keeps conversational tools and the unified browser tool, but
- * does not read the workspace itself.
+ * does not read the workspace itself. Context proposals are healer-only.
  */
-const DISCOVERY_OWNED_TOOLS = new Set([...WORKSPACE_TOOL_NAMES]);
+const DISCOVERY_OWNED_TOOLS = new Set([
+  ...WORKSPACE_TOOL_NAMES,
+  "propose_context_entry",
+]);
 
 /** Tools every orchestrator starts with. */
 export const DEFAULT_ORCHESTRATOR_TOOLS = AGENT_TOOL_NAMES.filter(
@@ -151,6 +175,7 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
     "browser",
     "get_project_context",
     "update_environment",
+    "write_project_context",
     ...WORKSPACE_TOOL_NAMES,
   ],
   planner: [
@@ -172,6 +197,7 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
     "get_run_context",
     "update_environment",
     "propose_test_plan",
+    "propose_context_entry",
     "browser",
     ...WORKSPACE_READ_TOOLS,
   ],

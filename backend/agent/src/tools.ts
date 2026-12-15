@@ -754,6 +754,7 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
         preservedCount,
         totalCount,
         caseKeys,
+        changedCaseKeys,
       } = await db.transaction(async (tx) => {
         const [inserted] = await tx
           .insert(plans)
@@ -1072,6 +1073,7 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
             ...proposedCases.map((item) => item.caseKey),
             ...preservedCases.map((item) => item.caseKey),
           ],
+          changedCaseKeys: proposedCases.map((item) => item.caseKey),
         };
       });
 
@@ -1084,6 +1086,7 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
         changes: proposedCount,
         preserved: preservedCount,
         caseKeys,
+        changedCaseKeys,
       });
       return {
         content: [

@@ -210,3 +210,59 @@ export function buildExecutionChains<T extends SchedulableCase>(
         a.groupKey.localeCompare(b.groupKey),
     );
 }
+
+export interface ExecutionClassMetadata {
+  groupKey: string;
+  /** How the class touches shared state: read-only, writer, or both. */
+  accessMode: "read" | "write" | "mixed";
+  /** Resource families this class writes (serialized inside the class). */
+  resources: string[];
+  /** Explicit case dependencies declared by the plan. */
+  dependsOn: string[];
+  caseKeys: string[];
+  order: number;
+}
+
+/**
+ * Class-based view used by generation and scheduling:
+ *
+ * - every returned class is one codegen/scheduling unit ("class-ready queue");
+ * - `resources` is what the class writes, so two classes with disjoint
+ *   resources may generate and run concurrently;
+ * - `dependsOn` is kept for display and cross-checking even though a data
+ *   dependency already joins the class component.
+ */
+export function classifyExecutionClasses<T extends SchedulableCase>(items: T[]): {
+  chains: Array<{ groupKey: string; cases: T[] }>;
+  classes: ExecutionClassMetadata[];
+} {
+  const chains = buildExecutionChains(items);
+  const orderByKey = new Map(
+    items.map((item, index) => [item.caseKey, readMeta(item, index).orderIndex]),
+  );
+  const classes = chains.map((chain) => {
+    const resources = new Set<string>();
+    const dependsOn = new Set<string>();
+    let writers = 0;
+    let readers = 0;
+    for (const item of chain.cases) {
+      const meta = readMeta(item, items.indexOf(item));
+      meta.mutates.forEach((resource) => resources.add(resource));
+      meta.dependsOn.forEach((key) => dependsOn.add(key));
+      if (meta.mutates.length) writers += 1;
+      else readers += 1;
+    }
+    return {
+      groupKey: chain.groupKey,
+      accessMode:
+        writers && readers ? "mixed" : writers ? "write" : "read",
+      resources: [...resources].sort(),
+      dependsOn: [...dependsOn].sort(),
+      caseKeys: chain.cases.map((item) => item.caseKey),
+      order: Math.min(
+        ...chain.cases.map((item) => orderByKey.get(item.caseKey) ?? 0),
+      ),
+    } satisfies ExecutionClassMetadata;
+  });
+  return { chains, classes };
+}

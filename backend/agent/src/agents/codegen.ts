@@ -20,6 +20,7 @@ import { createSaveTestCodeTool } from "../tools.js";
 import { verifyGeneratedScript } from "../script-verify.js";
 import { writeScript } from "./script-writer.js";
 import { groundCasePages } from "./grounding.js";
+import { projectContextForPrompt } from "../project-context.js";
 
 export interface CodegenCase {
   caseKey: string;
@@ -633,6 +634,7 @@ export async function generateScriptsForGroup(
     input.projectId,
     input.environmentId,
   );
+  const projectMemory = await projectContextForPrompt(input.projectId);
   const limit = Math.max(
     1,
     Math.min(4, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 3),
@@ -710,6 +712,7 @@ export async function generateScriptsForGroup(
           environmentText: context.environment?.text,
           model: generator.model,
           grounding,
+          projectMemory,
         });
         stages.push({
           key: "generate",
@@ -796,6 +799,7 @@ export async function generateScriptsForGroup(
               environmentText: context.environment?.text,
               model: generator.model,
               grounding,
+              projectMemory,
               repair: { code, failure: verdict.output },
             });
             stages.push({

@@ -2,6 +2,8 @@ export * from "./agent-types.js";
 export * from "./agent-tools.js";
 export * from "./agent-defaults.js";
 export * from "./agent-skills.js";
+export * from "./project-context.js";
+export * from "./heal.js";
 
 export type MembershipRole = "owner" | "admin" | "member" | "viewer";
 

@@ -456,6 +456,88 @@ export const executionCaseResults = pgTable(
   (t) => [uniqueIndex("execution_case_results_exec_case_uq").on(t.executionId, t.caseKey)],
 );
 
+export const projectContext = pgTable(
+  "project_context",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    category: text("category").notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    status: text("status").notNull().default("active"),
+    source: text("source").notNull().default("agent"),
+    agentKey: text("agent_key"),
+    version: integer("version").notNull().default(1),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("project_context_project_category_title_uq").on(
+      t.projectId,
+      t.category,
+      t.title,
+    ),
+    index("project_context_project_idx").on(t.projectId),
+    index("project_context_status_idx").on(t.projectId, t.status),
+    check(
+      "project_context_status_ck",
+      sql`"status" in ('active', 'proposed', 'rejected')`,
+    ),
+    check("project_context_source_ck", sql`"source" in ('agent', 'user')`),
+  ],
+);
+
+export const healRuns = pgTable(
+  "heal_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    executionId: uuid("execution_id")
+      .notNull()
+      .references(() => executions.id, { onDelete: "cascade" }),
+    caseResultId: uuid("case_result_id")
+      .notNull()
+      .references(() => executionCaseResults.id, { onDelete: "cascade" }),
+    caseKey: text("case_key").notNull(),
+    sessionId: uuid("session_id").references(() => agentSessions.id, {
+      onDelete: "set null",
+    }),
+    entry: text("entry").notNull().default("button"),
+    status: text("status").notNull().default("queued"),
+    classification: text("classification"),
+    reason: text("reason"),
+    round: integer("round").notNull().default(0),
+    planVersionId: uuid("plan_version_id").references(() => planVersions.id, {
+      onDelete: "set null",
+    }),
+    verifyExecutionId: uuid("verify_execution_id").references(() => executions.id, {
+      onDelete: "set null",
+    }),
+    verifyCaseResultId: uuid("verify_case_result_id").references(
+      () => executionCaseResults.id,
+      { onDelete: "set null" },
+    ),
+    error: text("error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [
+    index("heal_runs_project_case_idx").on(t.projectId, t.caseKey),
+    index("heal_runs_case_result_idx").on(t.caseResultId),
+    uniqueIndex("heal_runs_one_active_uq")
+      .on(t.caseResultId)
+      .where(sql`"status" in ('queued', 'running', 'verifying', 'awaiting_approval')`),
+    check(
+      "heal_runs_status_ck",
+      sql`"status" in ('queued', 'running', 'verifying', 'awaiting_approval', 'completed', 'failed', 'skipped', 'escalated')`,
+    ),
+  ],
+);
+
 export const resultSteps = pgTable(
   "result_steps",
   {

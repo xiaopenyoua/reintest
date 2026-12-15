@@ -50,7 +50,6 @@ import type {
 import { authFetch } from "../keycloak";
 import {
   parseProjectPath,
-  projectBasePath,
   projectViewPath,
   type ProjectCaseTab,
   type ProjectPanelTab,
@@ -64,6 +63,7 @@ import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
 import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
 import { RunDispatchView } from "../components/RunDispatchView";
+import { ProjectContextPanel } from "../components/ProjectContextPanel";
 import { EnvironmentDialog } from "../components/EnvironmentDialog";
 import {
   EditEnvironmentDialog,
@@ -534,6 +534,8 @@ function RunPanel({
   const navigate = useNavigate();
   const [detail, setDetail] = useState<ExecutionDetail | null>(null);
   const [busy, setBusy] = useState(false);
+  const [healBusy, setHealBusy] = useState(false);
+  const [healMessage, setHealMessage] = useState<string | null>(null);
   const [rerunOpen, setRerunOpen] = useState(false);
   const [view, setView] = useViewParam("view", "map", RUN_VIEWS);
   const [hoverCaseKey, setHoverCaseKey] = useState<string | null>(null);
@@ -677,6 +679,73 @@ function RunPanel({
     firstFailure?.failureCause ??
     firstFailure?.failureSignature ??
     "重跑失败用例通常能在几秒内确认是不是偶发问题。";
+  const latestHeals = (() => {
+    const map = new Map<
+      string,
+      NonNullable<ExecutionDetail["heals"]>[number]
+    >();
+    for (const item of detail?.heals ?? []) {
+      if (!map.has(item.caseKey)) map.set(item.caseKey, item);
+    }
+    return [...map.values()];
+  })();
+  const healActive = latestHeals.some((item) =>
+    ["queued", "running", "verifying", "awaiting_approval"].includes(item.status),
+  );
+  const verifyHeal = latestHeals.find((item) => item.verifyExecutionId);
+  const healStatusText = (() => {
+    if (!latestHeals.length) return null;
+    const byStatus = (status: string) =>
+      latestHeals.filter((item) => item.status === status);
+    const parts: string[] = [];
+    const analyzing =
+      byStatus("queued").length + byStatus("running").length;
+    if (analyzing) parts.push(`Healer 正在分析 ${analyzing} 条失败用例…`);
+    const verifying = byStatus("verifying");
+    if (verifying.length) {
+      const generatorOnly = verifying.every(
+        (item) =>
+          item.classification === "generation_error" ||
+          item.classification === "syntax_error",
+      );
+      parts.push(
+        generatorOnly
+          ? `已交由 Generator 重新生成脚本并验证 ${verifying.length} 条用例…`
+          : `正在重新生成脚本并验证 ${verifying.length} 条用例…`,
+      );
+    }
+    const awaiting = byStatus("awaiting_approval");
+    if (awaiting.length) {
+      parts.push(
+        `${awaiting.length} 条修改方案待你确认：请在会话里点击「应用并运行」。`,
+      );
+    }
+    const completed = byStatus("completed");
+    if (completed.length) {
+      const verified = completed.filter((item) => item.verifyExecutionId).length;
+      if (verified) parts.push(`修复验证通过 ${verified} 条。`);
+      if (completed.length - verified > 0) {
+        parts.push(
+          `Healer 完成分析 ${completed.length - verified} 条，未提交用例修改。`,
+        );
+      }
+    }
+    const failed = byStatus("failed");
+    if (failed.length) {
+      parts.push(`${failed.length} 条修复后验证未通过，可再次让 Agent 看看。`);
+    }
+    const escalated = byStatus("escalated");
+    if (escalated.length) {
+      parts.push(`${escalated.length} 条修复达到上限，建议人工介入。`);
+    }
+    const skipped = byStatus("skipped");
+    if (skipped.length) {
+      parts.push(
+        `${skipped.length} 条未进入 Healer：${skipped[0]?.reason ?? "已按失败类型分流。"}`,
+      );
+    }
+    return parts.join(" ") || null;
+  })();
 
   const openRunReport = async () => {
     if (!reportArtifact) return;
@@ -688,8 +757,7 @@ function RunPanel({
     window.open(url, "_blank");
   };
 
-  const rerun = async (failedOnly: boolean) => {
-    if (busy) return;
+  const rerun = async (failedOnly: boolean) => {    if (busy) return;
     setBusy(true);
     try {
       const response = await authFetch(`/api/v1/executions/${runId}/rerun`, {
@@ -709,6 +777,50 @@ function RunPanel({
       );
     } finally {
       setBusy(false);
+    }
+  };
+
+  const requestHeal = async () => {
+    if (!detail || healBusy) return;
+    setHealBusy(true);
+    setHealMessage(null);
+    try {
+      const response = await authFetch(`/api/v1/executions/${runId}/heal`, {
+        method: "POST",
+        body: JSON.stringify(sessionId ? { sessionId } : {}),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | {
+            status?: string;
+            sessionId?: string;
+            caseKeys?: string[];
+            error?: string;
+          }
+        | null;
+      if (!response.ok) {
+        setHealMessage(
+          body?.error === "no_failed_cases"
+            ? "这次运行没有失败用例，无需修复。"
+            : "无法启动 Agent 修复，请稍后重试。",
+        );
+        return;
+      }
+      if (body?.status === "in_progress") {
+        setHealMessage("这些失败用例已有修复在进行中，请继续等待。");
+      } else if (body?.sessionId && body.sessionId !== sessionId) {
+        // Keep this run page open as a tab beside the chat; only attach the
+        // run page to the session that will handle the repair.
+        navigate(
+          projectViewPath(detail.execution.projectId, {
+            kind: "run",
+            runId,
+            sessionId: body.sessionId,
+          }),
+          { replace: true },
+        );
+      }
+    } finally {
+      setHealBusy(false);
     }
   };
 
@@ -836,6 +948,26 @@ function RunPanel({
                   <X size={14} /> {failed} 条用例失败
                 </div>
                 <p className="run-header-failure-desc">{failureDescription}</p>
+                {healStatusText && (
+                  <p className="run-header-failure-desc">{healStatusText}</p>
+                )}
+                {healMessage && (
+                  <p className="run-header-failure-desc">{healMessage}</p>
+                )}
+                {verifyHeal?.verifyExecutionId && (
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      const projectId = detail?.execution.projectId;
+                      if (!projectId || !verifyHeal.verifyExecutionId) return;
+                      navigate(
+                        `/projects/${projectId}/runs/${verifyHeal.verifyExecutionId}`,
+                      );
+                    }}
+                  >
+                    查看修复验证运行 →
+                  </button>
+                )}
                 <div className="run-header-actions">
                   <div className="run-rerun">
                     <button
@@ -868,12 +1000,15 @@ function RunPanel({
                   </div>
                   <button
                     className="secondary-button"
-                    onClick={() =>
-                      detail &&
-                      navigate(`/projects/${detail.execution.projectId}`)
-                    }
+                    disabled={healBusy || Boolean(healActive)}
+                    onClick={() => void requestHeal()}
                   >
-                    <Compass size={14} /> 让 Agent 看看
+                    <Compass size={14} />{" "}
+                    {healBusy
+                      ? "正在准备…"
+                      : healActive
+                        ? "Agent 正在看…"
+                        : "让 Agent 看看"}
                   </button>
                   <span className="run-header-spacer" />
                   {reportArtifact && (
@@ -1074,7 +1209,13 @@ interface PanelPageState {
   runId?: string;
   caseKey?: string;
   caseTab?: ProjectCaseTab;
-  settingsTab?: "general" | "environment" | "behavior" | "testFiles" | "notifications";
+  settingsTab?:
+    | "general"
+    | "environment"
+    | "behavior"
+    | "testFiles"
+    | "notifications"
+    | "context";
   label?: string;
 }
 
@@ -1311,9 +1452,21 @@ function ProjectSettingsPanel({
 }: {
   projectId?: string;
   projectName: string;
-  tab: "general" | "environment" | "behavior" | "testFiles" | "notifications";
+  tab:
+    | "general"
+    | "environment"
+    | "behavior"
+    | "testFiles"
+    | "notifications"
+    | "context";
   onTabChange: (
-    tab: "general" | "environment" | "behavior" | "testFiles" | "notifications",
+    tab:
+      | "general"
+      | "environment"
+      | "behavior"
+      | "testFiles"
+      | "notifications"
+      | "context",
   ) => void;
   onEnvironmentsChanged?: () => void;
   onEnvironmentActivated?: (environmentId: string) => void;
@@ -1419,6 +1572,14 @@ function ProjectSettingsPanel({
           onClick={() => onTabChange("notifications")}
         >
           通知
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "context"}
+          className={`test-cases-tab ${tab === "context" ? "active" : ""}`}
+          onClick={() => onTabChange("context")}
+        >
+          上下文
         </button>
       </div>
 
@@ -1527,6 +1688,8 @@ function ProjectSettingsPanel({
           </div>
         </section>
       )}
+
+      {tab === "context" && <ProjectContextPanel projectId={projectId} />}
 
       {tab === "environment" && (
         <>
@@ -8190,7 +8353,13 @@ export function ProjectPage({
     .reverse()
     .find((event) => event.type === "plan_proposal");
   const proposalPayload = latestProposal?.payload as
-    | { planVersionId?: string; total?: number; version?: number }
+    | {
+        planVersionId?: string;
+        total?: number;
+        version?: number;
+        changes?: number;
+        changedCaseKeys?: string[];
+      }
     | undefined;
   const activePlanProposal =
     proposalPayload?.planVersionId &&
@@ -8198,8 +8367,13 @@ export function ProjectPage({
     !dismissedPlanVersions.includes(proposalPayload.planVersionId)
       ? {
           planVersionId: proposalPayload.planVersionId,
-          total: Number(proposalPayload.total ?? 0),
+          total: Number(
+            proposalPayload.changes ?? proposalPayload.total ?? 0,
+          ),
           version: Number(proposalPayload.version ?? 0),
+          changedCaseKeys: Array.isArray(proposalPayload.changedCaseKeys)
+            ? proposalPayload.changedCaseKeys
+            : [],
         }
       : null;
 
@@ -8395,7 +8569,15 @@ export function ProjectPage({
                   </button>
                   <button
                     className="primary-button"
-                    onClick={() => void handleApplyPlan(true, activePlanProposal.planVersionId)}
+                    onClick={() =>
+                      void handleApplyPlan(
+                        true,
+                        activePlanProposal.planVersionId,
+                        activePlanProposal.changedCaseKeys.length
+                          ? activePlanProposal.changedCaseKeys
+                          : undefined,
+                      )
+                    }
                   >
                     应用并运行 {activePlanProposal.total} 条测试
                   </button>

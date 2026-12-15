@@ -87,7 +87,7 @@ export async function createPiRuntimeSession(
       ? SessionManager.open(input.sessionFile)
       : SessionManager.create(workspaceDir, env.sessionDir);
 
-  const platformTools = createPlatformTools(input.sessionId);
+  const platformTools = createPlatformTools(input.sessionId, input.definition.key);
   const selected = selectPlatformTools(platformTools, input.definition.tools);
   const workspaceTools = createWorkspaceTools(
     input.sessionId,

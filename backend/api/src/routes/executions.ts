@@ -6,11 +6,14 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import {
+  agentSessions,
   artifacts,
   environments,
   executionCaseResults,
   executionTouches,
   executions,
+  healRuns,
+  pendingActions,
   planVersions,
   plans,
   resultSteps,
@@ -20,8 +23,10 @@ import {
   testCases,
 } from "@reintest/db";
 import { db } from "../db.js";
-import { sendExecutionChain } from "../queue.js";
+import { sendExecutionChain, sendHealRequest } from "../queue.js";
 import { buildExecutionChains } from "../scheduling.js";
+import { requireWorkspaceRole } from "../auth.js";
+import { logAudit } from "../audit.js";
 import { teamActor } from "../team/actor.js";
 import { syncExecutionNow } from "../team/dispatcher.js";
 
@@ -36,7 +41,69 @@ function imageContentType(path: string): string {
   return /\.jpe?g$/i.test(path) ? "image/jpeg" : "image/png";
 }
 
-async function findProjectForUser(projectId: string, userId: string) {  const rows = await db
+async function resolveHealSession(input: {
+  projectId: string;
+  workspaceId: string;
+  userId: string;
+  requestedSessionId: string | null;
+  title: string;
+}): Promise<{ sessionId: string } | { error: "session_not_found" }> {
+  if (input.requestedSessionId) {
+    const [session] = await db
+      .select({ id: agentSessions.id, status: agentSessions.status })
+      .from(agentSessions)
+      .where(
+        and(
+          eq(agentSessions.id, input.requestedSessionId),
+          eq(agentSessions.userId, input.userId),
+          eq(agentSessions.projectId, input.projectId),
+        ),
+      )
+      .limit(1);
+    if (!session) return { error: "session_not_found" };
+    // A session that is busy, waiting for a question/approval card, or holding
+    // an unapproved heal proposal cannot take a new request. Start a fresh
+    // session instead of hijacking it.
+    const [pending] = await db
+      .select({ id: pendingActions.id })
+      .from(pendingActions)
+      .where(
+        and(
+          eq(pendingActions.sessionId, session.id),
+          eq(pendingActions.status, "proposed"),
+        ),
+      )
+      .limit(1);
+    const [awaiting] = await db
+      .select({ id: healRuns.id })
+      .from(healRuns)
+      .where(
+        and(
+          eq(healRuns.sessionId, session.id),
+          eq(healRuns.status, "awaiting_approval"),
+        ),
+      )
+      .limit(1);
+    if (session.status === "idle" && !pending && !awaiting) {
+      return { sessionId: session.id };
+    }
+  }
+  const [created] = await db
+    .insert(agentSessions)
+    .values({
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      userId: input.userId,
+      title: input.title,
+      status: "idle",
+    })
+    .returning({ id: agentSessions.id });
+  if (!created) throw new Error("session_create_failed");
+  return { sessionId: created.id };
+}
+
+async function findProjectForUser(projectId: string, userId: string) {
+  const rows = await db
     .select({ project: projects })
     .from(projects)
     .innerJoin(memberships, eq(memberships.workspaceId, projects.workspaceId))
@@ -227,6 +294,68 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         : Promise.resolve([]),
     ]);
     const caseMeta = new Map(planCaseRows.map((row) => [row.caseKey, row]));
+    const heals = await db
+      .select({
+        id: healRuns.id,
+        caseKey: healRuns.caseKey,
+        status: healRuns.status,
+        classification: healRuns.classification,
+        reason: healRuns.reason,
+        round: healRuns.round,
+        sessionId: healRuns.sessionId,
+        planVersionId: healRuns.planVersionId,
+        verifyExecutionId: healRuns.verifyExecutionId,
+        verifyCaseResultId: healRuns.verifyCaseResultId,
+        error: healRuns.error,
+        createdAt: healRuns.createdAt,
+      })
+      .from(healRuns)
+      .where(eq(healRuns.executionId, executionId))
+      .orderBy(desc(healRuns.createdAt));
+
+    // Lazy finalize: the runner that executed a repair verification may be an
+    // older replica. Reconcile the heal row from the terminal case result on
+    // read so the run page never stays on "verifying" forever.
+    const verifyIds = heals
+      .map((item) => item.verifyCaseResultId)
+      .filter((value): value is string => Boolean(value));
+    if (verifyIds.length) {
+      const verifyRows = await db
+        .select({
+          id: executionCaseResults.id,
+          status: executionCaseResults.status,
+          failureError: executionCaseResults.failureError,
+          failureSignature: executionCaseResults.failureSignature,
+        })
+        .from(executionCaseResults)
+        .where(inArray(executionCaseResults.id, verifyIds));
+      const verifyByResult = new Map(verifyRows.map((row) => [row.id, row]));
+      for (const heal of heals) {
+        if (heal.status !== "verifying" || !heal.verifyCaseResultId) continue;
+        const result = verifyByResult.get(heal.verifyCaseResultId);
+        if (!result || !["passed", "failed", "skipped"].includes(result.status)) {
+          continue;
+        }
+        const passed = result.status === "passed";
+        heal.status = passed ? "completed" : heal.round >= 2 ? "escalated" : "failed";
+        heal.error = passed
+          ? null
+          : result.failureError ?? result.failureSignature ?? "修复后的验证运行失败";
+        if (passed) {
+          heal.reason = `${heal.reason ?? ""}\n验证通过（运行 ${heal.verifyExecutionId ?? ""}）`.trim();
+        }
+        await db
+          .update(healRuns)
+          .set({
+            status: heal.status,
+            error: heal.error,
+            reason: heal.reason,
+            updatedAt: new Date(),
+          })
+          .where(eq(healRuns.id, heal.id))
+          .catch(() => undefined);
+      }
+    }
 
     return {
       execution: {
@@ -289,6 +418,19 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         path: item.path,
         mime: item.mime,
         resultId: item.resultId,
+      })),
+      heals: heals.map((item) => ({
+        id: item.id,
+        caseKey: item.caseKey,
+        status: item.status,
+        classification: item.classification,
+        reason: item.reason,
+        round: item.round,
+        sessionId: item.sessionId,
+        planVersionId: item.planVersionId,
+        verifyExecutionId: item.verifyExecutionId,
+        error: item.error,
+        createdAt: item.createdAt.toISOString(),
       })),
     };
   });
@@ -525,6 +667,232 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
     );
     return reply.send(createReadStream(filePath));
   });
+
+  app.post(
+    "/v1/executions/:executionId/cases/:caseKey/heal",
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { executionId, caseKey } = request.params as {
+        executionId: string;
+        caseKey: string;
+      };
+      const found = await findExecutionForUser(executionId, auth.user.id);
+      if (!found) return reply.code(404).send({ error: "not_found" });
+      const membership = requireWorkspaceRole(auth, found.project.workspaceId, [
+        "owner",
+        "admin",
+        "member",
+      ]);
+      if (!membership) return reply.code(403).send({ error: "forbidden" });
+
+      const [caseResult] = await db
+        .select({ id: executionCaseResults.id, status: executionCaseResults.status })
+        .from(executionCaseResults)
+        .where(
+          and(
+            eq(executionCaseResults.executionId, executionId),
+            eq(executionCaseResults.caseKey, caseKey),
+          ),
+        )
+        .limit(1);
+      if (!caseResult) return reply.code(404).send({ error: "case_not_found" });
+      if (caseResult.status !== "failed") {
+        return reply.code(409).send({ error: "case_not_failed" });
+      }
+
+      const body = (request.body ?? {}) as { sessionId?: string };
+      const resolvedSession = await resolveHealSession({
+        projectId: found.project.id,
+        workspaceId: found.project.workspaceId,
+        userId: auth.user.id,
+        requestedSessionId: body.sessionId?.trim() || null,
+        title: `修复 · ${caseKey}`,
+      });
+      if ("error" in resolvedSession) {
+        return reply.code(404).send({ error: resolvedSession.error });
+      }
+      const sessionId = resolvedSession.sessionId;
+
+      const [healRun] = await db
+        .insert(healRuns)
+        .values({
+          projectId: found.project.id,
+          executionId,
+          caseResultId: caseResult.id,
+          caseKey,
+          sessionId,
+          entry: "button",
+          status: "queued",
+          createdBy: auth.user.id,
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      if (!healRun) {
+        const [active] = await db
+          .select({
+            id: healRuns.id,
+            sessionId: healRuns.sessionId,
+            status: healRuns.status,
+          })
+          .from(healRuns)
+          .where(
+            and(
+              eq(healRuns.caseResultId, caseResult.id),
+              inArray(healRuns.status, ["queued", "running"]),
+            ),
+          )
+          .limit(1);
+        return reply.code(202).send({
+          healRunId: active?.id ?? null,
+          sessionId: active?.sessionId ?? sessionId,
+          status: "in_progress",
+          caseKey,
+        });
+      }
+
+      await sendHealRequest({
+        healRunId: healRun.id,
+        sessionId: sessionId!,
+        projectId: found.project.id,
+        executionId,
+        caseKey,
+        entry: "button",
+        createdBy: auth.user.id,
+      });
+      void logAudit({
+        workspaceId: found.project.workspaceId,
+        actorId: auth.user.id,
+        action: "run.case_heal_requested",
+        resource: `execution:${executionId}:${caseKey}`,
+        metadata: { healRunId: healRun.id, sessionId },
+      });
+      return reply.code(202).send({
+        healRunId: healRun.id,
+        sessionId,
+        status: "queued",
+        caseKey,
+      });
+    },
+  );
+
+  // Run-level triage entry used by the run page "让 Agent 看看" button.
+  app.post(
+    "/v1/executions/:executionId/heal",
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { executionId } = request.params as { executionId: string };
+      const found = await findExecutionForUser(executionId, auth.user.id);
+      if (!found) return reply.code(404).send({ error: "not_found" });
+      const membership = requireWorkspaceRole(auth, found.project.workspaceId, [
+        "owner",
+        "admin",
+        "member",
+      ]);
+      if (!membership) return reply.code(403).send({ error: "forbidden" });
+
+      const failed = await db
+        .select({
+          id: executionCaseResults.id,
+          caseKey: executionCaseResults.caseKey,
+        })
+        .from(executionCaseResults)
+        .where(
+          and(
+            eq(executionCaseResults.executionId, executionId),
+            eq(executionCaseResults.status, "failed"),
+          ),
+        );
+      if (!failed.length) {
+        return reply.code(409).send({ error: "no_failed_cases" });
+      }
+      const failedIds = failed.map((item) => item.id);
+      const active = await db
+        .select({
+          id: healRuns.id,
+          caseResultId: healRuns.caseResultId,
+          sessionId: healRuns.sessionId,
+        })
+        .from(healRuns)
+        .where(
+          and(
+            inArray(healRuns.caseResultId, failedIds),
+            inArray(healRuns.status, [
+              "queued",
+              "running",
+              "verifying",
+              "awaiting_approval",
+            ]),
+          ),
+        );
+      const activeByCase = new Map(active.map((row) => [row.caseResultId, row]));
+      const pendingCases = failed.filter((item) => !activeByCase.has(item.id));
+      if (!pendingCases.length) {
+        return reply.code(202).send({
+          status: "in_progress",
+          sessionId: active[0]?.sessionId ?? null,
+          caseKeys: [],
+        });
+      }
+
+      const body = (request.body ?? {}) as { sessionId?: string };
+      const resolvedSession = await resolveHealSession({
+        projectId: found.project.id,
+        workspaceId: found.project.workspaceId,
+        userId: auth.user.id,
+        requestedSessionId: body.sessionId?.trim() || null,
+        title:
+          pendingCases.length === 1
+            ? `修复 · ${pendingCases[0]!.caseKey}`
+            : `修复 · ${pendingCases.length} 条失败用例`,
+      });
+      if ("error" in resolvedSession) {
+        return reply.code(404).send({ error: resolvedSession.error });
+      }
+      const sessionId = resolvedSession.sessionId;
+
+      const caseKeys: string[] = [];
+      for (const item of pendingCases) {
+        const [healRun] = await db
+          .insert(healRuns)
+          .values({
+            projectId: found.project.id,
+            executionId,
+            caseResultId: item.id,
+            caseKey: item.caseKey,
+            sessionId,
+            entry: "button",
+            status: "queued",
+            createdBy: auth.user.id,
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (!healRun) continue;
+        caseKeys.push(item.caseKey);
+        await sendHealRequest({
+          healRunId: healRun.id,
+          sessionId,
+          projectId: found.project.id,
+          executionId,
+          caseKey: item.caseKey,
+          entry: "button",
+          createdBy: auth.user.id,
+        });
+      }
+      void logAudit({
+        workspaceId: found.project.workspaceId,
+        actorId: auth.user.id,
+        action: "run.heal_requested",
+        resource: `execution:${executionId}`,
+        metadata: { sessionId, caseKeys },
+      });
+      return reply.code(202).send({
+        status: "queued",
+        sessionId,
+        caseKeys,
+      });
+    },
+  );
 
   app.get("/v1/executions/:executionId/live", async (request, reply) => {
     const auth = request.auth!;

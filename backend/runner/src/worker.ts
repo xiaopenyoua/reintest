@@ -14,6 +14,7 @@ import {
   executionCaseResults,
   executionTouches,
   executions,
+  healRuns,
   projects,
   resultSteps,
   teamSyncOutbox,
@@ -618,6 +619,38 @@ async function handleJob(
   if (!outcome) {
     console.log("[runner] lease lost before finalize", job.caseKey);
     return;
+  }
+
+  // A case can be the verification run of a healer repair. Close the heal row
+  // here so the original run page shows the real outcome of the fix.
+  const [healRow] = await db
+    .select()
+    .from(healRuns)
+    .where(eq(healRuns.verifyCaseResultId, job.caseResultId))
+    .limit(1)
+    .catch(() => []);
+  if (healRow) {
+    const passed = status === "passed";
+    await db
+      .update(healRuns)
+      .set({
+        status: passed
+          ? "completed"
+          : healRow.round >= 2
+            ? "escalated"
+            : "failed",
+        error: passed
+          ? null
+          : failureError ?? failureSignature ?? "修复后的验证运行失败",
+        reason: passed
+          ? `${healRow.reason ?? ""}\n验证通过（运行 ${job.executionId}）`.trim()
+          : healRow.reason,
+        updatedAt: new Date(),
+      })
+      .where(eq(healRuns.id, healRow.id))
+      .catch((error) => {
+        console.error("[runner] failed to close heal run", healRow.id, error);
+      });
   }
 
   if (outcome.nextStatus === "completed" || outcome.nextStatus === "failed") {

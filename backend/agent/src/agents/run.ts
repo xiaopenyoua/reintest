@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { agentSessions } from "@reintest/db";
 import type { AgentSummary } from "@reintest/shared";
+import { db } from "../db.js";
 import { appendAgentEvent } from "../pending.js";
 import { createRuntimeSession } from "./create-session.js";
 import { summarizeToolArgs, summarizeToolResult } from "./event-utils.js";
@@ -75,6 +78,9 @@ export async function runSubagent(input: RunSubagentInput): Promise<string> {
     throw error;
   }
 
+  let proposeCalled = false;
+  let proposeError: string | null = null;
+
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "tool_execution_start") {
       const payload = event as {
@@ -82,6 +88,9 @@ export async function runSubagent(input: RunSubagentInput): Promise<string> {
         toolName?: string;
         args?: unknown;
       };
+      if (payload.toolName === "propose_test_plan" && input.definition.key === "healer") {
+        proposeCalled = true;
+      }
       void safeAppend(input.sessionId, "tool_start", {
         toolCallId: payload.toolCallId ?? randomUUID(),
         toolName: payload.toolName ?? "",
@@ -100,6 +109,12 @@ export async function runSubagent(input: RunSubagentInput): Promise<string> {
         durationMs?: number;
         result?: unknown;
       };
+      if (payload.toolName === "propose_test_plan" && input.definition.key === "healer") {
+        proposeCalled = true;
+        proposeError = payload.isError
+          ? summarizeToolResult(payload.result).slice(0, 600)
+          : null;
+      }
       void safeAppend(input.sessionId, "tool_end", {
         toolCallId: payload.toolCallId ?? randomUUID(),
         toolName: payload.toolName ?? "",
@@ -113,8 +128,79 @@ export async function runSubagent(input: RunSubagentInput): Promise<string> {
     }
   });
 
+  const timeoutMs =
+    Number(
+      input.definition.key === "healer"
+        ? process.env.AGENT_HEALER_TIMEOUT_MS
+        : process.env.AGENT_SPECIALIST_TIMEOUT_MS,
+    ) ||
+    (input.definition.key === "healer" ? 120_000 : 300_000);
+  const deadline = startedAt + timeoutMs;
+  let rejectOnAbort: ((error: Error) => void) | null = null;
+  const abortPoll = setInterval(() => {
+    void (async () => {
+      const rows = await db
+        .select({ stopReason: agentSessions.stopReason })
+        .from(agentSessions)
+        .where(eq(agentSessions.id, input.sessionId))
+        .limit(1)
+        .catch(() => null);
+      if (rows?.[0]?.stopReason !== "abort_requested") return;
+      await Promise.resolve(session.abort()).catch(() => undefined);
+      rejectOnAbort?.(new Error("aborted"));
+    })();
+  }, 1_500);
+  abortPoll.unref?.();
+
+  const runPrompt = async (text: string): Promise<void> => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`${input.definition.key}_timeout`);
+    const prompt = session.prompt(text);
+    prompt.catch(() => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        rejectOnAbort = reject;
+        timer = setTimeout(() => {
+          void Promise.resolve(session.abort()).catch(() => undefined);
+          reject(new Error(`${input.definition.key}_timeout`));
+        }, remaining);
+        prompt.then(
+          () => resolve(),
+          (error) => reject(error),
+        );
+      });
+    } finally {
+      rejectOnAbort = null;
+      if (timer) clearTimeout(timer);
+    }
+  };
+
   try {
-    await session.prompt(input.task);
+    await runPrompt(input.task);
+    // The model sometimes writes the revised cases in prose but forgets the
+    // only tool that persists them. Enforce it deterministically instead of
+    // silently finishing a repair that never enters the plan.
+    if (input.definition.key === "healer") {
+      for (let attempt = 0; attempt < 2 && (!proposeCalled || proposeError); attempt += 1) {
+        const detail = proposeError
+          ? `上一次 propose_test_plan 失败：${proposeError}`
+          : "你还没有调用 propose_test_plan。";
+        console.warn(
+          `[agent] healer missing propose_test_plan, nudge ${attempt + 1}`,
+          runId,
+        );
+        await runPrompt(
+          `${detail}\n请立即调用一次 propose_test_plan，把修订后的自然语言用例写入计划（保留 caseKey、步骤顺序与只读约束）；不要只回复文字，也不要修改 Playwright Python 脚本。如果确实不需要修改用例，请只回复“无需修改用例”。`,
+        );
+      }
+      if (!proposeCalled && !proposeError) {
+        const last = session.getLastAssistantText() ?? "";
+        if (!/无需修改用例/.test(last)) {
+          throw new Error("healer_no_proposal");
+        }
+      }
+    }
     const text = session.getLastAssistantText() ?? "";
     await safeAppend(input.sessionId, "agent_run_finished", {
       runId,
@@ -135,6 +221,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<string> {
     });
     throw error;
   } finally {
+    clearInterval(abortPoll);
     unsubscribe();
     await session.dispose();
   }

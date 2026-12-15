@@ -9,9 +9,11 @@ import {
   executionCaseResults,
   executionTouches,
   executions,
+  healRuns,
   memberships,
   planVersions,
   plans,
+  projectContext,
   projects,
   repoSnapshots,
   resultSteps,
@@ -22,18 +24,21 @@ import {
   workspaces,
 } from "@reintest/db";
 import type {
+  ProjectContextCategory,
+  ProjectContextStatus,
   ProjectStatus,
   ProjectSummary,
 } from "@reintest/shared";
+import { PROJECT_CONTEXT_CATEGORIES } from "@reintest/shared";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import { db } from "../db.js";
 import { logAudit } from "../audit.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
-import { dispatchCases } from "../run-dispatch.js";
+import { dispatchCases, dispatchCasesWithCodegen } from "../run-dispatch.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { buildRepoSnapshot } from "../gitea.js";
 import { sendCodegenRun } from "../queue.js";
-import { buildExecutionChains } from "../scheduling.js";
+import { buildExecutionChains, classifyExecutionClasses } from "../scheduling.js";
 import { isApiKeyRequest, teamActor } from "../team/actor.js";
 import { syncProjectsForWorkspace } from "../team/projection.js";
 import {
@@ -1118,23 +1123,64 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         environmentName?: string;
       };
       const actor = teamActor(request);
-      const result = await dispatchCases(projectId, [caseKey], `case:${caseKey}`, {
-        environmentId: body.environmentId,
-        environmentName: body.environmentName,
-        actorSub: actor?.sub ?? null,
-      });
-      if (!result.execution) {
-        return reply.code(400).send({ error: "no_matching_cases" });
+      const dispatch = await dispatchCasesWithCodegen(
+        projectId,
+        [caseKey],
+        `case:${caseKey}`,
+        {
+          environmentId: body.environmentId,
+          environmentName: body.environmentName,
+          actorSub: actor?.sub ?? null,
+        },
+      );
+      if (!dispatch.ok) {
+        return reply
+          .code(dispatch.error === "environment_required" ? 400 : 400)
+          .send({ error: dispatch.error });
       }
+      const { result } = dispatch;
+      void Promise.allSettled(
+        result.groups.map((group, index) =>
+          sendCodegenRun({
+            workspaceId: project.workspaceId,
+            projectId,
+            executionId: result.executionId,
+            groupKey: group.groupKey,
+            chainId: `${result.executionId}:chain:${index}`,
+            baseUrl: result.baseUrl,
+            environmentId: result.environmentId,
+            classMeta: {
+              accessMode: group.class.accessMode,
+              resources: group.class.resources,
+              dependsOn: group.class.dependsOn,
+            },
+            cases: group.cases.map((item) => ({
+              caseKey: item.caseKey,
+              resultId: item.resultId,
+              testCaseId: item.testCaseId,
+              steps: item.steps,
+            })),
+          }),
+        ),
+      );
       if (actor) {
         await syncExecutionNow(
           actor,
           projectId,
           project.workspaceId,
-          result.execution.executionId,
+          result.executionId,
         );
       }
-      return reply.code(202).send(result);
+      return reply.code(202).send({
+        execution: {
+          projectId,
+          executionId: result.executionId,
+          cases: result.cases.length,
+          environmentId: result.environmentId,
+          environmentName: result.environmentName,
+        },
+        warning: null,
+      });
     },
   );
 
@@ -1156,20 +1202,59 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const keys = (body.caseKeys ?? []).filter((key) => typeof key === "string");
     if (!keys.length) return reply.code(400).send({ error: "no_cases" });
     const actor = teamActor(request);
-    const result = await dispatchCases(projectId, keys, `selected:${randomUUID()}`, {
-      environmentId: body.environmentId,
-      actorSub: actor?.sub ?? null,
-    });
-    if (!result.execution) return reply.code(400).send({ error: "no_matching_cases" });
+    const dispatch = await dispatchCasesWithCodegen(
+      projectId,
+      keys,
+      `selected:${randomUUID()}`,
+      {
+        environmentId: body.environmentId,
+        actorSub: actor?.sub ?? null,
+      },
+    );
+    if (!dispatch.ok) return reply.code(400).send({ error: dispatch.error });
+    const { result } = dispatch;
+    void Promise.allSettled(
+      result.groups.map((group, index) =>
+        sendCodegenRun({
+          workspaceId: project.workspaceId,
+          projectId,
+          executionId: result.executionId,
+          groupKey: group.groupKey,
+          chainId: `${result.executionId}:chain:${index}`,
+          baseUrl: result.baseUrl,
+          environmentId: result.environmentId,
+          classMeta: {
+            accessMode: group.class.accessMode,
+            resources: group.class.resources,
+            dependsOn: group.class.dependsOn,
+          },
+          cases: group.cases.map((item) => ({
+            caseKey: item.caseKey,
+            resultId: item.resultId,
+            testCaseId: item.testCaseId,
+            steps: item.steps,
+          })),
+        }),
+      ),
+    );
     if (actor) {
       await syncExecutionNow(
         actor,
         projectId,
         project.workspaceId,
-        result.execution.executionId,
+        result.executionId,
       );
     }
-    return reply.code(202).send(result);
+    return reply.code(202).send({
+      execution: {
+        projectId,
+        executionId: result.executionId,
+        cases: result.cases.length,
+        environmentId: result.environmentId,
+        environmentName: result.environmentName,
+      },
+      warning: null,
+    });
   });
 
   app.post("/v1/projects/:projectId/test-cases", async (request, reply) => {
@@ -1831,6 +1916,25 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         )
         .returning();
       if (updated.length > 0) {
+        const awaitingHeals = await db
+          .select()
+          .from(healRuns)
+          .where(
+            and(
+              eq(healRuns.planVersionId, planVersionId),
+              eq(healRuns.status, "awaiting_approval"),
+            ),
+          );
+        for (const heal of awaitingHeals) {
+          await db
+            .update(healRuns)
+            .set({
+              status: "skipped",
+              reason: `${heal.reason ?? ""}\n用户拒绝了修改建议。`.trim(),
+              updatedAt: new Date(),
+            })
+            .where(eq(healRuns.id, heal.id));
+        }
         void logAudit({
           workspaceId: project.workspaceId,
           actorId: auth.user.id,
@@ -1913,6 +2017,27 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           .where(eq(plans.id, version.plan.id));
 
         if (!shouldRun || selectedCases.length === 0) {
+          const awaitingHeals = await tx
+            .select()
+            .from(healRuns)
+            .where(
+              and(
+                eq(healRuns.projectId, projectId),
+                eq(healRuns.planVersionId, version.version.id),
+                eq(healRuns.status, "awaiting_approval"),
+              ),
+            );
+          for (const heal of awaitingHeals) {
+            if (!selectedCases.some((item) => item.caseKey === heal.caseKey)) continue;
+            await tx
+              .update(healRuns)
+              .set({
+                status: "completed",
+                reason: `${heal.reason ?? ""}\n已应用修改（未运行验证）。`.trim(),
+                updatedAt: new Date(),
+              })
+              .where(eq(healRuns.id, heal.id));
+          }
           return {
             kind: "ok" as const,
             executionId: null,
@@ -1984,7 +2109,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         const selectedById = new Map(
           selectedCases.map((testCase) => [testCase.id, testCase]),
         );
-        const chains = buildExecutionChains(
+        const { chains, classes } = classifyExecutionClasses(
           createdResults.map((item) => {
             const testCase = selectedById.get(item.testCaseId);
             return {
@@ -1998,21 +2123,70 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
             };
           }),
         );
+        await tx
+          .update(executions)
+          .set({
+            stats: {
+              classes: classes.map((item) => ({
+                groupKey: item.groupKey,
+                accessMode: item.accessMode,
+                resources: item.resources,
+                dependsOn: item.dependsOn,
+                caseKeys: item.caseKeys,
+                order: item.order,
+              })),
+            },
+          })
+          .where(eq(executions.id, execution.id));
+        const awaitingHeals = await tx
+          .select()
+          .from(healRuns)
+          .where(
+            and(
+              eq(healRuns.projectId, projectId),
+              eq(healRuns.planVersionId, version.version.id),
+              eq(healRuns.status, "awaiting_approval"),
+            ),
+          );
+        for (const heal of awaitingHeals) {
+          const result = createdResults.find((item) => item.caseKey === heal.caseKey);
+          if (!result) continue;
+          await tx
+            .update(healRuns)
+            .set({
+              status: "verifying",
+              verifyExecutionId: execution.id,
+              verifyCaseResultId: result.resultId,
+              error: null,
+              updatedAt: new Date(),
+            })
+            .where(eq(healRuns.id, heal.id));
+        }
         return {
           kind: "ok" as const,
           executionId: execution.id,
           cases: createdResults,
           baseUrl: environment?.baseUrl ?? "",
           environmentId: environment?.id ?? null,
-          groups: chains.map((chain) => ({
-            groupKey: chain.groupKey,
-            cases: chain.cases.map((item) => ({
-              caseKey: item.caseKey,
-              resultId: item.resultId,
-              testCaseId: item.testCaseId,
-              steps: item.steps,
-            })),
-          })),
+          groups: chains.map((chain) => {
+            const meta = classes.find((item) => item.groupKey === chain.groupKey);
+            return {
+              groupKey: chain.groupKey,
+              classMeta: meta
+                ? {
+                    accessMode: meta.accessMode,
+                    resources: meta.resources,
+                    dependsOn: meta.dependsOn,
+                  }
+                : null,
+              cases: chain.cases.map((item) => ({
+                caseKey: item.caseKey,
+                resultId: item.resultId,
+                testCaseId: item.testCaseId,
+                steps: item.steps,
+              })),
+            };
+          }),
         };
       });
 
@@ -2067,6 +2241,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
               chainId: `${result.executionId}:chain:${groupIndex}`,
               baseUrl: result.baseUrl,
               environmentId: result.environmentId,
+              classMeta: group.classMeta ?? undefined,
               cases: group.cases,
             }),
           ),
@@ -2088,6 +2263,280 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         cases: result.cases,
         warning: enqueueWarning,
       });
+    },
+  );
+
+  // ---- Project context (memory) -------------------------------------------
+  // The agents read active entries every turn. Humans can read everything and
+  // edit/accept proposals in project settings.
+
+  const contextBody = (body: unknown) => {
+    const raw = (body ?? {}) as Record<string, unknown>;
+    const category = String(raw.category ?? "");
+    if (!(PROJECT_CONTEXT_CATEGORIES as readonly string[]).includes(category)) {
+      return { error: "invalid_category" as const };
+    }
+    const title = String(raw.title ?? "").trim();
+    const content = String(raw.content ?? "").trim();
+    if (!title || title.length > 120) return { error: "invalid_title" as const };
+    if (!content || content.length > 8000) return { error: "invalid_content" as const };
+    const status = raw.status;
+    const normalizedStatus: ProjectContextStatus =
+      status === "proposed" || status === "rejected" || status === "active"
+        ? status
+        : "active";
+    return {
+      category: category as ProjectContextCategory,
+      title,
+      content,
+      status: normalizedStatus,
+    };
+  };
+
+  const toContextEntry = (row: typeof projectContext.$inferSelect) => ({
+    id: row.id,
+    projectId: row.projectId,
+    category: row.category,
+    title: row.title,
+    content: row.content,
+    status: row.status,
+    source: row.source,
+    agentKey: row.agentKey,
+    version: row.version,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  });
+
+  app.get("/v1/projects/:projectId/context", async (request, reply) => {
+    const auth = request.auth!;
+    const { projectId } = request.params as { projectId: string };
+    const project = await findProjectForUser(projectId, auth.user.id);
+    if (!project) return reply.code(404).send({ error: "not_found" });
+    const rows = await db
+      .select()
+      .from(projectContext)
+      .where(eq(projectContext.projectId, projectId))
+      .orderBy(projectContext.category, projectContext.title);
+    return { entries: rows.map(toContextEntry) };
+  });
+
+  app.post("/v1/projects/:projectId/context", async (request, reply) => {
+    const auth = request.auth!;
+    const { projectId } = request.params as { projectId: string };
+    const project = await findProjectForUser(projectId, auth.user.id);
+    if (!project) return reply.code(404).send({ error: "not_found" });
+    const membership = requireWorkspaceRole(auth, project.workspaceId, [
+      "owner",
+      "admin",
+      "member",
+    ]);
+    if (!membership) return reply.code(403).send({ error: "forbidden" });
+    const parsed = contextBody(request.body);
+    if ("error" in parsed) return reply.code(400).send({ error: parsed.error });
+
+    const [existing] = await db
+      .select()
+      .from(projectContext)
+      .where(
+        and(
+          eq(projectContext.projectId, projectId),
+          eq(projectContext.category, parsed.category),
+          eq(projectContext.title, parsed.title),
+        ),
+      )
+      .limit(1);
+    const [row] = existing
+      ? await db
+          .update(projectContext)
+          .set({
+            content: parsed.content,
+            status: parsed.status,
+            source: "user",
+            version: existing.version + 1,
+            updatedAt: new Date(),
+          })
+          .where(eq(projectContext.id, existing.id))
+          .returning()
+      : await db
+          .insert(projectContext)
+          .values({
+            projectId,
+            category: parsed.category,
+            title: parsed.title,
+            content: parsed.content,
+            status: parsed.status,
+            source: "user",
+            createdBy: auth.user.id,
+          })
+          .returning();
+    if (!row) return reply.code(500).send({ error: "context_write_failed" });
+    void logAudit({
+      workspaceId: project.workspaceId,
+      actorId: auth.user.id,
+      action: existing ? "project_context.update" : "project_context.create",
+      resource: `project_context:${row.id}`,
+      metadata: { category: row.category, title: row.title },
+    });
+    return reply.code(existing ? 200 : 201).send(toContextEntry(row));
+  });
+
+  app.patch(
+    "/v1/projects/:projectId/context/:entryId",
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { projectId, entryId } = request.params as {
+        projectId: string;
+        entryId: string;
+      };
+      const project = await findProjectForUser(projectId, auth.user.id);
+      if (!project) return reply.code(404).send({ error: "not_found" });
+      const membership = requireWorkspaceRole(auth, project.workspaceId, [
+        "owner",
+        "admin",
+        "member",
+      ]);
+      if (!membership) return reply.code(403).send({ error: "forbidden" });
+      const [existing] = await db
+        .select()
+        .from(projectContext)
+        .where(
+          and(
+            eq(projectContext.id, entryId),
+            eq(projectContext.projectId, projectId),
+          ),
+        )
+        .limit(1);
+      if (!existing) return reply.code(404).send({ error: "not_found" });
+      const body = (request.body ?? {}) as {
+        category?: unknown;
+        title?: unknown;
+        content?: unknown;
+        status?: unknown;
+        expectedVersion?: unknown;
+      };
+      if (
+        body.expectedVersion !== undefined &&
+        Number(body.expectedVersion) !== existing.version
+      ) {
+        return reply.code(409).send({ error: "version_conflict" });
+      }
+      const category =
+        body.category === undefined ? existing.category : String(body.category);
+      if (!(PROJECT_CONTEXT_CATEGORIES as readonly string[]).includes(category)) {
+        return reply.code(400).send({ error: "invalid_category" });
+      }
+      const title =
+        body.title === undefined ? existing.title : String(body.title).trim();
+      if (!title || title.length > 120) {
+        return reply.code(400).send({ error: "invalid_title" });
+      }
+      const content =
+        body.content === undefined ? existing.content : String(body.content).trim();
+      if (!content || content.length > 8000) {
+        return reply.code(400).send({ error: "invalid_content" });
+      }
+      const status: ProjectContextStatus =
+        body.status === "active" ||
+        body.status === "proposed" ||
+        body.status === "rejected"
+          ? body.status
+          : (existing.status as ProjectContextStatus);
+      const [row] = await db
+        .update(projectContext)
+        .set({
+          category,
+          title,
+          content,
+          status,
+          source: "user",
+          version: existing.version + 1,
+          updatedAt: new Date(),
+        })
+        .where(eq(projectContext.id, existing.id))
+        .returning();
+      if (!row) return reply.code(500).send({ error: "context_write_failed" });
+      void logAudit({
+        workspaceId: project.workspaceId,
+        actorId: auth.user.id,
+        action: "project_context.update",
+        resource: `project_context:${row.id}`,
+        metadata: { category: row.category, title: row.title },
+      });
+      return toContextEntry(row);
+    },
+  );
+
+  app.post(
+    "/v1/projects/:projectId/context/:entryId/accept",
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { projectId, entryId } = request.params as {
+        projectId: string;
+        entryId: string;
+      };
+      const project = await findProjectForUser(projectId, auth.user.id);
+      if (!project) return reply.code(404).send({ error: "not_found" });
+      const membership = requireWorkspaceRole(auth, project.workspaceId, [
+        "owner",
+        "admin",
+        "member",
+      ]);
+      if (!membership) return reply.code(403).send({ error: "forbidden" });
+      const [row] = await db
+        .update(projectContext)
+        .set({ status: "active", version: sql`${projectContext.version} + 1`, updatedAt: new Date() })
+        .where(
+          and(
+            eq(projectContext.id, entryId),
+            eq(projectContext.projectId, projectId),
+          ),
+        )
+        .returning();
+      if (!row) return reply.code(404).send({ error: "not_found" });
+      void logAudit({
+        workspaceId: project.workspaceId,
+        actorId: auth.user.id,
+        action: "project_context.accept",
+        resource: `project_context:${row.id}`,
+        metadata: { category: row.category, title: row.title },
+      });
+      return toContextEntry(row);
+    },
+  );
+
+  app.delete(
+    "/v1/projects/:projectId/context/:entryId",
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { projectId, entryId } = request.params as {
+        projectId: string;
+        entryId: string;
+      };
+      const project = await findProjectForUser(projectId, auth.user.id);
+      if (!project) return reply.code(404).send({ error: "not_found" });
+      const membership = requireWorkspaceRole(auth, project.workspaceId, [
+        "owner",
+        "admin",
+        "member",
+      ]);
+      if (!membership) return reply.code(403).send({ error: "forbidden" });
+      const [row] = await db
+        .delete(projectContext)
+        .where(
+          and(
+            eq(projectContext.id, entryId),
+            eq(projectContext.projectId, projectId),
+          ),
+        )
+        .returning({ id: projectContext.id });
+      if (!row) return reply.code(404).send({ error: "not_found" });
+      void logAudit({
+        workspaceId: project.workspaceId,
+        actorId: auth.user.id,
+        action: "project_context.delete",
+        resource: `project_context:${row.id}`,
+      });
+      return reply.code(204).send();
     },
   );
 
