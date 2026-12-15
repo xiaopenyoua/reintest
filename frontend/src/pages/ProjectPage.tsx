@@ -6261,7 +6261,7 @@ function explorationData(events: SessionEvent[]) {
     }
     if (event.type === "tool_end") {
       const toolName = String(event.payload.toolName ?? "");
-      if (/^(gitea_|get_repo_summary|read_file)/.test(toolName) && !event.payload.isError) {
+      if (/^(gitea_|get_repo_summary|read_file|read|grep|find|ls)$/.test(toolName) && !event.payload.isError) {
         filesRead += 1;
       }
       if (/^write_file/.test(toolName) && !event.payload.isError) {
@@ -6701,11 +6701,18 @@ interface ToolStepView {
 }
 
 const TOOL_TITLES: Record<string, string> = {
+  browser: "浏览器",
   read_web_page: "读取网页",
   create_project: "创建项目",
   propose_test_plan: "生成测试计划",
   run_specialist: "调用子 Agent",
   control_panel: "切换右侧面板",
+  workspace_sync: "同步代码目录",
+  read: "读取文件",
+  grep: "搜索代码",
+  find: "查找文件",
+  ls: "列出目录",
+  bash: "执行命令",
   get_repo_summary: "读取代码",
   gitea_tree: "读取代码",
   gitea_read_file: "读取代码",
@@ -6836,7 +6843,7 @@ function AgentStepsCard({
 
   const filesRead = steps.filter(
     (step) =>
-      /^(gitea_|get_repo_summary|read_file)/.test(step.name) &&
+      /^(gitea_|get_repo_summary|read_file|read|grep|find|ls)$/.test(step.name) &&
       step.status === "done",
   ).length;
   const planUpdates = steps.filter(
@@ -6937,7 +6944,12 @@ function AgentStepsCard({
 }
 
 function isBrowserTool(name: string): boolean {
-  return name === "browser_open" || name === "browser_click" || name === "browser_read";
+  return (
+    name === "browser" ||
+    name === "browser_open" ||
+    name === "browser_click" ||
+    name === "browser_read"
+  );
 }
 
 function AnsweredCard({

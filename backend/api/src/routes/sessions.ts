@@ -52,7 +52,13 @@ function toSummary(row: typeof agentSessions.$inferSelect): SessionSummary {
   };
 }
 
-async function findSessionForUser(
+/**
+ * Sessions are private to their creator. Workspace membership is NOT enough:
+ * two members of the same workspace must never see each other's session,
+ * transcript, screenshots or pending actions. Workspace owners/admins get
+ * metadata only through audit/admin surfaces, never through this lookup.
+ */
+async function findSessionForOwner(
   sessionId: string,
   userId: string,
 ): Promise<typeof agentSessions.$inferSelect | undefined> {
@@ -66,7 +72,12 @@ async function findSessionForUser(
         eq(memberships.userId, userId),
       ),
     )
-    .where(eq(agentSessions.id, sessionId))
+    .where(
+      and(
+        eq(agentSessions.id, sessionId),
+        eq(agentSessions.userId, userId),
+      ),
+    )
     .limit(1);
   return rows[0]?.session;
 }
@@ -180,6 +191,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       .where(
         and(
           eq(agentSessions.projectId, projectId),
+          eq(agentSessions.userId, auth.user.id),
           or(
             isNull(agentSessions.title),
             notLike(agentSessions.title, "脚本生成 · %"),
@@ -193,7 +205,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   app.get("/v1/sessions/:sessionId", async (request, reply) => {
     const auth = request.auth!;
     const { sessionId } = request.params as { sessionId: string };
-    const session = await findSessionForUser(sessionId, auth.user.id);
+    const session = await findSessionForOwner(sessionId, auth.user.id);
     if (!session) return reply.code(404).send({ error: "not_found" });
     return toSummary(session);
   });
@@ -201,7 +213,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   app.delete("/v1/sessions/:sessionId", async (request, reply) => {
     const auth = request.auth!;
     const { sessionId } = request.params as { sessionId: string };
-    const session = await findSessionForUser(sessionId, auth.user.id);
+    const session = await findSessionForOwner(sessionId, auth.user.id);
     if (!session) return reply.code(404).send({ error: "not_found" });
     const membership = requireWorkspaceRole(auth, session.workspaceId, [
       "owner",
@@ -211,7 +223,13 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     if (!membership) return reply.code(403).send({ error: "forbidden" });
 
     if (session.status === "running") {
+      // The replica that owns the run aborts and then cleans its own resources
+      // in `finally` once it notices the row is gone. Sending cleanup here
+      // could delete the workspace under a still-running session on another
+      // replica.
       await sendAgentControl({ sessionId, action: "abort" }).catch(() => undefined);
+    } else {
+      await sendAgentControl({ sessionId, action: "cleanup" }).catch(() => undefined);
     }
 
     const piSessionFile = session.piSessionFile;
@@ -240,7 +258,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     if (!body?.text || body.text.length > 4000) {
       return reply.code(400).send({ error: "invalid_text" });
     }
-    const session = await findSessionForUser(sessionId, auth.user.id);
+    const session = await findSessionForOwner(sessionId, auth.user.id);
     if (!session) return reply.code(404).send({ error: "not_found" });
     await sendAgentRun({ sessionId, text: body.text, kind: "internal" });
     return { ok: true };
@@ -249,8 +267,18 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   app.post("/v1/sessions/:sessionId/abort", async (request, reply) => {
     const auth = request.auth!;
     const { sessionId } = request.params as { sessionId: string };
-    const session = await findSessionForUser(sessionId, auth.user.id);
+    const session = await findSessionForOwner(sessionId, auth.user.id);
     if (!session) return reply.code(404).send({ error: "not_found" });
+    // The flag reaches the replica that owns the run; the control job wakes a
+    // local session immediately when it happens to land on the same process.
+    // An idle session has nothing to abort: writing the flag there would make
+    // the next user message skip its run.
+    if (session.status === "running" || session.status === "queued") {
+      await db
+        .update(agentSessions)
+        .set({ stopReason: "abort_requested", updatedAt: new Date() })
+        .where(eq(agentSessions.id, sessionId));
+    }
     await sendAgentControl({ sessionId, action: "abort" });
     return { ok: true };
   });
@@ -262,7 +290,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       const auth = request.auth!;
       const { sessionId } = request.params as { sessionId: string };
       const { environmentId } = request.body as { environmentId: string };
-      const session = await findSessionForUser(sessionId, auth.user.id);
+      const session = await findSessionForOwner(sessionId, auth.user.id);
       if (!session) return reply.code(404).send({ error: "not_found" });
       if (!session.projectId) {
         return reply.code(400).send({ error: "project_required" });
@@ -294,7 +322,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       const { sessionId } = request.params as { sessionId: string };
       const { text } = request.body as SendMessageRequest;
 
-      const session = await findSessionForUser(sessionId, auth.user.id);
+      const session = await findSessionForOwner(sessionId, auth.user.id);
       if (!session) return reply.code(404).send({ error: "not_found" });
 
       const { seq, outboxId } = await db.transaction(async (tx) => {
@@ -333,7 +361,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   app.get("/v1/sessions/:sessionId/events/recent", async (request, reply) => {
     const auth = request.auth!;
     const { sessionId } = request.params as { sessionId: string };
-    const session = await findSessionForUser(sessionId, auth.user.id);
+    const session = await findSessionForOwner(sessionId, auth.user.id);
     if (!session) return reply.code(404).send({ error: "not_found" });
 
     const query = request.query as { limit?: string };
@@ -356,7 +384,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   app.get("/v1/sessions/:sessionId/events", async (request, reply) => {
     const auth = request.auth!;
     const { sessionId } = request.params as { sessionId: string };
-    const session = await findSessionForUser(sessionId, auth.user.id);
+    const session = await findSessionForOwner(sessionId, auth.user.id);
     if (!session) return reply.code(404).send({ error: "not_found" });
 
     const query = request.query as { since?: string };
@@ -436,7 +464,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
         sessionId: string;
         fileName: string;
       };
-      const session = await findSessionForUser(sessionId, auth.user.id);
+      const session = await findSessionForOwner(sessionId, auth.user.id);
       if (!session) return reply.code(404).send({ error: "not_found" });
       if (!/^[A-Za-z0-9._-]+\.(png|jpe?g|webp)$/i.test(fileName)) {
         return reply.code(400).send({ error: "invalid_file" });

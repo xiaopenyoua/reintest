@@ -57,7 +57,7 @@ export function summarizeToolArgs(toolName: string, args: unknown): string {
     );
   }
   if (typeof args === "string") {
-    return /^(read_web_page|browser_|gitea_|get_repo_summary)/.test(toolName)
+    return /^(browser|read_web_page|browser_|gitea_|get_repo_summary|read|grep|find|ls|bash|workspace_sync)/.test(toolName)
       ? redactSecrets(args.slice(0, 300))
       : "";
   }
@@ -103,8 +103,34 @@ export function summarizeToolArgs(toolName: string, args: unknown): string {
   ) {
     return value.name.slice(0, 120);
   }
-  for (const key of ["url", "target", "query", "path", "fullName", "name"]) {
-    if (typeof value[key] === "string" && /^(read_web_page|browser_|gitea_|get_repo_summary|create_environment|update_environment)/.test(toolName)) {
+  if (toolName === "browser") {
+    const action = String(value.action ?? "");
+    if (action === "open") return redactSecrets(String(value.url ?? "").slice(0, 300));
+    if (action === "click" || action === "type") {
+      const text = typeof value.text === "string" ? ` ${value.text.slice(0, 80)}` : "";
+      return `${action} @${String(value.ref ?? "?")}${text}`;
+    }
+    return action || "snapshot";
+  }
+  for (const key of [
+    "url",
+    "target",
+    "query",
+    "pattern",
+    "path",
+    "fullName",
+    "name",
+    "branch",
+    "command",
+    "action",
+    "ref",
+  ]) {
+    if (
+      typeof value[key] === "string" &&
+      /^(browser|read_web_page|browser_|gitea_|get_repo_summary|read|grep|find|ls|bash|workspace_sync|create_environment|update_environment)/.test(
+        toolName,
+      )
+    ) {
       return redactSecrets(String(value[key]).slice(0, 300));
     }
   }

@@ -11,7 +11,7 @@
 Agent 是真正“能做事”的执行体。在 Reintest 里由以下部分组成：
 
 - **soul**：角色、目标、边界、工作方式（系统提示词）；
-- **tools**：Agent 能调用的平台工具，例如 `read_web_page`、`browser_open`、`browser_click`、`browser_read`、`get_run_context`、`get_project_context`；
+- **tools**：Agent 能调用的平台工具，例如 `browser`（CDP：open/snapshot/click(ref)/type(ref)）、`get_run_context`、`get_project_context`；
 - **model**：当前 Agent 使用的模型；
 - **subagents / orchestration**：主 Agent 如何委派；
 - **runtime**：Pi SDK 的会话、工具循环、事件流。
@@ -55,9 +55,9 @@ Skill **不能**：
 | 能力 | Agent | Skill | 平台 |
 | --- | --- | --- | --- |
 | 选择“先看首页再点 Clients” | ✅ 决策 | ✅ 可规定方法 | ✅ 可编排固定流程 |
-| 启动/关闭 Chromium | ✅ `browser_open`；无显式 close 工具 | ❌ | ✅ 生命周期管理 |
-| 截图 / DOM / 可访问性树 | ⚠️ 部分：只返回 URL/title/heading/link/button/text preview；截图不进模型；无可访问性树 | ❌ | ✅ 截图/HTML 落库、回放 |
-| 标记元素、拿 role/name/selector 候选 | ❌ Agent 侧没有元素清单工具 | ❌ | ✅ `execution_touches`（label/role/box/href） |
+| 启动/关闭 Chromium | ✅ `browser({action:"open"})`；会话结束时平台关闭 | ❌ | ✅ 生命周期管理 |
+| 截图 / DOM / 可访问性树 | ✅ `browser` 快照返回交互元素 ref/role/text；截图推送到 UI | ❌ | ✅ 截图/HTML 落库、回放 |
+| 标记元素、拿 role/name/selector 候选 | ✅ 快照返回稳定 ref（`@N`），点击/填写按 ref 执行 | ❌ | ✅ `execution_touches`（label/role/box/href） |
 | 判断“这个按钮是 New Client” | ✅ 模型 | ✅ 可规定判断标准 | 提供证据 |
 | 把自然语言步骤映射为脚本 | ✅ 模型/Agent 实际映射 | ✅ 提供标准/模板 | 提供证据与校验 |
 | 规定脚本结构/断言/命名/禁用 API | ❌ 不应硬编码 | ✅ 核心职责 | ✅ 可做机器校验 |
@@ -87,9 +87,9 @@ Skill **不能**：
 
 ### 已有的 Agent 能力
 
-- `browser_open`、`browser_click`、`browser_read`、`read_web_page`；
-- generator 的默认工具集已经包含这些；
-- **但要区分“有工具”和“工具够用”**：当前 `browser_read` 只返回 URL/title/heading/link/button/text preview，没有可访问性树、role/bbox/selector 候选；截图写到 UI/磁盘，但不作为 image content 回给模型。Agent 目前不能真正“看图选元素”。
+- 统一的 `browser` 工具（CDP）：`open` / `snapshot` / `click(ref)` / `type(ref)` / `screenshot`；
+- generator 的默认工具集已经包含它；
+- 快照返回 URL/title/heading 与交互元素 `ref`，点击/填写按 `ref` 执行，不再猜选择器；截图写到 UI/磁盘，步骤与截图进入探索面板。
 - 运行器 `run_case.py` 本身也在真实浏览器里逐步执行，并产生：
   - `result_steps`（每步状态、实际动作、URL、标题、截图/HTML）；
   - `execution_touches`（元素标签、role、box、href、截图）。
@@ -168,7 +168,7 @@ Skill **不能**：
 
 ### 不建议的做法
 
-- 让 Skill 里写 `browser_click` / `read_web_page` 等工具名——Skill 不应耦合工具；
+- 让 Skill 里写 `browser` 等工具名——Skill 不应耦合工具；
 - 让 codegen 单次 LLM 自己“想象页面”——没有证据的 selector 必然脆弱；
 - 在派发运行时后台预热脚本——证据尚未产生，只会生成猜出来的脚本。
 

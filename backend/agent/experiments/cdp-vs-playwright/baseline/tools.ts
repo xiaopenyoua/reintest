@@ -2,10 +2,15 @@ import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { eq } from "drizzle-orm";
 import { agentSessions, projects } from "@reintest/db";
-import { db } from "./db.js";
-import { appendAgentEvent } from "./pending.js";
+import { db } from "../../../src/db.js";
+import { appendAgentEvent } from "../../../src/pending.js";
 import { readWebPage } from "./web.js";
-import { clickBrowser, openBrowser, readBrowser } from "./browser.js";
+import {
+  browserTargetForSession,
+  openBrowser,
+  readBrowser,
+} from "../../../src/browser.js";
+import { evaluate } from "../../../src/cdp.js";
 
 async function projectExists(sessionId: string): Promise<boolean> {
   const [session] = await db
@@ -140,6 +145,42 @@ export function createBrowserOpenTool(sessionId: string): ToolDefinition<typeof 
       }
     },
   };
+}
+
+function clickExpression(target: string): string {
+  return `(() => {
+    const value = ${JSON.stringify(target)};
+    const clean = (text) => (text || "").replace(/\\s+/g, " ").trim();
+    let element = null;
+    let text = value;
+    if (value.startsWith("css=")) text = value.slice(4);
+    else if (value.startsWith("text=")) text = value.slice(5);
+    if (value.startsWith("#") || value.startsWith(".") || value.startsWith("[") || value.startsWith("css=")) {
+      element = document.querySelector(text);
+    } else {
+      const candidates = Array.from(document.querySelectorAll("a, button, [role='button'], [role='link'], input[type='submit'], input[type='button'], summary, label"));
+      element = candidates.find((item) =>
+        clean(item.innerText || item.value || item.getAttribute("aria-label") || "").toLowerCase().includes(text.toLowerCase()),
+      ) || null;
+    }
+    if (!element) return { ok: false, reason: "element not found" };
+    element.scrollIntoView({ block: "center", inline: "center" });
+    element.click();
+    return { ok: true, text: clean(element.innerText || element.value || "").slice(0, 120) };
+  })()`;
+}
+
+async function clickBrowser(sessionId: string, target: string) {
+  const current = browserTargetForSession(sessionId);
+  if (!current) throw new Error("browser is not open");
+  const result = await evaluate<{ ok: boolean; reason?: string }>(
+    current.connection,
+    current.target,
+    clickExpression(target),
+  );
+  if (!result.ok) throw new Error(result.reason ?? `element not found: ${target}`);
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  return readBrowser(sessionId);
 }
 
 const clickParams = Type.Object({

@@ -17,6 +17,7 @@ import {
   Network,
   Save,
   Settings2,
+  Terminal,
   Wrench,
   XCircle,
   Zap,
@@ -136,8 +137,12 @@ function oneLine(text: string, max = 240): string {
 }
 
 function toolIcon(name: string) {
-  if (name.startsWith("browser_")) return <Globe size={11} />;
+  if (name === "browser" || name.startsWith("browser_")) return <Globe size={11} />;
   if (name.startsWith("gitea_") || name.includes("repo")) return <Code2 size={11} />;
+  if (name === "read" || name === "grep" || name === "find" || name === "ls")
+    return <FileText size={11} />;
+  if (name === "bash") return <Terminal size={11} />;
+  if (name === "workspace_sync") return <GitBranch size={11} />;
   if (name === "read_web_page") return <Compass size={11} />;
   if (name === "propose_test_plan") return <ListTree size={11} />;
   if (name === "save_test_code") return <Save size={11} />;

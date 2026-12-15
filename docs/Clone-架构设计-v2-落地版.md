@@ -282,12 +282,10 @@ GITEA_TLS_INSECURE=true        # 自签名证书；生产改为挂 CA
   - 关键文件：README、package.json / pnpm-workspace.yaml、vite/next 配置、路由入口、`src/pages` 或 `app/` 目录、现有测试配置；
   - 生成 `repo_snapshots.summary`：技术栈、包管理器、启动命令、路由表、页面/组件目录、测试命令、鉴权方式。
 - Agent 工具（全部只读）：
-  - `gitea_list_repos`：列出可选仓库；
-  - `gitea_tree`：按目录列文件树；
-  - `gitea_read_file`：读单个文件（带路径/行号，限制大小）；
-  - `gitea_search_code`：按关键词/正则搜代码（服务端做，不把整仓塞进 prompt）；
-  - `get_repo_summary`：读已缓存的 `repo_snapshots.summary`。
-- **代码上下文进入 plan 生成**：system prompt 只放 `repo_summary` 的压缩版（≤2k tokens）；Agent 需要细节时再调 `gitea_*` 工具按需读取。绝不把整仓/大文件直接塞进上下文。
+  - `workspace_sync`：按对话中的分支把仓库下载/切换进本会话工作目录；
+  - `read` / `grep` / `find` / `ls`：在会话目录内读取、检索（Pi 内置工具）；
+  - `bash`：仅 discovery 使用，在每会话 Docker 沙箱内执行，可跑 git/项目命令。
+- **代码上下文进入 plan 生成**：system prompt 只放会话目录的 manifest（顶层目录、关键文件、文件数，≤2k tokens）；Agent 需要细节时在工作目录内按需读取，不再逐文件走网络。绝不把整仓/大文件直接塞进上下文。
 - 探索路径示例：路由表 → 页面组件 → 表单/按钮/文案 → 生成 `aiAct/aiAssert`；接口/DB 断言优先用自定义 Node，不靠视觉猜测。
 - **不导出测试到 Gitea**（Alpha 不做）；后续可加 `repo_write_file` + PR/分支。
 
@@ -411,8 +409,8 @@ UI 规格与实拍对照见 `docs/parity/ui-spec.md`；功能对齐矩阵见 `do
 ### 6.3 关键组件
 
 - `ChatTranscript`：虚拟列表、粘底、turn 分组、thinking 折叠、工具卡片折叠。
-- 工具卡片（Alpha 不暴露 read/bash/edit/write 等编码工具）：
-  - `list_projects` / `get_project` / `gitea_list_repos` / `gitea_tree` / `gitea_read_file` / `gitea_search_code` / `get_repo_summary`：列表、文件树、片段、代码搜索
+- 工具卡片：
+  - `workspace_sync` / `read` / `grep` / `find` / `ls` / `bash`：会话工作目录的同步、读取与检索（bash 仅沙箱内）
   - `create_project` / `ts_commit` / `ts_run`：确认卡片（pending action）
   - `request_secret`：安全输入卡片（值直达 API，不进模型）
   - `AskUserQuestion`：问答卡片
@@ -595,7 +593,7 @@ const createProject: ToolDefinition = {
 
 ```ts
 const GATED = new Set(["create_project", "ts_commit", "ts_run", "request_secret", "AskUserQuestion"]);
-const READ_ONLY = new Set(["list_projects", "get_project", "gitea_list_repos", "gitea_tree", "gitea_read_file", "gitea_search_code", "get_repo_summary", "get_run_status", "ts_dump"]);
+const READ_ONLY = new Set(["list_projects", "get_project", "workspace_sync", "read", "grep", "find", "ls", "bash", "get_run_status", "ts_dump"]);
 const ALLOWED = new Set([...GATED, ...READ_ONLY]);
 
 export const policyExtension: ExtensionFactory = (pi) => {
@@ -910,7 +908,8 @@ const result = await runTestProject({
 - Gitea token 只放服务端 env/加密表；绝不下发前端；只读使用；`GITEA_BASE_URL` allowlist；自签名证书需显式 CA/`rejectUnauthorized:false`。
 - Midscene 报告/截图可能含登录态与 PII：artifacts 短 TTL、按 workspace 隔离、签名 URL；不把报告公开到无鉴权静态目录。
 - Secret：AES-256-GCM 加密存 `secrets`，密钥来自 `SECRET_MASTER_KEY` 环境变量（后续 KMS）；API/Agent 只回 `last4`；runner 执行时解密注入环境变量，不写日志。
-- Agent 不暴露 shell/read/write/browser 内置工具（`noTools: "builtin"`）；所有浏览器执行只在 runner 容器内：独立 BrowserContext、不挂 docker socket、非 root、只读代码、CPU/mem 限额。
+- Agent 代码探索：每会话私有工作目录（`WORKSPACE_ROOT/<sessionId>`）+ 内置只读工具 `read/grep/find/ls`；`bash` 只在每会话 Docker 沙箱内执行。沙箱只挂载本会话目录，非 root、根文件系统只读、默认 `network=none`、CPU/mem/pids 限额，不挂 docker socket。远端 `gitea_*` 逐文件读取工具已移除。浏览器探索改用 CDP，每会话独立 browser context，探索面板的步骤/截图事件与旧实现等价。
+- 会话私有：`agent_sessions.user_id` 是唯一读取边界；同工作空间成员（含 owner/admin）不能通过 API 读取他人的会话、事件、截图、待确认操作或工作目录。
 - Prompt injection：页面/API/仓库文本标记 `untrusted`；domain 写工具全部 gated；Alpha 不做 `web_fetch` 任意域名（allowlist）。
 - 审计：Alpha 只记 `audit_events`（actor/action/resource），不做完整合规。
 

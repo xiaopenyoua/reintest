@@ -12,6 +12,7 @@ import {
   testCases,
 } from "@reintest/db";
 import { db } from "../db.js";
+import { removeSessionWorkspace } from "../workspace.js";
 import { createRuntimeSession } from "./create-session.js";
 import { loadWorkspaceAgents } from "./registry.js";
 import { loadEnvironmentContext, loadEnvironmentCredentials } from "../environment-context.js";
@@ -244,8 +245,8 @@ function buildTask(
   repair?: { code: string; failure: string },
 ): string {
   const evidenceRule = item.observed
-    ? "Observed authenticated evidence is provided below (the most recent passing run with element data). Do NOT call browser_open, browser_read or read_web_page in this job; use the observed URLs, actions and element metadata as the source of truth. If the plan uses an English label but the evidence shows a localized label for the same element, use a regex that matches both. Do not re-explore the app."
-    : "No authenticated evidence exists for this new plan yet. Do NOT call browser_open, browser_read or read_web_page in this job: those tools have no test-account session and browsing the login page only wastes the generation budget. Use the plan's observed labels, short root-word regexes, and the platform's login placeholders instead of guessing a longer label.";
+    ? "Observed authenticated evidence is provided below (the most recent passing run with element data). Do NOT call the browser tool in this job; use the observed URLs, actions and element metadata as the source of truth. If the plan uses an English label but the evidence shows a localized label for the same element, use a regex that matches both. Do not re-explore the app."
+    : "No authenticated evidence exists for this new plan yet. Do NOT call the browser tool in this job: it has no test-account session and browsing the login page only wastes the generation budget. Use the plan's observed labels, short root-word regexes, and the platform's login placeholders instead of guessing a longer label.";
   const repairRule = repair
     ? [
         "## Repair pass",
@@ -574,6 +575,7 @@ async function generateScriptForCase(input: {
       .delete(agentSessions)
       .where(eq(agentSessions.id, sessionRow.id))
       .catch(() => undefined);
+    await removeSessionWorkspace(sessionRow.id).catch(() => undefined);
   }
 
   const [saved] = await db

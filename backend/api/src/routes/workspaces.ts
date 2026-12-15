@@ -48,7 +48,12 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       .select({ count: sql<number>`count(*)::int` })
       .from(agentSessions)
       .innerJoin(projects, eq(projects.id, agentSessions.projectId))
-      .where(eq(projects.workspaceId, workspaceId));
+      .where(
+        and(
+          eq(projects.workspaceId, workspaceId),
+          eq(agentSessions.userId, auth.user.id),
+        ),
+      );
     const [auditCount] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(auditEvents)
@@ -79,7 +84,12 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
             createdAt: agentSessions.createdAt,
           })
           .from(agentSessions)
-          .where(inArray(agentSessions.projectId, projectIds))
+          .where(
+            and(
+              inArray(agentSessions.projectId, projectIds),
+              eq(agentSessions.userId, auth.user.id),
+            ),
+          )
           .orderBy(desc(agentSessions.createdAt))
           .limit(fetchLimit)
       : [];
@@ -401,7 +411,12 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       ? await db
           .select({ count: sql<number>`count(*)::int` })
           .from(agentSessions)
-          .where(inArray(agentSessions.projectId, projectIds))
+          .where(
+            and(
+              inArray(agentSessions.projectId, projectIds),
+              eq(agentSessions.userId, auth.user.id),
+            ),
+          )
       : [{ count: 0 }];
     const [runCount] = projectIds.length
       ? await db

@@ -30,7 +30,7 @@ export interface AgentRunJob {
 
 export interface AgentControlJob {
   sessionId: string;
-  action: "abort";
+  action: "abort" | "cleanup";
 }
 
 export interface ExecutionRunJob {

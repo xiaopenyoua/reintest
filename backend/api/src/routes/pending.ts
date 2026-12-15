@@ -194,7 +194,12 @@ async function findPendingForUser(pendingId: string, userId: string) {
         eq(memberships.userId, userId),
       ),
     )
-    .where(eq(pendingActions.id, pendingId))
+    .where(
+      and(
+        eq(pendingActions.id, pendingId),
+        eq(agentSessions.userId, userId),
+      ),
+    )
     .limit(1);
   return rows[0];
 }
@@ -210,7 +215,12 @@ async function loadPendingForUser(sessionId: string, userId: string) {
         eq(memberships.userId, userId),
       ),
     )
-    .where(eq(agentSessions.id, sessionId))
+    .where(
+      and(
+        eq(agentSessions.id, sessionId),
+        eq(agentSessions.userId, userId),
+      ),
+    )
     .limit(1);
   return rows[0]?.session;
 }
@@ -441,7 +451,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
                 eq(memberships.userId, auth.user.id),
               ),
             )
-            .where(eq(pendingActions.id, id))
+            .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
             .limit(1)
             .for("update");
           const locked = rows[0];
@@ -495,7 +510,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             const [current] = await tx
               .select()
               .from(pendingActions)
-              .where(eq(pendingActions.id, id))
+              .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
               .limit(1);
             if (!current) return { kind: "not_found" };
             if (current.status === "succeeded") {
@@ -719,7 +739,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               version: sql`${pendingActions.version} + 1`,
               updatedAt: new Date(),
             })
-            .where(eq(pendingActions.id, id))
+            .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
             .returning();
           if (!succeeded) throw new Error("failed to mark pending succeeded");
 
@@ -878,7 +903,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
                 eq(memberships.userId, auth.user.id),
               ),
             )
-            .where(eq(pendingActions.id, id))
+            .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
             .limit(1)
             .for("update");
           const locked = rows[0];
@@ -908,7 +938,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               const [current] = await tx
                 .select()
                 .from(pendingActions)
-                .where(eq(pendingActions.id, id))
+                .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
                 .limit(1);
               if (current) {
                 return {
@@ -939,7 +974,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             const [current] = await tx
               .select()
               .from(pendingActions)
-              .where(eq(pendingActions.id, id))
+              .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
               .limit(1);
             if (!current) return { kind: "not_found" };
             if (current.status === "rejected") {
@@ -1081,7 +1121,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
                 eq(memberships.userId, auth.user.id),
               ),
             )
-            .where(eq(pendingActions.id, id))
+            .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
             .limit(1)
             .for("update");
           const locked = rows[0];
@@ -1111,7 +1156,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               const [current] = await tx
                 .select()
                 .from(pendingActions)
-                .where(eq(pendingActions.id, id))
+                .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
                 .limit(1);
               if (current) {
                 return {
@@ -1179,7 +1229,12 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             const [current] = await tx
               .select()
               .from(pendingActions)
-              .where(eq(pendingActions.id, id))
+              .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
               .limit(1);
             if (!current) return { kind: "not_found" };
             if (current.status === "confirmed") {

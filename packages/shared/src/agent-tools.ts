@@ -1,8 +1,17 @@
 import type { AgentToolInfo } from "./agent-types.js";
 
 /**
- * Selectable platform tools. `run_specialist` is intentionally absent: it is
- * enabled automatically when an agent declares child agents.
+ * Selectable tools.
+ *
+ * Two kinds live here:
+ * - platform tools implemented by Reintest (browser, plan, environment, ...);
+ * - workspace tools supplied by the Pi runtime: the session working copy is
+ *   inspected with Pi's own read/grep/find/ls and bash runs inside the
+ *   per-session sandbox. They are listed so agent definitions can select them
+ *   and the settings UI can render them.
+ *
+ * `run_specialist` is intentionally absent: it is enabled automatically when
+ * an agent declares child agents.
  */
 export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
   {
@@ -60,70 +69,77 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
-    name: "read_web_page",
-    label: "读取网页",
-    description: "抓取网页标题、标题层级、导航与可见文本。",
+    name: "browser",
+    label: "浏览器（CDP）",
+    description:
+      "通过 CDP 驱动会话的真实浏览器：open / snapshot / click(ref) / type(ref) / screenshot；快照返回稳定元素 ref，步骤与截图实时推送到探索面板。",
     category: "web",
   },
   {
-    name: "browser_open",
-    label: "打开浏览器页面",
-    description: "用真实浏览器打开被测页面并推送实时截图。",
-    category: "web",
-  },
-  {
-    name: "browser_click",
-    label: "浏览器点击",
-    description: "在真实浏览器中点击元素并读取点击后的页面。",
-    category: "web",
-  },
-  {
-    name: "browser_read",
-    label: "浏览器读取",
-    description: "读取当前浏览器页面的 URL、标题、导航与可见文本。",
-    category: "web",
-  },
-  {
-    name: "gitea_tree",
-    label: "代码目录",
-    description: "读取 Gitea 仓库目录树。",
+    name: "workspace_sync",
+    label: "同步会话代码目录",
+    description:
+      "把项目关联仓库的指定分支下载/切换到当前会话的工作目录，并返回目录清单。",
     category: "code",
   },
   {
-    name: "gitea_read_file",
-    label: "读取代码文件",
-    description: "读取 Gitea 仓库中的文件内容。",
+    name: "read",
+    label: "读取文件",
+    description: "读取会话工作目录中的文件内容。",
     category: "code",
   },
   {
-    name: "gitea_search_code",
+    name: "grep",
     label: "搜索代码",
-    description: "在 Gitea 仓库内按关键词搜索代码。",
+    description: "在会话工作目录中按正则搜索文件内容。",
     category: "code",
   },
   {
-    name: "get_repo_summary",
-    label: "代码仓摘要",
-    description: "读取已关联仓库的目录与关键文件摘要。",
+    name: "find",
+    label: "查找文件",
+    description: "在会话工作目录中按 glob 查找文件。",
+    category: "code",
+  },
+  {
+    name: "ls",
+    label: "列出目录",
+    description: "列出会话工作目录中的文件和子目录。",
+    category: "code",
+  },
+  {
+    name: "bash",
+    label: "执行命令（沙箱）",
+    description: "在会话专属沙箱容器内执行 shell 命令，只能访问本会话的工作目录。",
     category: "code",
   },
 ];
 
 export const AGENT_TOOL_NAMES = AGENT_TOOL_CATALOG.map((tool) => tool.name);
 
-/**
- * The orchestrator keeps the conversational tools but hands live browsing and
- * deep repository inspection to the discovery specialist. This keeps a single
- * owner for the live browser and guarantees exploration is delegated.
- */
-const DISCOVERY_OWNED_TOOLS = new Set([
-  "browser_open",
-  "browser_click",
-  "browser_read",
-  "gitea_tree",
-  "gitea_read_file",
-  "gitea_search_code",
+/** Tools built by the Pi runtime itself against the session workspace. */
+export const RUNTIME_TOOL_NAMES = new Set(["read", "grep", "find", "ls", "bash"]);
+
+/** Everything that operates on the session workspace, including the sync tool. */
+export const WORKSPACE_TOOL_NAMES = new Set([
+  "workspace_sync",
+  ...RUNTIME_TOOL_NAMES,
 ]);
+
+/** Read-only workspace tools, safe for every specialist that inspects code. */
+export const WORKSPACE_READ_TOOLS = [
+  "workspace_sync",
+  "read",
+  "grep",
+  "find",
+  "ls",
+];
+
+/**
+ * Code exploration stays delegated to the discovery specialist: the
+ * orchestrator keeps conversational tools and the unified browser tool, but
+ * does not read the workspace itself.
+ */
+const DISCOVERY_OWNED_TOOLS = new Set([...WORKSPACE_TOOL_NAMES]);
 
 /** Tools every orchestrator starts with. */
 export const DEFAULT_ORCHESTRATOR_TOOLS = AGENT_TOOL_NAMES.filter(
@@ -132,47 +148,31 @@ export const DEFAULT_ORCHESTRATOR_TOOLS = AGENT_TOOL_NAMES.filter(
 
 export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   discovery: [
-    "read_web_page",
-    "browser_open",
-    "browser_click",
-    "browser_read",
+    "browser",
     "get_project_context",
     "update_environment",
-    "gitea_tree",
-    "gitea_read_file",
-    "gitea_search_code",
-    "get_repo_summary",
+    ...WORKSPACE_TOOL_NAMES,
   ],
   planner: [
-    "read_web_page",
+    "browser",
     "get_project_context",
     "update_environment",
     "propose_test_plan",
-    "gitea_tree",
-    "gitea_read_file",
-    "gitea_search_code",
-    "get_repo_summary",
+    ...WORKSPACE_READ_TOOLS,
   ],
   generator: [
-    "read_web_page",
-    "browser_open",
-    "browser_click",
-    "browser_read",
+    "browser",
     "get_project_context",
     "get_run_context",
-    "gitea_read_file",
-    "gitea_tree",
     "save_test_code",
+    ...WORKSPACE_READ_TOOLS,
   ],
   healer: [
     "get_project_context",
     "get_run_context",
     "update_environment",
     "propose_test_plan",
-    "read_web_page",
-    "browser_open",
-    "browser_read",
-    "gitea_read_file",
-    "gitea_tree",
+    "browser",
+    ...WORKSPACE_READ_TOOLS,
   ],
 };

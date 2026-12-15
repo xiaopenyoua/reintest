@@ -1,6 +1,8 @@
 import {
   AGENT_TOOL_CATALOG,
   AGENT_TOOL_NAMES,
+  RUNTIME_TOOL_NAMES,
+  WORKSPACE_TOOL_NAMES,
   DEFAULT_AGENTS,
   DEFAULT_SPECIALIST_TOOLS,
   NATURAL_LANGUAGE_TEST_CASES,
@@ -108,7 +110,7 @@ for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS])
 }
 for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS]) {
   assert(
-    !/(propose_test_plan|get_project_context|read_web_page|browser_open|browser_click|browser_read|run_specialist)/.test(
+    !/(propose_test_plan|get_project_context|run_specialist|browser\(\{action)/.test(
       loadSkillText(key)!,
     ),
     `skill ${key} must not depend on platform tools`,
@@ -141,14 +143,20 @@ for (const [key, tools] of Object.entries(DEFAULT_SPECIALIST_TOOLS)) {
 }
 
 const platformTools = createPlatformTools("agent-check");
-assert(
-  platformTools.size === AGENT_TOOL_CATALOG.length,
-  `tool catalog mismatch: ${platformTools.size} factories vs ${AGENT_TOOL_CATALOG.length} entries`,
+const platformCatalog = AGENT_TOOL_CATALOG.filter(
+  (info) => !RUNTIME_TOOL_NAMES.has(info.name),
 );
-for (const info of AGENT_TOOL_CATALOG) {
+assert(
+  platformTools.size === platformCatalog.length,
+  `tool catalog mismatch: ${platformTools.size} factories vs ${platformCatalog.length} platform entries`,
+);
+for (const info of platformCatalog) {
   const definition = platformTools.get(info.name);
   assert(definition, `missing tool factory for ${info.name}`);
   assert(definition.description.trim().length > 0, `tool ${info.name} has no description`);
+}
+for (const name of WORKSPACE_TOOL_NAMES) {
+  assert(AGENT_TOOL_NAMES.includes(name), `workspace tool ${name} is missing from the catalog`);
 }
 
 const fakeChild: AgentSummary = {

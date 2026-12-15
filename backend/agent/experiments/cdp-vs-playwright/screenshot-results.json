@@ -1,0 +1,62 @@
+{
+  "playwright": {
+    "ms": {
+      "mean": 16.5,
+      "median": 14.9,
+      "p95": 37.1
+    },
+    "bytes": {
+      "mean": 21706,
+      "median": 21706,
+      "p95": 21706
+    }
+  },
+  "cdpCurrent": {
+    "ms": {
+      "mean": 37.1,
+      "median": 35.5,
+      "p95": 48.8
+    },
+    "bytes": {
+      "mean": 22451.3,
+      "median": 22472,
+      "p95": 22472
+    }
+  },
+  "cdpOptimize": {
+    "ms": {
+      "mean": 39.8,
+      "median": 35,
+      "p95": 51.8
+    },
+    "bytes": {
+      "mean": 22441,
+      "median": 22472,
+      "p95": 22472
+    }
+  },
+  "cdpNoSurface": {
+    "ms": {
+      "mean": 257.5,
+      "median": 253.4,
+      "p95": 307.6
+    },
+    "bytes": {
+      "mean": 9824,
+      "median": 9824,
+      "p95": 9824
+    }
+  },
+  "cdpNoWrite": {
+    "ms": {
+      "mean": 29.4,
+      "median": 22.8,
+      "p95": 96.7
+    },
+    "bytes": {
+      "mean": 0,
+      "median": 0,
+      "p95": 0
+    }
+  }
+}

@@ -42,6 +42,7 @@ import {
   syncExecutionNow,
   triggerCaseReconcile,
 } from "../team/dispatcher.js";
+import { teamEnv } from "../team/env.js";
 
 const CreateEnvironmentBody = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 60 }),
@@ -130,30 +131,33 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     if (!auth.workspaces.some((w) => w.workspaceId === workspaceId)) {
       return reply.code(403).send({ error: "forbidden" });
     }
-    if (isApiKeyRequest(request)) {
-      return reply.code(403).send({ error: "team_jwt_required" });
-    }
-    const actor = teamActor(request);
-    if (!actor?.token) {
-      return reply.code(403).send({ error: "team_jwt_required" });
-    }
+    // Team linkage is temporarily disabled: serve the locally projected rows.
+    if (teamEnv.enabled) {
+      if (isApiKeyRequest(request)) {
+        return reply.code(403).send({ error: "team_jwt_required" });
+      }
+      const actor = teamActor(request);
+      if (!actor?.token) {
+        return reply.code(403).send({ error: "team_jwt_required" });
+      }
 
-    const [workspace] = await db
-      .select({ id: workspaces.id, slug: workspaces.teamWorkspaceSlug })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .limit(1);
-    if (!workspace?.slug) {
-      return reply.code(502).send({ error: "team_unavailable" });
-    }
-    try {
-      await syncProjectsForWorkspace(actor.token, actor.sub, {
-        id: workspace.id,
-        slug: workspace.slug,
-      });
-    } catch (error) {
-      request.log.warn({ err: error }, "team project sync failed");
-      return reply.code(502).send({ error: "team_unavailable" });
+      const [workspace] = await db
+        .select({ id: workspaces.id, slug: workspaces.teamWorkspaceSlug })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1);
+      if (!workspace?.slug) {
+        return reply.code(502).send({ error: "team_unavailable" });
+      }
+      try {
+        await syncProjectsForWorkspace(actor.token, actor.sub, {
+          id: workspace.id,
+          slug: workspace.slug,
+        });
+      } catch (error) {
+        request.log.warn({ err: error }, "team project sync failed");
+        return reply.code(502).send({ error: "team_unavailable" });
+      }
     }
 
     const rows = await db

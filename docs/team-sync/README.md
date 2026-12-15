@@ -3,6 +3,15 @@
 状态：设计定稿（2026-12-11）
 范围：team-collaboration（`/Volumes/ssd/projects-work/team-collaboration`）与 reintest（`/Volumes/ssd/projects-work/reintest`）
 
+## 0. 运行开关（2026-12-15 临时关闭）
+
+team 联动默认关闭，代码逻辑保留：
+
+- 开关：`TEAM_INTEGRATION_ENABLED`（默认 `0`）；设为 `1` 且配置 `TEAM_API_URL` 时恢复全部联动。
+- 关闭时 `GET /v1/me`、`GET /v1/projects` 直接读本地投影，不要求 team JWT，也不返回 `502 team_unavailable`。
+- 关闭时所有出站同步（身份、项目、用例、运行、报告、outbox、健康检查）不发请求；`/v1/integrations/team/health` 返回 `enabled=false`。
+- 关闭期间工作区/项目仍只读（405），不恢复本地新建。
+
 ## 0. 已锁定决策
 
 1. team 是「应用 / 项目 / 成员」的唯一事实源。reintest 只读，不再创建、编辑、删除工作空间和项目。

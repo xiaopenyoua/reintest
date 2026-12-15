@@ -10,18 +10,8 @@ import {
   createUpdateEnvironmentTool,
   echoTool,
 } from "../tools.js";
-import {
-  createGiteaReadFileTool,
-  createGiteaSearchCodeTool,
-  createGiteaTreeTool,
-  createGetRepoSummaryTool,
-} from "../gitea-tools.js";
-import {
-  createBrowserClickTool,
-  createBrowserOpenTool,
-  createBrowserReadTool,
-  createReadWebPageTool,
-} from "../web-tools.js";
+import { createBrowserTool } from "../browser-tool.js";
+import { createWorkspaceSyncTool } from "../workspace-tools.js";
 
 /** All platform tools, keyed by the name an agent definition stores. */
 export function createPlatformTools(
@@ -37,14 +27,8 @@ export function createPlatformTools(
     createProposeTestPlanTool(sessionId),
     createSaveTestCodeTool(sessionId),
     createUpdateEnvironmentTool(sessionId),
-    createReadWebPageTool(sessionId),
-    createBrowserOpenTool(sessionId),
-    createBrowserClickTool(sessionId),
-    createBrowserReadTool(sessionId),
-    createGiteaTreeTool(sessionId),
-    createGiteaReadFileTool(sessionId),
-    createGiteaSearchCodeTool(sessionId),
-    createGetRepoSummaryTool(sessionId),
+    createBrowserTool(sessionId),
+    createWorkspaceSyncTool(sessionId),
   ];
   return new Map(tools.map((tool) => [tool.name, tool]));
 }

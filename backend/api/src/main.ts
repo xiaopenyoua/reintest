@@ -19,6 +19,7 @@ import { registerScheduleTick, startQueue, stopQueue } from "./queue.js";
 import { isApiKeyRequest, teamActor } from "./team/actor.js";
 import { syncIdentity } from "./team/identity.js";
 import { triggerOutboxDrain } from "./team/dispatcher.js";
+import { teamEnv } from "./team/env.js";
 import { sql } from "drizzle-orm";
 
 process.on("uncaughtException", (error) => {
@@ -85,6 +86,10 @@ app.get("/v1/me", async (request, reply) => {
   const auth = request.auth!;
   if (isApiKeyRequest(request)) {
     return reply.code(403).send({ error: "team_jwt_required" });
+  }
+  // Team linkage is temporarily disabled: serve the locally projected user.
+  if (!teamEnv.enabled) {
+    return { user: auth.user, workspaces: auth.workspaces };
   }
   const actor = teamActor(request);
   if (!actor?.token) {

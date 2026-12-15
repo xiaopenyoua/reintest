@@ -4,13 +4,36 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { agentSessions, environments, secrets } from "@reintest/db";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { appendAgentEvent } from "./pending.js";
 import { db } from "./db.js";
 import { decryptSecret } from "./crypto.js";
+import { env } from "./env.js";
+import {
+  captureScreenshot,
+  closeSharedBrowser,
+  createTarget,
+  disposeTarget,
+  evaluate,
+  getBrowser,
+  navigate,
+  type CdpConnection,
+  type CdpTarget,
+} from "./cdp.js";
 
 const SCREENSHOT_ROOT = fileURLToPath(new URL("../data/exploration", import.meta.url));
-const IDLE_MS = 10 * 60 * 1000;
+const IDLE_MS = env.browserIdleMs;
+
+export interface PageElement {
+  ref: number;
+  tag: string;
+  text: string;
+  id: string | null;
+  name: string | null;
+  type: string | null;
+  role: string | null;
+  href: string | null;
+  checked: boolean | null;
+}
 
 export interface PageSnapshot {
   url: string;
@@ -20,19 +43,91 @@ export interface PageSnapshot {
   links: Array<{ text: string; href: string }>;
   languageLinks: Array<{ text: string; href: string }>;
   buttons: string[];
+  elements: PageElement[];
   textPreview: string;
 }
 
 interface BrowserSession {
-  browser: Browser;
-  context: BrowserContext;
-  page: Page;
+  connection: CdpConnection;
+  target: CdpTarget;
   counter: number;
   timer: NodeJS.Timeout;
   authenticated: boolean;
 }
 
 const sessions = new Map<string, BrowserSession>();
+
+const SNAPSHOT_SCRIPT = `(() => {
+  const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
+  document.querySelectorAll("[data-brp-ref]").forEach((el) => el.removeAttribute("data-brp-ref"));
+  const interactive = Array.from(document.querySelectorAll(
+    "a, button, input, select, textarea, label, [role='button'], [role='link'], [role='checkbox'], [role='tab']"
+  )).filter((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }).slice(0, 160);
+  interactive.forEach((el, index) => el.setAttribute("data-brp-ref", String(index)));
+  const elements = interactive.map((el, index) => ({
+    ref: index,
+    tag: el.tagName.toLowerCase(),
+    text: clean(el.innerText || el.value || el.getAttribute("aria-label") || el.getAttribute("placeholder") || "").slice(0, 120),
+    id: el.id || null,
+    name: el.getAttribute("name"),
+    type: el.getAttribute("type"),
+    role: el.getAttribute("role"),
+    href: el.getAttribute("href"),
+    checked: typeof el.checked === "boolean" ? el.checked : null,
+  }));
+  const links = Array.from(document.querySelectorAll("a"))
+    .slice(0, 120)
+    .map((anchor) => ({
+      text: clean(anchor.innerText).slice(0, 120),
+      href: anchor.href,
+    }))
+    .filter((link) => link.href && !link.href.startsWith("javascript:"));
+  const buttons = Array.from(document.querySelectorAll("button, [role='button'], input[type='button'], input[type='submit']"))
+    .slice(0, 80)
+    .map((element) => clean(element.innerText || element.value).slice(0, 80))
+    .filter(Boolean);
+  const headings = Array.from(document.querySelectorAll("h1, h2, h3"))
+    .slice(0, 50)
+    .map((element) => clean(element.textContent))
+    .filter(Boolean);
+  const h1 = Array.from(document.querySelectorAll("h1"))
+    .slice(0, 10)
+    .map((element) => clean(element.textContent))
+    .filter(Boolean);
+  const languageLinks = links.filter((link) => {
+    let path = "";
+    try {
+      path = new URL(link.href).pathname.toLowerCase();
+    } catch (error) {
+      path = "";
+    }
+    return (
+      /^(en|english|中文|中|zh|cn|日本語|language|语言)$/i.test(link.text) ||
+      /\\/(en|zh|cn)(\\/|$)/i.test(path)
+    );
+  });
+  return {
+    url: location.href,
+    title: document.title,
+    h1,
+    headings,
+    links,
+    languageLinks: languageLinks.slice(0, 20),
+    buttons,
+    elements,
+    textPreview: clean(document.body && document.body.innerText).slice(0, 12000),
+  };
+})()`;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
 
 function scheduleIdleClose(sessionId: string): void {
   const current = sessions.get(sessionId);
@@ -49,9 +144,23 @@ async function emitStep(
   await appendAgentEvent(sessionId, "browser_step", payload);
 }
 
+function fillExpression(selector: string, value: string): string {
+  return `(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (setter) setter.call(el, ${JSON.stringify(value)});
+    else el.value = ${JSON.stringify(value)};
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`;
+}
+
 async function authenticateContext(
   sessionId: string,
-  context: BrowserContext,
+  connection: CdpConnection,
+  target: CdpTarget,
 ): Promise<boolean> {
   const [session] = await db
     .select({ projectId: agentSessions.projectId, environmentId: agentSessions.environmentId })
@@ -92,40 +201,56 @@ async function authenticateContext(
     | undefined;
   const loginUrl = typeof login?.url === "string" ? login.url : environment.baseUrl;
   if (!loginUrl) return false;
-  const page = await context.newPage();
+
+  const usernameSelector =
+    typeof login?.usernameSelector === "string"
+      ? login.usernameSelector
+      : 'input[type="email"], input[name*="user" i], input[name*="email" i], input[autocomplete="username"], #username, #email';
+  const passwordSelector =
+    typeof login?.passwordSelector === "string"
+      ? login.passwordSelector
+      : 'input[type="password"], input[name*="pass" i]';
+
   try {
-    await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    const usernameInput = page
-      .locator(
-        typeof login?.usernameSelector === "string"
-          ? login.usernameSelector
-          : 'input[type="email"], input[name*="user" i], input[name*="email" i], input[autocomplete="username"], #username, #email',
-      )
-      .first();
-    const passwordInput = page
-      .locator(
-        typeof login?.passwordSelector === "string"
-          ? login.passwordSelector
-          : 'input[type="password"], input[name*="pass" i]',
-      )
-      .first();
-    await passwordInput.waitFor({ state: "visible", timeout: 15_000 });
-    if (await usernameInput.count()) await usernameInput.fill(username);
-    await passwordInput.fill(password);
-    if (typeof login?.submitSelector === "string") {
-      await page.locator(login.submitSelector).first().click();
-    } else {
-      const submit = page.locator('button[type="submit"], input[type="submit"]').first();
-      if (await submit.count()) await submit.click();
-      else await passwordInput.press("Enter");
-    }
-    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
-    await page.waitForTimeout(800);
-    return true;
+    await navigate(connection, target, loginUrl, 30_000);
+    await evaluate<boolean>(
+      connection,
+      target,
+      fillExpression(usernameSelector, username),
+    );
+    const passwordFilled = await evaluate<boolean>(
+      connection,
+      target,
+      fillExpression(passwordSelector, password),
+    );
+    if (!passwordFilled) return false;
+    const submitSelector =
+      typeof login?.submitSelector === "string" ? login.submitSelector : null;
+    await evaluate(
+      connection,
+      target,
+      submitSelector
+        ? `(() => {
+            const el = document.querySelector(${JSON.stringify(submitSelector)});
+            if (el) { el.click(); return true; }
+            return false;
+          })()`
+        : `(() => {
+            const password = document.querySelector(${JSON.stringify(passwordSelector)});
+            const submit = document.querySelector('button[type="submit"], input[type="submit"]');
+            if (submit) { submit.click(); return true; }
+            if (password && password.form) { password.form.requestSubmit(); return true; }
+            if (password) {
+              password.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+              password.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+            }
+            return false;
+          })()`,
+    );
+    await sleep(1_200);
+    return passwordFilled;
   } catch {
     return false;
-  } finally {
-    await page.close().catch(() => undefined);
   }
 }
 
@@ -135,21 +260,22 @@ async function getSession(sessionId: string): Promise<BrowserSession> {
     scheduleIdleClose(sessionId);
     return existing;
   }
-  const browser = await chromium.launch({
-    headless: true,
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
-  });
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-    locale: "zh-CN",
-    ignoreHTTPSErrors: true,
-  });
-  const authenticated = await authenticateContext(sessionId, context).catch(() => false);
-  const page = await context.newPage();
-  page.setDefaultTimeout(30_000);
+  const browser = await getBrowser();
+  const target = await createTarget(browser.connection);
+  const authenticated = await authenticateContext(
+    sessionId,
+    browser.connection,
+    target,
+  ).catch(() => false);
   const timer = setTimeout(() => undefined, IDLE_MS);
   timer.unref();
-  const created: BrowserSession = { browser, context, page, counter: 0, timer, authenticated };
+  const created: BrowserSession = {
+    connection: browser.connection,
+    target,
+    counter: 0,
+    timer,
+    authenticated,
+  };
   sessions.set(sessionId, created);
   scheduleIdleClose(sessionId);
   return created;
@@ -168,61 +294,23 @@ async function capture(sessionId: string, session: BrowserSession): Promise<stri
   await mkdir(dir, { recursive: true });
   session.counter += 1;
   const file = `${Date.now()}-${session.counter}.jpg`;
-  await session.page.screenshot({
-    path: join(dir, file),
-    type: "jpeg",
-    quality: 72,
-    fullPage: false,
-  });
+  await captureScreenshot(session.connection, session.target, join(dir, file));
   return file;
 }
 
-async function snapshot(page: Page): Promise<PageSnapshot> {
-  const script = `(() => {
-    const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
-    const links = Array.from(document.querySelectorAll("a"))
-      .slice(0, 120)
-      .map((anchor) => ({
-        text: clean(anchor.innerText).slice(0, 120),
-        href: anchor.href,
-      }))
-      .filter((link) => link.href && !link.href.startsWith("javascript:"));
-    const buttons = Array.from(document.querySelectorAll("button, [role='button'], input[type='button'], input[type='submit']"))
-      .slice(0, 80)
-      .map((element) => clean(element.innerText).slice(0, 80))
-      .filter(Boolean);
-    const headings = Array.from(document.querySelectorAll("h1, h2, h3"))
-      .slice(0, 50)
-      .map((element) => clean(element.textContent))
-      .filter(Boolean);
-    const h1 = Array.from(document.querySelectorAll("h1"))
-      .slice(0, 10)
-      .map((element) => clean(element.textContent))
-      .filter(Boolean);
-    const languageLinks = links.filter((link) => {
-      let path = "";
-      try {
-        path = new URL(link.href).pathname.toLowerCase();
-      } catch (error) {
-        path = "";
-      }
-      return (
-        /^(en|english|中文|中|zh|cn|日本語|language|语言)$/i.test(link.text) ||
-        /\\/(en|zh|cn)(\\/|$)/i.test(path)
-      );
-    });
-    return {
-      url: location.href,
-      title: document.title,
-      h1,
-      headings,
-      links,
-      languageLinks: languageLinks.slice(0, 20),
-      buttons,
-      textPreview: clean(document.body && document.body.innerText).slice(0, 12000),
-    };
-  })()`;
-  return (await page.evaluate(script)) as PageSnapshot;
+async function snapshot(session: BrowserSession): Promise<PageSnapshot> {
+  return evaluate<PageSnapshot>(session.connection, session.target, SNAPSHOT_SCRIPT);
+}
+
+function summarizeSnapshot(pageSnapshot: PageSnapshot): string {
+  const lines = [
+    `URL: ${pageSnapshot.url}`,
+    `标题: ${pageSnapshot.title}`,
+    pageSnapshot.h1.length ? `H1: ${pageSnapshot.h1.join(" / ")}` : "",
+    pageSnapshot.headings.length ? `章节: ${pageSnapshot.headings.slice(0, 6).join(" / ")}` : "",
+  ].filter(Boolean);
+  const text = pageSnapshot.textPreview.slice(0, 600);
+  return `${lines.join("\n")}\n\n${text}`.trim();
 }
 
 export async function openBrowser(sessionId: string, url: string): Promise<PageSnapshot> {
@@ -258,10 +346,10 @@ export async function openBrowser(sessionId: string, url: string): Promise<PageS
     index,
   });
   try {
-    await session.page.goto(normalized, { waitUntil: "domcontentloaded", timeout: 45_000 });
-    await session.page.waitForTimeout(1_200);
+    await navigate(session.connection, session.target, normalized, 45_000);
+    await sleep(1_200);
     const screenshot = await capture(sessionId, session);
-    const pageSnapshot = await snapshot(session.page);
+    const pageSnapshot = await snapshot(session);
     await emitStep(sessionId, {
       id: stepId,
       title: `打开 ${normalized}`,
@@ -293,62 +381,65 @@ export async function openBrowser(sessionId: string, url: string): Promise<PageS
   }
 }
 
-function summarizeSnapshot(pageSnapshot: PageSnapshot): string {
-  const lines = [
-    `URL: ${pageSnapshot.url}`,
-    `标题: ${pageSnapshot.title}`,
-    pageSnapshot.h1.length ? `H1: ${pageSnapshot.h1.join(" / ")}` : "",
-    pageSnapshot.headings.length ? `章节: ${pageSnapshot.headings.slice(0, 6).join(" / ")}` : "",
-  ].filter(Boolean);
-  const text = pageSnapshot.textPreview.slice(0, 600);
-  return `${lines.join("\n")}\n\n${text}`.trim();
+async function elementByRef(
+  session: BrowserSession,
+  ref: number,
+): Promise<{ ok: boolean; text?: string; tag?: string }> {
+  return evaluate<{ ok: boolean; text?: string; tag?: string }>(
+    session.connection,
+    session.target,
+    `(() => {
+      const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
+      if (!el) return { ok: false };
+      return {
+        ok: true,
+        tag: el.tagName.toLowerCase(),
+        text: (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 120),
+      };
+    })()`,
+  );
 }
 
-async function locatorFor(page: Page, target: string) {
-  const isSelector =
-    target.startsWith("#") ||
-    target.startsWith(".") ||
-    target.startsWith("[") ||
-    target.startsWith("/") ||
-    /^(css=|text=|role=)/.test(target);
-  if (isSelector) {
-    return page.locator(target).first();
-  }
-  const candidates = [
-    page.getByRole("link", { name: target, exact: false }).first(),
-    page.getByRole("button", { name: target, exact: false }).first(),
-    page.getByText(target, { exact: false }).first(),
-  ];
-  for (const candidate of candidates) {
-    if ((await candidate.count()) > 0) return candidate;
-  }
-  return page.getByText(target, { exact: false }).first();
-}
-
-export async function clickBrowser(sessionId: string, target: string): Promise<PageSnapshot> {
+export async function clickBrowserRef(
+  sessionId: string,
+  ref: number,
+): Promise<PageSnapshot> {
   const session = sessions.get(sessionId);
-  if (!session) throw new Error("浏览器还没有打开，请先调用 browser_open。");
+  if (!session) throw new Error("浏览器还没有打开，请先调用 browser({action:'open'})。");
   scheduleIdleClose(sessionId);
   const stepId = randomUUID();
   const started = Date.now();
   const index = session.counter + 10;
+  const before = await snapshot(session).catch(() => null);
+  const targetElement = await elementByRef(session, ref);
+  const label = targetElement.text || `元素 ${ref}`;
   await emitStep(sessionId, {
     id: stepId,
-    title: `点击 ${target}`,
+    title: `点击 @${ref} ${label}`,
     status: "running",
-    pageUrl: session.page.url(),
+    pageUrl: before?.url,
     index,
   });
   try {
-    const locator = await locatorFor(session.page, target);
-    await locator.click({ timeout: 15_000 });
-    await session.page.waitForTimeout(1_500);
-    await session.page.waitForLoadState("domcontentloaded").catch(() => undefined);
+    if (!targetElement.ok) throw new Error(`没有找到元素 ref=${ref}，请先 snapshot。`);
+    const clicked = await evaluate<{ ok: boolean }>(
+      session.connection,
+      session.target,
+      `(() => {
+        const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
+        if (!el) return { ok: false };
+        el.scrollIntoView({ block: "center", inline: "center" });
+        el.click();
+        return { ok: true };
+      })()`,
+    );
+    if (!clicked.ok) throw new Error(`点击 ref=${ref} 失败`);
+    await sleep(1_500);
     const screenshot = await capture(sessionId, session);
-    const pageSnapshot = await snapshot(session.page);
+    const pageSnapshot = await snapshot(session);
     await emitStep(sessionId, {
       id: stepId,
-      title: `点击 ${target}`,
+      title: `点击 @${ref} ${label}`,
       status: "done",
       pageUrl: pageSnapshot.url,
       screenshot,
@@ -366,9 +457,100 @@ export async function clickBrowser(sessionId: string, target: string): Promise<P
     const message = error instanceof Error ? error.message : String(error);
     await emitStep(sessionId, {
       id: stepId,
-      title: `点击 ${target}`,
+      title: `点击 @${ref} ${label}`,
       status: "error",
-      pageUrl: session.page.url(),
+      pageUrl: before?.url,
+      error: message,
+      index,
+      durationMs: Date.now() - started,
+    });
+    throw error;
+  }
+}
+
+export async function typeBrowserRef(
+  sessionId: string,
+  ref: number,
+  text: string,
+  submit = false,
+): Promise<PageSnapshot> {
+  const session = sessions.get(sessionId);
+  if (!session) throw new Error("浏览器还没有打开，请先调用 browser({action:'open'})。");
+  scheduleIdleClose(sessionId);
+  const stepId = randomUUID();
+  const started = Date.now();
+  const index = session.counter + 10;
+  const before = await snapshot(session).catch(() => null);
+  const targetElement = await elementByRef(session, ref);
+  const label = targetElement.text || `元素 ${ref}`;
+  await emitStep(sessionId, {
+    id: stepId,
+    title: `填写 @${ref} ${label}`,
+    status: "running",
+    pageUrl: before?.url,
+    index,
+  });
+  try {
+    if (!targetElement.ok) throw new Error(`没有找到元素 ref=${ref}，请先 snapshot。`);
+    const filled = await evaluate<{ ok: boolean }>(
+      session.connection,
+      session.target,
+      `(() => {
+        const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
+        if (!el) return { ok: false };
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        if (setter) setter.call(el, ${JSON.stringify(text)});
+        else el.value = ${JSON.stringify(text)};
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        return { ok: true };
+      })()`,
+    );
+    if (!filled.ok) throw new Error(`填写 ref=${ref} 失败`);
+    if (submit) {
+      await evaluate(
+        session.connection,
+        session.target,
+        `(() => {
+          const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
+          const form = el && (el.form || el.closest("form"));
+          if (form) { form.requestSubmit(); return true; }
+          if (el) {
+            el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+            el.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+          }
+          return false;
+        })()`,
+      );
+      await sleep(1_200);
+    } else {
+      await sleep(200);
+    }
+    const screenshot = await capture(sessionId, session);
+    const pageSnapshot = await snapshot(session);
+    await emitStep(sessionId, {
+      id: stepId,
+      title: `填写 @${ref} ${label}`,
+      status: "done",
+      pageUrl: pageSnapshot.url,
+      screenshot,
+      detail: summarizeSnapshot(pageSnapshot),
+      index,
+      durationMs: Date.now() - started,
+    });
+    await appendAgentEvent(sessionId, "browser_page", {
+      url: pageSnapshot.url,
+      title: pageSnapshot.title,
+      screenshot,
+    });
+    return pageSnapshot;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await emitStep(sessionId, {
+      id: stepId,
+      title: `填写 @${ref} ${label}`,
+      status: "error",
+      pageUrl: before?.url,
       error: message,
       index,
       durationMs: Date.now() - started,
@@ -379,20 +561,21 @@ export async function clickBrowser(sessionId: string, target: string): Promise<P
 
 export async function readBrowser(sessionId: string): Promise<PageSnapshot> {
   const session = sessions.get(sessionId);
-  if (!session) throw new Error("浏览器还没有打开，请先调用 browser_open。");
+  if (!session) throw new Error("浏览器还没有打开，请先调用 browser({action:'open'})。");
   scheduleIdleClose(sessionId);
   const stepId = randomUUID();
   const started = Date.now();
   const index = session.counter + 10;
+  const before = await snapshot(session).catch(() => null);
   await emitStep(sessionId, {
     id: stepId,
     title: "读取当前页面",
     status: "running",
-    pageUrl: session.page.url(),
+    pageUrl: before?.url,
     index,
   });
   const screenshot = await capture(sessionId, session);
-  const pageSnapshot = await snapshot(session.page);
+  const pageSnapshot = await snapshot(session);
   await emitStep(sessionId, {
     id: stepId,
     title: "读取当前页面",
@@ -416,10 +599,21 @@ export async function closeBrowser(sessionId: string): Promise<void> {
   if (!session) return;
   sessions.delete(sessionId);
   clearTimeout(session.timer);
-  await session.context.close().catch(() => undefined);
-  await session.browser.close().catch(() => undefined);
+  await disposeTarget(session.connection, session.target).catch(() => undefined);
 }
 
-export async function closeAllBrowsers(): Promise<void> {
-  await Promise.all([...sessions.keys()].map((sessionId) => closeBrowser(sessionId)));
+/** Internal accessor for experiment harnesses; not exposed as a tool. */
+export function browserTargetForSession(sessionId: string): {
+  connection: CdpConnection;
+  target: CdpTarget;
+} | null {
+  const session = sessions.get(sessionId);
+  return session ? { connection: session.connection, target: session.target } : null;
+}
+
+export async function shutdownBrowsers(): Promise<void> {
+  for (const sessionId of [...sessions.keys()]) {
+    await closeBrowser(sessionId);
+  }
+  await closeSharedBrowser();
 }

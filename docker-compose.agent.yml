@@ -1,0 +1,21 @@
+# Add-on for 20 concurrent sessions: four agent replicas x AGENT_CONCURRENCY=5.
+#
+#   docker compose -f docker-compose.yml \
+#                  -f docker-compose.agent.yml \
+#                  -f docker-compose.sandbox.yml up -d
+#
+# Compose v2 honours deploy.replicas for plain `up`. If your Compose version
+# ignores it, use `docker compose up -d --scale agent=4`.
+services:
+  agent:
+    environment:
+      AGENT_CONCURRENCY: "5"
+      # Per-session sandboxes need the host and container to see the same path;
+      # docker-compose.sandbox.yml mounts it. Keep this value in sync.
+      WORKSPACE_ROOT: /srv/reintest/workspaces
+    deploy:
+      replicas: 4
+      resources:
+        limits:
+          cpus: "2"
+          memory: 4G

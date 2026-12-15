@@ -27,6 +27,10 @@ function statusKind(status: number): TeamApiError["kind"] {
 }
 
 async function request<T>(path: string, options: RequestOptions): Promise<T> {
+  // Hard stop: no outbound call while the integration is suspended.
+  if (!teamEnv.enabled) {
+    throw new TeamApiError("not_configured", "team integration is disabled");
+  }
   if (!teamEnv.configured) {
     throw new TeamApiError("not_configured", "TEAM_API_URL is not configured");
   }

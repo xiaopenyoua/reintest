@@ -40,6 +40,7 @@ interface ApiKeyRow {
 }
 
 interface TeamHealth {
+  enabled: boolean;
   ok: boolean;
   appCount: number;
   latencyMs?: number;
@@ -229,13 +230,23 @@ export function SettingsPage() {
               <GitBranch size={15} />
               <strong>团队集成</strong>
               {teamHealth && (
-                <span className={`badge ${teamHealth.ok ? "badge-pass" : "badge-fail"}`}>
-                  {teamHealth.ok ? "已连接" : "异常"}
+                <span
+                  className={`badge ${
+                    teamHealth.enabled === false
+                      ? "badge-muted"
+                      : teamHealth.ok
+                        ? "badge-pass"
+                        : "badge-fail"
+                  }`}
+                >
+                  {teamHealth.enabled === false ? "已停用" : teamHealth.ok ? "已连接" : "异常"}
                 </span>
               )}
             </div>
             <p className="muted">
-              项目与成员来自 team，reintest 只读展示；不会在这里显示或保存 token。
+              {teamHealth && teamHealth.enabled === false
+                ? "团队联动已暂时关闭，项目与成员使用本地数据。"
+                : "项目与成员来自 team，reintest 只读展示；不会在这里显示或保存 token。"}
             </p>
             {teamHealthLoading && <p className="muted">正在检查…</p>}
             {teamHealthError && <div className="global-error">{teamHealthError}</div>}

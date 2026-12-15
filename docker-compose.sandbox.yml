@@ -1,0 +1,38 @@
+# Add-on for deployments where the agent worker runs in a container and the
+# session sandboxes must be created on the host Docker daemon.
+#
+# Use together with the base compose file:
+#   docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up -d
+#
+# The agent never mounts /var/run/docker.sock directly. It talks to a restricted
+# proxy that only allows the container operations the sandbox manager needs.
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      POST: 1
+      DELETE: 1
+      GET: 1
+      HEAD: 1
+      EXEC: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:23750:2375"
+
+  agent:
+    environment:
+      DOCKER_HOST: tcp://docker-socket-proxy:2375
+      SANDBOX_ENABLED: "true"
+      SANDBOX_IMAGE: reintest-sandbox:local
+      # Must be the SAME path on host and inside the agent container: the
+      # sandbox manager asks the host daemon to bind-mount it into each session
+      # container.
+      WORKSPACE_ROOT: /srv/reintest/workspaces
+    volumes:
+      - /srv/reintest/workspaces:/srv/reintest/workspaces
+    depends_on:
+      - docker-socket-proxy

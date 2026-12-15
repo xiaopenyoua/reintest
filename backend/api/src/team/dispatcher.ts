@@ -728,6 +728,7 @@ export function triggerOutboxDrain(actor: TeamSyncActor): void {
 }
 
 export interface TeamHealth {
+  enabled: boolean;
   ok: boolean;
   appCount: number;
   latencyMs: number;
@@ -737,6 +738,15 @@ export interface TeamHealth {
 /** GET /v1/integrations/team/health payload. */
 export async function teamHealth(actor: TeamSyncActor): Promise<TeamHealth> {
   const started = Date.now();
+  if (!teamEnv.enabled) {
+    return {
+      enabled: false,
+      ok: false,
+      appCount: 0,
+      latencyMs: Date.now() - started,
+      lastErrorCode: teamEnv.configured ? "disabled" : "not_configured",
+    };
+  }
   const [lastErrorRow] = await db
     .select({ lastError: teamSyncOutbox.lastError })
     .from(teamSyncOutbox)
@@ -747,6 +757,7 @@ export async function teamHealth(actor: TeamSyncActor): Promise<TeamHealth> {
   const lastErrorCode = lastErrorRow?.lastError ?? null;
   if (!actor.token || !teamEnv.configured) {
     return {
+      enabled: true,
       ok: false,
       appCount: 0,
       latencyMs: Date.now() - started,
@@ -756,6 +767,7 @@ export async function teamHealth(actor: TeamSyncActor): Promise<TeamHealth> {
   try {
     const workspaces = await teamClient.fetchWorkspaces(actor.token);
     return {
+      enabled: true,
       ok: true,
       appCount: workspaces.length,
       latencyMs: Date.now() - started,
@@ -765,6 +777,7 @@ export async function teamHealth(actor: TeamSyncActor): Promise<TeamHealth> {
     const code =
       error instanceof TeamApiError ? (error.code ?? error.kind) : "network";
     return {
+      enabled: true,
       ok: false,
       appCount: 0,
       latencyMs: Date.now() - started,

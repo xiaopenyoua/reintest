@@ -9,8 +9,13 @@ process.on("uncaughtException", (error) => {
     console.error("[agent] transient database connection error", message);
     return;
   }
-  console.error("[agent] uncaught exception", error);
-  process.exit(1);
+  // One session must not take every other in-flight session down. The job
+  // that raised the exception is failed by the queue; the process keeps serving.
+  console.error("[agent] uncaught exception (worker continues)", error);
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[agent] unhandled rejection (worker continues)", reason);
 });
 
 try {

@@ -196,6 +196,8 @@ async function enqueueTeamRunSync(
   projectId: string,
 ): Promise<void> {
   if (!process.env.TEAM_API_URL) return;
+  // Team linkage is temporarily disabled by default; see TEAM_INTEGRATION_ENABLED.
+  if (process.env.TEAM_INTEGRATION_ENABLED !== "1") return;
   try {
     const [execution] = await db
       .select({ actorSub: executions.actorSub })
