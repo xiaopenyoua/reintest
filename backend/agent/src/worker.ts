@@ -45,9 +45,11 @@ import { closeBrowser, shutdownBrowsers } from "./browser.js";
 import { projectContextForPrompt } from "./project-context.js";
 import {
   finalizeHealRunsForSession,
+  formatHealBatchRequest,
   formatHealRequest,
   HEAL_REQUEST_MARKER,
   prepareHeal,
+  type HealEvidence,
 } from "./heal.js";
 
 interface AgentRunJob {
@@ -55,10 +57,12 @@ interface AgentRunJob {
   text: string;
   kind?: string;
   healRunId?: string;
+  healRunIds?: string[];
 }
 
 interface HealRequestJob {
   healRunId: string;
+  healRunIds?: string[];
   sessionId: string;
   projectId: string;
   executionId: string;
@@ -83,6 +87,11 @@ const appendEvent = (
   payload: Record<string, unknown>,
   actor = "agent",
 ): Promise<number> => appendAgentEvent(sessionId, type, payload, actor);
+
+function jobHealRunIds(job: AgentRunJob): string[] | null {
+  if (job.healRunIds?.length) return job.healRunIds;
+  return job.healRunId ? [job.healRunId] : null;
+}
 
 async function repoContextFor(projectId: string | null): Promise<string> {
   if (!projectId) return "";
@@ -158,7 +167,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         .set({ status: "idle", stopReason: "aborted", updatedAt: new Date() })
         .where(eq(agentSessions.id, job.sessionId));
       await appendEvent(job.sessionId, "run_finished", { stopReason: "aborted" });
-      await finalizeHealRunsForSession(job.sessionId, "failed", "aborted", job.healRunId ?? null);
+      await finalizeHealRunsForSession(job.sessionId, "failed", "aborted", jobHealRunIds(job));
       return;
     }
 
@@ -367,7 +376,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       });
       // The healing session's run is over; a completed run may now enter the
       // verification loop by applying the plan the healer proposed.
-      await finalizeHealRunsForSession(job.sessionId, "completed", null, job.healRunId ?? null);
+      await finalizeHealRunsForSession(job.sessionId, "completed", null, jobHealRunIds(job));
       const waiting = await db
         .select()
         .from(pendingActions)
@@ -427,7 +436,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         await appendEvent(job.sessionId, "run_finished", {
           stopReason: "aborted",
         });
-        await finalizeHealRunsForSession(job.sessionId, "failed", "aborted", job.healRunId ?? null);
+        await finalizeHealRunsForSession(job.sessionId, "failed", "aborted", jobHealRunIds(job));
         return;
       }
       await db
@@ -445,7 +454,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         stopReason: "error",
         error: message,
       });
-      await finalizeHealRunsForSession(job.sessionId, "failed", message, job.healRunId ?? null);
+      await finalizeHealRunsForSession(job.sessionId, "failed", message, jobHealRunIds(job));
       throw error;
     } finally {
       if (abortPoll) clearInterval(abortPoll);
@@ -793,41 +802,109 @@ createWorker<{ sessionId: string; action: string }>(
 createWorker<HealRequestJob>(
   QUEUES.healRequest,
   async (job) => {
-    const [healRow] = await db
+    const ids = job.data.healRunIds?.length
+      ? job.data.healRunIds
+      : [job.data.healRunId];
+    const rows = await db
       .select()
       .from(healRuns)
-      .where(eq(healRuns.id, job.data.healRunId))
-      .limit(1);
-    if (!healRow) {
-      console.log("[agent] heal row disappeared", job.data.healRunId);
+      .where(inArray(healRuns.id, ids));
+    const terminal = new Set([
+      "completed",
+      "failed",
+      "skipped",
+      "escalated",
+      "awaiting_approval",
+      "verifying",
+    ]);
+    const activeRows = rows.filter((row) => !terminal.has(row.status));
+    if (!activeRows.length) {
+      console.log("[agent] heal batch has no active rows", ids.join(","));
       return;
     }
-    if (["completed", "failed", "skipped", "escalated", "awaiting_approval", "verifying"].includes(healRow.status)) {
-      return;
+    const entry =
+      (activeRows[0]!.entry as "button" | "chat" | undefined) ??
+      job.data.entry ??
+      "button";
+    if (entry === "button") {
+      const text =
+        activeRows.length === 1
+          ? `让 Agent 修复失败用例：${activeRows[0]!.caseKey}`
+          : `让 Agent 修复这次运行失败的 ${activeRows.length} 条用例`;
+      await appendEvent(
+        job.data.sessionId,
+        "user_message",
+        {
+          text,
+          healRunId: activeRows[0]!.id,
+          healBatch: activeRows.length > 1,
+        },
+        "user",
+      ).catch((error) => console.error("[agent] failed to append heal message", error));
     }
-    const prepared = await prepareHeal({
-      projectId: job.data.projectId,
-      executionId: job.data.executionId,
-      caseKey: job.data.caseKey,
-      sessionId: job.data.sessionId,
-      entry: job.data.entry ?? "button",
-      createdBy: job.data.createdBy ?? null,
-      healRunId: healRow.id,
-      healRow,
-    });
-    if (prepared.kind === "ready") {
-      await db
-        .update(healRuns)
-        .set({ status: "running", updatedAt: new Date(), error: null })
-        .where(eq(healRuns.id, prepared.healRunId));
+
+    const readyItems: Array<{ healRunId: string; evidence: HealEvidence }> = [];
+    for (const healRow of activeRows) {
+      try {
+        const prepared = await prepareHeal({
+          projectId: job.data.projectId,
+          executionId: job.data.executionId,
+          caseKey: healRow.caseKey,
+          sessionId: healRow.sessionId ?? job.data.sessionId,
+          entry: (healRow.entry as "button" | "chat" | undefined) ?? entry,
+          createdBy: job.data.createdBy ?? null,
+          healRunId: healRow.id,
+          healRow,
+        });
+        if (prepared.kind === "ready") {
+          await db
+            .update(healRuns)
+            .set({ status: "running", updatedAt: new Date(), error: null })
+            .where(eq(healRuns.id, prepared.healRunId));
+          readyItems.push({
+            healRunId: prepared.healRunId,
+            evidence: prepared.evidence,
+          });
+          console.log(
+            `[agent] heal ${healRow.caseKey} -> ${prepared.classification} (round ${prepared.round})`,
+          );
+          continue;
+        }
+        if (prepared.kind !== "in_progress" && prepared.kind !== "regenerating") {
+          await db
+            .update(healRuns)
+            .set({
+              status: prepared.kind === "budget" ? "escalated" : "skipped",
+              reason: prepared.reason,
+              updatedAt: new Date(),
+            })
+            .where(eq(healRuns.id, healRow.id));
+        }
+        console.log(`[agent] heal ${healRow.caseKey} -> ${prepared.kind}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[agent] heal ${healRow.caseKey} failed`, error);
+        await db
+          .update(healRuns)
+          .set({ status: "failed", error: message, updatedAt: new Date() })
+          .where(eq(healRuns.id, healRow.id))
+          .catch(() => undefined);
+      }
+    }
+
+    if (readyItems.length) {
+      const text =
+        readyItems.length === 1
+          ? formatHealRequest(readyItems[0]!.healRunId, readyItems[0]!.evidence)
+          : formatHealBatchRequest(readyItems);
       await enqueueDurable(db, {
         queueName: QUEUES.agentRun,
         jobName: "agent.run",
         payload: {
           sessionId: job.data.sessionId,
-          text: formatHealRequest(prepared.healRunId, prepared.evidence),
+          text,
           kind: "internal",
-          healRunId: prepared.healRunId,
+          healRunIds: readyItems.map((item) => item.healRunId),
         },
         options: {
           attempts: 1,
@@ -835,24 +912,9 @@ createWorker<HealRequestJob>(
           removeOnFail: { count: 5_000 },
         },
       });
-      console.log(
-        `[agent] heal ${job.data.caseKey} -> ${prepared.classification} (round ${prepared.round})`,
-      );
-      return;
     }
-    if (prepared.kind !== "in_progress" && prepared.kind !== "regenerating") {
-      await db
-        .update(healRuns)
-        .set({
-          status: prepared.kind === "budget" ? "escalated" : "skipped",
-          reason: prepared.reason,
-          updatedAt: new Date(),
-        })
-        .where(eq(healRuns.id, healRow.id));
-    }
-    console.log(`[agent] heal ${job.data.caseKey} -> ${prepared.kind}`);
   },
-  { concurrency: 2 },
+  { concurrency: 1 },
 );
 
 createWorker<AgentRunJob>(

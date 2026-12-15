@@ -29,10 +29,14 @@ export interface AgentRunJob {
   kind?: "user_message" | "pending_result" | "internal";
   /** Set by the heal preparation layer so the run can close its heal_runs row. */
   healRunId?: string;
+  /** Batch heal request: close all heal rows produced by one run-level click. */
+  healRunIds?: string[];
 }
 
 export interface HealRequestJob {
   healRunId: string;
+  /** One run-level "让 Agent 看看" click processes all failed cases as one batch. */
+  healRunIds?: string[];
   sessionId: string;
   projectId: string;
   executionId: string;

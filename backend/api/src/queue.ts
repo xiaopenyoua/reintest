@@ -85,6 +85,7 @@ export async function sendAgentRun(
       text: job.text,
       kind: job.kind,
       healRunId: job.healRunId,
+      healRunIds: job.healRunIds,
     },
     jobId: job.jobId,
     options: JOB_OPTIONS,

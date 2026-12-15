@@ -224,6 +224,59 @@ export function formatHealRequest(
   ].join("\n");
 }
 
+/**
+ * One chat turn for a run-level heal batch. The orchestrator must invoke the
+ * healer once with every case; the healer proposes all revisions in one plan.
+ */
+export function formatHealBatchRequest(
+  items: Array<{ healRunId: string; evidence: HealEvidence }>,
+): string {
+  const first = items[0]!;
+  const payload = {
+    executionId: first.evidence.executionId,
+    count: items.length,
+    cases: items.map((item) => ({
+      healRunId: item.healRunId,
+      caseKey: item.evidence.caseKey,
+      title: item.evidence.title,
+      failure: {
+        class: item.evidence.failureClass,
+        signature: item.evidence.failureSignature,
+        error: item.evidence.failureError,
+        cause: item.evidence.failureCause,
+        fixPrompt: item.evidence.failureFixPrompt,
+      },
+      case: {
+        title: item.evidence.title,
+        goal: item.evidence.goal,
+        steps: item.evidence.steps,
+      },
+      observed: {
+        steps: item.evidence.observedSteps,
+        touches: item.evidence.observedTouches,
+      },
+      previousHeals: item.evidence.previousHeals,
+      verificationFailures: item.evidence.verificationFailures,
+    })),
+    projectMemory: first.evidence.projectMemory.slice(0, 3_000),
+  };
+  return [
+    HEAL_REQUEST_MARKER,
+    "运行页的「让 Agent 看看」触发了这次请求，本次运行共有 " +
+      items.length +
+      " 条失败用例需要 Healer 诊断。",
+    "请只调用一次 run_specialist({role:\"healer\"})，把下面全部用例的证据一起交给它；",
+    "要求 Healer 在一个回合内核准所有用例，并在结束前调用一次 propose_test_plan，",
+    "一次性提交所有需要修订的用例（未修改的用例不要重复提交）。",
+    "不要按用例分别多次调用 Healer。Healer 只能修改自然语言用例，不能修改 Playwright Python 脚本。",
+    "拿到 Healer 结论后，用中文汇总 判定 / 根因 / 建议改动，并说明用户确认计划后会重新生成脚本。",
+    "",
+    "```json",
+    JSON.stringify(payload, null, 2),
+    "```",
+  ].join("\n");
+}
+
 export type HealPrepareResult =
   | {
       kind: "ready";
@@ -289,16 +342,6 @@ export async function prepareHeal(
     throw new Error("用例不属于当前项目");
   }
 
-  const previous = await db
-    .select({ id: healRuns.id, status: healRuns.status })
-    .from(healRuns)
-    .where(
-      and(eq(healRuns.projectId, input.projectId), eq(healRuns.caseKey, input.caseKey)),
-    );
-  const attempted = previous.filter(
-    (row) => row.status !== "skipped" && row.id !== input.healRunId,
-  ).length;
-
   const classification = classifyFailedCase({
     failureClass: evidence.failureClass,
     failureSignature: evidence.failureSignature,
@@ -308,12 +351,38 @@ export async function prepareHeal(
     retried: false,
   });
 
-  if (attempted >= HEAL_MAX_ROUNDS) {
+  // The round budget applies to actual Healer repairs of THIS failed case
+  // result. Generator regenerations (generation_error / syntax_error), skipped
+  // classifications and previously escalated rows must not consume it, and a
+  // different run of the same case starts a fresh budget.
+  const previous = await db
+    .select({
+      id: healRuns.id,
+      status: healRuns.status,
+      classification: healRuns.classification,
+    })
+    .from(healRuns)
+    .where(eq(healRuns.caseResultId, caseResult.id));
+  const attempted = previous.filter(
+    (row) =>
+      row.id !== input.healRunId &&
+      row.classification === "script_issue" &&
+      row.status !== "skipped" &&
+      row.status !== "escalated",
+  ).length;
+
+  if (classification.target === "healer" && attempted >= HEAL_MAX_ROUNDS) {
     const reason = `该用例已尝试修复 ${attempted} 轮，达到上限 ${HEAL_MAX_ROUNDS}，需人工介入。`;
     if (input.healRow) {
       await db
         .update(healRuns)
-        .set({ status: "escalated", reason, classification: classification.classification, updatedAt: new Date() })
+        .set({
+          status: "escalated",
+          reason,
+          round: attempted,
+          classification: classification.classification,
+          updatedAt: new Date(),
+        })
         .where(eq(healRuns.id, input.healRow.id));
     }
     return {
@@ -405,17 +474,6 @@ export async function prepareHeal(
           },
           "system",
         ).catch(() => undefined);
-        if (input.entry === "button") {
-          await appendAgentEvent(
-            input.sessionId,
-            "user_message",
-            {
-              text: `让 Agent 修复失败用例：${input.caseKey}（重新生成脚本并验证）`,
-              healRunId: row.id,
-            },
-            "user",
-          ).catch(() => undefined);
-        }
         return {
           kind: "regenerating",
           healRunId: row.id,
@@ -468,17 +526,6 @@ export async function prepareHeal(
     },
     "system",
   ).catch(() => undefined);
-
-  if (input.entry === "button") {
-    // Render the request in the session chat like a normal user turn, so the
-    // run page and the agent conversation can be viewed side by side.
-    await appendAgentEvent(
-      input.sessionId,
-      "user_message",
-      { text: `让 Agent 修复失败用例：${input.caseKey}`, healRunId: row.id },
-      "user",
-    ).catch(() => undefined);
-  }
 
   await db
     .update(healRuns)
@@ -720,8 +767,13 @@ export async function finalizeHealRunsForSession(
   sessionId: string,
   status: "completed" | "failed",
   error?: string | null,
-  healRunId?: string | null,
+  healRunIds?: string[] | string | null,
 ): Promise<void> {
+  const ids = Array.isArray(healRunIds)
+    ? healRunIds
+    : healRunIds
+      ? [healRunIds]
+      : [];
   const rows = await db
     .select()
     .from(healRuns)
@@ -729,7 +781,7 @@ export async function finalizeHealRunsForSession(
       and(
         eq(healRuns.sessionId, sessionId),
         inArray(healRuns.status, ["queued", "running"]),
-        ...(healRunId ? [eq(healRuns.id, healRunId)] : []),
+        ...(ids.length ? [inArray(healRuns.id, ids)] : []),
       ),
     )
     .catch(() => []);

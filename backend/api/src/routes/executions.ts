@@ -852,6 +852,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       const sessionId = resolvedSession.sessionId;
 
       const caseKeys: string[] = [];
+      const createdHealRuns: Array<{ id: string; caseKey: string }> = [];
       for (const item of pendingCases) {
         const [healRun] = await db
           .insert(healRuns)
@@ -869,12 +870,18 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
           .returning();
         if (!healRun) continue;
         caseKeys.push(item.caseKey);
+        createdHealRuns.push({ id: healRun.id, caseKey: item.caseKey });
+      }
+      if (createdHealRuns.length) {
+        // One run-level click is one batch: one chat message and (when the
+        // healer is needed) one agent turn covering all failed cases.
         await sendHealRequest({
-          healRunId: healRun.id,
+          healRunId: createdHealRuns[0]!.id,
+          healRunIds: createdHealRuns.map((row) => row.id),
           sessionId,
           projectId: found.project.id,
           executionId,
-          caseKey: item.caseKey,
+          caseKey: createdHealRuns[0]!.caseKey,
           entry: "button",
           createdBy: auth.user.id,
         });

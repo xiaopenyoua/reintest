@@ -82,7 +82,7 @@
 | 步骤 | 行为 |
 | --- | --- |
 | 失败分类 | 确定性规则（`packages/shared/src/heal.ts`）：`generation_error`/`syntax_error` → Generator；`environment_issue` → 检查环境；`likely_flaky` → 重跑确认；`product_defect` → 缺陷报告；`case_intent` → 用户确认；其余 → Healer |
-| 轮次预算 | 同一 project + caseKey 最多 `HEAL_MAX_ROUNDS=2` 轮；超出标记 `escalated` |
+| 轮次预算 | 针对**同一条失败结果（caseResultId）**最多 `HEAL_MAX_ROUNDS=2` 个 Healer 回合；只统计 `classification='script_issue'` 且非 `skipped`/`escalated` 的记录，Generator 重生成失败不会消耗 Healer 预算，超出标记 `escalated` |
 | 用例级锁 | `heal_runs_one_active_uq` 保证同一 case result 只有一个 queued/running 修复 |
 | 证据包 | 失败字段、执行步骤、元素触碰、原用例、项目记忆、历史修复 |
 
@@ -130,6 +130,10 @@ Healer 的修复经验以 `proposed` 上下文提案落库，人工确认后进�
 - 运行页「让 Agent 看看」是运行级入口：一次修复该运行所有失败用例；失败区域按
   状态汇总（分析中 / 重新生成并验证 / 待你确认 / 已验证 / 未通过 / 未进入 Healer）
   并给出验证运行入口；修复进行中按钮禁用。
+- 一次点击 = 一个 heal 批次：会话对话里只追加一条消息（如
+  「让 Agent 修复这次运行失败的 6 条用例」）；需要 Healer 时 Orchestrator 只调用
+  一次 Healer，多个用例的修订在同一次 `propose_test_plan` 中提交，对话里只出现
+  一张计划变更卡片，应用后一起重跑变更用例。
 - 设置页新增「上下文」tab，支持新增/编辑/删除/接受/丢弃。
 
 ## 6. 验证
