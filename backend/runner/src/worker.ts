@@ -23,8 +23,7 @@ import {
 import { db, pool } from "./db.js";
 import {
   AuthSetupError,
-  loadEnvironmentVariablesForExecution,
-  loadTestAccountForExecution,
+  loadExecutionAuthContext,
   loginAndCaptureStorageState,
 } from "./auth.js";
 
@@ -344,8 +343,7 @@ async function handleJob(
         ),
       );
 
-    const account = await loadTestAccountForExecution(job.executionId, job.projectId);
-    const environmentVariables = await loadEnvironmentVariablesForExecution(
+    const { account, environmentVariables } = await loadExecutionAuthContext(
       job.executionId,
       job.projectId,
     );

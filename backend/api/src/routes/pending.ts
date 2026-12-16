@@ -133,6 +133,22 @@ async function appendEventTx(
   return updated.lastSeq;
 }
 
+async function loadOwnedPending(
+  tx: Tx,
+  id: string,
+  userId: string,
+): Promise<PendingRow | undefined> {
+  const [row] = await tx
+    .select({ pending: pendingActions })
+    .from(pendingActions)
+    .innerJoin(agentSessions, eq(agentSessions.id, pendingActions.sessionId))
+    .where(
+      and(eq(pendingActions.id, id), eq(agentSessions.userId, userId)),
+    )
+    .limit(1);
+  return row?.pending;
+}
+
 function resumeText(
   pending: PendingRow,
   decision: string,
@@ -507,16 +523,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             )
             .returning();
           if (!executing) {
-            const [current] = await tx
-              .select()
-              .from(pendingActions)
-              .where(
-              and(
-                eq(pendingActions.id, id),
-                eq(agentSessions.userId, auth.user.id),
-              ),
-            )
-              .limit(1);
+            const current = await loadOwnedPending(tx, id, auth.user.id);
             if (!current) return { kind: "not_found" };
             if (current.status === "succeeded") {
               const currentBody = await buildConfirmBody(tx, current, false);
@@ -935,16 +942,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               )
               .limit(1);
             if (existing?.response) {
-              const [current] = await tx
-                .select()
-                .from(pendingActions)
-                .where(
-              and(
-                eq(pendingActions.id, id),
-                eq(agentSessions.userId, auth.user.id),
-              ),
-            )
-                .limit(1);
+              const current = await loadOwnedPending(tx, id, auth.user.id);
               if (current) {
                 return {
                   kind: "already",
@@ -971,16 +969,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             )
             .returning();
           if (!rejected) {
-            const [current] = await tx
-              .select()
-              .from(pendingActions)
-              .where(
-              and(
-                eq(pendingActions.id, id),
-                eq(agentSessions.userId, auth.user.id),
-              ),
-            )
-              .limit(1);
+            const current = await loadOwnedPending(tx, id, auth.user.id);
             if (!current) return { kind: "not_found" };
             if (current.status === "rejected") {
               return {
@@ -1153,16 +1142,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               )
               .limit(1);
             if (existing?.response) {
-              const [current] = await tx
-                .select()
-                .from(pendingActions)
-                .where(
-              and(
-                eq(pendingActions.id, id),
-                eq(agentSessions.userId, auth.user.id),
-              ),
-            )
-                .limit(1);
+              const current = await loadOwnedPending(tx, id, auth.user.id);
               if (current) {
                 return {
                   kind: "already",
@@ -1226,16 +1206,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             )
             .returning();
           if (!confirmed) {
-            const [current] = await tx
-              .select()
-              .from(pendingActions)
-              .where(
-              and(
-                eq(pendingActions.id, id),
-                eq(agentSessions.userId, auth.user.id),
-              ),
-            )
-              .limit(1);
+            const current = await loadOwnedPending(tx, id, auth.user.id);
             if (!current) return { kind: "not_found" };
             if (current.status === "confirmed") {
               return {

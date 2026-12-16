@@ -52,6 +52,7 @@ asyncio.run(main())
 `;
 
 const cache = new Map<string, { at: number; value: string }>();
+const inFlight = new Map<string, Promise<string>>();
 
 export interface GroundingInput {
   credentials: EnvironmentCredentials;
@@ -98,40 +99,48 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
   const key = `${input.credentials.id}|${input.needsLoggedOut ? "anon" : "auth"}|${urls.join("|")}`;
   const cached = cache.get(key);
   if (cached && Date.now() - cached.at < 5 * 60_000) return cached.value;
-  const env: Record<string, string> = {
-    GROUND_URLS: JSON.stringify(urls),
-  };
-  if (!input.needsLoggedOut) {
-    try {
-      env.STORAGE_STATE = await getStorageState(input.credentials);
-    } catch {
-      // The probe still runs logged out; the writer will see the redirect.
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const run = (async () => {
+    const env: Record<string, string> = {
+      GROUND_URLS: JSON.stringify(urls),
+    };
+    if (!input.needsLoggedOut) {
+      try {
+        env.STORAGE_STATE = await getStorageState(input.credentials);
+      } catch {
+        // The probe still runs logged out; the writer will see the redirect.
+      }
     }
-  }
-  const { writeFile, unlink } = await import("node:fs/promises");
-  const path = resolve(tmpdir(), `reintest-ground-${randomUUID()}.py`);
-  await writeFile(path, PROBE, "utf8");
-  try {
-    const result = await runProcess("python3", [path], env, 90_000);
-    if (result.code !== 0) return "";
-    const pages = JSON.parse(result.output.trim()) as Array<Record<string, unknown>>;
-    const evidence = pages
-      .map((page) => {
-        const lines = [
-          `PAGE ${String(page.url ?? "")} · status=${String(page.status ?? "?")} · title=${String(page.title ?? "")}`,
-        ];
-        if (page.error) lines.push(`ERROR ${String(page.error)}`);
-        if (page.text) lines.push(`VISIBLE TEXT:\n${String(page.text).slice(0, 1800)}`);
-        if (page.aria) lines.push(`ARIA:\n${String(page.aria).slice(0, 9000)}`);
-        return lines.join("\n");
-      })
-      .join("\n\n---\n\n")
-      .slice(0, 20_000);
-    cache.set(key, { at: Date.now(), value: evidence });
-    return evidence;
-  } catch {
-    return "";
-  } finally {
-    await unlink(path).catch(() => undefined);
-  }
+    const { writeFile, unlink } = await import("node:fs/promises");
+    const path = resolve(tmpdir(), `reintest-ground-${randomUUID()}.py`);
+    await writeFile(path, PROBE, "utf8");
+    try {
+      const result = await runProcess("python3", [path], env, 90_000);
+      if (result.code !== 0) return "";
+      const pages = JSON.parse(result.output.trim()) as Array<Record<string, unknown>>;
+      const evidence = pages
+        .map((page) => {
+          const lines = [
+            `PAGE ${String(page.url ?? "")} · status=${String(page.status ?? "?")} · title=${String(page.title ?? "")}`,
+          ];
+          if (page.error) lines.push(`ERROR ${String(page.error)}`);
+          if (page.text) lines.push(`VISIBLE TEXT:\n${String(page.text).slice(0, 1800)}`);
+          if (page.aria) lines.push(`ARIA:\n${String(page.aria).slice(0, 9000)}`);
+          return lines.join("\n");
+        })
+        .join("\n\n---\n\n")
+        .slice(0, 20_000);
+      cache.set(key, { at: Date.now(), value: evidence });
+      return evidence;
+    } catch {
+      return "";
+    } finally {
+      await unlink(path).catch(() => undefined);
+    }
+  })().finally(() => {
+    inFlight.delete(key);
+  });
+  inFlight.set(key, run);
+  return run;
 }

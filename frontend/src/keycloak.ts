@@ -53,12 +53,3 @@ export async function authFetch(
   return response;
 }
 
-export function currentUser() {
-  const parsed = keycloak.tokenParsed as
-    | { name?: string; preferred_username?: string; email?: string }
-    | undefined;
-  return {
-    name: parsed?.name ?? parsed?.preferred_username ?? "User",
-    email: parsed?.email ?? "",
-  };
-}

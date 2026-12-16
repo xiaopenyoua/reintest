@@ -8,6 +8,9 @@ export function createDb(connectionString: string) {
     connectionString,
     max: Number.isFinite(max) && max > 0 ? max : 16,
     connectionTimeoutMillis: 15_000,
+    idleTimeoutMillis: 300_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   });
   pool.on("error", (error) => {
     console.error("[db] unexpected idle client error", error);

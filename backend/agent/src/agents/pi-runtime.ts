@@ -17,7 +17,7 @@ import { resolvePiProvider } from "@reintest/runtime-config";
 import { env } from "../env.js";
 import { createPolicyExtension } from "../policy.js";
 import { SandboxBashOperations } from "../sandbox.js";
-import { ensureSessionWorkspace, sessionWorkspaceDir } from "../workspace.js";
+import { ensureSessionWorkspace } from "../workspace.js";
 import { createPlatformTools, selectPlatformTools } from "./tool-catalog.js";
 import { createDelegationTool } from "./delegation-tool.js";
 import { ensurePiModelsFile } from "./pi-models.js";

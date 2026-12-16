@@ -10,7 +10,6 @@ import {
   planVersions,
   plans,
   projects,
-  testCaseSteps,
   testCases,
   testListItems,
   testLists,
@@ -20,14 +19,10 @@ import { db } from "../db.js";
 import { logAudit } from "../audit.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { dispatchCases } from "../run-dispatch.js";
+import { normalizePriority } from "../plan-cases.js";
 import { teamActor } from "../team/actor.js";
 import { syncExecutionNow } from "../team/dispatcher.js";
 
-function normalizePriority(value: string | null | undefined): string | null | undefined {
-  if (!value) return value;
-  const map: Record<string, string> = { P0: "High", P1: "Medium", P2: "Low" };
-  return map[value] ?? value;
-}
 
 const CreateListBody = Type.Object({
   workspaceId: Type.String({ format: "uuid" }),
@@ -924,6 +919,3 @@ export async function testListRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-function freshSuffix(): string {
-  return randomUUID();
-}

@@ -254,8 +254,6 @@ function DispatchEdge(props: EdgeProps) {
 const nodeTypes = { dispatch: DispatchNode };
 const edgeTypes = { dispatch: DispatchEdge };
 
-export const dispatchNodeTypes = nodeTypes;
-export const dispatchEdgeTypes = edgeTypes;
 
 function graphFor(parsed: ParsedDispatch, now: number) {
   const runs = parsed.order
@@ -367,7 +365,8 @@ export function AgentDispatchPanel({
   };
   const [openTools, setOpenTools] = useState<Record<string, boolean>>({});
   const [now, setNow] = useState(() => Date.now());
-  const { nodes, edges, root, row, visible } = graphFor(parsed, now);
+  const graph = useMemo(() => graphFor(parsed, now), [parsed, now]);
+  const { nodes, edges, root, row, visible } = graph;
   const hasRunning = visible.some(
     (run) =>
       run.status === "running" ||

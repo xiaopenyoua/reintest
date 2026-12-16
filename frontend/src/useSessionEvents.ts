@@ -40,6 +40,7 @@ export function useSessionEvents(sessionId: string | undefined): SessionEvent[] 
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
 
+            const incoming: SessionEvent[] = [];
             let boundary = buffer.indexOf("\n\n");
             while (boundary >= 0) {
               const block = buffer.slice(0, boundary);
@@ -56,13 +57,24 @@ export function useSessionEvents(sessionId: string | undefined): SessionEvent[] 
               try {
                 const event = JSON.parse(data) as SessionEvent;
                 cursor = Math.max(cursor, event.seq);
-                setEvents((previous) => {
-                  if (previous.some((item) => item.seq === event.seq)) return previous;
-                  return [...previous, event].sort((a, b) => a.seq - b.seq);
-                });
+                incoming.push(event);
               } catch {
                 // Ignore malformed keepalive/partial frames.
               }
+            }
+            if (incoming.length) {
+              setEvents((previous) => {
+                const seen = new Set(previous.map((item) => item.seq));
+                const fresh = incoming.filter((item) => !seen.has(item.seq));
+                if (!fresh.length) return previous;
+                const lastSeq = previous[previous.length - 1]?.seq ?? -1;
+                const appended = fresh.every(
+                  (item, index) =>
+                    item.seq > lastSeq && (index === 0 || item.seq > fresh[index - 1]!.seq),
+                );
+                const next = [...previous, ...fresh];
+                return appended ? next : next.sort((a, b) => a.seq - b.seq);
+              });
             }
           }
         } catch (error) {

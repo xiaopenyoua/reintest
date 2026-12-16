@@ -37,6 +37,8 @@ export interface HealRequestJob {
   healRunId: string;
   /** One run-level "让 Agent 看看" click processes all failed cases as one batch. */
   healRunIds?: string[];
+  /** Budget scope for this click/request; a new click gets a new key. */
+  budgetKey?: string;
   sessionId: string;
   projectId: string;
   executionId: string;

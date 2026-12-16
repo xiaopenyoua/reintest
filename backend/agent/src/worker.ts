@@ -16,7 +16,6 @@ import {
   pendingActions,
   projects,
   repoSnapshots,
-  testCaseSteps,
   testCases,
 } from "@reintest/db";
 import { PENDING_RESULT_MARKER } from "@reintest/shared";
@@ -63,6 +62,7 @@ interface AgentRunJob {
 interface HealRequestJob {
   healRunId: string;
   healRunIds?: string[];
+  budgetKey?: string;
   sessionId: string;
   projectId: string;
   executionId: string;
@@ -843,6 +843,7 @@ createWorker<HealRequestJob>(
       ).catch((error) => console.error("[agent] failed to append heal message", error));
     }
 
+    const budgetKey = job.data.budgetKey ?? randomUUID();
     const readyItems: Array<{ healRunId: string; evidence: HealEvidence }> = [];
     for (const healRow of activeRows) {
       try {
@@ -855,6 +856,7 @@ createWorker<HealRequestJob>(
           createdBy: job.data.createdBy ?? null,
           healRunId: healRow.id,
           healRow,
+          budgetKey,
         });
         if (prepared.kind === "ready") {
           await db

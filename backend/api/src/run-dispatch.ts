@@ -11,6 +11,7 @@ import {
 } from "@reintest/db";
 import { db } from "./db.js";
 import { sendExecutionRun } from "./queue.js";
+import { groupStepsByCase } from "./plan-cases.js";
 import {
   classifyExecutionClasses,
   type ExecutionClassMetadata,
@@ -96,6 +97,22 @@ export async function dispatchCases(
     .returning();
   if (!execution) return { execution: null, warning: null };
 
+  const insertedResults = await db
+    .insert(executionCaseResults)
+    .values(
+      planCases.map((testCase) => ({
+        executionId: execution.id,
+        caseKey: testCase.caseKey,
+        status: "pending" as const,
+      })),
+    )
+    .returning({
+      id: executionCaseResults.id,
+      caseKey: executionCaseResults.caseKey,
+    });
+  const resultByKey = new Map(
+    insertedResults.map((row) => [row.caseKey, row.id]),
+  );
   const enqueued: Array<{
     caseKey: string;
     resultId: string;
@@ -104,32 +121,37 @@ export async function dispatchCases(
     generatedCode: string | null;
   }> = [];
   for (const testCase of planCases) {
-    const [caseResult] = await db
-      .insert(executionCaseResults)
-      .values({
-        executionId: execution.id,
-        caseKey: testCase.caseKey,
-        status: "pending",
-      })
-      .returning();
-    if (caseResult) {
-      enqueued.push({
-        caseKey: testCase.caseKey,
-        resultId: caseResult.id,
-        testCaseId: testCase.id,
-        runSettings: testCase.runSettings ?? null,
-        generatedCode: testCase.generatedCode ?? null,
-      });
-    }
+    const resultId = resultByKey.get(testCase.caseKey);
+    if (!resultId) continue;
+    enqueued.push({
+      caseKey: testCase.caseKey,
+      resultId,
+      testCaseId: testCase.id,
+      runSettings: testCase.runSettings ?? null,
+      generatedCode: testCase.generatedCode ?? null,
+    });
   }
+  const stepRows = planCases.length
+    ? await db
+        .select({
+          testCaseId: testCaseSteps.testCaseId,
+          type: testCaseSteps.type,
+          description: testCaseSteps.description,
+        })
+        .from(testCaseSteps)
+        .where(
+          inArray(
+            testCaseSteps.testCaseId,
+            planCases.map((testCase) => testCase.id),
+          ),
+        )
+        .orderBy(testCaseSteps.stepIndex)
+    : [];
+  const stepsByCase = groupStepsByCase(stepRows);
 
   let warning: string | null = null;
   for (const item of enqueued) {
-    const steps = await db
-      .select()
-      .from(testCaseSteps)
-      .where(eq(testCaseSteps.testCaseId, item.testCaseId))
-      .orderBy(testCaseSteps.stepIndex);
+    const steps = stepsByCase.get(item.testCaseId) ?? [];
     try {
       await sendExecutionRun({
         executionId: execution.id,
@@ -138,7 +160,7 @@ export async function dispatchCases(
         caseKey: item.caseKey,
         baseUrl: environment?.baseUrl ?? "",
         runSettings: item.runSettings,
-        steps: steps.map((step) => ({ type: step.type, description: step.description })),
+        steps,
         scriptMode: Boolean(item.generatedCode),
         code: item.generatedCode ?? undefined,
       });
@@ -249,6 +271,40 @@ export async function dispatchCasesWithCodegen(
     .returning();
   if (!execution) return { ok: false, error: "no_matching_cases" };
 
+  const insertedResults = await db
+    .insert(executionCaseResults)
+    .values(
+      planCases.map((testCase) => ({
+        executionId: execution.id,
+        caseKey: testCase.caseKey,
+        status: "pending" as const,
+      })),
+    )
+    .returning({
+      id: executionCaseResults.id,
+      caseKey: executionCaseResults.caseKey,
+    });
+  const resultByKey = new Map(
+    insertedResults.map((row) => [row.caseKey, row.id]),
+  );
+  const stepRows = planCases.length
+    ? await db
+        .select({
+          testCaseId: testCaseSteps.testCaseId,
+          type: testCaseSteps.type,
+          description: testCaseSteps.description,
+        })
+        .from(testCaseSteps)
+        .where(
+          inArray(
+            testCaseSteps.testCaseId,
+            planCases.map((testCase) => testCase.id),
+          ),
+        )
+        .orderBy(testCaseSteps.stepIndex)
+    : [];
+  const stepsByCase = groupStepsByCase(stepRows);
+
   const created: Array<{
     caseKey: string;
     resultId: string;
@@ -259,28 +315,16 @@ export async function dispatchCasesWithCodegen(
     steps: Array<{ type: string; description: string }>;
   }> = [];
   for (const testCase of planCases) {
-    const [caseResult] = await db
-      .insert(executionCaseResults)
-      .values({
-        executionId: execution.id,
-        caseKey: testCase.caseKey,
-        status: "pending",
-      })
-      .returning();
-    if (!caseResult) continue;
-    const steps = await db
-      .select()
-      .from(testCaseSteps)
-      .where(eq(testCaseSteps.testCaseId, testCase.id))
-      .orderBy(testCaseSteps.stepIndex);
+    const resultId = resultByKey.get(testCase.caseKey);
+    if (!resultId) continue;
     created.push({
       caseKey: testCase.caseKey,
-      resultId: caseResult.id,
+      resultId,
       testCaseId: testCase.id,
       categorySlug: testCase.categorySlug,
       title: testCase.title,
       runSettings: testCase.runSettings ?? null,
-      steps: steps.map((step) => ({ type: step.type, description: step.description })),
+      steps: stepsByCase.get(testCase.id) ?? [],
     });
   }
 

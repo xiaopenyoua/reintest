@@ -10,6 +10,7 @@
     "check:session-acl": "tsx scripts/check-session-acl.ts",
     "test:skill": "tsx scripts/run-skill-regression.ts",
     "test:team": "tsx --test src/team/errors.test.ts",
+    "test:plan": "tsx --test src/plan-cases.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -511,6 +511,8 @@ export const healRuns = pgTable(
     classification: text("classification"),
     reason: text("reason"),
     round: integer("round").notNull().default(0),
+    /** One run-page click or one chat turn: Healer round limits apply inside it only. */
+    budgetKey: text("budget_key"),
     planVersionId: uuid("plan_version_id").references(() => planVersions.id, {
       onDelete: "set null",
     }),
@@ -528,6 +530,7 @@ export const healRuns = pgTable(
   (t) => [
     index("heal_runs_project_case_idx").on(t.projectId, t.caseKey),
     index("heal_runs_case_result_idx").on(t.caseResultId),
+    index("heal_runs_budget_case_idx").on(t.budgetKey, t.caseResultId),
     uniqueIndex("heal_runs_one_active_uq")
       .on(t.caseResultId)
       .where(sql`"status" in ('queued', 'running', 'verifying', 'awaiting_approval')`),

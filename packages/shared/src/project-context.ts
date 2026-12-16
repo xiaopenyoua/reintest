@@ -63,29 +63,8 @@ export interface ProjectContextEntry {
   updatedAt: string;
 }
 
-export interface CreateProjectContextRequest {
-  category: ProjectContextCategory;
-  title: string;
-  content: string;
-  status?: ProjectContextStatus;
-}
 
-export interface UpdateProjectContextRequest {
-  category?: ProjectContextCategory;
-  title?: string;
-  content?: string;
-  status?: ProjectContextStatus;
-  expectedVersion?: number;
-}
 
-export function isProjectContextCategory(
-  value: unknown,
-): value is ProjectContextCategory {
-  return (
-    typeof value === "string" &&
-    (PROJECT_CONTEXT_CATEGORIES as readonly string[]).includes(value)
-  );
-}
 
 /** Only active entries reach the model. */
 export type ProjectContextPromptEntry = Pick<

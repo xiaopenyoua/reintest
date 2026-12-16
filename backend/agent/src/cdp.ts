@@ -377,11 +377,3 @@ export async function captureScreenshot(
   const { writeFile } = await import("node:fs/promises");
   await writeFile(path, Buffer.from(result.data, "base64"));
 }
-
-export async function setCookies(
-  connection: CdpConnection,
-  target: CdpTarget,
-  cookies: Array<Record<string, unknown>>,
-): Promise<void> {
-  await connection.send("Network.setCookies", { cookies }, target.sessionId);
-}

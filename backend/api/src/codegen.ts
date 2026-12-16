@@ -332,6 +332,3 @@ export async function generatePlaywrightCode(input: CodegenInput): Promise<strin
   );
 }
 
-export function testFunctionSlug(caseKey: string, title: string): string {
-  return slug(caseKey || title);
-}

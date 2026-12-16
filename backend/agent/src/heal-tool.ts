@@ -5,6 +5,7 @@ import {
   agentSessions,
   executionCaseResults,
   executions,
+  sessionEvents,
 } from "@reintest/db";
 import { db } from "./db.js";
 import { prepareHeal } from "./heal.js";
@@ -93,6 +94,17 @@ export function createRequestHealTool(sessionId: string): ToolDefinition<typeof 
         } as never;
       }
 
+      const [turn] = await db
+        .select({ seq: sessionEvents.seq })
+        .from(sessionEvents)
+        .where(
+          and(
+            eq(sessionEvents.sessionId, sessionId),
+            eq(sessionEvents.type, "run_started"),
+          ),
+        )
+        .orderBy(desc(sessionEvents.seq))
+        .limit(1);
       const prepared = await prepareHeal({
         projectId: session.projectId,
         executionId: latest.id,
@@ -100,6 +112,7 @@ export function createRequestHealTool(sessionId: string): ToolDefinition<typeof 
         sessionId,
         entry: "chat",
         createdBy: session.userId,
+        budgetKey: `chat:${sessionId}:${turn?.seq ?? 0}`,
       });
 
       if (prepared.kind !== "ready") {

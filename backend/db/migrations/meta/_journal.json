@@ -183,6 +183,13 @@
       "when": 1797400200000,
       "tag": "0026_heal_approval",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797400300000,
+      "tag": "0027_heal_budget_key",
+      "breakpoints": true
     }
   ]
 }

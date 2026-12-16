@@ -97,7 +97,6 @@ const NODE_W = 500;
 const NODE_X = 420;
 const NODE_X_RUN = NODE_X + NODE_W + 110;
 const ROOT_X = 36;
-const ROOT_W = 360;
 const ROW_TOP = 24;
 const ROW_PITCH = 275;
 const MIN_SCALE = 0.18;

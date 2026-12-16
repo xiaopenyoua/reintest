@@ -82,7 +82,7 @@
 | 步骤 | 行为 |
 | --- | --- |
 | 失败分类 | 确定性规则（`packages/shared/src/heal.ts`）：`generation_error`/`syntax_error` → Generator；`environment_issue` → 检查环境；`likely_flaky` → 重跑确认；`product_defect` → 缺陷报告；`case_intent` → 用户确认；其余 → Healer |
-| 轮次预算 | 针对**同一条失败结果（caseResultId）**最多 `HEAL_MAX_ROUNDS=2` 个 Healer 回合；只统计 `classification='script_issue'` 且非 `skipped`/`escalated` 的记录，Generator 重生成失败不会消耗 Healer 预算，超出标记 `escalated` |
+| 轮次预算 | 仅在**一次修复请求内**生效（`budget_key`：一次运行页点击批次，或一条聊天消息对应的 `run_started` turn），同一 `caseResultId + budget_key` 最多 `HEAL_MAX_ROUNDS=2` 个 Healer 回合；只统计 `classification='script_issue'` 记录的最大 `round`。新点击、新消息或新会话都会开启新的预算；Generator 重生成失败不消耗 Healer 预算；超出仅标记本请求的 `escalated` |
 | 用例级锁 | `heal_runs_one_active_uq` 保证同一 case result 只有一个 queued/running 修复 |
 | 证据包 | 失败字段、执行步骤、元素触碰、原用例、项目记忆、历史修复 |
 

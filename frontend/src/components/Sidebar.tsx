@@ -5,7 +5,6 @@ import {
   BookOpen,
   Check,
   ChevronsUpDown,
-  Cookie,
   CalendarClock,
   ChevronDown,
   ChevronLeft,
@@ -26,8 +25,6 @@ import {
   Sun,
   Trash2,
   User,
-  UserPlus,
-  Users,
 } from "lucide-react";
 import type { SessionRow } from "../data/mock";
 import { useNavigate } from "react-router-dom";
@@ -75,7 +72,6 @@ interface SidebarProps {
   onNavTop?: (
     key: "getStarted" | "home" | "testLists" | "testSchedules" | "settings",
   ) => void;
-  onUnavailable?: (label: string) => void;
   workspaces?: Array<{ workspaceId: string; name: string; role: string }>;
   activeWorkspaceId?: string | null;
   onSwitchWorkspace?: (workspaceId: string) => void;
@@ -149,7 +145,6 @@ export function Sidebar({
   onTestRuns,
   onNav,
   onProfile,
-  onUnavailable,
   workspaces = [],
   activeWorkspaceId,
   onSwitchWorkspace,

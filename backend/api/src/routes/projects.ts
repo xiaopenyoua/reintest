@@ -7,7 +7,6 @@ import {
   auditEvents,
   environments,
   executionCaseResults,
-  executionTouches,
   executions,
   healRuns,
   memberships,
@@ -16,7 +15,6 @@ import {
   projectContext,
   projects,
   repoSnapshots,
-  resultSteps,
   secrets,
   testCaseSteps,
   testCases,
@@ -34,11 +32,16 @@ import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import { db } from "../db.js";
 import { logAudit } from "../audit.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
-import { dispatchCases, dispatchCasesWithCodegen } from "../run-dispatch.js";
+import { dispatchCasesWithCodegen } from "../run-dispatch.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { buildRepoSnapshot } from "../gitea.js";
 import { sendCodegenRun } from "../queue.js";
-import { buildExecutionChains, classifyExecutionClasses } from "../scheduling.js";
+import { classifyExecutionClasses } from "../scheduling.js";
+import {
+  diffPlanCases,
+  groupStepsByCase,
+  normalizePriority,
+} from "../plan-cases.js";
 import { isApiKeyRequest, teamActor } from "../team/actor.js";
 import { syncProjectsForWorkspace } from "../team/projection.js";
 import {
@@ -75,22 +78,6 @@ const ApplyPlanBody = Type.Object({
 const RejectPlanBody = Type.Object({
   planVersionId: Type.String({ format: "uuid" }),
 });
-
-function normalizePriority(value: string | null | undefined): string | null | undefined {
-  if (!value) return value;
-  const map: Record<string, string> = {
-    P0: "High",
-    P1: "Medium",
-    P2: "Low",
-    high: "High",
-    medium: "Medium",
-    low: "Low",
-    高: "High",
-    中: "Medium",
-    低: "Low",
-  };
-  return map[value] ?? value;
-}
 
 function toSummary(row: typeof projects.$inferSelect): ProjectSummary {
   return {
@@ -177,17 +164,54 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       .orderBy(desc(projects.updatedAt));
 
     const projectIds = rows.map((row) => row.id);
-    const latestRuns = projectIds.length
-      ? await db
-          .select({
-            id: executions.id,
-            projectId: executions.projectId,
-            createdAt: executions.createdAt,
-          })
-          .from(executions)
-          .where(inArray(executions.projectId, projectIds))
-          .orderBy(desc(executions.createdAt))
-      : [];
+    const creatorIds = [...new Set(rows.map((row) => row.createdBy).filter(Boolean))] as string[];
+    const [latestRuns, creatorRows, caseCountRows, runCountRows] = await Promise.all([
+      projectIds.length
+        ? db
+            .select({
+              id: executions.id,
+              projectId: executions.projectId,
+              createdAt: executions.createdAt,
+            })
+            .from(executions)
+            .where(inArray(executions.projectId, projectIds))
+            .orderBy(desc(executions.createdAt))
+        : Promise.resolve([]),
+      creatorIds.length
+        ? db
+            .select({ id: users.id, name: users.name, email: users.email })
+            .from(users)
+            .where(inArray(users.id, creatorIds))
+        : Promise.resolve([]),
+      projectIds.length
+        ? db
+            .select({
+              projectId: plans.projectId,
+              count: sql<number>`count(*)::int`,
+            })
+            .from(testCases)
+            .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
+            .innerJoin(plans, eq(plans.id, planVersions.planId))
+            .where(
+              and(
+                inArray(plans.projectId, projectIds),
+                eq(planVersions.status, "applied"),
+                eq(planVersions.version, plans.activeVersion),
+              ),
+            )
+            .groupBy(plans.projectId)
+        : Promise.resolve([]),
+      projectIds.length
+        ? db
+            .select({
+              projectId: executions.projectId,
+              count: sql<number>`count(*)::int`,
+            })
+            .from(executions)
+            .where(inArray(executions.projectId, projectIds))
+            .groupBy(executions.projectId)
+        : Promise.resolve([]),
+    ]);
     const latestByProject = new Map<string, { id: string; createdAt: Date }>();
     for (const run of latestRuns) {
       if (!latestByProject.has(run.projectId)) {
@@ -212,15 +236,14 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       bucket[row.status] = Number(row.count);
       countsByExecution.set(row.executionId, bucket);
     }
-    const creatorIds = [...new Set(rows.map((row) => row.createdBy).filter(Boolean))] as string[];
-    const creators = creatorIds.length
-      ? await db
-          .select({ id: users.id, name: users.name, email: users.email })
-          .from(users)
-          .where(inArray(users.id, creatorIds))
-      : [];
     const creatorName = new Map(
-      creators.map((row) => [row.id, row.name ?? row.email ?? null]),
+      creatorRows.map((row) => [row.id, row.name ?? row.email ?? null]),
+    );
+    const caseCountByProject = new Map(
+      caseCountRows.map((row) => [row.projectId, Number(row.count)]),
+    );
+    const runCountByProject = new Map(
+      runCountRows.map((row) => [row.projectId, Number(row.count)]),
     );
 
     return rows.map((row) => {
@@ -234,6 +257,8 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         latestFailed: bucket.failed ?? 0,
         latestTotal: Object.values(bucket).reduce((sum, value) => sum + value, 0),
         lastRunAt: latest?.createdAt.toISOString() ?? null,
+        caseCount: caseCountByProject.get(row.id) ?? 0,
+        runCount: runCountByProject.get(row.id) ?? 0,
       };
     });
   });
@@ -1551,68 +1576,6 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true, cases: prepared.length };
   });
 
-  app.post("/v1/projects/:projectId/plan/categories", async (request, reply) => {
-    const auth = request.auth!;
-    const { projectId } = request.params as { projectId: string };
-    const body = (request.body ?? {}) as { name?: string; slug?: string };
-    const name = body.name?.trim();
-    if (!name) return reply.code(400).send({ error: "name_required" });
-    const project = await findProjectForUser(projectId, auth.user.id);
-    if (!project) return reply.code(404).send({ error: "not_found" });
-    const membership = requireWorkspaceRole(auth, project.workspaceId, [
-      "owner",
-      "admin",
-      "member",
-    ]);
-    if (!membership) return reply.code(403).send({ error: "forbidden" });
-
-    const [plan] = await db
-      .select()
-      .from(plans)
-      .where(eq(plans.projectId, projectId))
-      .limit(1);
-    if (!plan) return reply.code(404).send({ error: "no_plan" });
-    const versions = await db
-      .select()
-      .from(planVersions)
-      .where(eq(planVersions.planId, plan.id))
-      .orderBy(desc(planVersions.version))
-      .limit(5);
-    const active =
-      versions.find(
-        (version) =>
-          version.version === plan.activeVersion && version.status === "applied",
-      ) ?? versions[0];
-    if (!active) return reply.code(404).send({ error: "no_plan" });
-
-    const slug =
-      body.slug?.trim() ||
-      `${name
-        .toLowerCase()
-        .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "usecase"}-${randomUUID().slice(0, 4)}`;
-    const strategy = (active.strategy ?? {}) as {
-      categories?: Array<{ slug: string; name: string; caseKeys?: string[] }>;
-    };
-    const categories = [...(strategy.categories ?? [])];
-    if (!categories.some((category) => category.slug === slug)) {
-      categories.push({ slug, name, caseKeys: [] });
-    }
-    await db
-      .update(planVersions)
-      .set({ strategy: { ...strategy, categories } })
-      .where(eq(planVersions.id, active.id));
-
-    void logAudit({
-      workspaceId: project.workspaceId,
-      actorId: auth.user.id,
-      action: "plan.usecase_added",
-      resource: projectId,
-      metadata: { name, slug },
-    });
-    return reply.code(201).send({ ok: true, slug, name });
-  });
-
   app.get("/v1/projects/:projectId/plan", async (request, reply) => {
     const auth = request.auth!;
     const { projectId } = request.params as { projectId: string };
@@ -1661,94 +1624,75 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       return { planVersionId: null, version: 0, status: "none", strategy: null, cases: [] };
     }
 
-    const cases = await db
-      .select()
-      .from(testCases)
-      .where(eq(testCases.planVersionId, selected.id))
-      .limit(100);
-
-    const signature = async (versionId: string) => {
-      const rows = await db
-        .select()
+    const previousVersionId =
+      selected.status === "proposed" && active && active.id !== selected.id
+        ? active.id
+        : null;
+    const [cases, previousCases] = await Promise.all([
+      db
+        .select({
+          id: testCases.id,
+          caseKey: testCases.caseKey,
+          slug: testCases.slug,
+          title: testCases.title,
+          description: testCases.description,
+          priority: testCases.priority,
+          categorySlug: testCases.categorySlug,
+          runSettings: testCases.runSettings,
+          isIntegration: testCases.isIntegration,
+        })
         .from(testCases)
-        .where(eq(testCases.planVersionId, versionId))
-        .limit(100);
-      const map = new Map<string, string>();
-      for (const row of rows) {
-        const steps = await db
+        .where(eq(testCases.planVersionId, selected.id))
+        .limit(100),
+      previousVersionId
+        ? db
+            .select({
+              id: testCases.id,
+              caseKey: testCases.caseKey,
+              title: testCases.title,
+              priority: testCases.priority,
+              description: testCases.description,
+            })
+            .from(testCases)
+            .where(eq(testCases.planVersionId, previousVersionId))
+            .limit(100)
+        : Promise.resolve(null),
+    ]);
+
+    const caseIds = [
+      ...new Set([...cases, ...(previousCases ?? [])].map((row) => row.id)),
+    ];
+    const stepRows = caseIds.length
+      ? await db
           .select({
+            testCaseId: testCaseSteps.testCaseId,
             type: testCaseSteps.type,
             description: testCaseSteps.description,
           })
           .from(testCaseSteps)
-          .where(eq(testCaseSteps.testCaseId, row.id))
-          .orderBy(testCaseSteps.stepIndex);
-        map.set(
-          row.caseKey,
-          JSON.stringify({
-            title: row.title,
-            priority: row.priority,
-            description: row.description,
-            steps,
-          }),
-        );
-      }
-      return map;
-    };
-    let diff: {
-      added: number;
-      changed: number;
-      removed: number;
-      unchanged: number;
-      removedKeys: string[];
-    } | null = null;
-    const changeByKey = new Map<string, "added" | "changed" | "unchanged">();
-    if (selected.status === "proposed" && active && active.id !== selected.id) {
-      const previous = await signature(active.id);
-      const next = await signature(selected.id);
-      const removedKeys = [...previous.keys()].filter((key) => !next.has(key));
-      let added = 0;
-      let changed = 0;
-      let unchanged = 0;
-      for (const [key, value] of next) {
-        if (!previous.has(key)) {
-          added += 1;
-          changeByKey.set(key, "added");
-        } else if (previous.get(key) !== value) {
-          changed += 1;
-          changeByKey.set(key, "changed");
-        } else {
-          unchanged += 1;
-          changeByKey.set(key, "unchanged");
-        }
-      }
-      diff = { added, changed, removed: removedKeys.length, unchanged, removedKeys };
-      for (const key of removedKeys) changeByKey.set(key, "unchanged");
+          .where(inArray(testCaseSteps.testCaseId, caseIds))
+          .orderBy(testCaseSteps.stepIndex)
+      : [];
+    const stepsByCase = groupStepsByCase(stepRows);
+
+    let diff: ReturnType<typeof diffPlanCases>["diff"] | null = null;
+    let changeByKey = new Map<string, "added" | "changed" | "unchanged">();
+    if (previousCases) {
+      ({ diff, changeByKey } = diffPlanCases(previousCases, cases, stepsByCase));
     }
 
-    const resultCases = [];
-    for (const testCase of cases) {
-      const steps = await db
-        .select()
-        .from(testCaseSteps)
-        .where(eq(testCaseSteps.testCaseId, testCase.id))
-        .orderBy(testCaseSteps.stepIndex);
-      resultCases.push({
-        caseKey: testCase.caseKey,
-        slug: testCase.slug,
-        title: testCase.title,
-        description: testCase.description,
-        priority: normalizePriority(testCase.priority),
-        categorySlug: testCase.categorySlug,
-        runSettings: testCase.runSettings ?? null,
-        isIntegration: testCase.isIntegration,
-        change: changeByKey.get(testCase.caseKey) ?? null,
-        steps: steps.map((step) => ({
-          type: step.type,
-          description: step.description,
-        })),
-      });
-    }
+    const resultCases = cases.map((testCase) => ({
+      caseKey: testCase.caseKey,
+      slug: testCase.slug,
+      title: testCase.title,
+      description: testCase.description,
+      priority: normalizePriority(testCase.priority),
+      categorySlug: testCase.categorySlug,
+      runSettings: testCase.runSettings ?? null,
+      isIntegration: testCase.isIntegration,
+      change: changeByKey.get(testCase.caseKey) ?? null,
+      steps: stepsByCase.get(testCase.id) ?? [],
+    }));
 
     return {
       planVersionId: selected.id,
@@ -1786,44 +1730,62 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       ) ?? versions[0];
     if (!active) return { cases: [], lastRunAt: null };
 
-    const caseRows = await db
-      .select({
-        id: testCases.id,
-        caseKey: testCases.caseKey,
-        title: testCases.title,
-        description: testCases.description,
-        priority: testCases.priority,
-        categorySlug: testCases.categorySlug,
-        codeGeneratedAt: testCases.codeGeneratedAt,
-      })
-      .from(testCases)
-      .where(eq(testCases.planVersionId, active.id))
-      .limit(200);
-
-    const [latestRun] = await db
-      .select()
-      .from(executions)
-      .where(eq(executions.projectId, projectId))
-      .orderBy(desc(executions.createdAt))
-      .limit(1);
-    const recentRuns = await db
-      .select({ id: executions.id })
-      .from(executions)
-      .where(eq(executions.projectId, projectId))
-      .orderBy(desc(executions.createdAt))
-      .limit(20);
+    const [caseRows, recentRuns] = await Promise.all([
+      db
+        .select({
+          id: testCases.id,
+          caseKey: testCases.caseKey,
+          title: testCases.title,
+          description: testCases.description,
+          priority: testCases.priority,
+          categorySlug: testCases.categorySlug,
+          codeGeneratedAt: testCases.codeGeneratedAt,
+        })
+        .from(testCases)
+        .where(eq(testCases.planVersionId, active.id))
+        .limit(200),
+      db
+        .select({ id: executions.id, createdAt: executions.createdAt })
+        .from(executions)
+        .where(eq(executions.projectId, projectId))
+        .orderBy(desc(executions.createdAt))
+        .limit(20),
+    ]);
     const recentRunOrder = new Map(recentRuns.map((run, index) => [run.id, index]));
-    const results = recentRuns.length
-      ? await db
-          .select()
-          .from(executionCaseResults)
-          .where(
-            inArray(
-              executionCaseResults.executionId,
-              recentRuns.map((run) => run.id),
-            ),
-          )
-      : [];
+    const [results, stepRows] = await Promise.all([
+      recentRuns.length
+        ? db
+            .select({
+              executionId: executionCaseResults.executionId,
+              caseKey: executionCaseResults.caseKey,
+              status: executionCaseResults.status,
+              updatedAt: executionCaseResults.updatedAt,
+            })
+            .from(executionCaseResults)
+            .where(
+              inArray(
+                executionCaseResults.executionId,
+                recentRuns.map((run) => run.id),
+              ),
+            )
+        : Promise.resolve([]),
+      caseRows.length
+        ? db
+            .select({
+              testCaseId: testCaseSteps.testCaseId,
+              type: testCaseSteps.type,
+              description: testCaseSteps.description,
+            })
+            .from(testCaseSteps)
+            .where(
+              inArray(
+                testCaseSteps.testCaseId,
+                caseRows.map((row) => row.id),
+              ),
+            )
+            .orderBy(testCaseSteps.stepIndex)
+        : Promise.resolve([]),
+    ]);
     results.sort((left, right) => {
       const runDiff =
         (recentRunOrder.get(left.executionId) ?? 999) -
@@ -1842,28 +1804,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         } | null)?.categories ?? []
       ).map((category) => [category.slug, category.name]),
     );
-
-    const stepRows = caseRows.length
-      ? await db
-          .select()
-          .from(testCaseSteps)
-          .where(
-            inArray(
-              testCaseSteps.testCaseId,
-              caseRows.map((row) => row.id),
-            ),
-          )
-          .orderBy(testCaseSteps.stepIndex)
-      : [];
-    const stepsByCase = new Map<string, Array<{ type: string; description: string }>>();
-    for (const step of stepRows) {
-      const bucket = stepsByCase.get(step.testCaseId) ?? [];
-      bucket.push({ type: step.type, description: step.description });
-      stepsByCase.set(step.testCaseId, bucket);
-    }
+    const stepsByCase = groupStepsByCase(stepRows);
 
     return {
-      lastRunAt: latestRun?.createdAt.toISOString() ?? null,
+      lastRunAt: recentRuns[0]?.createdAt.toISOString() ?? null,
       cases: caseRows.map((testCase) => ({
         caseKey: testCase.caseKey,
         title: testCase.title,

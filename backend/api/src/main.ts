@@ -146,4 +146,10 @@ await startQueue();
 await registerScheduleTick(async () => {
   await tickSchedules();
 });
+// Warm a few connections so the first user request does not pay connection setup.
+void Promise.all(
+  Array.from({ length: Math.min(4, Number(process.env.PG_POOL_MAX ?? 16) || 16) }, () =>
+    pool.query("select 1").catch(() => undefined),
+  ),
+);
 await app.listen({ host: "0.0.0.0", port: env.port });

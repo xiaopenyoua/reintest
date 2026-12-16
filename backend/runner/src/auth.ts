@@ -59,16 +59,23 @@ export function stringifyEnvironmentVariables(
   return out;
 }
 
-export async function loadTestAccountForExecution(
+export interface ExecutionAuthContext {
+  account: TestAccount | null;
+  environmentVariables: Record<string, string>;
+}
+
+export async function loadExecutionAuthContext(
   executionId: string,
   projectId: string,
-): Promise<TestAccount | null> {
+): Promise<ExecutionAuthContext> {
   const [execution] = await db
     .select({ environmentId: executions.environmentId })
     .from(executions)
     .where(eq(executions.id, executionId))
     .limit(1);
-  if (!execution?.environmentId) return null;
+  if (!execution?.environmentId) {
+    return { account: null, environmentVariables: {} };
+  }
   const [environment] = await db
     .select()
     .from(environments)
@@ -79,9 +86,15 @@ export async function loadTestAccountForExecution(
       ),
     )
     .limit(1);
-  if (!environment) return null;
+  if (!environment) {
+    return { account: null, environmentVariables: {} };
+  }
+  const variables = (environment.variables ?? {}) as Record<string, unknown> & {
+    login?: LoginSelectors;
+  };
+  const environmentVariables = stringifyEnvironmentVariables(variables);
   if (environment.authType !== "basic" && environment.authType !== "test_account") {
-    return null;
+    return { account: null, environmentVariables };
   }
   const rows = await db
     .select()
@@ -90,59 +103,31 @@ export async function loadTestAccountForExecution(
   const usernameRow = rows.find((row) => row.kind === "username");
   const passwordRow = rows.find((row) => row.kind === "password");
   if (!usernameRow && !passwordRow) {
-    if (environment.authType === "basic" || environment.authType === "test_account") {
-      throw new AuthSetupError(
-        "环境配置为需要登录，但没有保存测试账号。请在项目 Setup 中添加测试账号。",
-      );
-    }
-    return null;
+    throw new AuthSetupError(
+      "环境配置为需要登录，但没有保存测试账号。请在项目 Setup 中添加测试账号。",
+    );
   }
   if (!usernameRow || !passwordRow) {
     throw new AuthSetupError("测试账号不完整：缺少用户名或密码。");
   }
-  const variables = (environment.variables ?? {}) as Record<string, unknown> & {
-    login?: LoginSelectors;
-  };
   return {
-    username: decryptSecret(
-      usernameRow.ciphertext,
-      usernameRow.iv,
-      env.secretMasterKey,
-    ),
-    password: decryptSecret(
-      passwordRow.ciphertext,
-      passwordRow.iv,
-      env.secretMasterKey,
-    ),
-    baseUrl: environment.baseUrl.replace(/\/+$/, ""),
-    variables: stringifyEnvironmentVariables(variables),
-    login: variables.login,
-  };
-}
-
-export async function loadEnvironmentVariablesForExecution(
-  executionId: string,
-  projectId: string,
-): Promise<Record<string, string>> {
-  const [execution] = await db
-    .select({ environmentId: executions.environmentId })
-    .from(executions)
-    .where(eq(executions.id, executionId))
-    .limit(1);
-  if (!execution?.environmentId) return {};
-  const [environment] = await db
-    .select()
-    .from(environments)
-    .where(
-      and(
-        eq(environments.id, execution.environmentId),
-        eq(environments.projectId, projectId),
+    account: {
+      username: decryptSecret(
+        usernameRow.ciphertext,
+        usernameRow.iv,
+        env.secretMasterKey,
       ),
-    )
-    .limit(1);
-  return stringifyEnvironmentVariables(
-    (environment?.variables ?? {}) as Record<string, unknown>,
-  );
+      password: decryptSecret(
+        passwordRow.ciphertext,
+        passwordRow.iv,
+        env.secretMasterKey,
+      ),
+      baseUrl: environment.baseUrl.replace(/\/+$/, ""),
+      variables: environmentVariables,
+      login: variables.login,
+    },
+    environmentVariables,
+  };
 }
 
 export async function loginAndCaptureStorageState(
@@ -193,17 +178,25 @@ export async function loginAndCaptureStorageState(
       }
     }
 
-    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
-    await page.waitForTimeout(1_000);
+    // Wait for the login form to disappear (navigation or SPA route change)
+    // instead of a fixed networkidle + 1s sleep: SSO redirects and polling
+    // apps rarely reach networkidle, while a successful login hides the form
+    // almost immediately.
+    await password.waitFor({ state: "hidden", timeout: 15_000 }).catch(() => undefined);
 
     if (await password.isVisible().catch(() => false)) {
       throw new AuthSetupError("登录没有成功：登录表单仍然可见。");
     }
-    const state = await context.storageState();
-    const hasSession =
+    const hasSession = (state: StorageState) =>
       state.cookies.length > 0 ||
       (state.origins ?? []).some((item) => (item.localStorage ?? []).length > 0);
-    if (!hasSession) {
+    let state = await context.storageState();
+    // The app may persist the session just after navigation; poll briefly for it.
+    for (let attempt = 0; attempt < 25 && !hasSession(state); attempt += 1) {
+      await page.waitForTimeout(100);
+      state = await context.storageState();
+    }
+    if (!hasSession(state)) {
       throw new AuthSetupError("登录没有产生可复用的会话。");
     }
     return state;

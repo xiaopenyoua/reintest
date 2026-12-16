@@ -59,17 +59,24 @@ async function ensureUser(payload: JWTPayload): Promise<AuthUser> {
         ? payload.preferred_username
         : null;
 
-  const inserted = await db
-    .insert(users)
-    .values({ keycloakSub, email, name })
-    .onConflictDoNothing({ target: users.keycloakSub })
-    .returning();
-
-  const user =
-    inserted[0] ??
-    (
-      await db.select().from(users).where(eq(users.keycloakSub, keycloakSub)).limit(1)
-    )[0];
+  const [existing] = await db
+    .select()
+    .from(users)
+    .where(eq(users.keycloakSub, keycloakSub))
+    .limit(1);
+  let user = existing;
+  if (!user) {
+    const [inserted] = await db
+      .insert(users)
+      .values({ keycloakSub, email, name })
+      .onConflictDoNothing({ target: users.keycloakSub })
+      .returning();
+    user =
+      inserted ??
+      (
+        await db.select().from(users).where(eq(users.keycloakSub, keycloakSub)).limit(1)
+      )[0];
+  }
 
   if (!user) throw new Error("Failed to create or load user");
 
@@ -204,16 +211,4 @@ export function requireWorkspaceRole(
   const membership = context.workspaces.find((w) => w.workspaceId === workspaceId);
   if (!membership) return undefined;
   return allowed.includes(membership.role) ? membership : undefined;
-}
-
-export async function assertMembership(
-  userId: string,
-  workspaceId: string,
-): Promise<boolean> {
-  const row = await db
-    .select({ userId: memberships.userId })
-    .from(memberships)
-    .where(and(eq(memberships.userId, userId), eq(memberships.workspaceId, workspaceId)))
-    .limit(1);
-  return row.length > 0;
 }

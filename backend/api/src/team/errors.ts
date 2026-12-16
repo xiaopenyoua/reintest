@@ -32,9 +32,6 @@ export class TeamApiError extends Error {
   }
 }
 
-export function isTeamApiError(error: unknown): error is TeamApiError {
-  return error instanceof TeamApiError;
-}
 
 /**
  * Read-through endpoints normalize every upstream failure (including an

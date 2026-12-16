@@ -305,6 +305,11 @@ export interface PrepareHealInput {
   /** Set when the API already reserved a row and enqueued heal.request. */
   healRunId?: string;
   healRow?: typeof healRuns.$inferSelect;
+  /**
+   * Scope of the round budget: one run-page click batch or one chat turn.
+   * Null/undefined means no budget limit (never inherit another request's lock).
+   */
+  budgetKey?: string | null;
 }
 
 /**
@@ -351,28 +356,38 @@ export async function prepareHeal(
     retried: false,
   });
 
-  // The round budget applies to actual Healer repairs of THIS failed case
-  // result. Generator regenerations (generation_error / syntax_error), skipped
-  // classifications and previously escalated rows must not consume it, and a
-  // different run of the same case starts a fresh budget.
-  const previous = await db
-    .select({
-      id: healRuns.id,
-      status: healRuns.status,
-      classification: healRuns.classification,
-    })
-    .from(healRuns)
-    .where(eq(healRuns.caseResultId, caseResult.id));
-  const attempted = previous.filter(
-    (row) =>
-      row.id !== input.healRunId &&
-      row.classification === "script_issue" &&
-      row.status !== "skipped" &&
-      row.status !== "escalated",
-  ).length;
+  // The Healer round limit is scoped to ONE request: a single run-page click
+  // batch or a single chat turn (budgetKey). A new click or a new user message
+  // gets a fresh budget, so opening a new session / asking again is never
+  // permanently blocked by history. Within the same request only real Healer
+  // rounds (classification='script_issue') count; Generator regenerations do
+  // not consume this budget.
+  const budgetKey = input.budgetKey?.trim() || null;
+  const previous = budgetKey
+    ? await db
+        .select({
+          id: healRuns.id,
+          status: healRuns.status,
+          classification: healRuns.classification,
+          round: healRuns.round,
+        })
+        .from(healRuns)
+        .where(
+          and(
+            eq(healRuns.caseResultId, caseResult.id),
+            eq(healRuns.budgetKey, budgetKey),
+          ),
+        )
+    : [];
+  const attempted = previous
+    .filter(
+      (row) =>
+        row.id !== input.healRunId && row.classification === "script_issue",
+    )
+    .reduce((max, row) => Math.max(max, row.round ?? 0), 0);
 
   if (classification.target === "healer" && attempted >= HEAL_MAX_ROUNDS) {
-    const reason = `该用例已尝试修复 ${attempted} 轮，达到上限 ${HEAL_MAX_ROUNDS}，需人工介入。`;
+    const reason = `本次请求中该用例已尝试修复 ${attempted} 轮，达到上限 ${HEAL_MAX_ROUNDS}，可人工介入或重新发起修复。`;
     if (input.healRow) {
       await db
         .update(healRuns)
@@ -381,6 +396,7 @@ export async function prepareHeal(
           reason,
           round: attempted,
           classification: classification.classification,
+          budgetKey,
           updatedAt: new Date(),
         })
         .where(eq(healRuns.id, input.healRow.id));
@@ -410,6 +426,7 @@ export async function prepareHeal(
         classification: classification.classification,
         reason: classification.reason,
         round: attempted + 1,
+        budgetKey,
         createdBy: input.createdBy ?? null,
       })
       .onConflictDoNothing()
@@ -422,6 +439,7 @@ export async function prepareHeal(
         classification: classification.classification,
         reason: classification.reason,
         round: attempted + 1,
+        budgetKey,
         sessionId: input.sessionId,
         updatedAt: new Date(),
       })
@@ -825,8 +843,4 @@ export async function finalizeHealRunsForSession(
         .catch(() => undefined);
     }
   }
-}
-
-export function newHealRunId(): string {
-  return randomUUID();
 }

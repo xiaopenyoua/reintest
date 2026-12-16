@@ -21,7 +21,6 @@ import { useSessionEvents } from "./useSessionEvents";
 import { mockMe, mockPlan, mockSessions } from "./data/mock";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProjectPage } from "./pages/ProjectPage";
-import { RunsPage } from "./pages/RunsPage";
 import { HomePage } from "./pages/HomePage";
 import { GetStartedPage } from "./pages/GetStartedPage";
 import { TestListsPage } from "./pages/TestListsPage";
@@ -50,40 +49,11 @@ function Layout() {
   const projectId = parsedProject?.projectId;
   const sessionId = parsedProject?.sessionId;
   const project = data.projectRows.find((row) => row.id === projectId);
-  const [statsRefresh, setStatsRefresh] = useState(0);
   useEffect(() => {
-    const refresh = () => setStatsRefresh((value) => value + 1);
+    const refresh = () => void data.reloadProjects();
     window.addEventListener("reintest:project-updated", refresh);
     return () => window.removeEventListener("reintest:project-updated", refresh);
-  }, []);
-  useEffect(() => {
-    if (!projectId) {
-      setProjectStats({ cases: 0, runs: 0 });
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      const [caseResponse, runResponse] = await Promise.all([
-        authFetch(`/api/v1/projects/${projectId}/test-cases`),
-        authFetch(`/api/v1/projects/${projectId}/executions`),
-      ]);
-      if (cancelled) return;
-      let cases = 0;
-      let runs = 0;
-      if (caseResponse.ok) {
-        const body = (await caseResponse.json()) as { cases?: unknown[] };
-        cases = body.cases?.length ?? 0;
-      }
-      if (runResponse.ok) {
-        const body = (await runResponse.json()) as unknown[];
-        runs = Array.isArray(body) ? body.length : 0;
-      }
-      setProjectStats({ cases, runs });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, statsRefresh]);
+  }, [data.reloadProjects]);
 
   const navKey = (() => {
     if (projectId) {
@@ -115,10 +85,6 @@ function Layout() {
     failed: number;
   } | null>(null);
   const lastRunSeen = useRef<string | null>(null);
-  const [projectStats, setProjectStats] = useState<{ cases: number; runs: number }>({
-    cases: 0,
-    runs: 0,
-  });
   const [theme, setTheme] = useState<Theme>(() => readTheme());
   const [shareProject, setShareProject] = useState<{ id: string; name: string } | null>(null);
   const [shareMembers, setShareMembers] = useState<
@@ -337,8 +303,8 @@ function Layout() {
         onSession={(id) => projectId && navigate(`/projects/${projectId}/sessions/${id}`)}
         onSessionDelete={(id) => void deleteSession(id)}
         activeNav={navKey}
-        caseCount={projectStats.cases}
-        runCount={projectStats.runs}
+        caseCount={project?.caseCount ?? 0}
+        runCount={project?.runCount ?? 0}
         userName={data.me?.user.name ?? data.me?.user.email ?? "用户"}
         userWorkspace={
           data.workspaces.find((workspace) => workspace.workspaceId === data.activeWorkspaceId)
@@ -347,7 +313,6 @@ function Layout() {
         userEmail={data.me?.user.email ?? ""}
         onLogout={() => void keycloak.logout({ redirectUri: window.location.origin })}
         onProfile={() => navigate("/profile")}
-        onUnavailable={(label) => setToast(`${label} 暂未开放`)}
         workspaces={data.workspaces}
         activeWorkspaceId={data.activeWorkspaceId}
         onSwitchWorkspace={(workspaceId) => {
@@ -534,51 +499,6 @@ function ProjectRoute() {
     );
     if (view) navigate(projectViewPath(projectId, view), { replace: true });
   }, [projectId, sessionId, searchParams, navigate, data.isPreview]);
-  useEffect(() => {
-    if (!projectId) {
-      setProjectStats({ cases: 0, runs: 0 });
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      const [caseResponse, runResponse] = await Promise.all([
-        authFetch(`/api/v1/projects/${projectId}/test-cases`),
-        authFetch(`/api/v1/projects/${projectId}/executions`),
-      ]);
-      if (cancelled) return;
-      let cases = 0;
-      let runs = 0;
-      if (caseResponse.ok) {
-        const body = (await caseResponse.json()) as { cases?: unknown[] };
-        cases = body.cases?.length ?? 0;
-      }
-      if (runResponse.ok) {
-        const body = (await runResponse.json()) as unknown[];
-        runs = Array.isArray(body) ? body.length : 0;
-      }
-      setProjectStats({ cases, runs });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
-
-  const [toast, setToast] = useState<string | null>(null);
-  const [projectStats, setProjectStats] = useState<{ cases: number; runs: number }>({
-    cases: 0,
-    runs: 0,
-  });
-  const [shareProject, setShareProject] = useState<{ id: string; name: string } | null>(null);
-  const [shareMembers, setShareMembers] = useState<
-    Array<{ userId: string; name: string | null; email: string | null; role: string }>
-  >([]);
-  const [copiedLink, setCopiedLink] = useState(false);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
 
   const isSession = Boolean(sessionId);
   const events = useSessionEvents(data.isPreview ? undefined : sessionId);

@@ -25,6 +25,7 @@ import {
 import { db } from "../db.js";
 import { sendExecutionChain, sendHealRequest } from "../queue.js";
 import { buildExecutionChains } from "../scheduling.js";
+import { groupStepsByCase } from "../plan-cases.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { logAudit } from "../audit.js";
 import { teamActor } from "../team/actor.js";
@@ -244,7 +245,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       .orderBy(asc(executionCaseResults.createdAt));
     const caseIds = cases.map((item) => item.id);
     const caseKeys = cases.map((item) => item.caseKey);
-    const [steps, touches, files, planCaseRows, environmentRow] = await Promise.all([
+    const [steps, touches, files, planCaseRows, environmentRow, heals] = await Promise.all([
       caseIds.length
         ? db
             .select()
@@ -261,7 +262,13 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         : Promise.resolve([]),
       caseIds.length
         ? db
-            .select()
+            .select({
+              id: artifacts.id,
+              kind: artifacts.kind,
+              path: artifacts.path,
+              mime: artifacts.mime,
+              resultId: artifacts.resultId,
+            })
             .from(artifacts)
             .where(eq(artifacts.executionId, executionId))
         : Promise.resolve([]),
@@ -292,26 +299,38 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
             .where(eq(environments.id, found.execution.environmentId))
             .limit(1)
         : Promise.resolve([]),
+      db
+        .select({
+          id: healRuns.id,
+          caseKey: healRuns.caseKey,
+          status: healRuns.status,
+          classification: healRuns.classification,
+          reason: healRuns.reason,
+          round: healRuns.round,
+          sessionId: healRuns.sessionId,
+          planVersionId: healRuns.planVersionId,
+          verifyExecutionId: healRuns.verifyExecutionId,
+          verifyCaseResultId: healRuns.verifyCaseResultId,
+          error: healRuns.error,
+          createdAt: healRuns.createdAt,
+        })
+        .from(healRuns)
+        .where(eq(healRuns.executionId, executionId))
+        .orderBy(desc(healRuns.createdAt)),
     ]);
     const caseMeta = new Map(planCaseRows.map((row) => [row.caseKey, row]));
-    const heals = await db
-      .select({
-        id: healRuns.id,
-        caseKey: healRuns.caseKey,
-        status: healRuns.status,
-        classification: healRuns.classification,
-        reason: healRuns.reason,
-        round: healRuns.round,
-        sessionId: healRuns.sessionId,
-        planVersionId: healRuns.planVersionId,
-        verifyExecutionId: healRuns.verifyExecutionId,
-        verifyCaseResultId: healRuns.verifyCaseResultId,
-        error: healRuns.error,
-        createdAt: healRuns.createdAt,
-      })
-      .from(healRuns)
-      .where(eq(healRuns.executionId, executionId))
-      .orderBy(desc(healRuns.createdAt));
+    const stepsByCase = new Map<string, typeof steps>();
+    for (const step of steps) {
+      const bucket = stepsByCase.get(step.caseResultId) ?? [];
+      bucket.push(step);
+      stepsByCase.set(step.caseResultId, bucket);
+    }
+    const touchesByCase = new Map<string, typeof touches>();
+    for (const touch of touches) {
+      const bucket = touchesByCase.get(touch.caseResultId) ?? [];
+      bucket.push(touch);
+      touchesByCase.set(touch.caseResultId, bucket);
+    }
 
     // Lazy finalize: the runner that executed a repair verification may be an
     // older replica. Reconcile the heal row from the terminal case result on
@@ -385,23 +404,19 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         failureCause: item.failureCause,
         failureFixPrompt: item.failureFixPrompt,
         createdAt: item.createdAt.toISOString(),
-        steps: steps
-          .filter((step) => step.caseResultId === item.id)
-          .map((step) => ({
-            id: step.id,
-            stepIndex: step.stepIndex,
-            plannedType: step.plannedType,
-            actualAction: step.actualAction,
-            status: step.status,
-            durationMs: step.durationMs,
-            pageUrl: step.pageUrl,
-            pageTitle: step.pageTitle,
-            screenshotPath: step.screenshotPath,
-            htmlPath: step.htmlPath,
-          })),
-        touches: touches
-          .filter((touch) => touch.caseResultId === item.id)
-          .map((touch) => ({
+        steps: (stepsByCase.get(item.id) ?? []).map((step) => ({
+          id: step.id,
+          stepIndex: step.stepIndex,
+          plannedType: step.plannedType,
+          actualAction: step.actualAction,
+          status: step.status,
+          durationMs: step.durationMs,
+          pageUrl: step.pageUrl,
+          pageTitle: step.pageTitle,
+          screenshotPath: step.screenshotPath,
+          htmlPath: step.htmlPath,
+        })),
+        touches: (touchesByCase.get(item.id) ?? []).map((touch) => ({
             id: touch.id,
             seq: touch.seq,
             pageUrl: touch.pageUrl,
@@ -486,9 +501,6 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         ),
       );
     const caseIdByKey = new Map(planCases.map((row) => [row.caseKey, row.id]));
-    const settingsByKey = new Map(
-      planCases.map((row) => [row.caseKey, row.runSettings ?? null]),
-    );
     const codeByKey = new Map(
       planCases.map((row) => [row.caseKey, row.generatedCode ?? null]),
     );
@@ -505,35 +517,48 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       .returning();
     if (!execution) return reply.code(500).send({ error: "failed_to_create_execution" });
 
-    const created: Array<{ caseKey: string; resultId: string }> = [];
-    for (const item of selected) {
-      const [caseResult] = await db
-        .insert(executionCaseResults)
-        .values({
+    const insertedResults = await db
+      .insert(executionCaseResults)
+      .values(
+        selected.map((item) => ({
           executionId: execution.id,
           caseKey: item.caseKey,
-          status: "pending",
-        })
-        .returning();
-      if (caseResult) created.push({ caseKey: item.caseKey, resultId: caseResult.id });
+          status: "pending" as const,
+        })),
+      )
+      .returning({
+        id: executionCaseResults.id,
+        caseKey: executionCaseResults.caseKey,
+      });
+    const resultByKey = new Map(
+      insertedResults.map((row) => [row.caseKey, row.id]),
+    );
+    const created: Array<{ caseKey: string; resultId: string }> = [];
+    for (const item of selected) {
+      const resultId = resultByKey.get(item.caseKey);
+      if (resultId) created.push({ caseKey: item.caseKey, resultId });
     }
 
     const caseByKey = new Map(planCases.map((row) => [row.caseKey, row]));
-    const stepsByKey = new Map<string, Array<{ type: string; description: string }>>();
-    for (const item of created) {
-      const testCaseId = caseIdByKey.get(item.caseKey);
-      const steps = testCaseId
-        ? await db
-            .select()
-            .from(testCaseSteps)
-            .where(eq(testCaseSteps.testCaseId, testCaseId))
-            .orderBy(testCaseSteps.stepIndex)
-        : [];
-      stepsByKey.set(
+    const plannedTestCaseIds = [...caseIdByKey.values()];
+    const stepRows = plannedTestCaseIds.length
+      ? await db
+          .select({
+            testCaseId: testCaseSteps.testCaseId,
+            type: testCaseSteps.type,
+            description: testCaseSteps.description,
+          })
+          .from(testCaseSteps)
+          .where(inArray(testCaseSteps.testCaseId, plannedTestCaseIds))
+          .orderBy(testCaseSteps.stepIndex)
+      : [];
+    const stepsByCase = groupStepsByCase(stepRows);
+    const stepsByKey = new Map(
+      created.map((item) => [
         item.caseKey,
-        steps.map((step) => ({ type: step.type, description: step.description })),
-      );
-    }
+        stepsByCase.get(caseIdByKey.get(item.caseKey) ?? "") ?? [],
+      ]),
+    );
     const chains = buildExecutionChains(
       created.map((item) => {
         const testCase = caseByKey.get(item.caseKey);
@@ -668,114 +693,6 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
     return reply.send(createReadStream(filePath));
   });
 
-  app.post(
-    "/v1/executions/:executionId/cases/:caseKey/heal",
-    async (request, reply) => {
-      const auth = request.auth!;
-      const { executionId, caseKey } = request.params as {
-        executionId: string;
-        caseKey: string;
-      };
-      const found = await findExecutionForUser(executionId, auth.user.id);
-      if (!found) return reply.code(404).send({ error: "not_found" });
-      const membership = requireWorkspaceRole(auth, found.project.workspaceId, [
-        "owner",
-        "admin",
-        "member",
-      ]);
-      if (!membership) return reply.code(403).send({ error: "forbidden" });
-
-      const [caseResult] = await db
-        .select({ id: executionCaseResults.id, status: executionCaseResults.status })
-        .from(executionCaseResults)
-        .where(
-          and(
-            eq(executionCaseResults.executionId, executionId),
-            eq(executionCaseResults.caseKey, caseKey),
-          ),
-        )
-        .limit(1);
-      if (!caseResult) return reply.code(404).send({ error: "case_not_found" });
-      if (caseResult.status !== "failed") {
-        return reply.code(409).send({ error: "case_not_failed" });
-      }
-
-      const body = (request.body ?? {}) as { sessionId?: string };
-      const resolvedSession = await resolveHealSession({
-        projectId: found.project.id,
-        workspaceId: found.project.workspaceId,
-        userId: auth.user.id,
-        requestedSessionId: body.sessionId?.trim() || null,
-        title: `修复 · ${caseKey}`,
-      });
-      if ("error" in resolvedSession) {
-        return reply.code(404).send({ error: resolvedSession.error });
-      }
-      const sessionId = resolvedSession.sessionId;
-
-      const [healRun] = await db
-        .insert(healRuns)
-        .values({
-          projectId: found.project.id,
-          executionId,
-          caseResultId: caseResult.id,
-          caseKey,
-          sessionId,
-          entry: "button",
-          status: "queued",
-          createdBy: auth.user.id,
-        })
-        .onConflictDoNothing()
-        .returning();
-
-      if (!healRun) {
-        const [active] = await db
-          .select({
-            id: healRuns.id,
-            sessionId: healRuns.sessionId,
-            status: healRuns.status,
-          })
-          .from(healRuns)
-          .where(
-            and(
-              eq(healRuns.caseResultId, caseResult.id),
-              inArray(healRuns.status, ["queued", "running"]),
-            ),
-          )
-          .limit(1);
-        return reply.code(202).send({
-          healRunId: active?.id ?? null,
-          sessionId: active?.sessionId ?? sessionId,
-          status: "in_progress",
-          caseKey,
-        });
-      }
-
-      await sendHealRequest({
-        healRunId: healRun.id,
-        sessionId: sessionId!,
-        projectId: found.project.id,
-        executionId,
-        caseKey,
-        entry: "button",
-        createdBy: auth.user.id,
-      });
-      void logAudit({
-        workspaceId: found.project.workspaceId,
-        actorId: auth.user.id,
-        action: "run.case_heal_requested",
-        resource: `execution:${executionId}:${caseKey}`,
-        metadata: { healRunId: healRun.id, sessionId },
-      });
-      return reply.code(202).send({
-        healRunId: healRun.id,
-        sessionId,
-        status: "queued",
-        caseKey,
-      });
-    },
-  );
-
   // Run-level triage entry used by the run page "让 Agent 看看" button.
   app.post(
     "/v1/executions/:executionId/heal",
@@ -878,6 +795,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         await sendHealRequest({
           healRunId: createdHealRuns[0]!.id,
           healRunIds: createdHealRuns.map((row) => row.id),
+          budgetKey: randomUUID(),
           sessionId,
           projectId: found.project.id,
           executionId,

@@ -22,7 +22,6 @@ import {
 } from "@reintest/shared";
 import {
   discoverModels,
-  isProviderConfigured,
   resolvePiProvider,
   type ModelCatalog,
   type PiProviderConfig,

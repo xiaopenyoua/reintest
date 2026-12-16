@@ -24,14 +24,3 @@ export async function cached<T>(
   store.set(key, { expiresAt: now + ttlMs, value });
   return value;
 }
-
-export function invalidateSubject(sub: string): void {
-  const prefix = `${sub}:`;
-  for (const key of store.keys()) {
-    if (key.startsWith(prefix)) store.delete(key);
-  }
-}
-
-export function clearTeamCache(): void {
-  store.clear();
-}

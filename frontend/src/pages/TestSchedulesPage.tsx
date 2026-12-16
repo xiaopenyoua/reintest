@@ -30,12 +30,6 @@ interface TestListRow {
   itemCount: number;
 }
 
-const CADENCE_LABEL: Record<string, string> = {
-  hourly: "每小时",
-  daily: "每天",
-  weekly: "每周",
-};
-
 const WEEKDAY_LABEL = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 function timeText(value: string | null): string {

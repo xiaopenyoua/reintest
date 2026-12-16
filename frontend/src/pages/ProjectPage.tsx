@@ -11,7 +11,6 @@ import {
   ClipboardList,
   Code2,
   Compass,
-  ExternalLink,
   Filter,
   Flag,
   Globe2,
@@ -144,7 +143,6 @@ interface ProjectPageProps {
   events?: SessionEvent[];
   plan: PlanGroup[];
   onSend: (text: string) => Promise<boolean> | boolean | void;
-  onApply?: () => void;
 }
 
 interface ComposerAttachment {
@@ -259,14 +257,6 @@ interface PanelRunRow {
   createdAt: string;
 }
 
-const RUN_STATUS_LABEL: Record<string, string> = {
-  dispatching: "排队中",
-  running: "运行中",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
-};
-
 function runTimeAgo(value: string): string {
   const diff = Date.now() - new Date(value).getTime();
   if (diff < 60_000) return "刚刚";
@@ -297,11 +287,28 @@ function RunsPanel({
     if (response.ok) setRows((await response.json()) as PanelRunRow[]);
   }, [projectId]);
 
+  const hasActiveRuns = useMemo(
+    () => rows.some((row) => row.status === "running" || row.status === "dispatching"),
+    [rows],
+  );
+
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 3000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+    const timer = window.setInterval(
+      () => {
+        if (!document.hidden) void load();
+      },
+      hasActiveRuns ? 3000 : 10000,
+    );
+    const onVisible = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [load, hasActiveRuns]);
 
   useEffect(() => {
     if (!filterOpen) return;
@@ -619,6 +626,7 @@ function RunPanel({
             void load();
           }
         }
+        if (!cancelled) void load();
       } catch {
         if (!cancelled) fallbackTimer();
       }
@@ -636,21 +644,6 @@ function RunPanel({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [detail?.execution.status]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void (async () => {
-        const response = await authFetch(`/api/v1/executions/${runId}`);
-        if (!response.ok) return;
-        const body = (await response.json()) as ExecutionDetail;
-        setDetail(body);
-        runningRef.current =
-          body.execution.status === "dispatching" ||
-          body.execution.status === "running";
-      })();
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [runId]);
 
   const passed = detail?.cases.filter((item) => item.status === "passed").length ?? 0;
   const failed = detail?.cases.filter((item) => item.status === "failed").length ?? 0;
@@ -1966,9 +1959,6 @@ function InsightsPanel({ projectId }: { projectId?: string }) {
     void load();
   }, [load]);
 
-  const totalPassed = runs.reduce((sum, run) => sum + run.passed, 0);
-  const totalCases = runs.reduce((sum, run) => sum + run.total, 0);
-  const overallRate = totalCases ? Math.round((totalPassed / totalCases) * 100) : 0;
   const failures = cases.filter((item) => item.status === "failed");
   const passedCases = cases.filter((item) => item.status === "passed").length;
   const latestRun = runs[runs.length - 1];
@@ -3781,7 +3771,6 @@ function TestCasesPanel({
   onEnvironmentChange?: (id: string) => void;
   onRequestEnvironment?: (title: string) => Promise<string | null>;
 }) {
-  const navigate = useNavigate();
   const [cases, setCases] = useState<ProjectCaseRow[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -7386,7 +7375,6 @@ export function ProjectPage({
   events = [],
   plan,
   onSend,
-  onApply,
 }: ProjectPageProps) {
   const data = useAppData();
   const navigate = useNavigate();

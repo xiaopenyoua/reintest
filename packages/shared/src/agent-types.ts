@@ -85,26 +85,5 @@ export interface UpdateAgentRequest {
 }
 
 /** Payload of the durable `agent_run_started` session event. */
-export interface AgentRunStartedPayload {
-  runId: string;
-  agentKey: string;
-  agentName: string;
-  role: string;
-  runtime: AgentRuntimeId;
-  model?: string | null;
-  version?: number;
-  configHash?: string;
-  parentRunId: string | null;
-  depth: number;
-  task?: string;
-}
 
 /** Payload of the durable `agent_run_finished` session event. */
-export interface AgentRunFinishedPayload {
-  runId: string;
-  agentKey: string;
-  status: "completed" | "error" | "aborted";
-  durationMs?: number;
-  summary?: string;
-  error?: string;
-}

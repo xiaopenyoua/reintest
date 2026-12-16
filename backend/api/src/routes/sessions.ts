@@ -4,7 +4,7 @@ import { rm, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { and, asc, desc, eq, gt, isNull, notLike, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, notLike, or, sql } from "drizzle-orm";
 import {
   agentSessions,
   environments,
@@ -175,7 +175,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.get("/v1/projects/:projectId/sessions", async (request, reply) => {
+  app.get("/v1/projects/:projectId/sessions", async (request) => {
     const auth = request.auth!;
     const { projectId } = request.params as { projectId: string };
     const rows = await db
@@ -357,29 +357,6 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(202).send({ seq });
     },
   );
-
-  app.get("/v1/sessions/:sessionId/events/recent", async (request, reply) => {
-    const auth = request.auth!;
-    const { sessionId } = request.params as { sessionId: string };
-    const session = await findSessionForOwner(sessionId, auth.user.id);
-    if (!session) return reply.code(404).send({ error: "not_found" });
-
-    const query = request.query as { limit?: string };
-    const limit = Math.min(Math.max(Number(query.limit ?? 100), 1), 300);
-    const rows = await db
-      .select()
-      .from(sessionEvents)
-      .where(eq(sessionEvents.sessionId, sessionId))
-      .orderBy(desc(sessionEvents.seq))
-      .limit(limit);
-    rows.reverse();
-    return rows.map((row) => ({
-      seq: row.seq,
-      type: row.type,
-      payload: row.payload,
-      createdAt: row.createdAt.toISOString(),
-    }));
-  });
 
   app.get("/v1/sessions/:sessionId/events", async (request, reply) => {
     const auth = request.auth!;
