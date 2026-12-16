@@ -224,7 +224,6 @@ pnpm check:agents
 pnpm check:dispatch
 pnpm --filter @reintest/runner typecheck
 pnpm --filter @reintest/agent smoke          # Pi echo smoke
-pnpm --filter @reintest/runner smoke         # Midscene TodoMVC 2/2（需外部模型）
 ```
 
 UI 验收（`pnpm dev:web` + `?preview=1`）：`/settings` → Agent 显示 5 个内置 Agent；项目会话右侧出现「Agent 调度」tab，项目页（未选会话）不出现。

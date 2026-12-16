@@ -35,7 +35,7 @@
 - 实时：`GET /executions/:id/live` SSE invalidation，客户端回退 1.5s 轮询。
 - 执行：Playwright Python + 现有 runner；执行级 storage state 复用。
 - 报告：runner 生成 HTML report artifact；`executions.stats` 聚合。
-- 生成/修复：现有 Pi Agent + skill + semantic hash；Midscene 只做视觉断言补充。
+- 生成/修复：Grounded 直连生成 + skill + semantic hash + live smoke 自动修复；不引入 Midscene。
 
 不采用：X6/G6/Cytoscape/Sigma/Svelte Flow（DOM 节点或 React 集成成本），Temporal/BullMQ（重复基础设施），browserless（SSPL），Allure/ReportPortal 部署（Java 运维）。
 

@@ -34,8 +34,8 @@ useCases:
 1. **Form ⇄ YAML**：`yamlToPlan` 把 YAML 解析为 `PlanGroup[]`；`planToYaml` 反向生成同一结构。两者共用 `steps` 顺序和 `assert:` 语义，切换视图不会丢字段。
 2. **保存**：YAML 变更解析成计划 IR 后，调用 `POST /projects/:id/plan/edits`，写入计划版本中的 `test_cases` / `test_case_steps`。
 3. **应用**：`plan/apply` 将选中计划版本固化为可执行用例；步骤仍保持 `action` / `assertion` 两型。
-4. **执行**：Runner 逐条读取步骤，普通步骤由浏览器 Agent 执行，断言步骤由 Agent 结合 DOM/截图判定；每一步写入 `result_steps`，页面访问写入 `execution_touches`，同时保存截图、HTML 快照和视频。
-5. **报告/代码**：报告按 caseKey 关联运行结果与 Error/Cause/Fix；代码页从同一组步骤派生 Playwright/Python 骨架，不另建一套用例数据。
+4. **执行**：`plan/apply` 按依赖链派发 `codegen.run` 生成或复用 Playwright Python 脚本，脚本就绪后派发 `execution.chain`；Runner 用 `run_script_case.py` 执行脚本并逐步写入 `result_steps`，页面访问写入 `execution_touches`，同时保存截图、HTML 快照和视频（无脚本的旧用例回退 `run_case.py`）。
+5. **报告/代码**：报告按 caseKey 关联运行结果与 Error/Cause/Fix/证据；Code 页读取已保存的 `test_cases.generated_code`（按语义哈希复用），不再另建一套用例数据。
 
 ## 设计约束
 

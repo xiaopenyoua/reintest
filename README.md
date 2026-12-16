@@ -9,15 +9,16 @@ frontend/            React 19 + Vite + Keycloak SPA（只依赖 HTTP API）
 backend/
   api/               Fastify + TypeBox + Drizzle + SSE
   agent/             @earendil-works/pi-coding-agent 1.8 会话运行时
-  runner/            Playwright + LLM Agent 执行器（Python 引擎）
+  runner/            Playwright 脚本执行器（Python 引擎）
   db/                Drizzle schema / migrations（仅后端）
 packages/
   shared/            前后端共享的纯类型/常量（不含服务端实现）
 sandbox/             会话沙箱镜像（每会话一个容器，挂载会话工作目录）
 docs/
-  Clone-*             竞品拆解与架构设计
-  测试平台功能对齐矩阵.md
-  parity/             UI 实拍规格、竞品证据、实现盘点、backlog
+  routes.md           前端路由契约
+  agents/             Agent 架构、流水线、Skill、工作区与沙箱等实现文档
+  parity/             竞品文档证据与计划 IR 说明
+  TestSprite-*.md     竞品拆解与一页摘要
 ```
 
 ## 前后端边界
@@ -29,10 +30,12 @@ docs/
 
 ## 当前状态
 
-- 已打通：Keycloak 真实登录、API JWT/JWKS、项目 CRUD、Gitea 仓库快照/关联、Pi SDK smoke、Agent worker（BullMQ `agent.run` + 事件落库）、会话 SSE 回放、Playwright+LLM runner（实时步骤/HTML 快照/视频/报告）。
-- Agent 管理与实时调度：`/settings → Agent` 可编辑每个 Agent 的 Soul、工具、子 Agent 与**独立模型**（默认继承 Pi provider 的 `LLM_MODEL`），模型列表从 `LLM_BASE_URL` 动态发现；支持恢复默认、启停、版本冲突检测与审计。项目会话右侧面板新增「Agent 调度」固定 tab，从 `session_events` 实时投影主 Agent/子 Agent 的委派动画。架构与调研见 `docs/agents/architecture.md`，测试能力见 `docs/agents/testing.md`。
-- 前端已按实拍复刻 4 个页面：All Projects、New Project、Project Setup、Session+Plan；品牌 **Reintest**，不复制计费促销块。开发时可访问 `http://172.30.2.108:36013/?preview=1` 查看无登录 UI。
-- 未完成：pending action 确认/恢复、plan IR/proposal/diff/apply、execution 编排与 Run 页、Secret 卡片。详见 `docs/测试平台功能对齐矩阵.md`。
+- 认证与基础：Keycloak 登录（`keycloak-js`）、后端 JWT/JWKS 校验、工作区 / 项目 / 环境管理、Gitea 仓库快照与会话工作区同步。
+- 会话与 Agent：Pi SDK 会话运行时与 SSE 事件回放；内置 orchestrator / discovery / planner / generator / healer 五个 Agent，支持项目级结构化上下文记忆（`project_context`，人工确认后注入提示词）。`/settings → Agent` 可编辑每个 Agent 的 Soul、工具、子 Agent 与独立模型（默认继承 `LLM_MODEL`），模型列表从 `LLM_BASE_URL` 动态发现，支持恢复默认、启停、版本冲突检测与审计；会话右侧面板提供「Agent 调度」实时投影。
+- 测试计划与用例：对话式提问 / 计划提案 / 确认与拒绝、计划版本 diff 与 apply、表单 / YAML 双视图编辑、测试用例列表与详情。
+- 脚本生成与执行：按调度链并发生成 Playwright Python 脚本（结构 / 锚点校验 + live smoke + 最多 2 次自动修复，语义哈希命中时复用脚本）；runner 执行脚本并实时落库步骤、截图、HTML、元素触碰与视频，运行页提供地图 / 列表 / 调度视图、SSE 刷新与 HTML 报告。
+- 修复闭环：运行页「让 Agent 看看」与对话入口进入 Healer 准备层（失败分类、请求级轮次预算、用例级锁）；修订以计划提案待人工确认，应用并运行后自动验证。
+- 架构与实现文档：Agent 架构见 `docs/agents/agent-architecture-v2.md`，脚本 / 执行流水线见 `docs/agents/pipeline.md`，Skill 标准见 `docs/agents/skills.md`，工作区与沙箱见 `docs/agents/workspace-and-sandbox.md`，前端路由见 `docs/routes.md`。
 
 ## 本地开发
 
@@ -43,9 +46,9 @@ pnpm install
 pnpm db:migrate
 pnpm dev:api           # :36023
 pnpm dev:web           # :36013
-pnpm dev:agent         # BullMQ agent.run/codegen.run worker
+pnpm dev:agent         # BullMQ agent.run/codegen.run/heal.request worker
+pnpm dev:runner        # BullMQ execution.run/execution.chain worker
 docker build -t reintest-sandbox:local sandbox/   # 首次或 sandbox/Dockerfile 变更后
-pnpm --filter @reintest/runner smoke
 pnpm check:agents      # Agent 定义/工具/Provider 配置检查
 pnpm check:dispatch    # 调度事件解析检查
 pnpm check:session-acl # 会话只对创建者可见
@@ -53,12 +56,12 @@ pnpm smoke:workspace   # 真实 Gitea 克隆进会话目录
 pnpm smoke:sandbox     # 会话沙箱隔离与写入
 pnpm smoke:cdp         # CDP 导航/点击/截图
 pnpm test:integration  # 以上集成检查
-pnpm test              # typecheck + 静态检查
+pnpm test              # typecheck + 静态检查 + plan 测试
 ```
 
 Web 必须通过 `http://172.30.2.108:36013` 访问，才能匹配 Keycloak `reintest` client 已配置的 redirect URI。
 
-`pnpm db:migrate` 必须先于 API/Agent 启动（0017 agents / 0018 checks）；Agent worker 启动时会预检 schema，缺列会直接退出并提示迁移。
+`pnpm db:migrate` 必须先于 API / Agent / Runner 启动；Agent worker 启动时会预检 schema，缺列会直接退出并提示迁移。
 
 共享 Postgres 时用 `PG_POOL_MAX`（应用连接池，默认 16）控制连接数；任务队列使用 Redis + BullMQ（`REDIS_URL` / `REDIS_PASSWORD`），不再占用数据库连接。避免多服务/多副本重启时触发 “too many clients”。
 
