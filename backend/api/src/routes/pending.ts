@@ -746,12 +746,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               version: sql`${pendingActions.version} + 1`,
               updatedAt: new Date(),
             })
-            .where(
-              and(
-                eq(pendingActions.id, id),
-                eq(agentSessions.userId, auth.user.id),
-              ),
-            )
+            .where(eq(pendingActions.id, id))
             .returning();
           if (!succeeded) throw new Error("failed to mark pending succeeded");
 
