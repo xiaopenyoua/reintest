@@ -50,7 +50,8 @@ export type ProjectMenuAction =
   | "insights"
   | "settings"
   | "activity"
-  | "share";
+  | "share"
+  | "delete";
 
 interface SidebarProps {
   mode: "projects" | "project";
@@ -61,6 +62,7 @@ interface SidebarProps {
   onProjects?: () => void;
   onProject?: (id: string) => void;
   onProjectAction?: (id: string, action: ProjectMenuAction) => void;
+  onNewProject?: () => void;
   onNewSession?: () => void;
   onSession?: (id: string) => void;
   onSessionDelete?: (id: string) => void;
@@ -75,6 +77,7 @@ interface SidebarProps {
   workspaces?: Array<{ workspaceId: string; name: string; role: string }>;
   activeWorkspaceId?: string | null;
   onSwitchWorkspace?: (workspaceId: string) => void;
+  onCreateWorkspace?: () => void;
   onActivity?: () => void;
   theme?: "light" | "dark";
   onThemeChange?: (theme: "light" | "dark") => void;
@@ -139,6 +142,7 @@ export function Sidebar({
   onProjects,
   onProject,
   onProjectAction,
+  onNewProject,
   onNewSession,
   onSession,
   onSessionDelete,
@@ -148,6 +152,7 @@ export function Sidebar({
   workspaces = [],
   activeWorkspaceId,
   onSwitchWorkspace,
+  onCreateWorkspace,
   onActivity,
   theme = "light",
   onThemeChange,
@@ -479,6 +484,9 @@ export function Sidebar({
               <Search size={14} />
             </button>
           </div>
+          <button className="new-project-row" onClick={onNewProject}>
+            <Plus size={14} /> 新建项目
+          </button>
           <div className="recent-list">
             {paletteProjects.map((project) => (
               <div className="recent-item" key={project.id}>
@@ -522,6 +530,9 @@ export function Sidebar({
                     </button>
                     <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "share"); }}>
                       <Share2 size={14} /> 分享
+                    </button>
+                    <button className="danger" role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "delete"); }}>
+                      <Trash2 size={14} /> 删除项目
                     </button>
                   </div>
                 )}
@@ -757,6 +768,16 @@ export function Sidebar({
                 <LayoutList size={15} />
                 <span className="cmd-item-name">所有项目</span>
               </button>
+              <button
+                className="cmd-item"
+                onClick={() => {
+                  setPaletteOpen(false);
+                  onNewProject?.();
+                }}
+              >
+                <Plus size={15} />
+                <span className="cmd-item-name">新建项目</span>
+              </button>
             </div>
             <div className="cmd-footer">Esc 关闭 · Enter 打开第一个结果</div>
           </div>
@@ -891,6 +912,16 @@ export function Sidebar({
                 </div>
               </div>
             )}
+            <button
+              className="user-menu-item"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onCreateWorkspace?.();
+              }}
+            >
+              <Plus size={15} /> 创建工作区
+            </button>
             <button
               className="user-menu-item"
               role="menuitem"

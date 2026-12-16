@@ -2,7 +2,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   createAskUserQuestionTool,
   createControlPanelTool,
-  createCreateEnvironmentTool,
+  createCreateProjectTool,
   createGetProjectContextTool,
   createGetRunContextTool,
   createProposeTestPlanTool,
@@ -25,7 +25,7 @@ export function createPlatformTools(
 ): Map<string, ToolDefinition> {
   const tools: ToolDefinition[] = [
     echoTool,
-    createCreateEnvironmentTool(sessionId),
+    createCreateProjectTool(sessionId),
     createAskUserQuestionTool(sessionId),
     createControlPanelTool(sessionId),
     createGetProjectContextTool(sessionId),

@@ -13,6 +13,7 @@ import {
   sessionEvents,
 } from "@reintest/db";
 import type {
+  CreateDraftSessionRequest,
   CreateDraftSessionResponse,
   CreateSessionRequest,
   SendMessageRequest,
@@ -24,7 +25,7 @@ import { requireWorkspaceRole } from "../auth.js";
 import { kickQueuedJob, sendAgentControl, sendAgentRun, writeAgentRunJob } from "../queue.js";
 
 const CreateDraftSessionBody = Type.Object({
-  projectId: Type.String({ format: "uuid" }),
+  workspaceId: Type.Optional(Type.String({ format: "uuid" })),
   title: Type.Optional(Type.String({ maxLength: 200 })),
 });
 
@@ -84,51 +85,55 @@ async function findSessionForOwner(
 
 export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   app.get("/v1/agent/model", async () => ({ model: env.llmModel }));
+  // Session-first New Project entry. Creates a visible draft project plus the
+  // session in one transaction; nothing is status='created' until confirm.
   app.post(
     "/v1/sessions",
     { schema: { body: CreateDraftSessionBody } },
     async (request, reply) => {
       const auth = request.auth!;
-      const body = request.body as { projectId: string; title?: string };
+      const body = request.body as CreateDraftSessionRequest;
+      const workspaceId = body.workspaceId ?? auth.workspaces[0]?.workspaceId;
+      if (!workspaceId) return reply.code(400).send({ error: "no_workspace" });
 
-      const projectRows = await db
-        .select({ project: projects })
-        .from(projects)
-        .innerJoin(memberships, eq(memberships.workspaceId, projects.workspaceId))
-        .where(
-          and(
-            eq(projects.id, body.projectId),
-            eq(projects.teamPresent, true),
-            eq(memberships.userId, auth.user.id),
-          ),
-        )
-        .limit(1);
-      const project = projectRows[0]?.project;
-      if (!project) return reply.code(404).send({ error: "not_found" });
-
-      const membership = requireWorkspaceRole(auth, project.workspaceId, [
+      const membership = requireWorkspaceRole(auth, workspaceId, [
         "owner",
         "admin",
         "member",
       ]);
       if (!membership) return reply.code(403).send({ error: "forbidden" });
 
-      // team owns projects; a session only ever attaches to an existing one.
-      const [session] = await db
-        .insert(agentSessions)
-        .values({
-          workspaceId: project.workspaceId,
-          projectId: project.id,
-          userId: auth.user.id,
-          title: body.title ?? "New session",
-          status: "idle",
-        })
-        .returning();
-      if (!session) return reply.code(500).send({ error: "create_failed" });
+      const created = await db.transaction(async (tx) => {
+        const [project] = await tx
+          .insert(projects)
+          .values({
+            workspaceId,
+            name: "New project",
+            type: "frontend",
+            status: "draft",
+            createdBy: auth.user.id,
+          })
+          .returning();
+        if (!project) throw new Error("Failed to create draft project");
+
+        const [session] = await tx
+          .insert(agentSessions)
+          .values({
+            workspaceId,
+            projectId: project.id,
+            userId: auth.user.id,
+            title: body.title ?? "New session",
+            status: "idle",
+          })
+          .returning();
+        if (!session) throw new Error("Failed to create session");
+
+        return { project, session };
+      });
 
       const response: CreateDraftSessionResponse = {
-        session: toSummary(session),
-        projectId: project.id,
+        session: toSummary(created.session),
+        projectId: created.project.id,
         draft: true,
       };
       return reply.code(201).send(response);

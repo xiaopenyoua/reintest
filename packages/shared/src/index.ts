@@ -44,6 +44,12 @@ export interface ProjectSummary {
 }
 
 
+export interface CreateProjectRequest {
+  workspaceId: string;
+  name: string;
+  baseUrl?: string;
+}
+
 export interface GiteaRepoSummary {
   fullName: string;
   defaultBranch: string;
@@ -135,6 +141,11 @@ export interface CreateSessionRequest {
   title?: string;
 }
 
+
+export interface CreateDraftSessionRequest {
+  workspaceId?: string;
+  title?: string;
+}
 
 export interface CreateDraftSessionResponse {
   session: SessionSummary;

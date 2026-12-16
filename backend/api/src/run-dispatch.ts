@@ -40,7 +40,6 @@ export async function dispatchCases(
     environmentName?: string;
     environmentId?: string | null;
     testListId?: string;
-    actorSub?: string | null;
   } = {},
 ): Promise<{ execution: DispatchedExecution | null; warning: string | null }> {
   if (!caseKeys.length) return { execution: null, warning: null };
@@ -89,7 +88,6 @@ export async function dispatchCases(
       expectedCount: planCases.length,
       idempotencyKey: `${idempotencyPrefix}:${randomUUID()}`,
       runSource: options.source ?? "manual",
-      actorSub: options.actorSub ?? null,
       scheduleId: options.scheduleId ?? null,
       scheduleRunId: options.scheduleRunId ?? null,
       testListId: options.testListId ?? null,
@@ -215,7 +213,6 @@ export async function dispatchCasesWithCodegen(
     source?: string;
     environmentId?: string | null;
     environmentName?: string;
-    actorSub?: string | null;
   } = {},
 ): Promise<
   | { ok: true; result: CodegenDispatchResult }
@@ -266,7 +263,6 @@ export async function dispatchCasesWithCodegen(
       expectedCount: planCases.length,
       idempotencyKey: `${idempotencyPrefix}:${randomUUID()}`,
       runSource: options.source ?? "manual",
-      actorSub: options.actorSub ?? null,
     })
     .returning();
   if (!execution) return { ok: false, error: "no_matching_cases" };

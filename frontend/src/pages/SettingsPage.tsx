@@ -39,14 +39,6 @@ interface ApiKeyRow {
   owner: string;
 }
 
-interface TeamHealth {
-  enabled: boolean;
-  ok: boolean;
-  appCount: number;
-  latencyMs?: number;
-  lastErrorCode: string | null;
-}
-
 const TABS: Array<{ key: SettingsTab; label: string }> = [
   { key: "general", label: "常规" },
   { key: "agents", label: "Agent" },
@@ -98,11 +90,15 @@ export function SettingsPage() {
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [agentDirty, setAgentDirty] = useState(false);
-  const [teamHealth, setTeamHealth] = useState<TeamHealth | null>(null);
-  const [teamHealthLoading, setTeamHealthLoading] = useState(false);
-  const [teamHealthError, setTeamHealthError] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const workspaceId = data.activeWorkspaceId;
   const workspace = data.workspaces.find((item) => item.workspaceId === workspaceId);
+
+  useEffect(() => {
+    setName(workspace?.name ?? "");
+  }, [workspace?.name]);
 
   const changeTab = (next: SettingsTab) => {
     if (next === tab) return;
@@ -143,30 +139,23 @@ export function SettingsPage() {
     };
   }, [workspaceId, loadKeys]);
 
-  useEffect(() => {
-    if ((tab !== "general" && tab !== "integrations") || data.isPreview) return;
-    let cancelled = false;
-    setTeamHealthLoading(true);
-    setTeamHealthError(null);
-    void (async () => {
-      try {
-        const response = await authFetch("/api/v1/integrations/team/health");
-        if (cancelled) return;
-        if (!response.ok) {
-          setTeamHealthError(`加载失败：${response.status}`);
-          return;
-        }
-        setTeamHealth((await response.json()) as TeamHealth);
-      } catch {
-        if (!cancelled) setTeamHealthError("加载失败");
-      } finally {
-        if (!cancelled) setTeamHealthLoading(false);
+  const saveName = async () => {
+    if (!workspaceId || !name.trim() || saving) return;
+    setSaving(true);
+    try {
+      const response = await authFetch(`/api/v1/workspaces/${workspaceId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      if (response.ok) {
+        setSaved(true);
+        await data.reloadMe();
+        window.setTimeout(() => setSaved(false), 2000);
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [tab, data.isPreview]);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const createKey = async () => {
     if (!workspaceId || !keyName.trim() || keyBusy) return;
@@ -224,71 +213,35 @@ export function SettingsPage() {
       <div className="settings-content">
         <h1>{TABS.find((item) => item.key === tab)?.label}</h1>
 
-        {(tab === "general" || tab === "integrations") && (
-          <section className="settings-card">
-            <div className="settings-card-head">
-              <GitBranch size={15} />
-              <strong>团队集成</strong>
-              {teamHealth && (
-                <span
-                  className={`badge ${
-                    teamHealth.enabled === false
-                      ? "badge-muted"
-                      : teamHealth.ok
-                        ? "badge-pass"
-                        : "badge-fail"
-                  }`}
-                >
-                  {teamHealth.enabled === false ? "已停用" : teamHealth.ok ? "已连接" : "异常"}
-                </span>
-              )}
-            </div>
-            <p className="muted">
-              {teamHealth && teamHealth.enabled === false
-                ? "团队联动已暂时关闭，项目与成员使用本地数据。"
-                : "项目与成员来自 team，reintest 只读展示；不会在这里显示或保存 token。"}
-            </p>
-            {teamHealthLoading && <p className="muted">正在检查…</p>}
-            {teamHealthError && <div className="global-error">{teamHealthError}</div>}
-            {teamHealth && (
-              <div className="settings-usage">
-                <div className="settings-field">
-                  <span>连接状态</span>
-                  <code>{`ok=${String(teamHealth.ok)}`}</code>
-                </div>
-                <div className="settings-field">
-                  <span>应用数量</span>
-                  <code>{`appCount=${teamHealth.appCount}`}</code>
-                </div>
-                <div className="settings-field">
-                  <span>最近错误</span>
-                  <code>{teamHealth.lastErrorCode ?? "—"}</code>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
         {tab === "general" && (
-          <>
-            <section className="settings-card" data-testid="readonly-banner">
-              <p className="muted">工作区由团队管理，名称在这里只读。</p>
-            </section>
-            <section className="settings-card">
-              <div className="settings-field">
-                <span>工作区名称</span>
-                <span>{workspace?.name ?? "—"}</span>
+          <section className="settings-card">
+            <label className="settings-field">
+              <span>工作区名称</span>
+              <div className="settings-inline">
+                <input
+                  className="setup-input"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <button
+                  className="primary-button"
+                  disabled={saving || !name.trim() || name === workspace?.name}
+                  onClick={() => void saveName()}
+                >
+                  {saving ? "保存中…" : "保存"}
+                </button>
               </div>
-              <div className="settings-field">
-                <span>工作区 ID</span>
-                <code>{workspaceId ?? "—"}</code>
-              </div>
-              <div className="settings-field">
-                <span>你的角色</span>
-                <span>{workspace?.role ?? "—"}</span>
-              </div>
-            </section>
-          </>
+              {saved && <span className="settings-saved">已保存</span>}
+            </label>
+            <div className="settings-field">
+              <span>工作区 ID</span>
+              <code>{workspaceId ?? "—"}</code>
+            </div>
+            <div className="settings-field">
+              <span>你的角色</span>
+              <span>{workspace?.role ?? "—"}</span>
+            </div>
+          </section>
         )}
 
         {tab === "agents" && (

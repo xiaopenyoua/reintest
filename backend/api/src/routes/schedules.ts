@@ -11,7 +11,6 @@ import {
   testListItems,
   testLists,
   testListProjectEnvironments,
-  users,
 } from "@reintest/db";
 import { db } from "../db.js";
 import { logAudit } from "../audit.js";
@@ -227,15 +226,6 @@ export async function runSchedule(scheduleId: string): Promise<{
   const executions: Array<{ projectId: string; executionId: string; cases: number }> = [];
   let warning: string | null = null;
   const scheduleRunId = randomUUID();
-  const actorSub = schedule.createdBy
-    ? (
-        await db
-          .select({ keycloakSub: users.keycloakSub })
-          .from(users)
-          .where(eq(users.id, schedule.createdBy))
-          .limit(1)
-      )[0]?.keycloakSub ?? null
-    : null;
 
   if (schedule.targetType === "list") {
     const items = await db
@@ -261,7 +251,6 @@ export async function runSchedule(scheduleId: string): Promise<{
         source: "schedule",
         scheduleId: schedule.id,
         scheduleRunId,
-        actorSub,
         ...(pinnedEnvironment
           ? { environmentId: pinnedEnvironment }
           : { environmentName: schedule.environmentName }),
@@ -275,7 +264,6 @@ export async function runSchedule(scheduleId: string): Promise<{
       source: "schedule",
       scheduleId: schedule.id,
       scheduleRunId,
-      actorSub,
       environmentName: schedule.environmentName,
     });
     if (result.execution) executions.push(result.execution);

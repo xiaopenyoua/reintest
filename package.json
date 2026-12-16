@@ -13,7 +13,7 @@
     "dev:runner": "pnpm --filter @reintest/runner dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r typecheck && pnpm check:agents && pnpm check:dispatch && pnpm --filter @reintest/api test:team && pnpm --filter @reintest/api test:plan",
+    "test": "pnpm -r typecheck && pnpm check:agents && pnpm check:dispatch && pnpm --filter @reintest/api test:plan",
     "check:agents": "pnpm --filter @reintest/agent check:agents",
     "check:dispatch": "pnpm --filter @reintest/web check:dispatch",
     "check:session-acl": "pnpm --filter @reintest/api check:session-acl",
@@ -27,7 +27,6 @@
     "smoke:flow": "pnpm --filter @reintest/agent smoke:flow",
     "test:integration": "pnpm check:session-acl && pnpm smoke:policy && pnpm smoke:workspace && pnpm smoke:sandbox && pnpm smoke:cdp && pnpm smoke:concurrency",
     "test:skill": "pnpm --filter @reintest/api test:skill",
-    "test:team": "pnpm --filter @reintest/api test:team",
     "db:generate": "pnpm --filter @reintest/db generate",
     "db:migrate": "pnpm --filter @reintest/db migrate"
   }

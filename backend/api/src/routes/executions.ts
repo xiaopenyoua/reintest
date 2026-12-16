@@ -28,16 +28,6 @@ import { buildExecutionChains } from "../scheduling.js";
 import { groupStepsByCase } from "../plan-cases.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { logAudit } from "../audit.js";
-import { teamActor } from "../team/actor.js";
-import { syncExecutionNow } from "../team/dispatcher.js";
-
-// The run page polls every second. Only sync a terminal run once per process,
-// with a retry throttle if the first attempt fails.
-const syncedTeamExecutions = new Set<string>();
-const syncingTeamExecutions = new Set<string>();
-const lastTeamSyncAttempt = new Map<string, number>();
-const TEAM_RUN_SYNC_RETRY_MS = 15_000;
-
 function imageContentType(path: string): string {
   return /\.jpe?g$/i.test(path) ? "image/jpeg" : "image/png";
 }
@@ -111,7 +101,6 @@ async function findProjectForUser(projectId: string, userId: string) {
     .where(
       and(
         eq(projects.id, projectId),
-        eq(projects.teamPresent, true),
         eq(memberships.userId, userId),
       ),
     )
@@ -128,7 +117,6 @@ async function findExecutionForUser(executionId: string, userId: string) {
     .where(
       and(
         eq(executions.id, executionId),
-        eq(projects.teamPresent, true),
         eq(memberships.userId, userId),
       ),
     )
@@ -207,36 +195,6 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
     const { executionId } = request.params as { executionId: string };
     const found = await findExecutionForUser(executionId, auth.user.id);
     if (!found) return reply.code(404).send({ error: "not_found" });
-
-    // The runner has no user JWT. Sync a terminal run on the user's next
-    // authenticated read, but only once per process (the run page polls every
-    // second) and with a retry throttle if the first attempt fails.
-    const syncActor = teamActor(request);
-    const terminal = ["completed", "failed", "cancelled"].includes(
-      found.execution.status,
-    );
-    const now = Date.now();
-    if (
-      syncActor &&
-      terminal &&
-      !syncedTeamExecutions.has(found.execution.id) &&
-      !syncingTeamExecutions.has(found.execution.id) &&
-      now - (lastTeamSyncAttempt.get(found.execution.id) ?? 0) >=
-        TEAM_RUN_SYNC_RETRY_MS
-    ) {
-      lastTeamSyncAttempt.set(found.execution.id, now);
-      syncingTeamExecutions.add(found.execution.id);
-      void syncExecutionNow(
-        syncActor,
-        found.project.id,
-        found.project.workspaceId,
-        found.execution.id,
-      )
-        .then((ok) => {
-          if (ok) syncedTeamExecutions.add(found.execution.id);
-        })
-        .finally(() => syncingTeamExecutions.delete(found.execution.id));
-    }
 
     const cases = await db
       .select()
@@ -591,16 +549,6 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         warning = error instanceof Error ? error.message : String(error);
         request.log.error({ err: error, groupKey: chain.groupKey }, "failed to enqueue rerun chain");
       }
-    }
-
-    const actor = teamActor(request);
-    if (actor) {
-      await syncExecutionNow(
-        actor,
-        found.project.id,
-        found.project.workspaceId,
-        execution.id,
-      );
     }
 
     return reply.code(202).send({

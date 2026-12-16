@@ -300,18 +300,18 @@ export function HomePage() {
   const hasRepo = usage ? usage.repos > 0 : false;
   const tasks = [
     {
-      title: "选择你的第一个项目",
-      body: "项目由团队 Web 管理。选择已有项目后，Agent 会给出可审阅的测试计划。",
-      action: "查看项目",
+      title: "创建你的第一个项目",
+      body: "把要测的地址交给 Agent，它会给出可审阅的测试计划。",
+      action: "新建项目",
       done: hasProject,
-      run: () => navigate("/projects"),
+      run: () => navigate("/projects/new"),
     },
     {
       title: "运行第一次测试",
       body: "计划确认后，Agent 会在真实浏览器里逐条执行，并保留截图与步骤。",
       action: "查看测试运行",
       done: hasRun,
-      run: () => navigate("/projects"),
+      run: () => navigate("/projects/new"),
     },
     {
       title: "关联代码仓",

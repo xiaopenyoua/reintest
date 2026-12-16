@@ -150,7 +150,7 @@ function toolIcon(name: string) {
   if (name === "run_specialist") return <GitBranch size={11} />;
   if (name === "get_project_context" || name === "get_run_context")
     return <FileText size={11} />;
-  if (name === "create_environment" || name === "update_environment")
+  if (name === "create_project" || name === "update_environment")
     return <Settings2 size={11} />;
   if (name === "control_panel") return <Settings2 size={11} />;
   if (name === "echo") return <Zap size={11} />;

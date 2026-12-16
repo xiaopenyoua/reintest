@@ -97,7 +97,7 @@ export function summarizeToolArgs(toolName: string, args: unknown): string {
   }
   if (
     (toolName === "update_environment" ||
-      toolName === "create_environment" ||
+      toolName === "create_project" ||
       toolName === "control_panel") &&
     typeof value.name === "string"
   ) {
@@ -127,7 +127,7 @@ export function summarizeToolArgs(toolName: string, args: unknown): string {
   ]) {
     if (
       typeof value[key] === "string" &&
-      /^(browser|read_web_page|browser_|gitea_|get_repo_summary|read|grep|find|ls|bash|workspace_sync|create_environment|update_environment)/.test(
+      /^(browser|read_web_page|browser_|gitea_|get_repo_summary|read|grep|find|ls|bash|workspace_sync|create_project|update_environment)/.test(
         toolName,
       )
     ) {

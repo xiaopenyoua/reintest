@@ -123,10 +123,6 @@ export function AppDataProvider({
     void (async () => {
       try {
         const response = await authFetch("/api/v1/me");
-        if (response.status === 502) {
-          setError("无法连接团队服务，请稍后重试");
-          return;
-        }
         if (!response.ok) throw new Error(`加载用户失败: ${response.status}`);
         const data = (await response.json()) as MeResponse;
         setMe(data);
@@ -150,7 +146,7 @@ export function AppDataProvider({
         }
         if (!data.workspaces.length) {
           setActiveWorkspaceId(null);
-          setError("你还没有加入任何 team 工作区，请联系管理员");
+          setError("你还没有工作空间，请先创建工作区");
           return;
         }
         const wsId = matched?.workspaceId ?? data.workspaces[0]?.workspaceId;
@@ -159,10 +155,6 @@ export function AppDataProvider({
           const projectResponse = await authFetch(
             `/api/v1/projects?workspaceId=${encodeURIComponent(wsId)}`,
           );
-          if (projectResponse.status === 502) {
-            setError("无法连接团队服务，请稍后重试");
-            return;
-          }
           if (!projectResponse.ok) {
             throw new Error(`加载项目失败: ${projectResponse.status}`);
           }

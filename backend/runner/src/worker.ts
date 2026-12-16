@@ -17,8 +17,6 @@ import {
   healRuns,
   projects,
   resultSteps,
-  teamSyncOutbox,
-  users,
 } from "@reintest/db";
 import { db, pool } from "./db.js";
 import {
@@ -184,79 +182,6 @@ th,td{text-align:left;border-bottom:1px solid #e5e7eb;padding:10px;font-size:12p
       updatedAt: new Date(),
     })
     .where(eq(executions.id, executionId));
-}
-
-/**
- * The runner has no user JWT, so it cannot push results to team directly.
- * Queue one outbox row; the executing user's next authenticated request drains
- * it with a live token.
- */
-async function enqueueTeamRunSync(
-  executionId: string,
-  projectId: string,
-): Promise<void> {
-  if (!process.env.TEAM_API_URL) return;
-  // Team linkage is temporarily disabled by default; see TEAM_INTEGRATION_ENABLED.
-  if (process.env.TEAM_INTEGRATION_ENABLED !== "1") return;
-  try {
-    const [execution] = await db
-      .select({ actorSub: executions.actorSub })
-      .from(executions)
-      .where(eq(executions.id, executionId))
-      .limit(1);
-    if (!execution?.actorSub) return;
-    const [user] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.keycloakSub, execution.actorSub))
-      .limit(1);
-    if (!user) return;
-    const [project] = await db
-      .select({ workspaceId: projects.workspaceId })
-      .from(projects)
-      .where(eq(projects.id, projectId))
-      .limit(1);
-    if (!project) return;
-
-    const [existing] = await db
-      .select({ id: teamSyncOutbox.id })
-      .from(teamSyncOutbox)
-      .where(
-        and(
-          eq(teamSyncOutbox.entityType, "run"),
-          eq(teamSyncOutbox.entityId, executionId),
-          eq(teamSyncOutbox.operation, "upsert"),
-          eq(teamSyncOutbox.status, "pending"),
-        ),
-      )
-      .limit(1);
-    const now = new Date();
-    if (existing) {
-      await db
-        .update(teamSyncOutbox)
-        .set({
-          userId: user.id,
-          workspaceId: project.workspaceId,
-          projectId,
-          attempts: 0,
-          nextAttemptAt: now,
-          lastError: null,
-          updatedAt: now,
-        })
-        .where(eq(teamSyncOutbox.id, existing.id));
-      return;
-    }
-    await db.insert(teamSyncOutbox).values({
-      userId: user.id,
-      workspaceId: project.workspaceId,
-      projectId,
-      entityType: "run",
-      entityId: executionId,
-      operation: "upsert",
-    });
-  } catch (error) {
-    console.error("[runner] failed to enqueue team sync", executionId, error);
-  }
 }
 
 async function handleJob(
@@ -655,7 +580,6 @@ async function handleJob(
     await writeExecutionReport(job.executionId).catch((error) => {
       console.error("[runner] failed to write run report", error);
     });
-    await enqueueTeamRunSync(job.executionId, job.projectId);
   }
 
   console.log(

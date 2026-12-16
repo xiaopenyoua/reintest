@@ -59,73 +59,89 @@ function blockedResult(id: string) {
   };
 }
 
-const createEnvironmentParams = Type.Object({
-  name: Type.String({ minLength: 1, maxLength: 60 }),
-  baseUrl: Type.Optional(Type.String({ maxLength: 2000 })),
-  variables: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+const testAccountParams = Type.Object({
+  username: Type.String({ minLength: 1, maxLength: 300 }),
+  loginUrl: Type.Optional(Type.String({ maxLength: 2000 })),
+});
+
+const createProjectParams = Type.Object({
+  name: Type.String(),
+  baseUrl: Type.String(),
+  testAccount: Type.Optional(testAccountParams),
 });
 
 /**
- * Thin wrapper over the existing environment CRUD. team owns the project; the
- * agent may still create test environments inside it.
+ * create_project only ever writes a pending_actions row. The project and its
+ * default environment are created later by the API when the user confirms.
  */
-export function createCreateEnvironmentTool(
+export function createCreateProjectTool(
   sessionId: string,
-): ToolDefinition<typeof createEnvironmentParams> {
+): ToolDefinition<typeof createProjectParams> {
   return {
-    name: "create_environment",
-    label: "Create environment",
+    name: "create_project",
+    label: "Create project",
     description:
-      "Create a test environment under the current team project (name, base URL, variables). Use update_environment to edit or attach a test account afterwards.",
-    parameters: createEnvironmentParams,
-    async execute(_toolCallId, params) {
-      const [session] = await db
-        .select()
-        .from(agentSessions)
-        .where(eq(agentSessions.id, sessionId))
-        .limit(1);
-      if (!session?.projectId) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: "No project is attached to this session.",
-            },
-          ],
-          details: { ok: false },
-          isError: true,
-        } as never;
-      }
-      const [created] = await db
-        .insert(environments)
-        .values({
-          projectId: session.projectId,
-          name: params.name.trim(),
-          baseUrl: params.baseUrl?.trim() ?? "",
-          variables: params.variables ?? {},
-        })
-        .returning();
-      if (!created) throw new Error("failed to create environment");
-      await db
-        .update(agentSessions)
-        .set({ environmentId: created.id, updatedAt: new Date() })
-        .where(eq(agentSessions.id, sessionId));
-      await appendAgentEvent(sessionId, "environment_updated", {
-        environmentId: created.id,
-        name: created.name,
-        baseUrl: created.baseUrl,
-        isCurrent: true,
-      }).catch(() => undefined);
-      const summary = {
-        environmentId: created.id,
-        name: created.name,
-        baseUrl: created.baseUrl,
-        variables: created.variables,
-        isCurrent: true,
-      };
+      "Propose creating a project. Call this once the name and base URL are known; the user must confirm before anything is created. Pass testAccount.username/loginUrl only. If the user already gave the password in chat, do not repeat it in tool arguments: the platform reads the recent user turn and encrypts it server-side. The confirmation card is only a fallback when no password was provided.",
+    parameters: createProjectParams,
+    async execute(toolCallId, params) {
+      const username = params.testAccount?.username.trim() ?? "";
+      const captured = username
+        ? await capturePasswordFromChat(sessionId, username).catch(() => null)
+        : null;
+      const account = params.testAccount
+        ? {
+            username,
+            requiresPassword: !captured,
+            ...(captured
+              ? {
+                  passwordCiphertext: captured.ciphertext,
+                  passwordIv: captured.iv,
+                  passwordLast4: captured.last4,
+                }
+              : {}),
+            ...(params.testAccount.loginUrl?.trim()
+              ? { loginUrl: params.testAccount.loginUrl.trim() }
+              : {}),
+          }
+        : undefined;
+      const result = await insertPendingAction({
+        sessionId,
+        toolCallId,
+        toolName: "create_project",
+        kind: "confirm",
+        args: {
+          name: params.name,
+          baseUrl: params.baseUrl,
+          ...(account ? { testAccount: account } : {}),
+        },
+        display: {
+          title: `Ready to create ${params.name}`,
+          name: params.name,
+          type: "frontend",
+          baseUrl: params.baseUrl,
+          environmentName: "Default",
+          ...(account
+            ? {
+                testAccount: {
+                  username: account.username,
+                  requiresPassword: account.requiresPassword,
+                  ...(captured
+                    ? {
+                        passwordCaptured: true,
+                        passwordLast4: captured.last4,
+                      }
+                    : {}),
+                  ...(account.loginUrl ? { loginUrl: account.loginUrl } : {}),
+                },
+              }
+            : {}),
+        },
+      });
+      if (result.blockedBy) return blockedResult(result.blockedBy);
+      await appendAgentEvent(sessionId, "panel_state", { tab: "setup", expanded: true });
       return {
-        content: [{ type: "text", text: JSON.stringify(summary) }],
-        details: { ok: true, ...summary },
+        content: [{ type: "text", text: pendingResult(result.row.id) }],
+        details: { pendingActionId: result.row.id, status: "proposed" },
       };
     },
   };
@@ -170,7 +186,7 @@ export function createUpdateEnvironmentTool(
           content: [
             {
               type: "text",
-              text: "No project is attached to this session. Open the agent from a team project first.",
+              text: "No project is attached to this session. Call create_project and confirm it first.",
             },
           ],
           details: { ok: false },

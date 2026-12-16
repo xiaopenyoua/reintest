@@ -1464,6 +1464,10 @@ function ProjectSettingsPanel({
   onEnvironmentsChanged?: () => void;
   onEnvironmentActivated?: (environmentId: string) => void;
 }) {
+  const data = useAppData();
+  const navigate = useNavigate();
+  const [name, setName] = useState(projectName);
+  const [saving, setSaving] = useState(false);
   const [behavior, setBehavior] = useState({
     autoRunOnApply: false,
     retries: 0,
@@ -1475,6 +1479,10 @@ function ProjectSettingsPanel({
   const [editingEnvironment, setEditingEnvironment] = useState<
     EnvironmentRecord | null | undefined
   >(undefined);
+
+  useEffect(() => {
+    setName(projectName);
+  }, [projectName]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -1508,6 +1516,33 @@ function ProjectSettingsPanel({
       });
     } finally {
       setSettingsSaving(false);
+    }
+  };
+
+  const saveName = async () => {
+    if (!projectId || !name.trim() || name === projectName || saving) return;
+    setSaving(true);
+    try {
+      const response = await authFetch(`/api/v1/projects/${projectId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      if (response.ok) {
+        await data.reloadProjects().catch(() => undefined);
+        window.dispatchEvent(new Event("reintest:project-updated"));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteProject = async () => {
+    if (!projectId) return;
+    if (!window.confirm("确定删除这个项目吗？此操作不可撤销。")) return;
+    const response = await authFetch(`/api/v1/projects/${projectId}`, { method: "DELETE" });
+    if (response.ok) {
+      await data.reloadProjects().catch(() => undefined);
+      navigate("/projects");
     }
   };
 
@@ -1666,20 +1701,41 @@ function ProjectSettingsPanel({
       )}
 
       {tab === "general" && (
-        <section className="settings-card" data-testid="readonly-banner">
-          <div className="settings-card-head">
-            <strong>只读</strong>
-            <span className="muted small">项目由团队管理，名称与类型在这里不可编辑。</span>
-          </div>
-          <div className="settings-field">
-            <span>项目名称</span>
-            <span>{projectName}</span>
-          </div>
-          <div className="settings-field">
-            <span>项目 ID</span>
-            <code>{projectId ?? "—"}</code>
-          </div>
-        </section>
+        <>
+          <section className="settings-card">
+            <div className="settings-field">
+              <span>项目名称</span>
+              <div className="settings-inline">
+                <input
+                  className="setup-input"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <button
+                  className="primary-button"
+                  disabled={saving || !name.trim() || name === projectName}
+                  onClick={() => void saveName()}
+                >
+                  {saving ? "保存中…" : "保存"}
+                </button>
+              </div>
+            </div>
+            <div className="settings-field">
+              <span>项目 ID</span>
+              <code>{projectId ?? "—"}</code>
+            </div>
+          </section>
+          <section className="settings-card danger-card">
+            <div className="settings-card-head">
+              <strong>删除项目</strong>
+              <span className="badge badge-fail">危险操作</span>
+            </div>
+            <p className="muted">删除后项目下的会话、计划与运行记录都会一并删除，且不可恢复。</p>
+            <button className="danger-button" onClick={() => void deleteProject()}>
+              删除项目
+            </button>
+          </section>
+        </>
       )}
 
       {tab === "context" && <ProjectContextPanel projectId={projectId} />}
