@@ -5,6 +5,7 @@ import { SLASH_COMMANDS } from "../commands";
 import { authFetch } from "../keycloak";
 import { useAppData } from "../app-data";
 import { useGiteaRepos } from "../useGiteaRepos";
+import { looksLikeSecretInput, SECRET_CHAT_WARNING } from "../secret-guard";
 
 export interface NewProjectInput {
   text: string;
@@ -80,6 +81,10 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
 
   const submit = async () => {
     if (!value.trim() || submitting) return;
+    if (looksLikeSecretInput(value)) {
+      setSubmitError(SECRET_CHAT_WARNING);
+      return;
+    }
     setSubmitting(true);
     setSubmitError(null);
     try {

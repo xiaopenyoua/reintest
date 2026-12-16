@@ -7,9 +7,12 @@ import {
   pendingTitle,
   pendingType,
   readQuestions,
+  readSecretMeta,
   type AnswerPayload,
   type ConfirmOverrides,
+  type SecretPayload,
 } from "../pending";
+import { looksLikeSecretInput, SECRET_CHAT_WARNING } from "../secret-guard";
 
 interface PendingCardProps {
   pending: PendingActionSummary;
@@ -20,6 +23,7 @@ interface PendingCardProps {
   onConfirm: (overrides: ConfirmOverrides) => void;
   onReject: () => void;
   onAnswer: (payload: AnswerPayload) => void;
+  onSubmitSecret: (payload: SecretPayload) => void;
   onActiveQuestion?: (questionId: string) => void;
 }
 
@@ -212,6 +216,8 @@ function QuestionCard({
 
   const primaryDisabled =
     busy || !proposed || (isLast ? !allAnswered : !currentAnswered);
+  const currentFreeText = freeText[current.id] ?? "";
+  const secretWarning = looksLikeSecretInput(currentFreeText);
 
   return (
     <section className="pending-card question-card" aria-label="待确认操作">
@@ -275,7 +281,7 @@ function QuestionCard({
         <span className="pending-freetext-hint">或输入你自己的回答</span>
         <input
           type="text"
-          value={freeText[current.id] ?? ""}
+          value={currentFreeText}
           placeholder="输入你的回答"
           disabled={busy || !proposed}
           onChange={(event) => {
@@ -291,6 +297,9 @@ function QuestionCard({
             }
           }}
         />
+        {secretWarning && (
+          <div className="pending-error">{SECRET_CHAT_WARNING}</div>
+        )}
       </div>
 
       {error && <div className="pending-error">{error}</div>}
@@ -309,7 +318,7 @@ function QuestionCard({
         <button
           type="button"
           className="primary-button"
-          disabled={primaryDisabled}
+          disabled={primaryDisabled || secretWarning}
           onClick={() => {
             if (isLast) {
               submit();
@@ -325,9 +334,129 @@ function QuestionCard({
   );
 }
 
+function SecretCard({
+  pending,
+  busy,
+  error,
+  onReject,
+  onSubmitSecret,
+}: PendingCardProps) {
+  const proposed = pending.status === "proposed";
+  const meta = readSecretMeta(pending);
+  const [username, setUsername] = useState(meta.username ?? "");
+  const [password, setPassword] = useState("");
+  const [loginUrl, setLoginUrl] = useState(meta.loginUrl ?? "");
+
+  useEffect(() => {
+    setUsername(meta.username ?? "");
+    setPassword("");
+    setLoginUrl(meta.loginUrl ?? "");
+  }, [pending.id, meta.username, meta.loginUrl]);
+
+  const canSubmit = proposed && !busy && password.length > 0;
+
+  return (
+    <section className="pending-card secret-card" aria-label="待确认操作">
+      <div className="pending-card-head">
+        <span className="pending-glyph" aria-hidden="true">✦</span>
+        <div className="pending-heading">
+          <strong className="pending-title">{pendingTitle(pending)}</strong>
+          <span className="pending-sub">
+            {proposed ? "安全卡片 · 加密直存" : statusLabel(pending.status)}
+          </span>
+        </div>
+        {!proposed && (
+          <span className={`pending-status pending-status-${pending.status}`}>
+            {statusLabel(pending.status)}
+          </span>
+        )}
+      </div>
+
+      <div className="pending-details">
+        {meta.environmentName && (
+          <span><b>环境</b>{meta.environmentName}{meta.baseUrl ? ` · ${meta.baseUrl}` : ""}</span>
+        )}
+        {meta.reason && <span><b>说明</b>{meta.reason}</span>}
+      </div>
+
+      <div className="pending-secret-fields">
+        <label>
+          <span>测试账号用户名</span>
+          <input
+            className="setup-input"
+            type="text"
+            value={username}
+            placeholder="例如 admin@example.com"
+            autoComplete="username"
+            disabled={busy || !proposed}
+            onChange={(event) => setUsername(event.target.value)}
+          />
+        </label>
+        <label>
+          <span>测试账号密码</span>
+          <input
+            className="setup-input"
+            type="password"
+            value={password}
+            placeholder="密码只提交到服务端并加密保存"
+            autoComplete="new-password"
+            disabled={busy || !proposed}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </label>
+        <label>
+          <span>登录页 URL（可选）</span>
+          <input
+            className="setup-input"
+            type="text"
+            value={loginUrl}
+            placeholder="例如 https://app.example.com/login"
+            disabled={busy || !proposed}
+            onChange={(event) => setLoginUrl(event.target.value)}
+          />
+        </label>
+        <p className="muted" style={{ fontSize: 11.5, margin: 0 }}>
+          密码仅提交到服务端并加密写入当前环境，不会出现在对话、事件、日志或 Agent 上下文中。
+        </p>
+      </div>
+
+      {error && <div className="pending-error">{error}</div>}
+
+      <div className="pending-actions">
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={busy || !proposed}
+          onClick={onReject}
+        >
+          暂不
+        </button>
+        <button
+          type="button"
+          className="primary-button"
+          disabled={!canSubmit}
+          onClick={() => {
+            onSubmitSecret({
+              password,
+              ...(username.trim() ? { username: username.trim() } : {}),
+              ...(loginUrl.trim() ? { loginUrl: loginUrl.trim() } : {}),
+            });
+            setPassword("");
+          }}
+        >
+          {busy ? "保存中…" : "保存密码"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function PendingCard(props: PendingCardProps) {
   if (props.pending.kind === "question") {
     return <QuestionCard {...props} />;
+  }
+  if (props.pending.kind === "secret") {
+    return <SecretCard {...props} />;
   }
   return <ConfirmCard {...props} />;
 }

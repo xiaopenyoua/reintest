@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { Type } from "typebox";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   agentSessions,
   environments,
@@ -24,6 +24,7 @@ import {
   type ProjectStatus,
   type ProjectSummary,
   type RejectPendingRequest,
+  type SubmitSecretRequest,
 } from "@reintest/shared";
 import { db } from "../db.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
@@ -48,6 +49,7 @@ const DEFAULT_STATUS: PendingStatus = "proposed";
 const CONFIRM_SCOPE = "pending.confirm";
 const REJECT_SCOPE = "pending.reject";
 const ANSWER_SCOPE = "pending.answer";
+const SECRET_SCOPE = "pending.secret";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type PendingRow = typeof pendingActions.$inferSelect;
@@ -61,7 +63,6 @@ const OverridesBody = Type.Object({
   testAccount: Type.Optional(
     Type.Object({
       username: Type.Optional(Type.String({ maxLength: 300 })),
-      password: Type.Optional(Type.String({ maxLength: 500 })),
       loginUrl: Type.Optional(Type.String({ maxLength: 2000 })),
     }),
   ),
@@ -81,6 +82,12 @@ const AnswerBody = Type.Object({
     Type.Union([Type.String(), Type.Array(Type.String())]),
   ),
   freeText: Type.Optional(Type.Record(Type.String(), Type.String())),
+});
+
+const SecretBody = Type.Object({
+  username: Type.Optional(Type.String({ maxLength: 300 })),
+  password: Type.String({ minLength: 1, maxLength: 500 }),
+  loginUrl: Type.Optional(Type.String({ maxLength: 2000 })),
 });
 
 function toSummary(row: PendingRow): PendingActionSummary {
@@ -180,25 +187,6 @@ function nonUndefinedOverrides(
     if (value !== undefined) out[key] = value;
   }
   return out;
-}
-
-function resolveAccountPassword(account: Record<string, unknown>): string {
-  if (typeof account.password === "string" && account.password) {
-    return account.password;
-  }
-  if (
-    typeof account.passwordCiphertext === "string" &&
-    account.passwordCiphertext &&
-    typeof account.passwordIv === "string" &&
-    account.passwordIv
-  ) {
-    try {
-      return decryptSecret(account.passwordCiphertext, account.passwordIv);
-    } catch {
-      return "";
-    }
-  }
-  return "";
 }
 
 async function findPendingForUser(pendingId: string, userId: string) {
@@ -461,28 +449,6 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      const pendingAccount = (found.pending.args.testAccount ?? {}) as Record<
-        string,
-        unknown
-      >;
-      const overrideAccount = (body.overrides?.testAccount ?? {}) as Record<
-        string,
-        unknown
-      >;
-      const accountUsername =
-        typeof overrideAccount.username === "string" && overrideAccount.username.trim()
-          ? overrideAccount.username.trim()
-          : typeof pendingAccount.username === "string" && pendingAccount.username.trim()
-            ? pendingAccount.username.trim()
-            : "";
-      const accountPassword = resolveAccountPassword({
-        ...pendingAccount,
-        ...overrideAccount,
-      });
-      if (accountUsername && !accountPassword) {
-        return reply.code(400).send({ error: "test_account_password_required" });
-      }
-
       let outcome: ConfirmOutcome;
       try {
         outcome = await db.transaction(async (tx): Promise<ConfirmOutcome> => {
@@ -684,44 +650,35 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           >;
           const rawAccount = { ...pendingAccount, ...overrideAccount } as {
             username?: unknown;
-            password?: unknown;
-            passwordCiphertext?: unknown;
-            passwordIv?: unknown;
             loginUrl?: unknown;
-            requiresPassword?: unknown;
           };
-          const resolvedPassword = resolveAccountPassword(rawAccount);
-          const account =
-            typeof rawAccount.username === "string" &&
-            rawAccount.username.trim() &&
-            resolvedPassword
-              ? {
-                  username: rawAccount.username.trim(),
-                  password: resolvedPassword,
-                  loginUrl:
-                    typeof rawAccount.loginUrl === "string" && rawAccount.loginUrl.trim()
-                      ? rawAccount.loginUrl.trim()
-                      : null,
-                }
-              : null;
+          const username =
+            typeof rawAccount.username === "string"
+              ? rawAccount.username.trim()
+              : "";
+          const loginUrl =
+            typeof rawAccount.loginUrl === "string"
+              ? rawAccount.loginUrl.trim()
+              : "";
+          const account = username
+            ? { username, loginUrl: loginUrl || null }
+            : null;
           if (account) {
             const encryptedUsername = encryptSecret(account.username);
-            const encryptedPassword = encryptSecret(account.password);
-            await tx.delete(secrets).where(eq(secrets.environmentId, environment.id));
+            await tx
+              .delete(secrets)
+              .where(
+                and(
+                  eq(secrets.environmentId, environment.id),
+                  eq(secrets.kind, "username"),
+                ),
+              );
             await tx.insert(secrets).values({
               workspaceId: project.workspaceId,
               environmentId: environment.id,
               kind: "username",
               ciphertext: encryptedUsername.ciphertext,
               iv: encryptedUsername.iv,
-            });
-            await tx.insert(secrets).values({
-              workspaceId: project.workspaceId,
-              environmentId: environment.id,
-              kind: "password",
-              ciphertext: encryptedPassword.ciphertext,
-              iv: encryptedPassword.iv,
-              last4: account.password.slice(-4),
             });
             const variables = {
               ...((environment.variables ?? {}) as Record<string, unknown>),
@@ -771,14 +728,10 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
 
           const { testAccount: _rawTestAccount, ...appliedArgs } = merged;
           const safeAccount = {
-            ...(typeof rawAccount.username === "string" && rawAccount.username.trim()
-              ? { username: rawAccount.username.trim() }
+            ...(account
+              ? { username: account.username, requiresPassword: true }
               : {}),
-            ...(account ? { passwordLast4: account.password.slice(-4) } : {}),
-            ...(typeof rawAccount.loginUrl === "string" && rawAccount.loginUrl.trim()
-              ? { loginUrl: rawAccount.loginUrl.trim() }
-              : {}),
-            ...(rawAccount.requiresPassword === true ? { requiresPassword: true } : {}),
+            ...(account?.loginUrl ? { loginUrl: account.loginUrl } : {}),
           };
           const {
             testAccount: _legacyTestAccount,
@@ -796,7 +749,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               ? {
                   testAccount: {
                     username: account.username,
-                    passwordLast4: account.password.slice(-4),
+                    requiresPassword: true,
                     ...(account.loginUrl ? { loginUrl: account.loginUrl } : {}),
                   },
                 }
@@ -928,6 +881,296 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
   );
 
   app.post(
+    "/v1/pending-actions/:id/secret",
+    { schema: { body: SecretBody } },
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { id } = request.params as { id: string };
+      const body = request.body as SubmitSecretRequest;
+      const headerKey = request.headers["idempotency-key"];
+      const idempotencyKey =
+        (Array.isArray(headerKey) ? headerKey[0] : headerKey) || id;
+      const idempotencyScope = SECRET_SCOPE;
+
+      const found = await findPendingForUser(id, auth.user.id);
+      if (!found) return reply.code(404).send({ error: "not_found" });
+      if (!isMutationRole(found.role)) {
+        return reply.code(403).send({ error: "forbidden" });
+      }
+
+      type SecretOutcome =
+        | { kind: "not_found" }
+        | { kind: "forbidden" }
+        | { kind: "invalid_kind" }
+        | { kind: "missing_username" }
+        | { kind: "missing_environment" }
+        | { kind: "conflict"; status: string }
+        | { kind: "done"; pending: PendingRow; session: SessionRow }
+        | { kind: "already"; pending: PendingRow };
+
+      let outcome: SecretOutcome;
+      try {
+        outcome = await db.transaction(async (tx): Promise<SecretOutcome> => {
+          const rows = await tx
+            .select({
+              pending: pendingActions,
+              session: agentSessions,
+              role: memberships.role,
+            })
+            .from(pendingActions)
+            .innerJoin(agentSessions, eq(agentSessions.id, pendingActions.sessionId))
+            .innerJoin(
+              memberships,
+              and(
+                eq(memberships.workspaceId, agentSessions.workspaceId),
+                eq(memberships.userId, auth.user.id),
+              ),
+            )
+            .where(
+              and(
+                eq(pendingActions.id, id),
+                eq(agentSessions.userId, auth.user.id),
+              ),
+            )
+            .limit(1)
+            .for("update");
+          const locked = rows[0];
+          if (!locked) return { kind: "not_found" };
+          if (!isMutationRole(locked.role)) return { kind: "forbidden" };
+          if (locked.pending.kind !== "secret") return { kind: "invalid_kind" };
+          if (locked.pending.status !== "proposed") {
+            return { kind: "conflict", status: locked.pending.status };
+          }
+
+          const inserted = await tx
+            .insert(idempotencyKeys)
+            .values({ scope: idempotencyScope, key: idempotencyKey })
+            .onConflictDoNothing()
+            .returning();
+          if (!inserted.length) {
+            const [existing] = await tx
+              .select()
+              .from(idempotencyKeys)
+              .where(
+                and(
+                  eq(idempotencyKeys.scope, idempotencyScope),
+                  eq(idempotencyKeys.key, idempotencyKey),
+                ),
+              )
+              .limit(1);
+            if (existing?.response) {
+              const current = await loadOwnedPending(tx, id, auth.user.id);
+              if (current) {
+                return { kind: "already", pending: current };
+              }
+            }
+          }
+
+          const pendingArgs = locked.pending.args as {
+            environmentId?: unknown;
+            username?: unknown;
+            loginUrl?: unknown;
+          };
+          const environmentId =
+            typeof pendingArgs.environmentId === "string"
+              ? pendingArgs.environmentId
+              : null;
+          const [environment] = environmentId
+            ? await tx
+                .select()
+                .from(environments)
+                .where(
+                  and(
+                    eq(environments.id, environmentId),
+                    locked.session.projectId
+                      ? eq(environments.projectId, locked.session.projectId)
+                      : sql`true`,
+                  ),
+                )
+                .limit(1)
+            : [];
+          if (!environment) return { kind: "missing_environment" };
+
+          const existingSecrets = await tx
+            .select()
+            .from(secrets)
+            .where(eq(secrets.environmentId, environment.id));
+          const existingUsername = existingSecrets.find(
+            (row) => row.kind === "username",
+          );
+          let currentUsername = "";
+          if (existingUsername) {
+            try {
+              currentUsername = decryptSecret(
+                existingUsername.ciphertext,
+                existingUsername.iv,
+              );
+            } catch {
+              currentUsername = "";
+            }
+          }
+          const username =
+            (typeof body.username === "string" ? body.username.trim() : "") ||
+            (typeof pendingArgs.username === "string"
+              ? pendingArgs.username.trim()
+              : "") ||
+            currentUsername;
+          if (!username) return { kind: "missing_username" };
+
+          const existingVariables = (environment.variables ?? {}) as Record<
+            string,
+            unknown
+          >;
+          const existingLogin =
+            existingVariables.login && typeof existingVariables.login === "object"
+              ? (existingVariables.login as Record<string, unknown>)
+              : {};
+          const loginUrl =
+            (typeof body.loginUrl === "string" ? body.loginUrl.trim() : "") ||
+            (typeof pendingArgs.loginUrl === "string"
+              ? pendingArgs.loginUrl.trim()
+              : "") ||
+            (typeof existingLogin.url === "string" ? existingLogin.url : "");
+
+          const encryptedUsername = encryptSecret(username);
+          const encryptedPassword = encryptSecret(body.password);
+          await tx
+            .delete(secrets)
+            .where(
+              and(
+                eq(secrets.environmentId, environment.id),
+                inArray(secrets.kind, ["username", "password"]),
+              ),
+            );
+          await tx.insert(secrets).values([
+            {
+              workspaceId: locked.session.workspaceId,
+              environmentId: environment.id,
+              kind: "username",
+              ciphertext: encryptedUsername.ciphertext,
+              iv: encryptedUsername.iv,
+            },
+            {
+              workspaceId: locked.session.workspaceId,
+              environmentId: environment.id,
+              kind: "password",
+              ciphertext: encryptedPassword.ciphertext,
+              iv: encryptedPassword.iv,
+              last4: body.password.slice(-4),
+            },
+          ]);
+          const variables = {
+            ...existingVariables,
+            ...(loginUrl ? { login: { ...existingLogin, url: loginUrl } } : {}),
+          };
+          await tx
+            .update(environments)
+            .set({ authType: "basic", variables, updatedAt: new Date() })
+            .where(eq(environments.id, environment.id));
+
+          const result = {
+            ok: true,
+            environmentId: environment.id,
+            username,
+            passwordLast4: body.password.slice(-4),
+            ...(loginUrl ? { loginUrl } : {}),
+          };
+          const [succeeded] = await tx
+            .update(pendingActions)
+            .set({
+              status: "succeeded",
+              result,
+              effectRef: environment.id,
+              version: sql`${pendingActions.version} + 1`,
+              updatedAt: new Date(),
+            })
+            .where(eq(pendingActions.id, id))
+            .returning();
+          if (!succeeded) throw new Error("failed to mark pending succeeded");
+
+          await appendEventTx(
+            tx,
+            locked.session.id,
+            "pending_result",
+            {
+              decision: "confirmed",
+              pendingActionId: succeeded.id,
+              toolCallId: succeeded.toolCallId,
+              toolName: succeeded.toolName,
+              result,
+              effectRef: environment.id,
+            },
+            "system",
+          );
+
+          const response: PendingActionResult = {
+            pendingAction: toSummary(succeeded),
+            resumed: false,
+          };
+          await tx
+            .update(idempotencyKeys)
+            .set({
+              status: "completed",
+              response: response as unknown as Record<string, unknown>,
+            })
+            .where(
+              and(
+                eq(idempotencyKeys.scope, idempotencyScope),
+                eq(idempotencyKeys.key, idempotencyKey),
+              ),
+            );
+          return { kind: "done", pending: succeeded, session: locked.session };
+        });
+      } catch (error) {
+        request.log.error({ err: error, pendingActionId: id }, "secret submit failed");
+        return reply.code(500).send({ error: "internal_error" });
+      }
+
+      switch (outcome.kind) {
+        case "not_found":
+          return reply.code(404).send({ error: "not_found" });
+        case "forbidden":
+          return reply.code(403).send({ error: "forbidden" });
+        case "invalid_kind":
+          return reply.code(400).send({ error: "invalid_kind" });
+        case "missing_username":
+          return reply.code(400).send({ error: "username_required" });
+        case "missing_environment":
+          return reply.code(400).send({ error: "environment_required" });
+        case "conflict":
+          return reply
+            .code(409)
+            .send({ error: "conflict", status: outcome.status });
+        case "already":
+          return reply.code(200).send({
+            pendingAction: toSummary(outcome.pending),
+            resumed: false,
+          });
+        case "done": {
+          const resumed = await enqueueResume(
+            outcome.session,
+            outcome.pending,
+            "confirmed",
+            outcome.pending.result,
+          );
+          const response: PendingActionResult = {
+            pendingAction: toSummary(outcome.pending),
+            resumed,
+          };
+          if (resumed) {
+            await updateIdempotencyResponse(
+              idempotencyScope,
+              idempotencyKey,
+              response as unknown as Record<string, unknown>,
+            );
+          }
+          return reply.code(resumed ? 200 : 202).send(response);
+        }
+      }
+    },
+  );
+
+  app.post(
     "/v1/pending-actions/:id/reject",
     { schema: { body: RejectBody } },
     async (request, reply) => {
@@ -982,7 +1225,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           const locked = rows[0];
           if (!locked) return { kind: "not_found" };
           if (!isMutationRole(locked.role)) return { kind: "forbidden" };
-          if (locked.pending.kind !== "confirm") {
+          if (locked.pending.kind !== "confirm" && locked.pending.kind !== "secret") {
             return { kind: "invalid_kind" };
           }
 

@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { agentSessions, pendingActions, sessionEvents } from "@reintest/db";
 import { db } from "./db.js";
 
-export type PendingKind = "confirm" | "question";
+export type PendingKind = "confirm" | "question" | "secret";
 
 export interface InsertPendingActionInput {
   sessionId: string;

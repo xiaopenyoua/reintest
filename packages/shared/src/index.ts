@@ -103,7 +103,6 @@ export interface ConfirmPendingRequest {
     environmentName?: string;
     testAccount?: {
       username?: string;
-      password?: string;
       loginUrl?: string;
     };
   };
@@ -125,6 +124,12 @@ export interface RejectPendingRequest {
 export interface AnswerPendingRequest {
   answers: Record<string, string | string[]>;
   freeText?: Record<string, string>;
+}
+
+export interface SubmitSecretRequest {
+  username?: string;
+  password: string;
+  loginUrl?: string;
 }
 
 export interface SessionSummary {

@@ -87,7 +87,9 @@ import {
   type AnswerPayload,
   type ConfirmOverrides,
   type PendingQuestion,
+  type SecretPayload,
 } from "../pending";
+import { looksLikeSecretInput, SECRET_CHAT_WARNING } from "../secret-guard";
 import { mockQuestionPending, type PlanGroup, type SessionRow } from "../data/mock";
 import { mockDispatchEvents } from "../data/mock-dispatch";
 
@@ -173,7 +175,7 @@ interface SetupPanelProps {
   overrides: ConfirmOverrides;
   onOverrideChange: (field: keyof ConfirmOverrides, value: string) => void;
   onTestAccountChange: (
-    field: "username" | "password" | "loginUrl",
+    field: "username" | "loginUrl",
     value: string,
   ) => void;
   environment: { id?: string; name: string; baseUrl: string } | null;
@@ -185,6 +187,7 @@ interface SetupPanelProps {
   onConfirm: () => void;
   onReject: () => void;
   busy: boolean;
+  onEnvironmentsChanged?: () => void;
 }
 
 function SourcesPanel({
@@ -4648,6 +4651,7 @@ function SetupPanel({
   onConfirm,
   onReject,
   busy,
+  onEnvironmentsChanged,
 }: SetupPanelProps) {
   const proposed = pending?.kind === "confirm" && pending.status === "proposed";
   const draft = project?.status === "draft" && !proposed;
@@ -4660,6 +4664,10 @@ function SetupPanel({
   const [accountPass, setAccountPass] = useState("");
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
+  const [editingEnv, setEditingEnv] = useState<EnvironmentRecord | null | undefined>(
+    undefined,
+  );
+  const [envRefresh, setEnvRefresh] = useState(0);
   const [testFiles, setTestFiles] = useState<ProjectCaseRow[]>([]);
   const [outputs, setOutputs] = useState<{
     execution: {
@@ -4730,7 +4738,7 @@ function SetupPanel({
     return () => {
       cancelled = true;
     };
-  }, [projectId, environmentList]);
+  }, [projectId, environmentList, envRefresh]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -4838,19 +4846,13 @@ function SetupPanel({
         username?: string;
         loginUrl?: string;
         requiresPassword?: boolean;
-        passwordCaptured?: boolean;
-        passwordLast4?: string;
       }
     | null
     | undefined;
   const accountUsername =
     overrides.testAccount?.username ?? pendingAccount?.username ?? "";
-  const accountPassword = overrides.testAccount?.password ?? "";
   const accountLoginUrl =
     overrides.testAccount?.loginUrl ?? pendingAccount?.loginUrl ?? "";
-  const passwordCaptured =
-    Boolean(pendingAccount?.passwordCaptured) ||
-    (pendingAccount?.requiresPassword === false && Boolean(pendingAccount?.passwordLast4));
   const accountEnvironment =
     environmentList.find((item) => item.id === accountEnvId) ?? null;
 
@@ -4958,17 +4960,7 @@ function SetupPanel({
                 <span className="env-account">
                   <i />
                   {accountUsername
-                    ? `测试账号：${accountUsername}${
-                        accountPassword
-                          ? " · 密码已填写"
-                          : passwordCaptured
-                            ? ` · 已从对话读取密码${
-                                pendingAccount?.passwordLast4
-                                  ? `（末四位 ${pendingAccount.passwordLast4}）`
-                                  : ""
-                              }`
-                            : " · 待填密码"
-                      }`
+                    ? `测试账号：${accountUsername} · 创建后通过安全卡片输入密码`
                     : "未提供测试账号（只测试公开页面）"}
                 </span>
                 <div className="env-account-fields">
@@ -4978,20 +4970,6 @@ function SetupPanel({
                     value={accountUsername}
                     onChange={(event) =>
                       onTestAccountChange("username", event.target.value)
-                    }
-                  />
-                  <input
-                    className="setup-input"
-                    type="password"
-                    placeholder={
-                      passwordCaptured
-                        ? "已从对话读取密码；留空即可"
-                        : "密码（确认时加密保存）"
-                    }
-                    autoComplete="new-password"
-                    value={accountPassword}
-                    onChange={(event) =>
-                      onTestAccountChange("password", event.target.value)
                     }
                   />
                   {accountLoginUrl && (
@@ -5006,15 +4984,38 @@ function SetupPanel({
                   )}
                 </div>
                 <span className="muted" style={{ fontSize: 11.5 }}>
-                  密码只随确认请求提交一次，服务端用 AES-256-GCM 加密保存，不会写入对话或事件。
+                  密码请创建项目后在安全卡片中输入，服务端用 AES-256-GCM 加密保存，不会写入对话、事件或 Agent 上下文。
                 </span>
               </div>
             </div>
           ) : environmentList.length ? (
             environmentList.map((item) => {
               const environmentAccount = item.id ? accounts[item.id] : null;
+              const openEdit = () => {
+                if (!item.id) return;
+                setEditingEnv({
+                  id: item.id,
+                  name: item.name,
+                  baseUrl: item.baseUrl,
+                  variables: (item as EnvironmentRecord).variables,
+                  hasAccount: Boolean(environmentAccount),
+                  passwordLast4: environmentAccount?.last4 ?? null,
+                });
+              };
               return (
-                <div className="env-row" key={item.id ?? item.name}>
+                <div
+                  className="env-row env-row-clickable"
+                  key={item.id ?? item.name}
+                  role="button"
+                  tabIndex={item.id ? 0 : -1}
+                  onClick={openEdit}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      openEdit();
+                    }
+                  }}
+                >
                   <span className="env-icon">◎</span>
                   <div className="env-text">
                     <span className="env-line">
@@ -5031,7 +5032,8 @@ function SetupPanel({
                   <button
                     className="secondary-button"
                     disabled={!projectId || !item.id}
-                    onClick={() => {
+                    onClick={(event) => {
+                      event.stopPropagation();
                       setAccountEnvId(item.id ?? null);
                       setAccountUser(environmentAccount?.username ?? "");
                       setAccountPass("");
@@ -5043,7 +5045,10 @@ function SetupPanel({
                   {environmentAccount && item.id && (
                     <button
                       className="text-button danger-text"
-                      onClick={() => void removeAccount(item.id!)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void removeAccount(item.id!);
+                      }}
                     >
                       移除
                     </button>
@@ -5057,6 +5062,23 @@ function SetupPanel({
           )}
         </div>
       </section>
+      {editingEnv !== undefined && projectId && (
+        <EditEnvironmentDialog
+          projectId={projectId}
+          environment={editingEnv}
+          onClose={() => setEditingEnv(undefined)}
+          onSaved={() => {
+            setEditingEnv(undefined);
+            setEnvRefresh((value) => value + 1);
+            onEnvironmentsChanged?.();
+          }}
+          onDeleted={() => {
+            setEditingEnv(undefined);
+            setEnvRefresh((value) => value + 1);
+            onEnvironmentsChanged?.();
+          }}
+        />
+      )}
 
       <section className="setup-section">
         <div className="section-head">
@@ -6904,6 +6926,7 @@ interface TranscriptNotice {
 
 function PendingWaitingBlock({ pending }: { pending: PendingActionSummary }) {
   const isQuestion = pending.kind === "question";
+  const isSecret = pending.kind === "secret";
   const questionCount = isQuestion ? readQuestions(pending).length : 0;
   return (
     <div className="waiting-card">
@@ -6921,14 +6944,20 @@ function PendingWaitingBlock({ pending }: { pending: PendingActionSummary }) {
             <ChevronDown size={14} />
           </summary>
           <div className="task-line">
-            {isQuestion ? "等待你的回答" : "等待你的确认"}
+            {isQuestion
+              ? "等待你的回答"
+              : isSecret
+                ? "等待你在安全卡片中输入凭据"
+                : "等待你的确认"}
           </div>
         </details>
       </div>
       <div className="waiting-ok">
         <span className="ok-icon">✓</span>
         <div>
-          <strong>{isQuestion ? "等待你的回答" : "准备就绪"}</strong>
+          <strong>
+            {isQuestion ? "等待你的回答" : isSecret ? "等待你输入凭据" : "准备就绪"}
+          </strong>
           <div className="muted small">上方卡片正在等待你的决定。</div>
         </div>
         <ChevronDown size={14} />
@@ -7369,6 +7398,8 @@ function RealTranscript({
                 answers?: Record<string, string | string[]>;
                 freeText?: Record<string, string>;
                 appliedArgs?: Record<string, unknown>;
+                username?: string;
+                passwordLast4?: string;
               }
             | undefined;
           if (decision === "answered") {
@@ -7384,6 +7415,22 @@ function RealTranscript({
             );
           }
           if (decision === "confirmed") {
+            if (event.payload.toolName === "request_secret") {
+              return (
+                <div key={event.seq} className="created-card">
+                  <span className="created-icon">✦</span>
+                  <div className="created-body">
+                    <strong>凭据已加密保存</strong>
+                    {result?.username && (
+                      <span>
+                        {result.username}
+                        {result.passwordLast4 ? ` · ••••${result.passwordLast4}` : ""}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            }
             const applied = result?.appliedArgs ?? {};
             const name = typeof applied.name === "string" ? applied.name : "";
             if (!name) return null;
@@ -8006,7 +8053,8 @@ export function ProjectPage({
   const pendingState = usePendingAction(isRealSession ? sessionId : undefined, events);
   const activePending = isPreview ? previewPending : pendingState.pending;
   const proposed = activePending?.status === "proposed";
-  const confirmPending = proposed && activePending?.kind !== "question" ? activePending : null;
+  const confirmPending = proposed && activePending?.kind === "confirm" ? activePending : null;
+  const secretPending = proposed && activePending?.kind === "secret" ? activePending : null;
   const questionPending = proposed && activePending?.kind === "question" ? activePending : null;
 
   useEffect(() => {
@@ -8028,7 +8076,7 @@ export function ProjectPage({
   }, [pageMenuOpen]);
 
   useEffect(() => {
-    if (activePending && activePending.kind !== "question" && activePending.status === "proposed") {
+    if (activePending && activePending.kind === "confirm" && activePending.status === "proposed") {
       setOverrides(toOverrides(activePending));
     }
   }, [activePending]);
@@ -8283,7 +8331,7 @@ export function ProjectPage({
   };
 
   const updateTestAccount = (
-    field: "username" | "password" | "loginUrl",
+    field: "username" | "loginUrl",
     next: string,
   ) => {
     setOverrides((previous) => ({
@@ -8344,6 +8392,17 @@ export function ProjectPage({
     }
     const response = await pendingState.answer(payload);
     if (!response) return;
+  };
+
+  const handleSecret = async (payload: SecretPayload) => {
+    if (isPreview) {
+      setPreviewPending(null);
+      return;
+    }
+    const response = await pendingState.submitSecret(payload);
+    if (!response) return;
+    setEnvironmentRefresh((value) => value + 1);
+    setToast({ id: `secret-${Date.now()}`, text: "测试账号凭据已加密保存" });
   };
 
   useEffect(() => {
@@ -8543,7 +8602,9 @@ export function ProjectPage({
     activePending && activePending.status === "proposed"
       ? activePending.kind === "question"
         ? "等待你的回答"
-        : "项目待创建"
+        : activePending.kind === "secret"
+          ? "等待你输入凭据"
+          : "项目待创建"
       : activePlanProposal
         ? `${activePlanProposal.total} 个计划变更待审`
         : isRunning
@@ -8565,7 +8626,7 @@ export function ProjectPage({
             <span className="chat-session-title">{sessionTitle}</span>
             <div className="chat-session-actions">
               <span
-                className={`chat-session-status ${activePending?.kind !== "question" && activePending?.status === "proposed" ? "ready" : ""}`}
+                className={`chat-session-status ${activePending?.kind === "confirm" && activePending?.status === "proposed" ? "ready" : ""}`}
               >
                 <span className="chat-status-dot" />
                 {chatStatus}
@@ -8643,6 +8704,13 @@ export function ProjectPage({
               onSelectRepo={selectComposerRepo}
               onSend={() => {
                 if (!value.trim()) return;
+                if (looksLikeSecretInput(value)) {
+                  setToast({
+                    id: `secret-guard-${Date.now()}`,
+                    text: SECRET_CHAT_WARNING,
+                  });
+                  return;
+                }
                 const text = value.trim();
                 const attachments = composerAttachments;
                 const repo = composerRepo;
@@ -8740,6 +8808,7 @@ export function ProjectPage({
                   onConfirm={() => void handleConfirm()}
                   onReject={() => void handleReject()}
                   onAnswer={(payload) => void handleAnswer(payload)}
+                  onSubmitSecret={(payload) => void handleSecret(payload)}
                 />
               </div>
             )}
@@ -8758,17 +8827,20 @@ export function ProjectPage({
                     ? "请先处理上方的测试计划变更"
                     : confirmPending
                       ? "请先回答上方卡片"
-                      : questionPending
-                        ? "输入你的回答"
-                        : pendingState.resuming
-                          ? "Agent 正在继续……"
-                          : "让 Agent 继续……"
+                      : secretPending
+                        ? "请先在安全卡片中保存凭据"
+                        : questionPending
+                          ? "输入你的回答"
+                          : pendingState.resuming
+                            ? "Agent 正在继续……"
+                            : "让 Agent 继续……"
                 }
                 running={isRunning}
                 onStop={() => void stopRun()}
                 commands={SLASH_COMMANDS}
                 disabled={
                   Boolean(confirmPending) ||
+                  Boolean(secretPending) ||
                   Boolean(activePlanProposal) ||
                   (!isPreview && pendingState.resuming && !isRunning)
                 }
@@ -8791,6 +8863,13 @@ export function ProjectPage({
                 onSend={() => {
                   const text = value.trim();
                   if (!text) return;
+                  if (looksLikeSecretInput(text)) {
+                    setToast({
+                      id: `secret-guard-${Date.now()}`,
+                      text: SECRET_CHAT_WARNING,
+                    });
+                    return;
+                  }
                   if (questionPending) {
                     const questionId =
                       activeQuestionId ?? readQuestions(questionPending)[0]?.id;
@@ -9017,6 +9096,7 @@ export function ProjectPage({
             onConfirm={() => void handleConfirm()}
             onReject={() => void handleReject()}
             busy={isPreview ? false : pendingState.busy}
+            onEnvironmentsChanged={() => setEnvironmentRefresh((value) => value + 1)}
           />
         )}
         {panelTab === "exploration" && (

@@ -21,7 +21,6 @@ import {
 } from "@reintest/db";
 import { db } from "./db.js";
 import { appendAgentEvent, insertPendingAction } from "./pending.js";
-import { capturePasswordFromChat } from "./test-account.js";
 import { loadEnvironmentContext } from "./environment-context.js";
 import { encryptSecret } from "./crypto.js";
 
@@ -81,24 +80,14 @@ export function createCreateProjectTool(
     name: "create_project",
     label: "Create project",
     description:
-      "Propose creating a project. Call this once the name and base URL are known; the user must confirm before anything is created. Pass testAccount.username/loginUrl only. If the user already gave the password in chat, do not repeat it in tool arguments: the platform reads the recent user turn and encrypts it server-side. The confirmation card is only a fallback when no password was provided.",
+      "Propose creating a project. Call this once the name and base URL are known; the user must confirm before anything is created. Pass testAccount.username/loginUrl only when the user already gave the username; never include a password. If login is required, collect the password after creation with request_secret (secure card).",
     parameters: createProjectParams,
     async execute(toolCallId, params) {
       const username = params.testAccount?.username.trim() ?? "";
-      const captured = username
-        ? await capturePasswordFromChat(sessionId, username).catch(() => null)
-        : null;
       const account = params.testAccount
         ? {
             username,
-            requiresPassword: !captured,
-            ...(captured
-              ? {
-                  passwordCiphertext: captured.ciphertext,
-                  passwordIv: captured.iv,
-                  passwordLast4: captured.last4,
-                }
-              : {}),
+            requiresPassword: Boolean(username),
             ...(params.testAccount.loginUrl?.trim()
               ? { loginUrl: params.testAccount.loginUrl.trim() }
               : {}),
@@ -125,12 +114,6 @@ export function createCreateProjectTool(
                 testAccount: {
                   username: account.username,
                   requiresPassword: account.requiresPassword,
-                  ...(captured
-                    ? {
-                        passwordCaptured: true,
-                        passwordLast4: captured.last4,
-                      }
-                    : {}),
                   ...(account.loginUrl ? { loginUrl: account.loginUrl } : {}),
                 },
               }
@@ -162,9 +145,8 @@ const updateEnvironmentParams = Type.Object({
 });
 
 /**
- * Write the project environment from the conversation. This is deliberately
- * not password-bearing: the username selects the account, while the platform
- * extracts the password from the recent user turn (never tool arguments).
+ * Write the project environment from the conversation. Secrets are never
+ * accepted here: the password is collected separately by request_secret.
  */
 export function createUpdateEnvironmentTool(
   sessionId: string,
@@ -173,7 +155,7 @@ export function createUpdateEnvironmentTool(
     name: "update_environment",
     label: "Update environment",
     description:
-      "Create or update a project test environment (name, URL, variables, test account) from information the user explicitly gave you in this conversation. Use it after the user provides a missing username/password or environment variable, or asks you to create/edit an environment. Do not put a password in tool arguments: pass only testAccount.username and the platform captures the password from the recent user message and encrypts it.",
+      "Create or update a project test environment (name, URL, variables, username/loginUrl). Use it when the user provides a missing username/login URL or environment variable, or asks to create/edit an environment. Never accept or put a password in tool arguments: call request_secret to collect the password on a secure card.",
     parameters: updateEnvironmentParams,
     async execute(_toolCallId, params) {
       const [session] = await db
@@ -269,61 +251,44 @@ export function createUpdateEnvironmentTool(
         if (updated) environment = updated;
       }
 
-      let passwordCaptured = false;
       let hasPassword = false;
       if (params.testAccount?.username.trim()) {
         const username = params.testAccount.username.trim();
-        const captured = await capturePasswordFromChat(sessionId, username).catch(
-          () => null,
-        );
-        const existing = await db
-          .select()
-          .from(secrets)
-          .where(eq(secrets.environmentId, environment.id));
-        const existingPassword = existing.find((row) => row.kind === "password");
-        hasPassword = Boolean(existingPassword);
-        if (captured) {
-          const encryptedUsername = encryptSecret(username);
-          await db.transaction(async (tx) => {
-            await tx.delete(secrets).where(eq(secrets.environmentId, environment!.id));
-            await tx.insert(secrets).values({
-              workspaceId: session.workspaceId,
-              environmentId: environment!.id,
-              kind: "username",
-              ciphertext: encryptedUsername.ciphertext,
-              iv: encryptedUsername.iv,
-            });
-            await tx.insert(secrets).values({
-              workspaceId: session.workspaceId,
-              environmentId: environment!.id,
-              kind: "password",
-              ciphertext: captured.ciphertext,
-              iv: captured.iv,
-              last4: captured.last4,
-            });
+        const encryptedUsername = encryptSecret(username);
+        await db.transaction(async (tx) => {
+          const [existingPassword] = await tx
+            .select({ id: secrets.id })
+            .from(secrets)
+            .where(
+              and(
+                eq(secrets.environmentId, environment!.id),
+                eq(secrets.kind, "password"),
+              ),
+            )
+            .limit(1);
+          await tx
+            .delete(secrets)
+            .where(
+              and(
+                eq(secrets.environmentId, environment!.id),
+                eq(secrets.kind, "username"),
+              ),
+            );
+          await tx.insert(secrets).values({
+            workspaceId: session.workspaceId,
+            environmentId: environment!.id,
+            kind: "username",
+            ciphertext: encryptedUsername.ciphertext,
+            iv: encryptedUsername.iv,
+          });
+          hasPassword = Boolean(existingPassword);
+          if (existingPassword) {
             await tx
               .update(environments)
               .set({ authType: "basic", updatedAt: new Date() })
               .where(eq(environments.id, environment!.id));
-          });
-          passwordCaptured = true;
-          hasPassword = true;
-        } else if (existingPassword) {
-          const encryptedUsername = encryptSecret(username);
-          await db
-            .update(secrets)
-            .set({
-              ciphertext: encryptedUsername.ciphertext,
-              iv: encryptedUsername.iv,
-              updatedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(secrets.environmentId, environment.id),
-                eq(secrets.kind, "username"),
-              ),
-            );
-        }
+          }
+        });
       }
 
       if (params.makeCurrent !== false) {
@@ -344,7 +309,6 @@ export function createUpdateEnvironmentTool(
         testAccount: params.testAccount
           ? {
               username: params.testAccount.username.trim(),
-              passwordCaptured,
               hasPassword,
             }
           : {
@@ -357,7 +321,7 @@ export function createUpdateEnvironmentTool(
         environmentId: summary.environmentId,
         name: summary.name,
         baseUrl: summary.baseUrl,
-        passwordCaptured,
+        hasPassword,
         isCurrent: summary.isCurrent,
       }).catch(() => undefined);
       return {
@@ -368,6 +332,97 @@ export function createUpdateEnvironmentTool(
   };
 }
 
+
+const requestSecretParams = Type.Object({
+  username: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
+  loginUrl: Type.Optional(Type.String({ maxLength: 2000 })),
+  reason: Type.Optional(Type.String({ maxLength: 500 })),
+});
+
+/**
+ * Ask the user to enter the test-account password on a dedicated secret card.
+ * The password is posted by the UI straight to the API, never through chat,
+ * events, tool arguments or model context.
+ */
+export function createRequestSecretTool(
+  sessionId: string,
+): ToolDefinition<typeof requestSecretParams> {
+  return {
+    name: "request_secret",
+    label: "Request test-account password",
+    description:
+      "Open a secure password card so the user can enter or rotate the test-account password directly into the server. Use this instead of asking for the password in chat. Optionally pass username, loginUrl and reason as hints for the card; never pass the password. The card result only tells you saved status and the last 4 characters.",
+    parameters: requestSecretParams,
+    async execute(toolCallId, params) {
+      const [session] = await db
+        .select()
+        .from(agentSessions)
+        .where(eq(agentSessions.id, sessionId))
+        .limit(1);
+      if (!session?.projectId) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "No project is attached to this session. Call create_project and confirm it first.",
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const rows = await db
+        .select()
+        .from(environments)
+        .where(eq(environments.projectId, session.projectId));
+      const environment =
+        (session.environmentId
+          ? rows.find((row) => row.id === session.environmentId)
+          : undefined) ?? rows[0];
+      if (!environment) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "No environment exists yet. Create/confirm the project or environment first, then call request_secret.",
+            },
+          ],
+          details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const username = params.username?.trim() || undefined;
+      const loginUrl = params.loginUrl?.trim() || undefined;
+      const reason = params.reason?.trim() || undefined;
+      const result = await insertPendingAction({
+        sessionId,
+        toolCallId,
+        toolName: "request_secret",
+        kind: "secret",
+        args: {
+          environmentId: environment.id,
+          ...(username ? { username } : {}),
+          ...(loginUrl ? { loginUrl } : {}),
+          ...(reason ? { reason } : {}),
+        },
+        display: {
+          title: "输入测试账号密码",
+          environmentId: environment.id,
+          environmentName: environment.name,
+          baseUrl: environment.baseUrl,
+          ...(username ? { username } : {}),
+          ...(loginUrl ? { loginUrl } : {}),
+          ...(reason ? { reason } : {}),
+        },
+      });
+      if (result.blockedBy) return blockedResult(result.blockedBy);
+      return {
+        content: [{ type: "text", text: pendingResult(result.row.id) }],
+        details: { pendingActionId: result.row.id, status: "proposed" },
+      };
+    },
+  };
+}
 
 const questionOption = Type.Object({
   label: Type.String(),

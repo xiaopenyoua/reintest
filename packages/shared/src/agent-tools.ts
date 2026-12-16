@@ -33,6 +33,13 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
+    name: "request_secret",
+    label: "安全输入凭据",
+    description:
+      "弹出安全卡片让用户直接输入测试账号密码：密码加密直存环境，不进入对话、事件或工具参数。",
+    category: "platform",
+  },
+  {
     name: "AskUserQuestion",
     label: "询问用户",
     description: "向用户提出结构化问题，并在对话中等待回答。",

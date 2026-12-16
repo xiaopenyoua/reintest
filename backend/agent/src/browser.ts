@@ -247,8 +247,21 @@ async function authenticateContext(
             return false;
           })()`,
     );
-    await sleep(1_200);
-    return passwordFilled;
+    await sleep(600);
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const state = await evaluate<{ passwordVisible: boolean }>(
+        connection,
+        target,
+        `(() => {
+          const el = document.querySelector(${JSON.stringify(passwordSelector)});
+          const visible = Boolean(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+          return { passwordVisible: visible };
+        })()`,
+      ).catch(() => null);
+      if (state && !state.passwordVisible) return true;
+      await sleep(400);
+    }
+    return false;
   } catch {
     return false;
   }
@@ -315,9 +328,9 @@ function summarizeSnapshot(pageSnapshot: PageSnapshot): string {
 
 export async function openBrowser(sessionId: string, url: string): Promise<PageSnapshot> {
   const normalized = blankSafe(url);
-  const hasSession = sessions.has(sessionId);
+  let session = sessions.get(sessionId);
   const openStep = randomUUID();
-  if (!hasSession) {
+  if (!session) {
     const started = Date.now();
     await emitStep(sessionId, {
       id: openStep,
@@ -325,7 +338,7 @@ export async function openBrowser(sessionId: string, url: string): Promise<PageS
       status: "running",
       index: 1,
     });
-    await getSession(sessionId);
+    session = await getSession(sessionId);
     await emitStep(sessionId, {
       id: openStep,
       title: "打开浏览器",
@@ -333,8 +346,14 @@ export async function openBrowser(sessionId: string, url: string): Promise<PageS
       index: 1,
       durationMs: Date.now() - started,
     });
+  } else if (!session.authenticated) {
+    session.authenticated = await authenticateContext(
+      sessionId,
+      session.connection,
+      session.target,
+    ).catch(() => false);
+    scheduleIdleClose(sessionId);
   }
-  const session = await getSession(sessionId);
   const stepId = randomUUID();
   const index = session.counter + 2;
   const started = Date.now();

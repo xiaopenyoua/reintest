@@ -7,7 +7,6 @@ export interface ConfirmOverrides {
   environmentName?: string;
   testAccount?: {
     username?: string;
-    password?: string;
     loginUrl?: string;
   };
 }
@@ -15,6 +14,12 @@ export interface ConfirmOverrides {
 export interface AnswerPayload {
   answers: Record<string, string | string[]>;
   freeText?: Record<string, string>;
+}
+
+export interface SecretPayload {
+  username?: string;
+  password: string;
+  loginUrl?: string;
 }
 
 export interface PendingQuestionOption {
@@ -121,6 +126,9 @@ export function pendingTitle(pending: PendingActionSummary): string {
     const name = pendingName(pending);
     return name ? `准备创建 ${name}` : "准备创建项目";
   }
+  if (pending.kind === "secret") {
+    return "输入测试账号密码";
+  }
 
   const questions = readQuestions(pending);
   if (questions.length > 0) {
@@ -128,6 +136,30 @@ export function pendingTitle(pending: PendingActionSummary): string {
   }
 
   return "等待你";
+}
+
+export interface SecretCardMeta {
+  environmentName?: string;
+  environmentId?: string;
+  baseUrl?: string;
+  username?: string;
+  loginUrl?: string;
+  reason?: string;
+}
+
+export function readSecretMeta(pending: PendingActionSummary): SecretCardMeta {
+  const args = asRecord(pending.args) ?? {};
+  const display = asRecord(pending.display) ?? {};
+  const pick = (key: string): string | undefined =>
+    asString(display[key]) ?? asString(args[key]);
+  return {
+    environmentName: pick("environmentName"),
+    environmentId: pick("environmentId"),
+    baseUrl: pick("baseUrl"),
+    username: pick("username"),
+    loginUrl: pick("loginUrl"),
+    reason: pick("reason"),
+  };
 }
 
 export function toOverrides(pending: PendingActionSummary): ConfirmOverrides {
@@ -148,12 +180,10 @@ export function cleanOverrides(overrides: ConfirmOverrides): ConfirmOverrides {
     cleaned.environmentName = overrides.environmentName.trim();
   }
   const username = overrides.testAccount?.username?.trim();
-  const password = overrides.testAccount?.password;
   const loginUrl = overrides.testAccount?.loginUrl?.trim();
-  if (username || password || loginUrl) {
+  if (username || loginUrl) {
     cleaned.testAccount = {
       ...(username ? { username } : {}),
-      ...(password ? { password } : {}),
       ...(loginUrl ? { loginUrl } : {}),
     };
   }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingActionSummary, ProjectSummary, SessionEvent } from "@reintest/shared";
 import { authFetch } from "./keycloak";
-import { cleanOverrides, type AnswerPayload, type ConfirmOverrides } from "./pending";
+import { cleanOverrides, type AnswerPayload, type ConfirmOverrides, type SecretPayload } from "./pending";
 
 export interface ApiPendingAction extends PendingActionSummary {
   version?: number;
@@ -36,6 +36,7 @@ export interface PendingActionState {
   confirm: (overrides?: ConfirmOverrides) => Promise<PendingConfirmResponse | null>;
   reject: (reason?: string) => Promise<PendingRejectResponse | null>;
   answer: (payload: AnswerPayload) => Promise<PendingAnswerResponse | null>;
+  submitSecret: (payload: SecretPayload) => Promise<PendingAnswerResponse | null>;
 }
 
 const RESUME_SAFETY_TIMEOUT_MS = 60_000;
@@ -163,9 +164,11 @@ export function usePendingAction(
             error?: string;
           };
           setError(
-            payload.error === "test_account_password_required"
-              ? "请填写测试账号密码：对话中只保存了用户名，密码需要在确认卡片中输入。"
-              : `${label}失败 (${response.status})`,
+            payload.error === "username_required"
+              ? "请填写测试账号用户名。"
+              : payload.error === "environment_required"
+                ? "当前会话还没有测试环境，请先创建项目/环境。"
+                : `${label}失败 (${response.status})`,
           );
           return null;
         }
@@ -218,6 +221,23 @@ export function usePendingAction(
     [pending, runAction],
   );
 
+  const submitSecret = useCallback(
+    async (payload: SecretPayload) => {
+      if (!pending) return null;
+      return runAction<PendingAnswerResponse>(
+        pending.id,
+        "secret",
+        {
+          password: payload.password,
+          ...(payload.username?.trim() ? { username: payload.username.trim() } : {}),
+          ...(payload.loginUrl?.trim() ? { loginUrl: payload.loginUrl.trim() } : {}),
+        },
+        "保存凭据",
+      );
+    },
+    [pending, runAction],
+  );
+
   return {
     pending,
     loading,
@@ -228,5 +248,6 @@ export function usePendingAction(
     confirm,
     reject,
     answer,
+    submitSecret,
   };
 }

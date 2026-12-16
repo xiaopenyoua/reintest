@@ -685,7 +685,13 @@ function ProjectRoute() {
           return {
             id: session.id,
             title: session.title ?? "新建会话",
-            subtitle: pending ? "等待你的回答" : "未开始",
+            subtitle: pending
+              ? pending.kind === "secret"
+                ? "等待你输入凭据"
+                : pending.kind === "confirm"
+                  ? "等待确认"
+                  : "等待你的回答"
+              : "未开始",
             tone: pending ? ("review" as const) : undefined,
           };
         }),
