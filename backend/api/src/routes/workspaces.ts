@@ -3,6 +3,8 @@ import { Type } from "typebox";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { agentSessions, auditEvents, executionCaseResults, executions, memberships, planVersions, plans, projects, repoSnapshots, schedules, testCases, users, workspaces } from "@reintest/db";
 import { db } from "../db.js";
+import { deleteWorkspaceRows, finalizeDeletionCleanup } from "../deletion.js";
+import { requireWorkspaceRole } from "../auth.js";
 
 const CreateWorkspaceBody = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 80 }),
@@ -70,6 +72,28 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       return { workspaceId: updated.id, name: updated.name };
     },
   );
+
+  app.delete("/v1/workspaces/:workspaceId", async (request, reply) => {
+    const auth = request.auth!;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const membership = requireWorkspaceRole(auth, workspaceId, ["owner", "admin"]);
+    if (!membership) {
+      const exists = auth.workspaces.some((item) => item.workspaceId === workspaceId);
+      return reply.code(exists ? 403 : 404).send({
+        error: exists ? "forbidden" : "not_found",
+      });
+    }
+    const [workspace] = await db
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    if (!workspace) return reply.code(404).send({ error: "not_found" });
+
+    const cleanup = await db.transaction((tx) => deleteWorkspaceRows(tx, workspaceId));
+    await finalizeDeletionCleanup(cleanup);
+    return reply.code(204).send();
+  });
 
   app.get("/v1/workspaces/:workspaceId/activity", async (request, reply) => {
     const auth = request.auth!;
@@ -163,6 +187,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
 
     const AUDIT_TITLE: Record<string, string> = {
       "project.updated": "更新项目",
+      "project.deleted": "删除项目",
       "environment.created": "添加环境",
       "environment.deleted": "删除环境",
       "environment.account_saved": "保存测试账号",
@@ -359,6 +384,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       .limit(10);
     const AUDIT_TITLE: Record<string, string> = {
       "project.updated": "更新项目",
+      "project.deleted": "删除项目",
       "environment.created": "添加环境",
       "environment.deleted": "删除环境",
       "environment.account_saved": "保存测试账号",

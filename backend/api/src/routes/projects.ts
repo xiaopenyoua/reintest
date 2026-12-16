@@ -31,10 +31,12 @@ import { PROJECT_CONTEXT_CATEGORIES } from "@reintest/shared";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import { db } from "../db.js";
 import { logAudit } from "../audit.js";
+import { deleteProjectRows, finalizeDeletionCleanup } from "../deletion.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { dispatchCasesWithCodegen } from "../run-dispatch.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { buildRepoSnapshot } from "../gitea.js";
+import { recordProjectSources } from "../project-sources.js";
 import { sendCodegenRun } from "../queue.js";
 import { classifyExecutionClasses } from "../scheduling.js";
 import {
@@ -779,6 +781,20 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           summary: snapshot.summary,
         })
         .returning();
+      await recordProjectSources(db, {
+        projectId,
+        repoFullName: snapshot.repoFullName,
+        repoMeta: {
+          defaultBranch: snapshot.defaultBranch,
+          commitSha: snapshot.commitSha,
+        },
+        createdBy: auth.user.id,
+      }).catch((error) =>
+        request.log.warn(
+          { err: error, projectId, repo: snapshot.repoFullName },
+          "failed to record repository source",
+        ),
+      );
 
       return reply.code(201).send({
         projectId,
@@ -2467,8 +2483,17 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     if (!membership || !["owner", "admin"].includes(membership.role)) {
       return reply.code(403).send({ error: "forbidden" });
     }
-    await db.delete(agentSessions).where(eq(agentSessions.projectId, projectId));
-    await db.delete(projects).where(eq(projects.id, projectId));
+    const cleanup = await db.transaction((tx) =>
+      deleteProjectRows(tx, projectId, project.workspaceId),
+    );
+    await finalizeDeletionCleanup(cleanup);
+    void logAudit({
+      workspaceId: project.workspaceId,
+      actorId: auth.user.id,
+      action: "project.deleted",
+      resource: projectId,
+      metadata: { name: project.name },
+    });
     return { ok: true };
   });
 }

@@ -1,25 +1,42 @@
 import { useEffect, useState } from "react";
+import type { ProjectDocumentRef } from "@reintest/shared";
 import { Composer } from "../components/Composer";
 import { SLASH_COMMANDS } from "../commands";
 import { authFetch } from "../keycloak";
+import { useAppData } from "../app-data";
+import { useGiteaRepos } from "../useGiteaRepos";
+
+export interface NewProjectInput {
+  text: string;
+  documents: ProjectDocumentRef[];
+  repoFullName?: string;
+}
 
 interface NewProjectPageProps {
-  onCreate: (text: string) => Promise<boolean>;
+  onCreate: (input: NewProjectInput) => Promise<boolean>;
 }
 
 export function NewProjectPage({ onCreate }: NewProjectPageProps) {
+  const data = useAppData();
+  const { repos, loading: reposLoading, error: reposError, load: loadRepos } =
+    useGiteaRepos();
   const [value, setValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<
     Array<{ id: string; name: string; path: string }>
   >([]);
+  const [repo, setRepo] = useState<string | null>(null);
   const [model, setModel] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const response = await authFetch("/api/v1/agent/model");
+      const workspaceId = data.activeWorkspaceId;
+      const query = workspaceId
+        ? `?workspaceId=${encodeURIComponent(workspaceId)}`
+        : "";
+      const response = await authFetch(`/api/v1/agent/model${query}`);
       if (cancelled || !response.ok) return;
       const body = (await response.json()) as { model?: string };
       if (body.model) setModel(body.model);
@@ -27,7 +44,7 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [data.activeWorkspaceId]);
 
   const uploadAttachment = async (file: File) => {
     try {
@@ -50,22 +67,31 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
     }
   };
 
-  const withAttachments = (text: string) =>
-    attachments.length
-      ? `${text}\n\n附件：\n${attachments
-          .map((item) => `- ${item.name}（${item.path}）`)
-          .join("\n")}`
-      : text;
+  const withAttachments = (text: string) => {
+    let out = text;
+    if (attachments.length) {
+      out += `\n\n附件：\n${attachments
+        .map((item) => `- ${item.name}（${item.path}）`)
+        .join("\n")}`;
+    }
+    if (repo) out += `\n\n关联代码仓库：${repo}`;
+    return out;
+  };
 
   const submit = async () => {
     if (!value.trim() || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const ok = await onCreate(withAttachments(value.trim()));
+      const ok = await onCreate({
+        text: withAttachments(value.trim()),
+        documents: attachments.map((item) => ({ name: item.name, path: item.path })),
+        ...(repo ? { repoFullName: repo } : {}),
+      });
       if (ok) {
         setValue("");
         setAttachments([]);
+        setRepo(null);
       } else {
         setSubmitError("创建失败，请稍后重试；输入内容已保留。");
       }
@@ -87,7 +113,7 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
           把应用地址交给 Agent，它会创建项目并编写测试。
         </p>
         <Composer
-          placeholder="粘贴应用地址或 Git 仓库，或描述你想测试的内容"
+          placeholder="粘贴应用地址或描述你想测试的内容"
           value={value}
           disabled={submitting}
           sendDisabled={submitting}
@@ -99,6 +125,13 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
           onRemoveAttachment={(id) =>
             setAttachments((prev) => prev.filter((item) => item.id !== id))
           }
+          repo={repo}
+          onRemoveRepo={() => setRepo(null)}
+          repos={repos}
+          reposLoading={reposLoading}
+          reposError={reposError}
+          onLoadRepos={(force) => void loadRepos(force)}
+          onSelectRepo={setRepo}
           onSend={() => void submit()}
           autoFocus
         />
@@ -106,7 +139,7 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
 
         <div className="start-heading">从现有内容开始</div>
         <div className="start-cards">
-          <button className="start-card" onClick={() => setValue("https://")}>
+          <button className="start-card" onClick={() => setValue("测试 https://")}>
             <div className="start-preview live">
               <span className="mini-url">https://</span>
               <span className="mini-cta">测试 https://</span>
@@ -131,9 +164,6 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
             <strong>优先关注</strong>
             <span>优先测试</span>
           </button>
-        </div>
-        <div className="cli-hint">
-          或从 <button className="link-button">CLI</button>
         </div>
       </div>
     </div>

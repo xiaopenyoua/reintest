@@ -43,6 +43,7 @@ import {
 import type {
   GiteaRepoSummary,
   PendingActionSummary,
+  ProjectDocumentRef,
   ProjectSummary,
   SessionEvent,
 } from "@reintest/shared";
@@ -55,6 +56,7 @@ import {
   type ProjectView,
 } from "../project-route";
 import { useAppData } from "../app-data";
+import { useGiteaRepos } from "../useGiteaRepos";
 import { Composer } from "../components/Composer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { SLASH_COMMANDS } from "../commands";
@@ -142,7 +144,10 @@ interface ProjectPageProps {
   session?: SessionRow;
   events?: SessionEvent[];
   plan: PlanGroup[];
-  onSend: (text: string) => Promise<boolean> | boolean | void;
+  onSend: (
+    text: string,
+    meta?: { documents?: ProjectDocumentRef[]; repoFullName?: string },
+  ) => Promise<boolean> | boolean | void;
 }
 
 interface ComposerAttachment {
@@ -156,6 +161,7 @@ interface OptimisticSend {
   raw: string;
   fullText: string;
   attachments: ComposerAttachment[];
+  repo?: string | null;
   status: "sending" | "sent" | "failed";
 }
 
@@ -1475,6 +1481,9 @@ function ProjectSettingsPanel({
   });
   const [notifyRunFinished, setNotifyRunFinished] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingProject, setDeletingProject] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
   const [editingEnvironment, setEditingEnvironment] = useState<
     EnvironmentRecord | null | undefined
@@ -1537,12 +1546,21 @@ function ProjectSettingsPanel({
   };
 
   const deleteProject = async () => {
-    if (!projectId) return;
-    if (!window.confirm("确定删除这个项目吗？此操作不可撤销。")) return;
-    const response = await authFetch(`/api/v1/projects/${projectId}`, { method: "DELETE" });
-    if (response.ok) {
+    if (!projectId || deletingProject) return;
+    setDeletingProject(true);
+    setDeleteError(null);
+    try {
+      const response = await authFetch(`/api/v1/projects/${projectId}`, { method: "DELETE" });
+      if (!response.ok) {
+        setDeleteError(`删除项目失败：${response.status}`);
+        setDeleteConfirmOpen(false);
+        return;
+      }
+      setDeleteConfirmOpen(false);
       await data.reloadProjects().catch(() => undefined);
       navigate("/projects");
+    } finally {
+      setDeletingProject(false);
     }
   };
 
@@ -1730,10 +1748,19 @@ function ProjectSettingsPanel({
               <strong>删除项目</strong>
               <span className="badge badge-fail">危险操作</span>
             </div>
-            <p className="muted">删除后项目下的会话、计划与运行记录都会一并删除，且不可恢复。</p>
-            <button className="danger-button" onClick={() => void deleteProject()}>
+            <p className="muted">
+              删除后项目下的环境、计划、用例、会话、运行记录、产物和配置都会一并删除，且不可恢复。
+            </p>
+            <button
+              className="danger-button"
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteConfirmOpen(true);
+              }}
+            >
               删除项目
             </button>
+            {deleteError && <div className="global-error">{deleteError}</div>}
           </section>
         </>
       )}
@@ -1806,6 +1833,18 @@ function ProjectSettingsPanel({
             />
           )}
         </>
+      )}
+
+      {deleteConfirmOpen && projectId && (
+        <ConfirmDialog
+          title="删除项目"
+          message={`确定删除项目「${projectName}」吗？项目下的环境、计划、用例、会话、运行记录与产物都会删除，且不可恢复。`}
+          confirmLabel="删除项目"
+          danger
+          busy={deletingProject}
+          onCancel={() => !deletingProject && setDeleteConfirmOpen(false)}
+          onConfirm={() => void deleteProject()}
+        />
       )}
     </div>
   );
@@ -7451,10 +7490,18 @@ export function ProjectPage({
   const [value, setValue] = useState("");
   const [agentModel, setAgentModel] = useState("");
   const [composerAttachments, setComposerAttachments] = useState<ComposerAttachment[]>([]);
+  const [composerRepo, setComposerRepo] = useState<string | null>(null);
+  const {
+    repos: giteaRepos,
+    loading: giteaReposLoading,
+    error: giteaReposError,
+    load: loadGiteaRepos,
+  } = useGiteaRepos();
   const [optimisticSends, setOptimisticSends] = useState<OptimisticSend[]>([]);
   const [sendFailure, setSendFailure] = useState<{
     raw: string;
     attachments: ComposerAttachment[];
+    repo?: string | null;
   } | null>(null);
 
   const uploadAttachment = async (file: File) => {
@@ -7484,7 +7531,11 @@ export function ProjectPage({
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const response = await authFetch("/api/v1/agent/model");
+      const workspaceId = data.activeWorkspaceId;
+      const query = workspaceId
+        ? `?workspaceId=${encodeURIComponent(workspaceId)}`
+        : "";
+      const response = await authFetch(`/api/v1/agent/model${query}`);
       if (cancelled || !response.ok) return;
       const body = (await response.json()) as { model?: string };
       if (body.model) setAgentModel(body.model);
@@ -7492,14 +7543,22 @@ export function ProjectPage({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [data.activeWorkspaceId]);
 
-  const withAttachments = (text: string, attachments: ComposerAttachment[]) =>
-    attachments.length
-      ? `${text}\n\n附件：\n${attachments
-          .map((item) => `- ${item.name}（${item.path}）`)
-          .join("\n")}`
-      : text;
+  const withAttachments = (
+    text: string,
+    attachments: ComposerAttachment[],
+    repo: string | null = null,
+  ) => {
+    let out = text;
+    if (attachments.length) {
+      out += `\n\n附件：\n${attachments
+        .map((item) => `- ${item.name}（${item.path}）`)
+        .join("\n")}`;
+    }
+    if (repo) out += `\n\n关联代码仓库：${repo}`;
+    return out;
+  };
   const [collapsed, setCollapsed] = useState(
     () =>
       mode === "session" &&
@@ -7826,18 +7885,32 @@ export function ProjectPage({
 
   const isRealSession = !isPreview && mode === "session" && Boolean(sessionId);
 
-  const submitMessage = async (raw: string, attachments: ComposerAttachment[]) => {
-    const fullText = withAttachments(raw, attachments);
+  const submitMessage = async (
+    raw: string,
+    attachments: ComposerAttachment[],
+    repo: string | null = composerRepo,
+  ) => {
+    const fullText = withAttachments(raw, attachments, repo);
     const optimisticId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     if (isRealSession) {
       setOptimisticSends((previous) => [
         ...previous,
-        { id: optimisticId, raw, fullText, attachments, status: "sending" },
+        { id: optimisticId, raw, fullText, attachments, repo, status: "sending" },
       ]);
     }
     let ok = false;
     try {
-      const result = await onSend(fullText);
+      const result = await onSend(fullText, {
+        ...(attachments.length
+          ? {
+              documents: attachments.map((item) => ({
+                name: item.name,
+                path: item.path,
+              })),
+            }
+          : {}),
+        ...(repo ? { repoFullName: repo } : {}),
+      });
       ok = result !== false;
     } catch {
       ok = false;
@@ -7850,9 +7923,10 @@ export function ProjectPage({
           ),
         );
       }
-      setSendFailure({ raw, attachments });
+      setSendFailure({ raw, attachments, repo });
       setValue(raw);
       setComposerAttachments(attachments);
+      setComposerRepo(repo);
       return;
     }
     setSendFailure(null);
@@ -7865,11 +7939,17 @@ export function ProjectPage({
     }
   };
 
-  const retrySend = (target?: { raw: string; attachments: ComposerAttachment[] }) => {
+  const retrySend = (
+    target?: {
+      raw: string;
+      attachments: ComposerAttachment[];
+      repo?: string | null;
+    },
+  ) => {
     const pending = target ?? sendFailure;
     if (!pending) return;
-    const { raw, attachments } = pending;
-    const fullText = withAttachments(raw, attachments);
+    const { raw, attachments, repo } = pending;
+    const fullText = withAttachments(raw, attachments, repo ?? null);
     setOptimisticSends((previous) =>
       previous.filter(
         (item) => !(item.status === "failed" && item.fullText === fullText),
@@ -7883,7 +7963,8 @@ export function ProjectPage({
         ? []
         : current,
     );
-    void submitMessage(raw, attachments);
+    setComposerRepo(repo ?? null);
+    void submitMessage(raw, attachments, repo ?? null);
   };
 
   useEffect(() => {
@@ -8380,11 +8461,21 @@ export function ProjectPage({
       const data = (await response.json()) as { summary: Record<string, unknown> };
       setRepoSummary({ repoFullName: fullName, ...data.summary });
       setRepoPickerOpen(false);
+      setToast({ id: `repo-${Date.now()}`, text: `已关联代码仓库：${fullName}` });
     } catch (error) {
       setRepoError(error instanceof Error ? error.message : String(error));
     } finally {
       setRepoBusy(false);
     }
+  };
+
+  const isDraftProject = project?.status === "draft";
+  const selectComposerRepo = (fullName: string) => {
+    if (isPreview || isDraftProject) {
+      setComposerRepo(fullName);
+      return;
+    }
+    void linkRepo(fullName);
   };
 
   useEffect(() => {
@@ -8535,10 +8626,6 @@ export function ProjectPage({
             <Composer
               placeholder="让 Agent 测试一些内容，例如结算流程"
               commands={SLASH_COMMANDS}
-              onAttach={(kind) => {
-                if (kind === "code") void openRepoPicker();
-                else setToast({ id: `attach-${Date.now()}`, text: "该附件类型暂未开放" });
-              }}
               value={value}
               onChange={setValue}
               model={agentModel || undefined}
@@ -8547,13 +8634,22 @@ export function ProjectPage({
               onRemoveAttachment={(id) =>
                 setComposerAttachments((prev) => prev.filter((item) => item.id !== id))
               }
+              repo={composerRepo}
+              onRemoveRepo={() => setComposerRepo(null)}
+              repos={giteaRepos}
+              reposLoading={giteaReposLoading}
+              reposError={giteaReposError}
+              onLoadRepos={(force) => void loadGiteaRepos(force)}
+              onSelectRepo={selectComposerRepo}
               onSend={() => {
                 if (!value.trim()) return;
                 const text = value.trim();
                 const attachments = composerAttachments;
+                const repo = composerRepo;
                 setComposerAttachments([]);
+                setComposerRepo(null);
                 setValue("");
-                void submitMessage(text, attachments);
+                void submitMessage(text, attachments, repo);
               }}
             />
             <SuggestedCards
@@ -8581,7 +8677,11 @@ export function ProjectPage({
                 notices={notices}
                 optimistic={optimisticSends}
                 onRetry={(item) =>
-                  retrySend({ raw: item.raw, attachments: item.attachments })
+                  retrySend({
+                    raw: item.raw,
+                    attachments: item.attachments,
+                    repo: item.repo ?? null,
+                  })
                 }
                 onViewBrowser={() => openPanel("exploration")}
               />
@@ -8667,10 +8767,6 @@ export function ProjectPage({
                 running={isRunning}
                 onStop={() => void stopRun()}
                 commands={SLASH_COMMANDS}
-                onAttach={(kind) => {
-                  if (kind === "code") void openRepoPicker();
-                  else setToast({ id: `attach-${Date.now()}`, text: "该附件类型暂未开放" });
-                }}
                 disabled={
                   Boolean(confirmPending) ||
                   Boolean(activePlanProposal) ||
@@ -8685,6 +8781,13 @@ export function ProjectPage({
                 onRemoveAttachment={(id) =>
                   setComposerAttachments((prev) => prev.filter((item) => item.id !== id))
                 }
+                repo={composerRepo}
+                onRemoveRepo={() => setComposerRepo(null)}
+                repos={giteaRepos}
+                reposLoading={giteaReposLoading}
+                reposError={giteaReposError}
+                onLoadRepos={(force) => void loadGiteaRepos(force)}
+                onSelectRepo={selectComposerRepo}
                 onSend={() => {
                   const text = value.trim();
                   if (!text) return;
@@ -8698,9 +8801,11 @@ export function ProjectPage({
                     }
                   }
                   const attachments = composerAttachments;
+                  const repo = composerRepo;
                   setComposerAttachments([]);
+                  setComposerRepo(null);
                   setValue("");
-                  void submitMessage(text, attachments);
+                  void submitMessage(text, attachments, repo);
                 }}
               />
             </div>

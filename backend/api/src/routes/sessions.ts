@@ -7,9 +7,11 @@ import { Type } from "typebox";
 import { and, asc, eq, gt, isNull, notLike, or, sql } from "drizzle-orm";
 import {
   agentSessions,
+  agents,
   environments,
   memberships,
   projects,
+  repoSnapshots,
   sessionEvents,
 } from "@reintest/db";
 import type {
@@ -22,6 +24,13 @@ import type {
 import { db } from "../db.js";
 import { env } from "../env.js";
 import { requireWorkspaceRole } from "../auth.js";
+import { buildRepoSnapshot } from "../gitea.js";
+import {
+  mergeDraftSourceInputs,
+  normalizeDocuments,
+  normalizeRepoFullName,
+  recordProjectSources,
+} from "../project-sources.js";
 import { kickQueuedJob, sendAgentControl, sendAgentRun, writeAgentRunJob } from "../queue.js";
 
 const CreateDraftSessionBody = Type.Object({
@@ -35,6 +44,16 @@ const CreateSessionBody = Type.Object({
 
 const SendMessageBody = Type.Object({
   text: Type.String({ minLength: 1, maxLength: 20_000 }),
+  documents: Type.Optional(
+    Type.Array(
+      Type.Object({
+        name: Type.String({ minLength: 1, maxLength: 200 }),
+        path: Type.String({ minLength: 1, maxLength: 1000 }),
+      }),
+      { maxItems: 20 },
+    ),
+  ),
+  repoFullName: Type.Optional(Type.String({ maxLength: 200 })),
 });
 
 const SessionEnvironmentBody = Type.Object({
@@ -84,7 +103,26 @@ async function findSessionForOwner(
 }
 
 export async function sessionRoutes(app: FastifyInstance): Promise<void> {
-  app.get("/v1/agent/model", async () => ({ model: env.llmModel }));
+  app.get("/v1/agent/model", async (request) => {
+    const auth = request.auth!;
+    const query = request.query as { workspaceId?: string };
+    const workspaceId =
+      query.workspaceId &&
+      auth.workspaces.some((item) => item.workspaceId === query.workspaceId)
+        ? query.workspaceId
+        : auth.workspaces[0]?.workspaceId;
+    if (workspaceId) {
+      const [row] = await db
+        .select({ model: agents.model })
+        .from(agents)
+        .where(
+          and(eq(agents.workspaceId, workspaceId), eq(agents.isOrchestrator, true)),
+        )
+        .limit(1);
+      if (row?.model?.trim()) return { model: row.model.trim() };
+    }
+    return { model: env.llmModel };
+  });
   // Session-first New Project entry. Creates a visible draft project plus the
   // session in one transaction; nothing is status='created' until confirm.
   app.post(
@@ -326,9 +364,33 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       const auth = request.auth!;
       const { sessionId } = request.params as { sessionId: string };
       const { text } = request.body as SendMessageRequest;
+      const documents = normalizeDocuments(
+        (request.body as SendMessageRequest).documents,
+      );
+      const repoFullName = normalizeRepoFullName(
+        (request.body as SendMessageRequest).repoFullName,
+      );
 
       const session = await findSessionForOwner(sessionId, auth.user.id);
       if (!session) return reply.code(404).send({ error: "not_found" });
+
+      let repoSnapshot: Awaited<ReturnType<typeof buildRepoSnapshot>> | null = null;
+      if (repoFullName && session.projectId) {
+        const [project] = await db
+          .select({ status: projects.status })
+          .from(projects)
+          .where(eq(projects.id, session.projectId))
+          .limit(1);
+        if (project?.status === "created") {
+          repoSnapshot = await buildRepoSnapshot(repoFullName).catch((error) => {
+            request.log.warn(
+              { err: error, repo: repoFullName },
+              "failed to snapshot linked repository",
+            );
+            return null;
+          });
+        }
+      }
 
       const { seq, outboxId } = await db.transaction(async (tx) => {
         const [updated] = await tx
@@ -346,8 +408,54 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           seq: updated.lastSeq,
           type: "user_message",
           actor: "user",
-          payload: { text },
+          payload: {
+            text,
+            ...(documents.length ? { documents } : {}),
+            ...(repoFullName ? { repoFullName } : {}),
+          },
         });
+        if (session.projectId && (documents.length || repoFullName)) {
+          const [project] = await tx
+            .select({ id: projects.id, status: projects.status, settings: projects.settings })
+            .from(projects)
+            .where(eq(projects.id, session.projectId))
+            .limit(1);
+          if (project?.status === "draft") {
+            await tx
+              .update(projects)
+              .set({
+                settings: mergeDraftSourceInputs(project.settings, {
+                  documents,
+                  repoFullName,
+                }),
+                updatedAt: new Date(),
+              })
+              .where(eq(projects.id, project.id));
+          } else if (project) {
+            if (repoSnapshot) {
+              await tx.insert(repoSnapshots).values({
+                projectId: project.id,
+                repoFullName: repoSnapshot.repoFullName,
+                defaultBranch: repoSnapshot.defaultBranch,
+                commitSha: repoSnapshot.commitSha,
+                tree: repoSnapshot.tree,
+                summary: repoSnapshot.summary,
+              });
+            }
+            await recordProjectSources(tx, {
+              projectId: project.id,
+              documents,
+              repoFullName,
+              repoMeta: repoSnapshot
+                ? {
+                    defaultBranch: repoSnapshot.defaultBranch,
+                    commitSha: repoSnapshot.commitSha,
+                  }
+                : undefined,
+              createdBy: auth.user.id,
+            });
+          }
+        }
         const outboxId = await writeAgentRunJob(tx, {
           sessionId,
           text,

@@ -16,6 +16,7 @@ export const PROJECT_CONTEXT_CATEGORIES = [
   "known_issues",
   "repair_lessons",
   "conventions",
+  "sources",
 ] as const;
 
 export type ProjectContextCategory = (typeof PROJECT_CONTEXT_CATEGORIES)[number];
@@ -31,6 +32,7 @@ export const PROJECT_CONTEXT_CATEGORY_LABELS: Record<
   known_issues: "已知问题",
   repair_lessons: "修复经验",
   conventions: "约定与偏好",
+  sources: "来源与文档",
 };
 
 export const PROJECT_CONTEXT_CATEGORY_HINTS: Record<
@@ -44,6 +46,7 @@ export const PROJECT_CONTEXT_CATEGORY_HINTS: Record<
   known_issues: "已知缺陷、不稳定流程、临时绕行。",
   repair_lessons: "失败根因与有效修复方式（Healer 提案，人工确认）。",
   conventions: "用例书写、断言强度、语言与标签约定。",
+  sources: "上传的产品文档、关联的代码仓库等输入来源。",
 };
 
 export type ProjectContextStatus = "active" | "proposed" | "rejected";

@@ -11,7 +11,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import type { MeResponse, SessionSummary } from "@reintest/shared";
+import type { MeResponse, ProjectDocumentRef, SessionSummary } from "@reintest/shared";
 import { X } from "lucide-react";
 import { Sidebar, type ProjectMenuAction } from "./components/Sidebar";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -20,7 +20,7 @@ import { authFetch, keycloak } from "./keycloak";
 import { useSessionEvents } from "./useSessionEvents";
 import { mockMe, mockPlan, mockSessions } from "./data/mock";
 import { ProjectsPage } from "./pages/ProjectsPage";
-import { NewProjectPage } from "./pages/NewProjectPage";
+import { NewProjectPage, type NewProjectInput } from "./pages/NewProjectPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { HomePage } from "./pages/HomePage";
 import { GetStartedPage } from "./pages/GetStartedPage";
@@ -79,6 +79,8 @@ function Layout() {
   const [toast, setToast] = useState<string | null>(null);
   const [sessionToDelete, setSessionToDelete] = useState<string | null>(null);
   const [sessionDeleting, setSessionDeleting] = useState(false);
+  const [projectToDelete, setProjectToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [projectDeleting, setProjectDeleting] = useState(false);
   const [runNotice, setRunNotice] = useState<{
     id: string;
     projectId: string;
@@ -243,15 +245,32 @@ function Layout() {
       return;
     }
     if (action === "delete") {
-      if (!window.confirm("确定删除这个项目吗？此操作不可撤销。")) return;
-      const response = await authFetch(`/api/v1/projects/${id}`, { method: "DELETE" });
-      if (response.ok) {
-        await data.reloadProjects().catch(() => {});
-        if (projectId === id) navigate("/projects");
-      }
+      const target = data.projectRows.find((row) => row.id === id);
+      setProjectToDelete({ id, name: target?.name ?? "项目" });
       return;
     }
     navigate(`/projects/${id}`);
+  };
+
+  const confirmDeleteProject = async () => {
+    if (!projectToDelete || projectDeleting) return;
+    const id = projectToDelete.id;
+    setProjectDeleting(true);
+    try {
+      const response = await authFetch(`/api/v1/projects/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        setToast(`删除项目失败：${response.status}`);
+        setProjectToDelete(null);
+        return;
+      }
+      setProjectToDelete(null);
+      await data.reloadProjects().catch(() => {});
+      if (projectId === id) navigate("/projects");
+    } finally {
+      setProjectDeleting(false);
+    }
   };
 
   const deleteSession = (id: string) => {
@@ -483,6 +502,17 @@ function Layout() {
           </div>
         </div>
       )}
+      {projectToDelete && (
+        <ConfirmDialog
+          title="删除项目"
+          message={`确定删除项目「${projectToDelete.name}」吗？项目下的环境、计划、用例、会话、运行记录与产物都会删除，且不可恢复。`}
+          confirmLabel="删除项目"
+          danger
+          busy={projectDeleting}
+          onCancel={() => !projectDeleting && setProjectToDelete(null)}
+          onConfirm={() => void confirmDeleteProject()}
+        />
+      )}
       {sessionToDelete && (
         <ConfirmDialog
           title="删除会话"
@@ -578,7 +608,7 @@ function NewProjectRoute() {
   const data = useAppData();
   const navigate = useNavigate();
 
-  const create = async (text: string): Promise<boolean> => {
+  const create = async (input: NewProjectInput): Promise<boolean> => {
     if (data.isPreview) {
       navigate("/projects/example");
       return true;
@@ -591,7 +621,7 @@ function NewProjectRoute() {
     // draft projection in one transaction. Nothing is status='created' yet.
     const response = await authFetch("/api/v1/sessions", {
       method: "POST",
-      body: JSON.stringify({ workspaceId, title: text.slice(0, 200) }),
+      body: JSON.stringify({ workspaceId, title: input.text.slice(0, 200) }),
     });
     if (!response.ok) return false;
     const created = (await response.json()) as {
@@ -604,7 +634,11 @@ function NewProjectRoute() {
       `/api/v1/sessions/${created.session.id}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({
+          text: input.text,
+          ...(input.documents.length ? { documents: input.documents } : {}),
+          ...(input.repoFullName ? { repoFullName: input.repoFullName } : {}),
+        }),
       },
     );
     if (!messageResponse.ok) return false;
@@ -662,16 +696,24 @@ function ProjectRoute() {
     };
   }, [projectId, data.isPreview, data.setSessions, data.pendingBySession]);
 
-  const send = async (text: string): Promise<boolean> => {
+  const send = async (
+    text: string,
+    meta?: { documents?: ProjectDocumentRef[]; repoFullName?: string },
+  ): Promise<boolean> => {
     if (!projectId) return false;
     if (data.isPreview) {
       if (!sessionId) navigate(`/projects/${projectId}/sessions/session-example`);
       return true;
     }
+    const body = JSON.stringify({
+      text,
+      ...(meta?.documents?.length ? { documents: meta.documents } : {}),
+      ...(meta?.repoFullName ? { repoFullName: meta.repoFullName } : {}),
+    });
     if (sessionId) {
       const response = await authFetch(`/api/v1/sessions/${sessionId}/messages`, {
         method: "POST",
-        body: JSON.stringify({ text }),
+        body,
       });
       return response.ok;
     }
@@ -684,7 +726,7 @@ function ProjectRoute() {
     const session = (await response.json()) as SessionSummary;
     const messageResponse = await authFetch(`/api/v1/sessions/${session.id}/messages`, {
       method: "POST",
-      body: JSON.stringify({ text }),
+      body,
     });
     if (!messageResponse.ok) return false;
     navigate(`/projects/${projectId}/sessions/${session.id}`);
@@ -702,7 +744,7 @@ function ProjectRoute() {
       session={isSession && data.isPreview ? mockSessions[0] : undefined}
       events={events}
       plan={data.isPreview ? mockPlan : []}
-      onSend={(text) => send(text)}
+      onSend={(text, meta) => send(text, meta)}
     />
   );
 }

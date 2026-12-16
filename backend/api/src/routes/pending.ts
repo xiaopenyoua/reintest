@@ -8,6 +8,7 @@ import {
   memberships,
   pendingActions,
   projects,
+  repoSnapshots,
   secrets,
   sessionEvents,
 } from "@reintest/db";
@@ -26,6 +27,12 @@ import {
 } from "@reintest/shared";
 import { db } from "../db.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
+import { buildRepoSnapshot } from "../gitea.js";
+import {
+  readDraftSourceInputs,
+  recordProjectSources,
+  stripDraftSourceInputs,
+} from "../project-sources.js";
 import { sendAgentRun } from "../queue.js";
 
 const MUTATION_ROLES = ["owner", "admin", "member"] as const;
@@ -427,6 +434,33 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(403).send({ error: "forbidden" });
       }
 
+      // Draft inputs collected in the new-project composer (uploaded documents
+      // and the selected repository) are applied once the project is created.
+      let draftSources = readDraftSourceInputs(null);
+      let draftRepoSnapshot: Awaited<ReturnType<typeof buildRepoSnapshot>> | null =
+        null;
+      if (found.pending.status === "proposed" && found.session.projectId) {
+        const [draftProject] = await db
+          .select({ status: projects.status, settings: projects.settings })
+          .from(projects)
+          .where(eq(projects.id, found.session.projectId))
+          .limit(1);
+        if (draftProject?.status === "draft") {
+          draftSources = readDraftSourceInputs(draftProject.settings);
+          if (draftSources.repoFullName) {
+            draftRepoSnapshot = await buildRepoSnapshot(
+              draftSources.repoFullName,
+            ).catch((error) => {
+              request.log.warn(
+                { err: error, repo: draftSources.repoFullName },
+                "failed to snapshot draft repository",
+              );
+              return null;
+            });
+          }
+        }
+      }
+
       const pendingAccount = (found.pending.args.testAccount ?? {}) as Record<
         string,
         unknown
@@ -545,6 +579,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           };
 
           let project: typeof projects.$inferSelect | undefined;
+          let createdFromDraft = false;
           if (locked.session.projectId) {
             const [existingProject] = await tx
               .select()
@@ -552,6 +587,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               .where(eq(projects.id, locked.session.projectId))
               .limit(1);
             if (existingProject && existingProject.status === "draft") {
+              createdFromDraft = true;
               [project] = await tx
                 .update(projects)
                 .set({
@@ -564,6 +600,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
                       ? merged.type
                       : existingProject.type,
                   status: "created",
+                  settings: stripDraftSourceInputs(existingProject.settings),
                   updatedAt: new Date(),
                 })
                 .where(eq(projects.id, existingProject.id))
@@ -701,6 +738,35 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               .set({ authType: "basic", variables, updatedAt: new Date() })
               .where(eq(environments.id, environment.id));
             environment = { ...environment, authType: "basic", variables };
+          }
+
+          if (
+            createdFromDraft &&
+            (draftSources.documents.length || draftSources.repoFullName)
+          ) {
+            if (draftRepoSnapshot) {
+              await tx.insert(repoSnapshots).values({
+                projectId: project.id,
+                repoFullName: draftRepoSnapshot.repoFullName,
+                defaultBranch: draftRepoSnapshot.defaultBranch,
+                commitSha: draftRepoSnapshot.commitSha,
+                tree: draftRepoSnapshot.tree,
+                summary: draftRepoSnapshot.summary,
+              });
+            }
+            await recordProjectSources(tx, {
+              projectId: project.id,
+              environmentId: environment.id,
+              documents: draftSources.documents,
+              repoFullName: draftSources.repoFullName,
+              repoMeta: draftRepoSnapshot
+                ? {
+                    defaultBranch: draftRepoSnapshot.defaultBranch,
+                    commitSha: draftRepoSnapshot.commitSha,
+                  }
+                : undefined,
+              createdBy: auth.user.id,
+            });
           }
 
           const { testAccount: _rawTestAccount, ...appliedArgs } = merged;

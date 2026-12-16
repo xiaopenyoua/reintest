@@ -1,0 +1,237 @@
+import { resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { and, asc, eq } from "drizzle-orm";
+import { environments, projectContext } from "@reintest/db";
+import type { DbLike } from "@reintest/queue";
+import type { ProjectDocumentRef } from "@reintest/shared";
+
+const uploadRoot = resolve(
+  fileURLToPath(new URL("../../agent/uploads", import.meta.url)),
+);
+
+export interface DraftSourceInputs {
+  documents: ProjectDocumentRef[];
+  repoFullName: string | null;
+}
+
+const EMPTY_DRAFT_INPUTS: DraftSourceInputs = {
+  documents: [],
+  repoFullName: null,
+};
+
+function isInside(root: string, target: string): boolean {
+  const base = resolve(root);
+  const candidate = resolve(target);
+  return candidate.startsWith(base + sep);
+}
+
+export function normalizeDocuments(value: unknown): ProjectDocumentRef[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const rows: ProjectDocumentRef[] = [];
+  for (const item of value.slice(0, 20)) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as { name?: unknown; path?: unknown };
+    const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 200) : "";
+    const path = typeof raw.path === "string" ? raw.path.trim().slice(0, 1000) : "";
+    if (!name || !path || !isInside(uploadRoot, path)) continue;
+    const resolved = resolve(path);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    rows.push({ name, path: resolved });
+  }
+  return rows;
+}
+
+export function normalizeRepoFullName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed) ? trimmed : null;
+}
+
+export function readDraftSourceInputs(settings: unknown): DraftSourceInputs {
+  const record = (settings ?? {}) as Record<string, unknown>;
+  const draft = record.draftInputs;
+  if (!draft || typeof draft !== "object") return { ...EMPTY_DRAFT_INPUTS };
+  const raw = draft as Record<string, unknown>;
+  return {
+    documents: normalizeDocuments(raw.documents),
+    repoFullName: normalizeRepoFullName(raw.repoFullName),
+  };
+}
+
+export function mergeDraftSourceInputs(
+  settings: unknown,
+  patch: Partial<DraftSourceInputs>,
+): Record<string, unknown> {
+  const base = { ...((settings ?? {}) as Record<string, unknown>) };
+  const current = readDraftSourceInputs(base);
+  const documents = normalizeDocuments(patch.documents);
+  const byPath = new Map<string, ProjectDocumentRef>();
+  for (const item of [...current.documents, ...documents]) {
+    byPath.set(item.path, item);
+  }
+  base.draftInputs = {
+    documents: [...byPath.values()],
+    repoFullName:
+      patch.repoFullName !== undefined
+        ? normalizeRepoFullName(patch.repoFullName)
+        : current.repoFullName,
+  };
+  return base;
+}
+
+export function stripDraftSourceInputs(settings: unknown): Record<string, unknown> {
+  const base = { ...((settings ?? {}) as Record<string, unknown>) };
+  delete base.draftInputs;
+  return base;
+}
+
+async function upsertSourceEntry(
+  executor: DbLike,
+  input: {
+    projectId: string;
+    title: string;
+    content: string;
+    createdBy?: string | null;
+  },
+): Promise<void> {
+  const [existing] = await executor
+    .select()
+    .from(projectContext)
+    .where(
+      and(
+        eq(projectContext.projectId, input.projectId),
+        eq(projectContext.category, "sources"),
+        eq(projectContext.title, input.title),
+      ),
+    )
+    .limit(1);
+  if (existing) {
+    await executor
+      .update(projectContext)
+      .set({
+        content: input.content,
+        status: "active",
+        source: "user",
+        version: existing.version + 1,
+        updatedAt: new Date(),
+      })
+      .where(eq(projectContext.id, existing.id));
+    return;
+  }
+  await executor.insert(projectContext).values({
+    projectId: input.projectId,
+    category: "sources",
+    title: input.title,
+    content: input.content,
+    status: "active",
+    source: "user",
+    createdBy: input.createdBy ?? null,
+  });
+}
+
+/**
+ * Persist the documents and repository chosen for a project into its test
+ * environment variables and project context (memory).
+ */
+export async function recordProjectSources(
+  executor: DbLike,
+  input: {
+    projectId: string;
+    environmentId?: string | null;
+    documents?: ProjectDocumentRef[];
+    repoFullName?: string | null;
+    repoMeta?: { defaultBranch?: string; commitSha?: string };
+    createdBy?: string | null;
+  },
+): Promise<void> {
+  const documents = normalizeDocuments(input.documents);
+  const repoFullName = normalizeRepoFullName(input.repoFullName);
+  if (!documents.length && !repoFullName) return;
+
+  const [environment] = input.environmentId
+    ? await executor
+        .select()
+        .from(environments)
+        .where(
+          and(
+            eq(environments.id, input.environmentId),
+            eq(environments.projectId, input.projectId),
+          ),
+        )
+        .limit(1)
+    : await executor
+        .select()
+        .from(environments)
+        .where(eq(environments.projectId, input.projectId))
+        .orderBy(asc(environments.createdAt))
+        .limit(1);
+
+  let allDocuments = documents;
+  if (environment) {
+    const variables = { ...((environment.variables ?? {}) as Record<string, unknown>) };
+    const sources =
+      variables.sources && typeof variables.sources === "object"
+        ? { ...(variables.sources as Record<string, unknown>) }
+        : {};
+    if (documents.length) {
+      const existingDocs = Array.isArray(sources.documents)
+        ? normalizeDocuments(sources.documents)
+        : [];
+      const merged = new Map<string, ProjectDocumentRef>();
+      for (const item of [...existingDocs, ...documents]) merged.set(item.path, item);
+      allDocuments = [...merged.values()];
+      sources.documents = allDocuments;
+    }
+    if (repoFullName) {
+      sources.repository = {
+        fullName: repoFullName,
+        ...(input.repoMeta?.defaultBranch
+          ? { defaultBranch: input.repoMeta.defaultBranch }
+          : {}),
+        ...(input.repoMeta?.commitSha
+          ? { commitSha: input.repoMeta.commitSha }
+          : {}),
+      };
+    }
+    variables.sources = sources;
+    await executor
+      .update(environments)
+      .set({ variables, updatedAt: new Date() })
+      .where(eq(environments.id, environment.id));
+  }
+
+  if (documents.length) {
+    const content = [
+      "项目来源文档（Agent 可在环境中读取以下文件）：",
+      ...allDocuments.map((item) => `- ${item.name}（${item.path}）`),
+    ]
+      .join("\n")
+      .slice(0, 8000);
+    await upsertSourceEntry(executor, {
+      projectId: input.projectId,
+      title: "上传的文档",
+      content,
+      createdBy: input.createdBy,
+    });
+  }
+  if (repoFullName) {
+    const meta = [
+      input.repoMeta?.defaultBranch
+        ? `默认分支 ${input.repoMeta.defaultBranch}`
+        : "",
+      input.repoMeta?.commitSha
+        ? `commit ${input.repoMeta.commitSha.slice(0, 12)}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("，");
+    await upsertSourceEntry(executor, {
+      projectId: input.projectId,
+      title: "关联代码仓库",
+      content: `关联代码仓库：${repoFullName}${meta ? `（${meta}）` : ""}。`,
+      createdBy: input.createdBy,
+    });
+  }
+}

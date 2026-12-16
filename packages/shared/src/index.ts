@@ -153,8 +153,15 @@ export interface CreateDraftSessionResponse {
   draft: true;
 }
 
+export interface ProjectDocumentRef {
+  name: string;
+  path: string;
+}
+
 export interface SendMessageRequest {
   text: string;
+  documents?: ProjectDocumentRef[];
+  repoFullName?: string;
 }
 
 export interface SessionEvent {

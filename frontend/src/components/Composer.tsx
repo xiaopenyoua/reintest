@@ -1,5 +1,14 @@
 import { useRef, useState } from "react";
-import { ArrowUp, Paperclip, Plus, Square } from "lucide-react";
+import {
+  ArrowUp,
+  ChevronRight,
+  GitBranch,
+  Paperclip,
+  Plus,
+  RefreshCw,
+  Square,
+} from "lucide-react";
+import type { GiteaRepoSummary } from "@reintest/shared";
 
 export interface SlashCommand {
   name: string;
@@ -18,11 +27,41 @@ interface ComposerProps {
   onChange?: (value: string) => void;
   onSend?: () => void;
   onStop?: () => void;
-  onAttach?: (kind: "file" | "code" | "issue") => void;
+  onAttach?: (kind: "file" | "code") => void;
   attachments?: Array<{ id: string; name: string }>;
   onUploadFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
+  repo?: string | null;
+  onRemoveRepo?: () => void;
+  repos?: GiteaRepoSummary[];
+  reposLoading?: boolean;
+  reposError?: string | null;
+  onLoadRepos?: (force?: boolean) => void;
+  onSelectRepo?: (fullName: string) => void;
   autoFocus?: boolean;
+}
+
+function PiLogo() {
+  return (
+    <svg
+      viewBox="0 0 4 4"
+      width="14"
+      height="14"
+      aria-hidden="true"
+      shapeRendering="crispEdges"
+    >
+      <rect x="0" y="0" width="1" height="1" fill="#e48a7a" />
+      <rect x="1" y="0" width="1" height="1" fill="#e48a7a" />
+      <rect x="2" y="0" width="1" height="1" fill="#e48a7a" />
+      <rect x="0" y="1" width="1" height="1" fill="#4f8eb3" />
+      <rect x="2" y="1" width="1" height="1" fill="#e48a7a" />
+      <rect x="0" y="2" width="1" height="1" fill="#4f8eb3" />
+      <rect x="1" y="2" width="1" height="1" fill="#4f8eb3" />
+      <rect x="3" y="2" width="1" height="1" fill="#eab65d" />
+      <rect x="0" y="3" width="1" height="1" fill="#4f8eb3" />
+      <rect x="3" y="3" width="1" height="1" fill="#eab65d" />
+    </svg>
+  );
 }
 
 export function Composer({
@@ -40,10 +79,17 @@ export function Composer({
   attachments = [],
   onUploadFile,
   onRemoveAttachment,
+  repo = null,
+  onRemoveRepo,
+  repos = [],
+  reposLoading = false,
+  reposError = null,
+  onLoadRepos,
+  onSelectRepo,
   autoFocus,
 }: ComposerProps) {
   const [attachOpen, setAttachOpen] = useState(false);
-  const [modelOpen, setModelOpen] = useState(false);
+  const [repoFlyout, setRepoFlyout] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [paletteForced, setPaletteForced] = useState(false);
   const trimmed = value.trimStart();
@@ -56,10 +102,34 @@ export function Composer({
       : commands.filter((command) => command.name.startsWith(trimmed.slice(1).toLowerCase()))
     : [];
 
+  const closeAttach = () => {
+    setAttachOpen(false);
+    setRepoFlyout(false);
+  };
+
+  const chooseRepo = (fullName: string) => {
+    closeAttach();
+    onSelectRepo?.(fullName);
+  };
+
   return (
     <div className={`composer ${disabled ? "disabled" : ""}`}>
-      {attachments.length > 0 && (
+      {(attachments.length > 0 || repo) && (
         <div className="composer-attachments">
+          {repo && (
+            <span className="attachment-chip repo-chip">
+              <GitBranch size={12} />
+              <span className="attachment-name">{repo}</span>
+              <button
+                type="button"
+                className="attachment-remove"
+                aria-label={`移除代码仓库 ${repo}`}
+                onClick={() => onRemoveRepo?.()}
+              >
+                ×
+              </button>
+            </span>
+          )}
           {attachments.map((item) => (
             <span className="attachment-chip" key={item.id}>
               <Paperclip size={12} />
@@ -114,10 +184,13 @@ export function Composer({
           <div className="composer-attach">
             <button
               className="composer-icon"
-              title="添加文档、代码或 Issue"
+              title="添加文档或代码仓库"
               disabled={disabled}
               aria-expanded={attachOpen}
-              onClick={() => setAttachOpen((open) => !open)}
+              onClick={() => {
+                if (attachOpen) closeAttach();
+                else setAttachOpen(true);
+              }}
             >
               <Plus size={16} />
             </button>
@@ -135,23 +208,90 @@ export function Composer({
               }}
             />
             {attachOpen && (
-              <div className="attach-menu" role="menu">
+              <div
+                className="attach-menu"
+                role="menu"
+                onMouseLeave={() => setRepoFlyout(false)}
+              >
                 <button
                   role="menuitem"
                   onClick={() => {
-                    setAttachOpen(false);
+                    closeAttach();
                     if (onUploadFile) fileInput.current?.click();
                     else onAttach?.("file");
                   }}
                 >
                   <Paperclip size={14} /> 文档
                 </button>
-                <button role="menuitem" onClick={() => { setAttachOpen(false); onAttach?.("code"); }}>
-                  代码仓库
-                </button>
-                <button role="menuitem" onClick={() => { setAttachOpen(false); onAttach?.("issue"); }}>
-                  Issue
-                </button>
+                <div
+                  className="attach-submenu-anchor"
+                  onMouseEnter={() => {
+                    if (!onSelectRepo) return;
+                    setRepoFlyout(true);
+                    onLoadRepos?.();
+                  }}
+                >
+                  <button
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={repoFlyout}
+                    onClick={() => {
+                      if (!onSelectRepo) {
+                        closeAttach();
+                        onAttach?.("code");
+                        return;
+                      }
+                      setRepoFlyout(true);
+                      onLoadRepos?.();
+                    }}
+                  >
+                    <GitBranch size={14} /> 代码仓库
+                    <ChevronRight size={14} className="attach-chevron" />
+                  </button>
+                  {repoFlyout && onSelectRepo && (
+                    <div className="attach-submenu" role="menu">
+                      <div className="attach-submenu-title">选择代码仓库</div>
+                      {reposLoading && (
+                        <div className="attach-submenu-empty">正在加载仓库…</div>
+                      )}
+                      {reposError && !reposLoading && (
+                        <>
+                          <div className="attach-submenu-error">{reposError}</div>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => onLoadRepos?.(true)}
+                          >
+                            <RefreshCw size={14} /> 重试
+                          </button>
+                        </>
+                      )}
+                      {!reposLoading && !reposError && (
+                        <>
+                          {repos.map((item) => (
+                            <button
+                              key={item.fullName}
+                              type="button"
+                              role="menuitem"
+                              className={`attach-repo-option ${repo === item.fullName ? "active" : ""}`}
+                              title={item.fullName}
+                              onClick={() => chooseRepo(item.fullName)}
+                            >
+                              <span className="repo-name">{item.fullName}</span>
+                              <span className="repo-meta">
+                                {item.defaultBranch}
+                                {item.private ? " · private" : ""}
+                              </span>
+                            </button>
+                          ))}
+                          {!repos.length && (
+                            <div className="attach-submenu-empty">没有可用仓库</div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -165,24 +305,12 @@ export function Composer({
             /
           </button>
           <div className="row-menu-wrap">
-            <button
-              className="model-pill"
-              disabled={disabled}
-              aria-expanded={modelOpen}
-              onClick={() => setModelOpen((open) => !open)}
-            >
-              <span className="model-dot">✳</span>
+            <span className="model-pill" title="模型在设置中配置">
+              <span className="model-dot">
+                <PiLogo />
+              </span>
               {model}
-              <span className="chevron">⌄</span>
-            </button>
-            {modelOpen && (
-              <div className="row-menu model-menu" role="menu">
-                <button role="menuitemradio" aria-checked="true" className="active">
-                  <span className="model-dot">✳</span> {model}
-                </button>
-                <div className="model-menu-note">当前工作区固定使用这个模型。</div>
-              </div>
-            )}
+            </span>
           </div>
         </div>
         <div className="composer-right">

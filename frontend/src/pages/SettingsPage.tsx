@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
 import { AgentSettingsPanel } from "../components/AgentSettingsPanel";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 
 type SettingsTab =
   | "general"
@@ -93,6 +94,9 @@ export function SettingsPage() {
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [deleteWorkspaceOpen, setDeleteWorkspaceOpen] = useState(false);
+  const [workspaceDeleting, setWorkspaceDeleting] = useState(false);
+  const [workspaceDeleteError, setWorkspaceDeleteError] = useState<string | null>(null);
   const workspaceId = data.activeWorkspaceId;
   const workspace = data.workspaces.find((item) => item.workspaceId === workspaceId);
 
@@ -157,6 +161,30 @@ export function SettingsPage() {
     }
   };
 
+  const deleteWorkspace = async () => {
+    if (!workspaceId || workspaceDeleting) return;
+    setWorkspaceDeleting(true);
+    setWorkspaceDeleteError(null);
+    try {
+      const response = await authFetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        setWorkspaceDeleteError(
+          body.error === "forbidden" ? "没有权限删除这个工作区。" : `删除失败：${response.status}`,
+        );
+        setDeleteWorkspaceOpen(false);
+        return;
+      }
+      setDeleteWorkspaceOpen(false);
+      await data.reloadMe();
+      navigate("/projects");
+    } finally {
+      setWorkspaceDeleting(false);
+    }
+  };
+
   const createKey = async () => {
     if (!workspaceId || !keyName.trim() || keyBusy) return;
     setKeyBusy(true);
@@ -214,6 +242,7 @@ export function SettingsPage() {
         <h1>{TABS.find((item) => item.key === tab)?.label}</h1>
 
         {tab === "general" && (
+          <>
           <section className="settings-card">
             <label className="settings-field">
               <span>工作区名称</span>
@@ -242,6 +271,32 @@ export function SettingsPage() {
               <span>{workspace?.role ?? "—"}</span>
             </div>
           </section>
+          {!data.isPreview && workspace && (
+            <section className="settings-card danger-card">
+              <div className="settings-card-head">
+                <strong>删除工作区</strong>
+                <span className="badge badge-fail">危险操作</span>
+              </div>
+              <p className="muted">
+                删除后，该工作区下的所有项目、会话、测试计划、用例、运行记录、产物和设置都会一并删除，且不可恢复。
+              </p>
+              {["owner", "admin"].includes(String(workspace.role ?? "")) ? (
+                <button
+                  className="danger-button"
+                  onClick={() => {
+                    setWorkspaceDeleteError(null);
+                    setDeleteWorkspaceOpen(true);
+                  }}
+                >
+                  删除工作区
+                </button>
+              ) : (
+                <p className="muted">只有所有者或管理员可以删除工作区。</p>
+              )}
+              {workspaceDeleteError && <div className="global-error">{workspaceDeleteError}</div>}
+            </section>
+          )}
+          </>
         )}
 
         {tab === "agents" && (
@@ -442,6 +497,18 @@ export function SettingsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {deleteWorkspaceOpen && workspace && (
+        <ConfirmDialog
+          title="删除工作区"
+          message={`确定删除工作区「${workspace.name}」吗？该工作区下的所有项目、会话、测试计划、用例、运行记录、产物和设置都会删除，且不可恢复。`}
+          confirmLabel="删除工作区"
+          danger
+          busy={workspaceDeleting}
+          onCancel={() => !workspaceDeleting && setDeleteWorkspaceOpen(false)}
+          onConfirm={() => void deleteWorkspace()}
+        />
       )}
 
       {newKey && (
