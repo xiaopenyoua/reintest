@@ -213,7 +213,7 @@ export function formatHealRequest(
   return [
     HEAL_REQUEST_MARKER,
     "运行页的「让 Agent 看看」触发了这次请求。请在本会话内调用",
-    'run_specialist({role:"healer"})，把下面的证据完整交给它。Healer 只能修改自然语言用例，',
+    'run_specialist({agent:"healer", task:"..."})，把下面的证据完整交给它。Healer 只能修改自然语言用例，',
     "不能修改 Playwright Python 脚本；不要调用 save_test_code。",
     "如果 previousHeals 中有上一轮修订、verificationFailures 非空，请把上一轮验证失败的原始错误一并交给 Healer，让它修正上一轮修订中仍不正确的断言或用例步骤。",
     "拿到 Healer 结论后，用中文汇总 判定 / 根因 / 建议改动，并说明用户确认计划后会重新生成脚本。",
@@ -265,7 +265,7 @@ export function formatHealBatchRequest(
     "运行页的「让 Agent 看看」触发了这次请求，本次运行共有 " +
       items.length +
       " 条失败用例需要 Healer 诊断。",
-    "请只调用一次 run_specialist({role:\"healer\"})，把下面全部用例的证据一起交给它；",
+    "请只调用一次 run_specialist({agent:\"healer\", task:\"...\"})，把下面全部用例的证据一起交给它；",
     "要求 Healer 在一个回合内核准所有用例，并在结束前调用一次 propose_test_plan，",
     "一次性提交所有需要修订的用例（未修改的用例不要重复提交）。",
     "不要按用例分别多次调用 Healer。Healer 只能修改自然语言用例，不能修改 Playwright Python 脚本。",

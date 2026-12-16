@@ -6982,6 +6982,7 @@ const TOOL_TITLES: Record<string, string> = {
   create_project: "创建项目",
   propose_test_plan: "生成测试计划",
   run_specialist: "调用子 Agent",
+  list_agents: "查看子 Agent 列表",
   control_panel: "切换右侧面板",
   workspace_sync: "同步代码目录",
   read: "读取文件",

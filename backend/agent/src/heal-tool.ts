@@ -30,7 +30,7 @@ const params = Type.Object({
 /**
  * Chat entry to the heal preparation layer. The tool performs classification,
  * round budget and the per-case lock, then hands the orchestrator an evidence
- * pack so it can call run_specialist(healer) in the same turn. It never edits
+ * pack so it can call run_specialist({agent:"healer"}) in the same turn. It never edits
  * the script itself.
  */
 export function createRequestHealTool(sessionId: string): ToolDefinition<typeof params> {
@@ -38,7 +38,7 @@ export function createRequestHealTool(sessionId: string): ToolDefinition<typeof 
     name: "request_heal",
     label: "Request healer",
     description:
-      "Prepare a healer task for one failed case from the latest run. Runs the deterministic preparation layer (failure classification, round budget, per-case lock) and returns the evidence pack. After it returns kind=ready, call run_specialist({role:'healer'}) with that evidence. The healer may only revise natural-language cases.",
+      "Prepare a healer task for one failed case from the latest run. Runs the deterministic preparation layer (failure classification, round budget, per-case lock) and returns the evidence pack. After it returns kind=ready, call run_specialist({agent:'healer', task:'...'}) with that evidence. The healer may only revise natural-language cases.",
     parameters: params,
     async execute(_toolCallId, input) {
       const [session] = await db
@@ -118,8 +118,8 @@ export function createRequestHealTool(sessionId: string): ToolDefinition<typeof 
       if (prepared.kind !== "ready") {
         const message =
           prepared.kind === "regenerating"
-            ? `已交由 Generator 重新生成脚本并启动验证运行（${prepared.reason}）。不要调用 run_specialist(healer)，请用中文告诉用户正在重新生成脚本并验证，结果会自动更新在运行页。`
-            : `Healer 未启动（${prepared.kind}）：${prepared.reason}\n不要调用 run_specialist(healer)。请把原因用中文告诉用户。`;
+            ? `已交由 Generator 重新生成脚本并启动验证运行（${prepared.reason}）。不要调用 run_specialist({agent:"healer"})，请用中文告诉用户正在重新生成脚本并验证，结果会自动更新在运行页。`
+            : `Healer 未启动（${prepared.kind}）：${prepared.reason}\n不要调用 run_specialist({agent:"healer"})。请把原因用中文告诉用户。`;
         return {
           content: [
             {
@@ -140,7 +140,7 @@ export function createRequestHealTool(sessionId: string): ToolDefinition<typeof 
           {
             type: "text",
             text: [
-              "Heal preparation passed. Call run_specialist({role:\"healer\"}) with the evidence below.",
+              "Heal preparation passed. Call run_specialist({agent:\"healer\", task:\"...\"}) with the evidence below.",
               "The healer may only revise natural-language cases; it must never write or modify the Python script.",
               "",
               JSON.stringify(

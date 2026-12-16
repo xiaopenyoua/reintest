@@ -63,7 +63,7 @@ export async function runSpecialist(
     agents.find((agent) => agent.key === role) ??
     agents.find((agent) => agent.key === "discovery");
   if (!definition) throw new Error(`Unknown specialist role: ${role}`);
-  return runSubagent({
+  const result = await runSubagent({
     sessionId,
     workspaceId: definition.workspaceId,
     agents,
@@ -73,4 +73,8 @@ export async function runSpecialist(
     parentRunId: null,
     depth: 1,
   });
+  if (!result.ok) {
+    throw new Error(result.error ?? `Specialist ${role} failed with ${result.status}`);
+  }
+  return result.summary;
 }

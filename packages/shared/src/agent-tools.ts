@@ -10,8 +10,8 @@ import type { AgentToolInfo } from "./agent-types.js";
  *   per-session sandbox. They are listed so agent definitions can select them
  *   and the settings UI can render them.
  *
- * `run_specialist` is intentionally absent: it is enabled automatically when
- * an agent declares child agents.
+ * `list_agents` and `run_specialist` are intentionally absent: they are enabled
+ * automatically when enabled subagents exist in the workspace registry.
  */
 export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
   {

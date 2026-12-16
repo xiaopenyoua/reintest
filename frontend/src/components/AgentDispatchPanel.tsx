@@ -147,7 +147,7 @@ function toolIcon(name: string) {
   if (name === "propose_test_plan") return <ListTree size={11} />;
   if (name === "save_test_code") return <Save size={11} />;
   if (name === "AskUserQuestion") return <MessageCircle size={11} />;
-  if (name === "run_specialist") return <GitBranch size={11} />;
+  if (name === "run_specialist" || name === "list_agents") return <GitBranch size={11} />;
   if (name === "get_project_context" || name === "get_run_context")
     return <FileText size={11} />;
   if (name === "create_project" || name === "update_environment")

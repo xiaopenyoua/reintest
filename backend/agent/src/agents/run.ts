@@ -6,6 +6,7 @@ import { db } from "../db.js";
 import { appendAgentEvent } from "../pending.js";
 import { createRuntimeSession } from "./create-session.js";
 import { summarizeToolArgs, summarizeToolResult } from "./event-utils.js";
+import type { SubagentResult, SubagentStatus } from "./runtime.js";
 
 async function safeAppend(
   sessionId: string,
@@ -31,10 +32,11 @@ export interface RunSubagentInput {
 }
 
 /**
- * Run one specialist or child agent in isolation, streaming its lifecycle and
- * tool activity into the session event log used by the live dispatch panel.
+ * Run one subagent in isolation, streaming its lifecycle and tool activity
+ * into the session event log used by the live dispatch panel. The result is
+ * always a structured outcome; callers never receive a bare empty string.
  */
-export async function runSubagent(input: RunSubagentInput): Promise<string> {
+export async function runSubagent(input: RunSubagentInput): Promise<SubagentResult> {
   const runId = randomUUID();
   const startedAt = Date.now();
   const depth = input.depth ?? 1;
@@ -68,14 +70,23 @@ export async function runSubagent(input: RunSubagentInput): Promise<string> {
       depth,
     });
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     await safeAppend(input.sessionId, "agent_run_finished", {
       runId,
       agentKey: input.definition.key,
       status: "error",
       durationMs: Date.now() - startedAt,
-      error: error instanceof Error ? error.message : String(error),
+      error: message,
     });
-    throw error;
+    return {
+      runId,
+      agentKey: input.definition.key,
+      ok: false,
+      status: "error",
+      summary: "",
+      error: message,
+      durationMs: Date.now() - startedAt,
+    };
   }
 
   let proposeCalled = false;
@@ -201,25 +212,75 @@ export async function runSubagent(input: RunSubagentInput): Promise<string> {
         }
       }
     }
-    const text = session.getLastAssistantText() ?? "";
+    let text = (session.getLastAssistantText() ?? "").trim();
+    // A child that finishes without a final text leaves the parent guessing.
+    // Ask once for a summary, then report an explicit empty outcome.
+    if (!text) {
+      await runPrompt(
+        "请用简洁的文字总结你已完成的工作、关键证据与结论。不要调用工具，只输出总结。",
+      ).catch(() => undefined);
+      text = (session.getLastAssistantText() ?? "").trim();
+    }
+    const durationMs = Date.now() - startedAt;
+    if (!text) {
+      const error = "subagent completed without a final text summary";
+      await safeAppend(input.sessionId, "agent_run_finished", {
+        runId,
+        agentKey: input.definition.key,
+        status: "empty",
+        durationMs,
+        error,
+      });
+      return {
+        runId,
+        agentKey: input.definition.key,
+        ok: false,
+        status: "empty",
+        summary: "",
+        error,
+        durationMs,
+      };
+    }
     await safeAppend(input.sessionId, "agent_run_finished", {
       runId,
       agentKey: input.definition.key,
       status: "completed",
-      durationMs: Date.now() - startedAt,
+      durationMs,
       summary: text.length > 1200 ? `${text.slice(0, 1200)}…` : text,
     });
-    return text;
+    return {
+      runId,
+      agentKey: input.definition.key,
+      ok: true,
+      status: "completed",
+      summary: text,
+      durationMs,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const status: SubagentStatus =
+      message === "aborted"
+        ? "aborted"
+        : message.includes("_timeout")
+          ? "timeout"
+          : "error";
+    const durationMs = Date.now() - startedAt;
     await safeAppend(input.sessionId, "agent_run_finished", {
       runId,
       agentKey: input.definition.key,
-      status: "error",
-      durationMs: Date.now() - startedAt,
+      status,
+      durationMs,
       error: message,
     });
-    throw error;
+    return {
+      runId,
+      agentKey: input.definition.key,
+      ok: false,
+      status,
+      summary: "",
+      error: message,
+      durationMs,
+    };
   } finally {
     clearInterval(abortPoll);
     unsubscribe();

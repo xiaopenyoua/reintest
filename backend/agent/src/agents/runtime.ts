@@ -1,4 +1,4 @@
-import { DEFAULT_AGENTS, type AgentSummary } from "@reintest/shared";
+import type { AgentSummary } from "@reintest/shared";
 import { agentSkillTexts } from "./skills.js";
 
 export type RuntimeListener = (event: RuntimeEvent) => void;
@@ -44,8 +44,20 @@ export interface RuntimeSession {
   dispose(): Promise<void>;
 }
 
+export type SubagentStatus = "completed" | "error" | "timeout" | "aborted" | "empty";
+
+export interface SubagentResult {
+  runId: string;
+  agentKey: string;
+  ok: boolean;
+  status: SubagentStatus;
+  summary: string;
+  error?: string;
+  durationMs: number;
+}
+
 export interface DelegateHandler {
-  (child: AgentSummary, task: string): Promise<string>;
+  (child: AgentSummary, task: string): Promise<SubagentResult>;
 }
 
 export interface CreateRuntimeInput {
@@ -64,6 +76,45 @@ export interface CreateRuntimeInput {
 
 export const MAX_DELEGATION_DEPTH = 1;
 
+/**
+ * Enabled subagents the main agent can discover and delegate to.
+ *
+ * The workspace agent registry is the source of truth: any enabled
+ * non-orchestrator agent is available, including agents added after the
+ * orchestrator was created. The orchestrator's `subagents` refs only decide
+ * display order/description hints; they are not a hardcoded role whitelist.
+ */
+export function resolveAvailableAgents(input: {
+  definition: AgentSummary;
+  agents: AgentSummary[];
+}): AgentSummary[] {
+  const enabled = input.agents.filter(
+    (agent) =>
+      agent.enabled &&
+      !agent.isOrchestrator &&
+      agent.key !== input.definition.key,
+  );
+  const byKey = new Map(enabled.map((agent) => [agent.key, agent]));
+  const ordered: AgentSummary[] = [];
+  const seen = new Set<string>();
+  for (const ref of input.definition.subagents) {
+    if (seen.has(ref.key)) continue;
+    const target = byKey.get(ref.key);
+    if (!target) continue;
+    seen.add(ref.key);
+    ordered.push({
+      ...target,
+      description: ref.description || target.description,
+    });
+  }
+  for (const agent of enabled) {
+    if (seen.has(agent.key)) continue;
+    seen.add(agent.key);
+    ordered.push(agent);
+  }
+  return ordered;
+}
+
 export function canDelegate(input: {
   definition: AgentSummary;
   agents: AgentSummary[];
@@ -71,25 +122,8 @@ export function canDelegate(input: {
 }): boolean {
   return (
     (input.depth ?? 0) < MAX_DELEGATION_DEPTH &&
-    input.definition.subagents.length > 0
+    resolveAvailableAgents(input).length > 0
   );
-}
-
-export function resolveChildren(input: {
-  definition: AgentSummary;
-  agents: AgentSummary[];
-}): AgentSummary[] {
-  const byKey = new Map(input.agents.map((agent) => [agent.key, agent]));
-  const children: AgentSummary[] = [];
-  const seen = new Set<string>();
-  for (const ref of input.definition.subagents) {
-    if (seen.has(ref.key) || ref.key === input.definition.key) continue;
-    const target = byKey.get(ref.key);
-    if (!target?.enabled) continue;
-    seen.add(ref.key);
-    children.push(target);
-  }
-  return children;
 }
 
 /**
@@ -103,25 +137,17 @@ export function buildSystemPrompt(input: {
   depth?: number;
 }): string {
   const depth = input.depth ?? 0;
-  const childKeys = input.children.map((child) => child.key);
-  const defaultRoster =
-    DEFAULT_AGENTS.find((agent) => agent.isOrchestrator)?.subagents ?? [];
-  const isDefaultOrchestrator =
-    depth === 0 &&
-    childKeys.length === DEFAULT_SPECIALIST_KEYS.length &&
-    childKeys.every((key, index) => key === DEFAULT_SPECIALIST_KEYS[index]) &&
-    input.definition.subagents.length === defaultRoster.length &&
-    input.definition.subagents.every(
-      (ref, index) => ref.description === defaultRoster[index]?.description,
-    );
   const roster =
-    depth !== 0 || isDefaultOrchestrator
-      ? ""
-      : input.children.length
-        ? `\n\n## Current specialist roster\n${input.children
-            .map((child) => `- ${child.key}: ${child.description || child.name}`)
-            .join("\n")}\nUse run_specialist with exactly one of these keys.`
-        : "\n\nNo specialist agents are configured. Do the work yourself with your available tools; do not claim to delegate.";
+    depth === 0 && input.children.length
+      ? `\n\n## Available subagents\nThese subagents are discovered from the workspace registry. Use list_agents for details and run_specialist to delegate one or several tasks:\n${input.children
+          .map(
+            (child) =>
+              `- ${child.key}: ${child.description || child.name}`,
+          )
+          .join("\n")}`
+      : depth === 0
+        ? "\n\nNo subagents are currently enabled in this workspace. Do the work yourself with your available tools; do not claim to delegate."
+        : "";
   const skillBlocks = agentSkillTexts(input.definition.key)
     .map(
       (skill) =>
@@ -138,4 +164,3 @@ export function buildSystemPrompt(input: {
     .join("");
 }
 
-const DEFAULT_SPECIALIST_KEYS = ["discovery", "planner", "generator", "healer"];

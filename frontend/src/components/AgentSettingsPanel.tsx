@@ -804,8 +804,8 @@ export function AgentSettingsPanel({
                     <Wrench size={13} /> 工具
                   </strong>
                   <span>
-                    选中的平台工具会注入该 Agent 的运行时。声明了子 Agent 时，
-                    <code>run_specialist</code> 会自动启用。
+                    选中的平台工具会注入该 Agent 的运行时。工作区有可用的子 Agent 时，
+                    <code>list_agents</code> 与 <code>run_specialist</code> 会自动启用。
                   </span>
                 </div>
                 <span className="agent-char-count">{draft.tools.length} 个工具</span>
@@ -878,8 +878,10 @@ export function AgentSettingsPanel({
                 <div>
                   <strong>子 Agent · 编排</strong>
                   <span>
-                    主 Agent 通过 <code>run_specialist</code> 把任务委派给这些子
-                    Agent。当前版本执行一层委派，子 Agent 不再继续委派。
+                    工作区中所有已启用的非主 Agent 都可被主 Agent 通过{" "}
+                    <code>list_agents</code> 发现，并由 <code>run_specialist</code>{" "}
+                    按任务选择一个或多个并行委派；这里的条目用于补充调用说明与展示顺序。
+                    当前版本执行一层委派，子 Agent 不再继续委派。
                   </span>
                 </div>
                 {canEdit && draft.isOrchestrator && (
@@ -894,7 +896,7 @@ export function AgentSettingsPanel({
               </div>
               {!draft.isOrchestrator && (
                 <div className="agent-inline-note">
-                  只有主 Agent 的子 Agent 列表会在运行时生效；其余定义仍可保存，便于以后扩展。
+                  只有主 Agent 使用子 Agent 发现与委派；子 Agent 本身作为专项能力被主 Agent 按需选择。
                 </div>
               )}
               <div className="agent-subagents">

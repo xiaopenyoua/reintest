@@ -11,8 +11,8 @@ import {
   type AgentSummary,
 } from "@reintest/shared";
 import { createPlatformTools } from "./tool-catalog.js";
-import { createDelegationTool } from "./delegation-tool.js";
-import { buildSystemPrompt } from "./runtime.js";
+import { createDelegationTool, createListAgentsTool } from "./delegation-tool.js";
+import { buildSystemPrompt, resolveAvailableAgents } from "./runtime.js";
 import { agentSkillTexts, loadSkillText } from "./skills.js";
 import { modelListUrls, resolvePiProvider } from "@reintest/runtime-config";
 
@@ -67,13 +67,33 @@ const summaries: AgentSummary[] = DEFAULT_AGENTS.map((agent) => ({
 }));
 const defaultOrchestrator = summaries.find((agent) => agent.isOrchestrator)!;
 const defaultChildren = summaries.filter((agent) => !agent.isOrchestrator);
+const defaultOrchestratorPrompt = buildSystemPrompt({
+  definition: defaultOrchestrator,
+  children: defaultChildren,
+  depth: 0,
+});
 assert(
-  buildSystemPrompt({
-    definition: defaultOrchestrator,
-    children: defaultChildren,
-    depth: 0,
-  }) === defaultOrchestrator.soul,
+  defaultOrchestratorPrompt.startsWith(defaultOrchestrator.soul),
   "default orchestrator prompt drifted from its soul",
+);
+assert(
+  defaultOrchestratorPrompt.includes("## Available subagents"),
+  "orchestrator prompt is missing the dynamic subagent roster",
+);
+for (const child of defaultChildren) {
+  assert(
+    defaultOrchestratorPrompt.includes(`- ${child.key}:`),
+    `orchestrator prompt is missing subagent ${child.key}`,
+  );
+}
+assert(
+  !/Flow when the user gives a URL/.test(defaultOrchestrator.soul),
+  "orchestrator soul still contains the hardcoded URL flow",
+);
+assert(
+  defaultOrchestrator.soul.includes("list_agents") &&
+    defaultOrchestrator.soul.includes("run_specialist({tasks"),
+  "orchestrator soul is missing dynamic discovery/parallel delegation guidance",
 );
 for (const specialist of defaultChildren) {
   const prompt = buildSystemPrompt({
@@ -130,10 +150,18 @@ for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS])
     `healer is missing skill ${key}`,
   );
 }
-const defaultDelegation = createDelegationTool(defaultChildren, async () => "");
+const defaultDelegation = createDelegationTool(defaultChildren, async () => ({
+  runId: "check",
+  agentKey: "discovery",
+  ok: true,
+  status: "completed",
+  summary: "ok",
+  durationMs: 1,
+}));
 assert(
-  defaultDelegation.description.includes("Playwright Test Agents pipeline"),
-  "default run_specialist description drifted from HEAD",
+  defaultDelegation.description.includes("discovery (") &&
+    defaultDelegation.description.includes("tasks"),
+  "run_specialist description must expose the dynamic catalog and parallel tasks",
 );
 for (const [key, tools] of Object.entries(DEFAULT_SPECIALIST_TOOLS)) {
   assert(DEFAULT_AGENTS.some((agent) => agent.key === key), `unknown specialist default ${key}`);
@@ -179,6 +207,106 @@ const fakeChild: AgentSummary = {
   updatedAt: new Date(0).toISOString(),
 };
 createDelegationTool([fakeChild], async () => fail("not executed"));
+
+const customAgent: AgentSummary = {
+  ...fakeChild,
+  key: "custom-auditor",
+  name: "Custom Auditor",
+  description: "Workspace-added agent",
+  enabled: true,
+};
+const disabledAgent: AgentSummary = {
+  ...fakeChild,
+  key: "disabled-agent",
+  name: "Disabled",
+  description: "Should not be discoverable",
+  enabled: false,
+};
+const discovered = resolveAvailableAgents({
+  definition: defaultOrchestrator,
+  agents: [defaultOrchestrator, ...defaultChildren, customAgent, disabledAgent],
+});
+assert(
+  discovered.some((agent) => agent.key === "custom-auditor"),
+  "workspace-added enabled agent was not discovered",
+);
+assert(
+  !discovered.some((agent) => agent.key === "disabled-agent"),
+  "disabled agent must not be discoverable",
+);
+assert(
+  discovered.some((agent) => agent.isOrchestrator) === false,
+  "orchestrator must not be a delegation target",
+);
+
+const listTool = createListAgentsTool(discovered);
+const listResult = (await (listTool.execute as unknown as (
+  id: string,
+  params: Record<string, unknown>,
+) => Promise<{ content: Array<{ text?: string }> }>)("check-list", {}));
+const listPayload = JSON.parse(listResult.content[0]?.text ?? "{}") as {
+  agents: Array<{ key: string }>;
+};
+assert(
+  listPayload.agents.some((agent) => agent.key === "custom-auditor"),
+  "list_agents did not return a workspace-added agent",
+);
+
+let active = 0;
+let maxActive = 0;
+const parallelTool = createDelegationTool(
+  [defaultChildren[0]!, defaultChildren[1]!],
+  async (key, task) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    active -= 1;
+    return {
+      runId: `run-${key}`,
+      agentKey: key,
+      ok: true,
+      status: "completed",
+      summary: `${key}:${task}`,
+      durationMs: 60,
+    };
+  },
+);
+const startedAt = Date.now();
+const parallelResult = await (parallelTool.execute as unknown as (
+  id: string,
+  params: Record<string, unknown>,
+) => Promise<{ content: Array<{ text?: string }> }>)("check-parallel", {
+  tasks: [
+    { agent: "discovery", task: "a", label: "first" },
+    { agent: "planner", task: "b", label: "second" },
+  ],
+});
+const parallelElapsed = Date.now() - startedAt;
+const parallelPayload = JSON.parse(parallelResult.content[0]?.text ?? "{}") as {
+  ok: boolean;
+  results: Array<{ agent: string; summary: string; status: string; label?: string }>;
+};
+assert(parallelPayload.ok === true, "parallel delegation should succeed");
+assert(
+  parallelPayload.results[0]?.summary === "discovery:a" &&
+    parallelPayload.results[1]?.summary === "planner:b",
+  "parallel results were not returned in input order",
+);
+assert(maxActive >= 2, "parallel delegation did not run concurrently");
+assert(parallelElapsed < 120, `parallel delegation was too slow: ${parallelElapsed}ms`);
+
+const unknownResult = await (parallelTool.execute as unknown as (
+  id: string,
+  params: Record<string, unknown>,
+) => Promise<{ isError?: boolean; content: Array<{ text?: string }> }>)(
+  "check-unknown",
+  { agent: "does-not-exist", task: "x" },
+);
+assert(unknownResult.isError === true, "unknown agent must fail validation");
+assert(
+  (unknownResult.content[0]?.text ?? "").includes("available"),
+  "unknown agent error must list available agents",
+);
 
 const provider = resolvePiProvider();
 assert(provider.envKeys.includes("LLM_BASE_URL"), "provider env keys");

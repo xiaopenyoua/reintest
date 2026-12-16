@@ -19,12 +19,12 @@ import { createPolicyExtension } from "../policy.js";
 import { SandboxBashOperations } from "../sandbox.js";
 import { ensureSessionWorkspace } from "../workspace.js";
 import { createPlatformTools, selectPlatformTools } from "./tool-catalog.js";
-import { createDelegationTool } from "./delegation-tool.js";
+import { createDelegationTool, createListAgentsTool } from "./delegation-tool.js";
 import { ensurePiModelsFile } from "./pi-models.js";
 import {
   buildSystemPrompt,
   canDelegate,
-  resolveChildren,
+  resolveAvailableAgents,
   type CreateRuntimeInput,
   type RuntimeEvent,
   type RuntimeListener,
@@ -95,7 +95,7 @@ export async function createPiRuntimeSession(
     input.definition.tools,
   );
   const children = canDelegate(input)
-    ? resolveChildren({ definition: input.definition, agents: input.agents })
+    ? resolveAvailableAgents({ definition: input.definition, agents: input.agents })
     : [];
   const systemPrompt = buildSystemPrompt({
     definition: input.definition,
@@ -108,9 +108,20 @@ export async function createPiRuntimeSession(
       ? [
           ...selected,
           ...workspaceTools,
+          createListAgentsTool(children),
           createDelegationTool(children, (key, task) => {
             const child = children.find((item) => item.key === key);
-            if (!child) return Promise.reject(new Error(`Unknown specialist: ${key}`));
+            if (!child) {
+              return Promise.resolve({
+                runId: "",
+                agentKey: key,
+                ok: false,
+                status: "error" as const,
+                summary: "",
+                error: `Unknown or disabled subagent: ${key}`,
+                durationMs: 0,
+              });
+            }
             return input.onDelegate!(child, task);
           }),
         ]
