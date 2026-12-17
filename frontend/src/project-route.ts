@@ -2,13 +2,7 @@ export type ProjectPanelTab = "setup" | "exploration" | "plan" | "agents";
 
 export type ProjectCaseTab = "preview" | "code" | "history";
 
-export type ProjectSettingsTab =
-  | "general"
-  | "environment"
-  | "behavior"
-  | "testFiles"
-  | "notifications"
-  | "context";
+export type ProjectSettingsTab = "general" | "environment" | "context";
 
 interface ProjectScope {
   sessionId?: string;
@@ -36,9 +30,6 @@ const CASE_TABS: ProjectCaseTab[] = ["preview", "code", "history"];
 const SETTINGS_TABS: ProjectSettingsTab[] = [
   "general",
   "environment",
-  "behavior",
-  "testFiles",
-  "notifications",
   "context",
 ];
 

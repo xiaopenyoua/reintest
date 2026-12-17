@@ -92,10 +92,16 @@ function orchestrationGraph(
   agents: AgentSummary[],
   selectedKey: string,
 ): { nodes: Node<AgentNodeData>[]; edges: Edge[] } {
+  const selectedAgent = agents.find((agent) => agent.key === selectedKey);
+  const system = selectedAgent?.system ?? "authoring";
+  const systemAgents = agents.filter((agent) => agent.system === system);
   const orchestrator =
-    agents.find((agent) => agent.isOrchestrator) ??
-    agents.find((agent) => agent.key === "orchestrator");
-  const children = agents.filter((agent) => agent.id !== orchestrator?.id);
+    systemAgents.find((agent) => agent.isOrchestrator) ??
+    systemAgents.find(
+      (agent) =>
+        agent.key === (system === "execution" ? "executor" : "orchestrator"),
+    );
+  const children = systemAgents.filter((agent) => agent.id !== orchestrator?.id);
   const nodes: Node<AgentNodeData>[] = [];
   if (orchestrator) {
     nodes.push({
@@ -183,6 +189,7 @@ function previewCatalog(workspaceId: string): AgentCatalogResponse {
       id: `preview:${agent.key}`,
       workspaceId,
       key: agent.key,
+      system: agent.system,
       name: agent.name,
       description: agent.description,
       runtime: agent.runtime,
@@ -605,6 +612,9 @@ export function AgentSettingsPanel({
                 <span className="agent-list-meta">{agent.key}</span>
               </span>
               <span className="agent-list-badges">
+                <span className="badge badge-muted">
+                  {agent.system === "execution" ? "执行" : "编排"}
+                </span>
                 {agent.isOrchestrator && <span className="badge badge-outline">主</span>}
                 {agent.skills.length > 0 && (
                   <span className="badge badge-outline">Skill</span>
@@ -647,6 +657,9 @@ export function AgentSettingsPanel({
                   }
                 />
                 <code className="agent-key">{draft.key}</code>
+                <span className="badge badge-muted">
+                  {draft.system === "execution" ? "执行平面" : "编排平面"}
+                </span>
                 {draft.isBuiltin && <span className="badge badge-outline">内置</span>}
               </div>
               <div className="agent-head-actions">
@@ -848,7 +861,7 @@ export function AgentSettingsPanel({
                     <BookOpen size={13} /> Skill
                   </strong>
                   <span>
-                    Skill 是独立于 Agent 的任务规范，会追加到该 Agent 的系统提示词。
+                    Skill 是独立于 Agent 的任务规范，按需加载：系统提示词只列出名称、描述与路径，Agent 需要时用 read 读取 SKILL.md。
                   </span>
                 </div>
                 <span className="agent-char-count">{draftSkills.length} 个 Skill</span>
@@ -916,6 +929,7 @@ export function AgentSettingsPanel({
                           (agent) =>
                             agent.key !== draft.key &&
                             agent.enabled &&
+                            agent.system === draft.system &&
                             !agent.isOrchestrator &&
                             (agent.key === ref.key ||
                               !draft.subagents.some((item) => item.key === agent.key)),

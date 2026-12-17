@@ -5,20 +5,25 @@
 ## 1. 系统分层与当前架构
 
 ```
-用户 / 前端 / API
-   │  REST + SSE
-   ▼
-Project Agent（唯一对话控制平面，orchestrator）
-   │  发现与委派（list_agents / run_specialist）
-   ▼
-专项子 Agent（discovery / planner / generator / healer / 工作区自定义）
-   │
-   ├── 会话事件 session_events → SSE → 前端调度图
-   └── 工具 / pending_actions 审批闸门
+Authoring Plane（对话控制平面 / 编排）
+  用户 / 前端 / API → Project Agent（orchestrator，唯一对话入口）
+     ├── Discovery / Planner / Healer（authoring 专项子 Agent）
+     ├── 写权限：project / environment / secret / project_context / plan / case
+     └── 会话事件 session_events → SSE → 前端调度图 / pending_actions 审批闸门
 
-生产与执行平面（不经过对话）
-  计划存储 → 定时/队列 codegen.run → execution.chain → Runner → 结果/证据/报告
-  → 确定性失败分类 → Generator 重生成 / Healer 修订自然语言用例提案
+          │ 共享只读快照：project_context + environment 元数据 + 已应用计划/用例
+          ▼
+
+Execution Plane（独立 headless 执行体系，不经过对话）
+  Execution Agent（executor，execution 系统主 Agent）
+     └── Generator（execution 专项子 Agent；脚本生成）
+  队列/调度（codegen.run → execution.chain → Runner）→ 结果/证据/报告
+  权限：只读 project_context / environment / 用例 / 运行证据；
+        只写脚本产物与执行结果；禁止改项目、环境、密钥、上下文、计划、自然语言用例
+          │
+          │ 失败证据回流
+          ▼
+  Authoring Plane：确定性失败分类 → Healer / 用户确认后修订自然语言用例
 ```
 
 - **进程边界**：`frontend/`（React SPA）只通过 REST/SSE 访问 `backend/api/`；`backend/agent/` 是会话与 Agent worker；`backend/runner/` 执行 Playwright Python 脚本；`backend/queue/` 是 Redis/BullMQ 队列；`backend/db/` 是 Drizzle schema 与迁移；`packages/shared/` 是前后端共享类型/常量/Agent 默认定义。
@@ -27,11 +32,16 @@ Project Agent（唯一对话控制平面，orchestrator）
   - `runtime.ts` 定义 `RuntimeSession`、`SubagentResult`、`resolveAvailableAgents`、`buildSystemPrompt`；
   - `run.ts` 的 `runSubagent` 创建隔离子会话、写入 `agent_run_started/finished` 与工具事件、管理超时/中止、返回结构化结果；
   - `pi-runtime.ts` 不再允许静态硬编码角色枚举：`resolveAvailableAgents` 以工作区 `agents` 表为准，返回所有 `enabled && !isOrchestrator` 的专项子 Agent；`subagents` 字段只影响展示顺序和调用说明。
+- **双 Agent 体系（authoring / execution）**：
+  - 每个 Agent 定义带 `system: "authoring" | "execution"`；`resolveAvailableAgents` 只在同一 system 内发现非 orchestrator 的专项子 Agent。
+  - **Authoring 系统**：`orchestrator`（主）+ `discovery / planner / healer`；`orchestrator` 看不到 `generator`。拥有项目/环境/凭据/上下文/计划/用例的写工具。
+  - **Execution 系统**：`executor`（执行主 Agent）+ `generator`（脚本生成）；只读项目上下文与环境信息；运行时对 `EXECUTION_FORBIDDEN_TOOLS` 做硬过滤（即使误配工具也不可执行 `create_project/update_environment/request_secret/AskUserQuestion/control_panel/request_heal/propose_test_plan/write_project_context/propose_context_entry`）。
+  - 每个 system 各有一个 `is_orchestrator=true` 的主 Agent；`pickOrchestrator(list)` 默认选 authoring。
 - **动态发现与委托协议**：
-  - `list_agents`：返回可用专项子 Agent 的 `key/name/description/tools/model`；
+  - `list_agents`：返回同 system 可用专项子 Agent 的 `key/name/description/tools/model`；
   - `run_specialist`：单任务 `{ agent, task }`，并行任务 `{ tasks: [{ agent, task, label? }] }`；
   - 并行使用有界并发：`AGENT_DELEGATION_CONCURRENCY`（默认 4），单次上限 `AGENT_DELEGATION_MAX_TASKS`（默认 8）；
-  - 未知/禁用 Agent 返回结构化错误和可用列表；
+  - 未知/禁用/跨 system Agent 返回结构化错误和可用列表；
   - 子 Agent 结果统一为 `SubagentResult { runId, agentKey, ok, status, summary, error?, durationMs }`，`status ∈ completed | error | timeout | aborted | empty`；
   - 子 Agent 无最终文本时先追问一次总结；仍为空返回 `status=empty`，不再向主 Agent 返回裸空字符串；
   - 委派深度限制 `MAX_DELEGATION_DEPTH = 1`（子 Agent 不再继续委派）。
@@ -59,11 +69,14 @@ Project Agent（唯一对话控制平面，orchestrator）
 ### 2.1 角色与职责
 - **Project Agent（orchestrator）**：唯一对话控制平面。负责理解目标、收集证据、发现子 Agent、按任务决定自己做还是委派、串行或并行、汇总结果、维护项目上下文。它不是固定流水线：不要求每个请求都先问问题，也不强制 discovery→planner 顺序。
 - **专项子 Agent**：每个子 Agent 是**有明确专长和工具集的能力体**，不是可互换的通用 Agent。当前内置：
-  - `discovery`：只读勘察网页/代码仓/文档，输出事实笔记与证据，可写项目上下文；不写计划。
-  - `planner`：基于 discovery 证据、用户目标和约束起草/修改自然语言测试计划与用例，通过 `propose_test_plan` 提交提案；不写脚本。
-  - `generator`：把已应用计划中的单条自然语言用例转成经过验证的 Playwright Python 脚本，通过 `save_test_code` 持久化；遵循 `playwright-python-test-scripts` skill。
-  - `healer`：复盘失败证据，按根因修订自然语言用例或给出诊断；遵循自然语言用例 skill；只提交提案，不改脚本。
-  - 工作区自定义 Agent：通过 `/settings → Agent` 新增，默认 `enabled=true`、`is_orchestrator=false`，会被 Project Agent 自动发现。适合 UI 审查、安全检查等专项能力。
+  - **Authoring 系统**：
+    - `discovery`：只读勘察网页/代码仓/文档，输出事实笔记与证据，可写项目上下文；不写计划。
+    - `planner`：基于 discovery 证据、用户目标和约束起草/修改自然语言测试计划与用例，通过 `propose_test_plan` 提交提案；不写脚本。
+    - `healer`：复盘失败证据，按根因修订自然语言用例或给出诊断；遵循自然语言用例 skill；只提交提案，不改脚本。
+  - **Execution 系统**：
+    - `executor`：执行体系主 Agent，只读项目上下文/环境，协调脚本生成与执行结果；不进入对话会话。
+    - `generator`：只读项目上下文/环境，把已应用计划中的单条自然语言用例转成经过验证的 Playwright Python 脚本，通过 `save_test_code` 持久化；遵循 `playwright-python-test-scripts` skill。
+  - 工作区自定义 Agent：通过 `/settings → Agent` 新增，默认 `system=authoring`、`enabled=true`、`is_orchestrator=false`，会被同系统主 Agent 自动发现（也可通过 API 指定 `system`）。适合 UI 审查、安全检查等专项能力。
 - **计划编写归属**：测试计划的创建和修改默认由 `planner` 专项子 Agent 完成——主 Agent 在证据足够后调用 `run_specialist({agent:"planner", task:...})`，不得把计划编写规则内联成自己的固定步骤。Project Agent 不持有 `propose_test_plan` 工具；若工作区没有可用 planner，应告知用户而不是自己写计划。
 
 ### 2.2 提示词（soul）写法
@@ -80,12 +93,13 @@ Project Agent（唯一对话控制平面，orchestrator）
 ### 2.3 工具权限原则
 - 每个 Agent 的 `tools` 是最小权限白名单：只给完成本职责必需的工具。
   - **Project Agent**：`create_project`、`update_environment`、`request_secret`、`AskUserQuestion`、`control_panel`、`get_project_context`、`get_run_context`、`write_project_context`、`request_heal`、`browser`，以及自动注入的 `list_agents` / `run_specialist`，外加 `echo`。不拥有 `propose_test_plan` / `save_test_code` / 工作区工具 / `propose_context_entry`。
-  - **Discovery**：`browser`、`get_project_context`、`write_project_context`、`workspace_sync` + `read/grep/find/ls/bash`；不写环境、不写计划。
-  - **Planner**：`browser`、`get_project_context`、`propose_test_plan`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境。
-  - **Generator**：`browser`、`get_project_context`、`get_run_context`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`；不写计划、不写环境。
-  - **Healer**：`get_project_context`、`get_run_context`、`propose_test_plan`、`propose_context_entry`、`browser`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境。
-- 环境/凭据/项目创建只归 Project Agent；计划归 Planner；脚本归 Generator；失败归因修订归 Healer。
-- Skill（`backend/agent/skills/`）通过 `skillsForAgentKey` 按内置 agent key 追加到系统提示词（discovery: `web-app-exploration` + `ui-review-checklist`；planner: 自然语言用例；generator: Playwright 脚本；healer: 两者），不是工具调用。Skill 在运行时通过 `skill_loaded` 事件记录（并随 `agent_run_started` 的 `skills` 字段与 `agent_snapshot` 快照保存），前端“Agent 调度”的 Agent 卡片/详情面板显示 SKILLS 数量与名称，并在 TOOL TRACE 中以 `skill` 行展示加载的 Skill key（旧事件缺少 `skill_loaded` 时由前端根据 `skills` 字段补全）。
+  - **Discovery（authoring）**：`browser`、`get_project_context`、`write_project_context`、`workspace_sync` + `read/grep/find/ls/bash`；不写环境、不写计划。
+  - **Planner（authoring）**：`browser`、`get_project_context`、`propose_test_plan`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境。
+  - **Healer（authoring）**：`get_project_context`、`get_run_context`、`propose_test_plan`、`propose_context_entry`、`browser`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境。
+  - **Execution 主 Agent（executor）**：`get_project_context`、`get_run_context`、`browser`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`（+ 同系统 `list_agents/run_specialist`）；不拥有任何项目/环境/计划/上下文写工具。
+  - **Generator（execution）**：`get_project_context`、`get_run_context`、`browser`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`；只读项目上下文与环境，只写脚本产物。
+- 环境/凭据/项目创建/上下文/计划只归 Authoring Project Agent；计划归 Planner；失败用例修订归 Healer；脚本产物与运行结果归 Execution plane；执行侧通过 `EXECUTION_FORBIDDEN_TOOLS` 在运行时硬过滤写权限。
+- Skill（`backend/agent/skills/`）采用 Pi 原生懒加载：`pi-runtime.ts` 把该 Agent 绑定的 skill 目录作为 `DefaultResourceLoader.additionalSkillPaths` 传入（discovery: `web-app-exploration` + `ui-review-checklist`；planner: 自然语言用例；executor / generator: Playwright 脚本；healer: 两者），系统提示词只包含名称/描述/路径；模型匹配任务后用 `read` 工具读取 `SKILL.md`。`policy.ts` 只读放行 skill 目录，模型真实读取成功后写入 `skill_loaded` 事件（带 `toolCallId`），前端“Agent 调度”把它显示为 TOOL TRACE 的 `skill` 行；没有真实读取就不会显示 Skill 使用。
 - 新工具加入 `AGENT_TOOL_CATALOG`（`packages/shared/src/agent-tools.ts`）和 `backend/agent/src/agents/tool-catalog.ts` 工厂，否则 `check:agents` 会失败。
 - 自动注入的工具：`list_agents` 与 `run_specialist` 在存在可用子 Agent 时自动启用，不需要也不应写进静态工具目录。
 - 右侧面板页签采用“Agent 跟随模式”：默认 `following`，用户手动点击任意面板/页面页签后进入 `user` 控制状态，Agent 的 `panel_state` 只记录建议页签，不再抢切页；点击面板顶部“跟随 Agent / 由我控制”可恢复跟随并打开最新建议页签。
@@ -93,7 +107,7 @@ Project Agent（唯一对话控制平面，orchestrator）
 
 ### 2.4 定义存储、版本与发布
 - 内置 Agent 定义在 `packages/shared/src/agent-defaults.ts`；改变内置提示词/工具/描述时递增 `DEFAULT_AGENTS_VERSION`。`registry.ts` 的 `ensureWorkspaceAgents` 会把未定制（`is_customized=false`）的内置 Agent 滚动到新版本；用户手工编辑过的保留。
-- 工作区 Agent 定义存 Postgres `agents` 表（workspace 级，`soul/tools/model/subagents/enabled/is_orchestrator/version`）；同一工作区有且只有一个 `is_orchestrator=true` 的启用 Agent（唯一索引保证）。
+- 工作区 Agent 定义存 Postgres `agents` 表（workspace 级，`soul/tools/model/subagents/enabled/is_orchestrator/system/version`）；每个 `system`（authoring / execution）各有且只有一个 `is_orchestrator=true` 的启用 Agent（唯一索引 `(workspace_id, system)` 保证）。
 - Agent 的 `model` 可为空（继承 `LLM_MODEL`）或指定模型；每个子 Agent 独立解析模型，不继承主 Agent 模型。
 - 新增/修改 Agent 后必须运行：
   ```bash

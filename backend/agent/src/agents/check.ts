@@ -5,6 +5,7 @@ import {
   WORKSPACE_TOOL_NAMES,
   DEFAULT_AGENTS,
   DEFAULT_SPECIALIST_TOOLS,
+  EXECUTION_FORBIDDEN_TOOLS,
   NATURAL_LANGUAGE_TEST_CASES,
   PLAYWRIGHT_PYTHON_TEST_SCRIPTS,
   WEB_APP_EXPLORATION,
@@ -12,10 +13,14 @@ import {
   skillsForAgentKey,
   type AgentSummary,
 } from "@reintest/shared";
+import {
+  DefaultResourceLoader,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { createPlatformTools } from "./tool-catalog.js";
 import { createDelegationTool, createListAgentsTool } from "./delegation-tool.js";
 import { buildSystemPrompt, resolveAvailableAgents } from "./runtime.js";
-import { agentSkillTexts, loadSkillText } from "./skills.js";
+import { loadSkillText, skillPathsForAgentKey } from "./skills.js";
 import { modelListUrls, resolvePiProvider } from "@reintest/runtime-config";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -28,10 +33,16 @@ function fail(message: string): never {
 
 const seen = new Set<string>();
 let orchestrators = 0;
+let authoringOrchestrators = 0;
+let executionOrchestrators = 0;
 for (const agent of DEFAULT_AGENTS) {
   assert(!seen.has(agent.key), `duplicate agent key: ${agent.key}`);
   seen.add(agent.key);
-  if (agent.isOrchestrator) orchestrators += 1;
+  if (agent.isOrchestrator) {
+    orchestrators += 1;
+    if (agent.system === "authoring") authoringOrchestrators += 1;
+    else executionOrchestrators += 1;
+  }
   assert(agent.soul.trim().length > 0, `agent ${agent.key} has an empty soul`);
   assert(agent.tools.length > 0, `agent ${agent.key} has no tools`);
   for (const name of agent.tools) {
@@ -41,9 +52,18 @@ for (const agent of DEFAULT_AGENTS) {
     assert(ref.key !== agent.key, `agent ${agent.key} delegates to itself`);
     const target = DEFAULT_AGENTS.find((item) => item.key === ref.key);
     assert(target, `agent ${agent.key} delegates to unknown agent ${ref.key}`);
+    assert(
+      target.system === agent.system,
+      `agent ${agent.key} must only delegate within its own system`,
+    );
   }
 }
-assert(orchestrators === 1, `expected exactly one orchestrator, got ${orchestrators}`);
+assert(
+  orchestrators === 2 &&
+    authoringOrchestrators === 1 &&
+    executionOrchestrators === 1,
+  `expected one orchestrator per system, got ${orchestrators}`,
+);
 
 // Byte-equivalence gate for the "do not change current behavior" constraint:
 // the default orchestrator/specialist prompts must compile to their souls.
@@ -52,6 +72,7 @@ const summaries: AgentSummary[] = DEFAULT_AGENTS.map((agent) => ({
   id: `check:${agent.key}`,
   workspaceId: "check",
   key: agent.key,
+  system: agent.system,
   name: agent.name,
   description: agent.description,
   runtime: agent.runtime,
@@ -67,8 +88,13 @@ const summaries: AgentSummary[] = DEFAULT_AGENTS.map((agent) => ({
   createdAt: epoch,
   updatedAt: epoch,
 }));
-const defaultOrchestrator = summaries.find((agent) => agent.isOrchestrator)!;
-const defaultChildren = summaries.filter((agent) => !agent.isOrchestrator);
+const defaultOrchestrator = summaries.find(
+  (agent) => agent.isOrchestrator && agent.system === "authoring",
+)!;
+const defaultChildren = resolveAvailableAgents({
+  definition: defaultOrchestrator,
+  agents: summaries,
+});
 const defaultOrchestratorPrompt = buildSystemPrompt({
   definition: defaultOrchestrator,
   children: defaultChildren,
@@ -118,18 +144,45 @@ for (const specialist of defaultChildren) {
     children: [],
     depth: 1,
   });
-  const skillBlocks = agentSkillTexts(specialist.key)
-    .map(
-      (skill) =>
-        `\n\n# Skill: ${skill.name} (${skill.key})\n\n${skill.text}\n\nFollow this skill whenever the task matches its description.`,
-    )
-    .join("");
-  const expected = `${specialist.soul}${skillBlocks}`;
   assert(
-    prompt === expected,
+    prompt.startsWith(specialist.soul),
     `default specialist ${specialist.key} prompt drifted from its soul`,
   );
+  if (specialist.skills.length) {
+    assert(
+      prompt.includes("## Skills"),
+      `specialist ${specialist.key} skill reminder missing`,
+    );
+  }
 }
+assert(
+  !defaultChildren.some((child) => child.key === "generator"),
+  "authoring orchestrator must not discover execution generator",
+);
+const executionOrchestrator = summaries.find(
+  (agent) => agent.isOrchestrator && agent.system === "execution",
+)!;
+assert(executionOrchestrator, "missing execution orchestrator");
+const executionChildren = resolveAvailableAgents({
+  definition: executionOrchestrator,
+  agents: summaries,
+});
+assert(
+  executionChildren.length === 1 &&
+    executionChildren[0]?.key === "generator" &&
+    executionChildren[0]?.system === "execution",
+  "execution orchestrator must discover only execution generator",
+);
+assert(
+  executionOrchestrator.tools.every(
+    (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
+  ) &&
+    DEFAULT_SPECIALIST_TOOLS.generator!.every(
+      (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
+    ),
+  "execution agents must not own project/environment/plan write tools",
+);
+
 assert(
   loadSkillText(NATURAL_LANGUAGE_TEST_CASES),
   "natural-language-test-cases skill failed to load",
@@ -171,6 +224,39 @@ assert(
   skillsForAgentKey("discovery").includes(WEB_APP_EXPLORATION) &&
     skillsForAgentKey("discovery").includes(UI_REVIEW_CHECKLIST),
   "discovery is missing exploration/UI review skills",
+);
+assert(
+  skillPathsForAgentKey("discovery").length === 2 &&
+    skillPathsForAgentKey("planner").length === 1 &&
+    skillPathsForAgentKey("generator").length === 1 &&
+    skillPathsForAgentKey("healer").length === 2 &&
+    skillPathsForAgentKey("orchestrator").length === 0 &&
+    skillPathsForAgentKey("executor").length === 1,
+  "skill paths per agent drifted",
+);
+const skillLoader = new DefaultResourceLoader({
+  cwd: process.cwd(),
+  agentDir: process.env.AGENT_DIR ?? "./config/pi-agent",
+  settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
+  noExtensions: true,
+  noSkills: true,
+  additionalSkillPaths: skillPathsForAgentKey("planner"),
+  noPromptTemplates: true,
+  noThemes: true,
+  noContextFiles: true,
+  systemPromptOverride: () => "check",
+  appendSystemPromptOverride: () => [],
+});
+await skillLoader.reload();
+assert(
+  skillLoader.getSkills().skills.some(
+    (skill) => skill.name === "natural-language-test-cases",
+  ),
+  "Pi lazy skill loader did not discover planner skill",
+);
+assert(
+  skillLoader.getSkills().skills.length === 1,
+  "planner must only expose its bound skill",
 );
 assert(
   skillsForAgentKey("planner").includes(NATURAL_LANGUAGE_TEST_CASES),
@@ -227,6 +313,7 @@ const fakeChild: AgentSummary = {
   id: "check",
   workspaceId: "check",
   key: "planner",
+  system: "authoring",
   name: "Planner",
   description: "check",
   runtime: "pi",

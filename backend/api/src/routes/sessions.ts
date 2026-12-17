@@ -116,7 +116,11 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
         .select({ model: agents.model })
         .from(agents)
         .where(
-          and(eq(agents.workspaceId, workspaceId), eq(agents.isOrchestrator, true)),
+          and(
+            eq(agents.workspaceId, workspaceId),
+            eq(agents.isOrchestrator, true),
+            eq(agents.system, "authoring"),
+          ),
         )
         .limit(1);
       if (row?.model?.trim()) return { model: row.model.trim() };

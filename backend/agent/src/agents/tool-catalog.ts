@@ -23,6 +23,7 @@ import { createRequestHealTool } from "../heal-tool.js";
 export function createPlatformTools(
   sessionId: string,
   agentKey = "orchestrator",
+  browserKey = sessionId,
 ): Map<string, ToolDefinition> {
   const tools: ToolDefinition[] = [
     echoTool,
@@ -36,7 +37,7 @@ export function createPlatformTools(
     createSaveTestCodeTool(sessionId),
     createUpdateEnvironmentTool(sessionId),
     createRequestSecretTool(sessionId),
-    createBrowserTool(sessionId),
+    createBrowserTool(sessionId, browserKey),
     createWorkspaceSyncTool(sessionId),
     createWriteProjectContextTool(sessionId, agentKey),
     createProposeContextEntryTool(sessionId, agentKey),

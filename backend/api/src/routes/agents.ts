@@ -8,6 +8,8 @@ import {
   AGENT_SKILL_CATALOG,
   AGENT_TOOL_CATALOG,
   DEFAULT_AGENTS,
+  DEFAULT_AGENTS_VERSION,
+  DEFAULT_EXECUTION_ORCHESTRATOR_TOOLS,
   defaultAgentByKey,
   skillsForAgentKey,
   type AgentCatalogResponse,
@@ -15,6 +17,7 @@ import {
   type AgentModelOption,
   type AgentSkillInfo,
   type AgentSubagentRef,
+  type AgentSystem,
   type AgentSummary,
   type AgentToolInfo,
   type CreateAgentRequest,
@@ -37,6 +40,9 @@ const SubagentRefBody = Type.Object({
 
 const CreateAgentBody = Type.Object({
   key: Type.Optional(Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,60}$" })),
+  system: Type.Optional(
+    Type.Union([Type.Literal("authoring"), Type.Literal("execution")]),
+  ),
   name: Type.String({ minLength: 1, maxLength: 80 }),
   description: Type.Optional(Type.String({ maxLength: 400 })),
   model: Type.Optional(Type.Union([Type.String({ maxLength: 120 }), Type.Null()])),
@@ -63,6 +69,7 @@ function toSummary(row: typeof agents.$inferSelect): AgentSummary {
     id: row.id,
     workspaceId: row.workspaceId,
     key: row.key,
+    system: row.system === "execution" ? "execution" : "authoring",
     name: row.name,
     description: row.description,
     runtime: "pi",
@@ -83,6 +90,7 @@ function toSummary(row: typeof agents.$inferSelect): AgentSummary {
 function sortAgents(rows: AgentSummary[]): AgentSummary[] {
   const order = new Map(DEFAULT_AGENTS.map((agent, index) => [agent.key, index]));
   return [...rows].sort((a, b) => {
+    if (a.system !== b.system) return a.system === "authoring" ? -1 : 1;
     if (a.isOrchestrator !== b.isOrchestrator) return a.isOrchestrator ? -1 : 1;
     const ai = order.get(a.key) ?? 100;
     const bi = order.get(b.key) ?? 100;
@@ -221,6 +229,7 @@ function normalizeSubagents(
   selfKey: string,
   existing: Map<string, AgentSummary>,
   selfIsOrchestrator = false,
+  selfSystem: AgentSystem = "authoring",
 ): AgentSubagentRef[] | undefined {
   if (refs === undefined) return undefined;
   const seen = new Set<string>();
@@ -229,6 +238,7 @@ function normalizeSubagents(
     if (!ref.key || ref.key === selfKey || seen.has(ref.key)) continue;
     const target = existing.get(ref.key);
     if (!target || !target.enabled) continue;
+    if (target.system !== selfSystem) continue;
     if (target.isOrchestrator && !selfIsOrchestrator) continue;
     seen.add(ref.key);
     result.push({
@@ -244,30 +254,55 @@ async function ensureWorkspaceAgents(
   createdBy?: string | null,
 ): Promise<void> {
   const existing = await db
-    .select({ key: agents.key })
+    .select()
     .from(agents)
     .where(eq(agents.workspaceId, workspaceId));
-  const keys = new Set(existing.map((row) => row.key));
-  const missing = DEFAULT_AGENTS.filter((agent) => !keys.has(agent.key));
-  if (!missing.length) return;
-  await db
-    .insert(agents)
-    .values(
-      missing.map((agent) => ({
-        workspaceId,
-        key: agent.key,
-        name: agent.name,
-        description: agent.description,
-        runtime: agent.runtime,
-        soul: agent.soul,
-        tools: agent.tools,
-        subagents: agent.subagents,
-        isOrchestrator: agent.isOrchestrator,
-        isBuiltin: true,
-        createdBy: createdBy ?? null,
-      })),
-    )
-    .onConflictDoNothing();
+  const byKey = new Map(existing.map((row) => [row.key, row]));
+  const missing = DEFAULT_AGENTS.filter((agent) => !byKey.has(agent.key));
+  if (missing.length) {
+    await db
+      .insert(agents)
+      .values(
+        missing.map((agent) => ({
+          workspaceId,
+          key: agent.key,
+          system: agent.system,
+          name: agent.name,
+          description: agent.description,
+          runtime: agent.runtime,
+          soul: agent.soul,
+          tools: agent.tools,
+          subagents: agent.subagents,
+          isOrchestrator: agent.isOrchestrator,
+          isBuiltin: true,
+          createdBy: createdBy ?? null,
+        })),
+      )
+      .onConflictDoNothing();
+  }
+  for (const row of existing) {
+    const latest = defaultAgentByKey(row.key);
+    if (!latest || !row.isBuiltin) continue;
+    // Keep builtin system assignment current even for user-customized rows.
+    const patch: Partial<typeof agents.$inferInsert> = {};
+    if (row.system !== latest.system) patch.system = latest.system;
+    if (!row.isCustomized && row.version !== DEFAULT_AGENTS_VERSION) {
+      patch.name = latest.name;
+      patch.description = latest.description;
+      patch.runtime = latest.runtime;
+      patch.soul = latest.soul;
+      patch.tools = latest.tools;
+      patch.subagents = latest.subagents;
+      patch.isOrchestrator = latest.isOrchestrator;
+      patch.version = DEFAULT_AGENTS_VERSION;
+    }
+    if (Object.keys(patch).length) {
+      await db
+        .update(agents)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(eq(agents.id, row.id));
+    }
+  }
 }
 
 async function loadAgentRows(workspaceId: string) {
@@ -337,9 +372,20 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(409).send({ error: "reserved_key" });
       }
 
-      const tools = normalizeTools(body.tools) ?? [...DEFAULT_AGENTS[0]!.tools];
+      const system: AgentSystem = body.system ?? "authoring";
+      const tools =
+        normalizeTools(body.tools) ??
+        [...(system === "execution"
+          ? DEFAULT_EXECUTION_ORCHESTRATOR_TOOLS
+          : DEFAULT_AGENTS[0]!.tools)];
       const subagents =
-        normalizeSubagents(body.subagents, key, existingByKey) ?? [];
+        normalizeSubagents(
+          body.subagents,
+          key,
+          existingByKey,
+          false,
+          system,
+        ) ?? [];
       if (body.soul !== undefined && !body.soul.trim()) {
         return reply.code(400).send({ error: "invalid_soul" });
       }
@@ -352,6 +398,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
         .values({
           workspaceId,
           key,
+          system,
           name: body.name.trim(),
           description: (body.description ?? "").trim(),
           runtime: "pi",
@@ -420,6 +467,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
         row.key,
         othersByKey,
         row.isOrchestrator,
+        row.system === "execution" ? "execution" : "authoring",
       );
       if (
         subagents !== undefined &&
@@ -560,6 +608,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       const [updated] = await db
         .update(agents)
         .set({
+          system: fallback.system,
           name: fallback.name,
           description: fallback.description,
           runtime: "pi",

@@ -68,6 +68,27 @@ const modern = parseDispatch([
   }, 50),
   event("tool_start", {
     toolCallId: "t3",
+    toolName: "read",
+    args: "/Volumes/ssd/projects-work/reintest/backend/agent/skills/natural-language-test-cases/SKILL.md",
+    agentKey: "planner",
+    agentRunId: "child",
+  }, 55),
+  event("tool_end", {
+    toolCallId: "t3",
+    toolName: "read",
+    isError: false,
+    agentKey: "planner",
+    agentRunId: "child",
+  }, 57),
+  event("skill_loaded", {
+    skill: "natural-language-test-cases",
+    toolCallId: "t3",
+    agentKey: "planner",
+    agentRunId: "child",
+    detail: "模型通过 read 读取 SKILL.md",
+  }, 58),
+  event("tool_start", {
+    toolCallId: "t4",
     toolName: "propose_test_plan",
     agentKey: "planner",
     agentRunId: "child",
@@ -107,11 +128,15 @@ assert(
 assert(
   modern.runs.get("child")?.tools[0]?.name === "skill" &&
     modern.runs.get("child")?.tools[0]?.args === "natural-language-test-cases",
-  "child skill trace synthesized from skills",
+  "skill_loaded renames the real read tool row to skill",
 );
 assert(
   modern.runs.get("child")?.tools[1]?.name === "propose_test_plan",
   "child tool order after skill trace",
+);
+assert(
+  !modern.runs.get("main")?.tools.some((tool) => tool.name === "skill"),
+  "skills must not be synthesized without a real read",
 );
 assert(modern.runs.get("main")?.skills.length === 0, "main skills default empty");
 

@@ -76,7 +76,10 @@ function formatSnapshot(snapshot: PageSnapshot): string {
  * streams the same exploration steps/screenshots to the UI, and returns stable
  * element refs so the model never guesses selectors.
  */
-export function createBrowserTool(sessionId: string): ToolDefinition<typeof params> {
+export function createBrowserTool(
+  sessionId: string,
+  browserKey = sessionId,
+): ToolDefinition<typeof params> {
   return {
     name: "browser",
     label: "Browser (CDP)",
@@ -90,11 +93,11 @@ export function createBrowserTool(sessionId: string): ToolDefinition<typeof para
           case "open":
             if (!input.url) throw new Error("action=open requires url");
             await revealExplorationPanel(sessionId).catch(() => undefined);
-            snapshot = await openBrowser(sessionId, input.url);
+            snapshot = await openBrowser(sessionId, input.url, browserKey);
             break;
           case "click":
             if (typeof input.ref !== "number") throw new Error("action=click requires ref");
-            snapshot = await clickBrowserRef(sessionId, input.ref);
+            snapshot = await clickBrowserRef(sessionId, input.ref, browserKey);
             break;
           case "type":
             if (typeof input.ref !== "number" || typeof input.text !== "string") {
@@ -105,12 +108,13 @@ export function createBrowserTool(sessionId: string): ToolDefinition<typeof para
               input.ref,
               input.text,
               input.submit === true,
+              browserKey,
             );
             break;
           case "screenshot":
           case "snapshot":
           default:
-            snapshot = await readBrowser(sessionId);
+            snapshot = await readBrowser(sessionId, browserKey);
             break;
         }
         return {

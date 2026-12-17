@@ -1,5 +1,4 @@
 import type { AgentSummary } from "@reintest/shared";
-import { agentSkillTexts } from "./skills.js";
 
 export type RuntimeListener = (event: RuntimeEvent) => void;
 
@@ -65,6 +64,8 @@ export interface CreateRuntimeInput {
   agents: AgentSummary[];
   sessionId: string;
   workspaceId: string;
+  /** Correlation id for this agent run; isolates browser state per run. */
+  agentRunId?: string;
   sessionFile?: string;
   runtimeSessionId?: string;
   inMemory?: boolean;
@@ -92,6 +93,7 @@ export function resolveAvailableAgents(input: {
     (agent) =>
       agent.enabled &&
       !agent.isOrchestrator &&
+      agent.system === input.definition.system &&
       agent.key !== input.definition.key,
   );
   const byKey = new Map(enabled.map((agent) => [agent.key, agent]));
@@ -148,17 +150,14 @@ export function buildSystemPrompt(input: {
       : depth === 0
         ? "\n\nNo subagents are currently enabled in this workspace. Do the work yourself with your available tools; do not claim to delegate."
         : "";
-  const skillBlocks = agentSkillTexts(input.definition.key)
-    .map(
-      (skill) =>
-        `\n\n# Skill: ${skill.name} (${skill.key})\n\n${skill.text}\n\nFollow this skill whenever the task matches its description.`,
-    )
-    .join("");
+  const skillHint = input.definition.skills?.length
+    ? "\n\n## Skills\nBefore starting domain work, check <available_skills>; when the task matches a skill description, read its SKILL.md with the read tool and follow it."
+    : "";
   return [
     input.definition.soul,
+    skillHint,
     input.systemPromptSuffix ? `\n\n${input.systemPromptSuffix}` : "",
     roster,
-    skillBlocks,
   ]
     .filter(Boolean)
     .join("");

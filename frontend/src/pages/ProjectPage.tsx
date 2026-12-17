@@ -179,15 +179,23 @@ interface SetupPanelProps {
     value: string,
   ) => void;
   environment: { id?: string; name: string; baseUrl: string } | null;
-  environments?: Array<{ id?: string; name: string; baseUrl: string }>;
+  environments?: EnvironmentOption[];
   repoSummary: Record<string, unknown> | null;
   environmentCount?: number;
+  refreshKey?: number;
   onAddCode: () => void;
-  onManageSettings?: (tab: "general" | "environment") => void;
+  onManageSettings?: (tab: "general" | "environment" | "context") => void;
   onConfirm: () => void;
   onReject: () => void;
   busy: boolean;
   onEnvironmentsChanged?: () => void;
+}
+
+interface EnvironmentOption {
+  id?: string;
+  name: string;
+  baseUrl: string;
+  variables?: Record<string, unknown>;
 }
 
 function SourcesPanel({
@@ -1211,13 +1219,7 @@ interface PanelPageState {
   runId?: string;
   caseKey?: string;
   caseTab?: ProjectCaseTab;
-  settingsTab?:
-    | "general"
-    | "environment"
-    | "behavior"
-    | "testFiles"
-    | "notifications"
-    | "context";
+  settingsTab?: "general" | "environment" | "context";
   label?: string;
 }
 
@@ -1451,43 +1453,27 @@ function ProjectSettingsPanel({
   onTabChange,
   onEnvironmentsChanged,
   onEnvironmentActivated,
+  repoSummary,
+  onAddCode,
 }: {
   projectId?: string;
   projectName: string;
-  tab:
-    | "general"
-    | "environment"
-    | "behavior"
-    | "testFiles"
-    | "notifications"
-    | "context";
-  onTabChange: (
-    tab:
-      | "general"
-      | "environment"
-      | "behavior"
-      | "testFiles"
-      | "notifications"
-      | "context",
-  ) => void;
+  tab: "general" | "environment" | "context";
+  onTabChange: (tab: "general" | "environment" | "context") => void;
   onEnvironmentsChanged?: () => void;
   onEnvironmentActivated?: (environmentId: string) => void;
+  repoSummary: Record<string, unknown> | null;
+  onAddCode: () => void;
 }) {
   const data = useAppData();
   const navigate = useNavigate();
   const [name, setName] = useState(projectName);
   const [saving, setSaving] = useState(false);
-  const [behavior, setBehavior] = useState({
-    autoRunOnApply: false,
-    retries: 0,
-    reuseSession: true,
-  });
-  const [notifyRunFinished, setNotifyRunFinished] = useState(true);
-  const [settingsSaving, setSettingsSaving] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
+  const [documents, setDocuments] = useState<ProjectDocumentRef[]>([]);
   const [editingEnvironment, setEditingEnvironment] = useState<
     EnvironmentRecord | null | undefined
   >(undefined);
@@ -1496,40 +1482,36 @@ function ProjectSettingsPanel({
     setName(projectName);
   }, [projectName]);
 
-  useEffect(() => {
+  const loadSources = useCallback(async () => {
     if (!projectId) return;
-    let cancelled = false;
-    void (async () => {
-      const response = await authFetch(`/api/v1/projects/${projectId}`);
-      if (cancelled || !response.ok) return;
-      const body = (await response.json()) as {
-        settings?: Record<string, unknown> | null;
-      };
-      const settings = body.settings ?? {};
-      setBehavior({
-        autoRunOnApply: Boolean(settings.autoRunOnApply),
-        retries: Number(settings.retries ?? 0),
-        reuseSession: settings.reuseSession !== false,
-      });
-      setNotifyRunFinished(settings.notifyRunFinished !== false);
-    })();
-    return () => {
-      cancelled = true;
-    };
+    const response = await authFetch(`/api/v1/projects/${projectId}/environments`);
+    if (!response.ok) return;
+    const rows = (await response.json()) as EnvironmentRecord[];
+    const withDocs = rows.find((row) => {
+      const sources = (row.variables as Record<string, unknown> | undefined)
+        ?.sources as Record<string, unknown> | undefined;
+      return Array.isArray(sources?.documents) && sources.documents.length > 0;
+    });
+    const rawDocs =
+      ((withDocs?.variables as Record<string, unknown> | undefined)?.sources as
+        | Record<string, unknown>
+        | undefined)?.documents ?? [];
+    setDocuments(
+      Array.isArray(rawDocs)
+        ? (rawDocs.filter(
+            (item): item is ProjectDocumentRef =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              typeof (item as ProjectDocumentRef).name === "string" &&
+              typeof (item as ProjectDocumentRef).path === "string",
+          ) as ProjectDocumentRef[])
+        : [],
+    );
   }, [projectId]);
 
-  const saveSettings = async (patch: Record<string, unknown>) => {
-    if (!projectId || settingsSaving) return;
-    setSettingsSaving(true);
-    try {
-      await authFetch(`/api/v1/projects/${projectId}/settings`, {
-        method: "PATCH",
-        body: JSON.stringify({ settings: patch }),
-      });
-    } finally {
-      setSettingsSaving(false);
-    }
-  };
+  useEffect(() => {
+    void loadSources();
+  }, [loadSources]);
 
   const saveName = async () => {
     if (!projectId || !name.trim() || name === projectName || saving) return;
@@ -1545,6 +1527,20 @@ function ProjectSettingsPanel({
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const removeAccount = async (environmentId: string) => {
+    if (!projectId) return;
+    if (!window.confirm("确定移除这个测试账号吗？")) return;
+    const response = await authFetch(
+      `/api/v1/projects/${projectId}/environments/${environmentId}/account`,
+      { method: "DELETE" },
+    );
+    if (response.ok) {
+      await loadEnvironments();
+      onEnvironmentsChanged?.();
+      window.dispatchEvent(new Event("reintest:project-updated"));
     }
   };
 
@@ -1577,10 +1573,37 @@ function ProjectSettingsPanel({
 
   useEffect(() => {
     void loadEnvironments();
-  }, [loadEnvironments]);
+    void loadSources();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadEnvironments();
+        void loadSources();
+      }
+    }, 5000);
+    const refresh = () => {
+      void loadEnvironments();
+      void loadSources();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("reintest:project-updated", refresh);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("reintest:project-updated", refresh);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [loadEnvironments, loadSources]);
 
   return (
-    <div className="panel-body project-settings">
+    <div
+      className={`panel-body project-settings ${
+        tab === "context" ? "project-settings--context" : ""
+      }`}
+    >
       <div className="project-settings-tabs" role="tablist">
         <button
           role="tab"
@@ -1600,30 +1623,6 @@ function ProjectSettingsPanel({
         </button>
         <button
           role="tab"
-          aria-selected={tab === "behavior"}
-          className={`test-cases-tab ${tab === "behavior" ? "active" : ""}`}
-          onClick={() => onTabChange("behavior")}
-        >
-          运行行为
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "testFiles"}
-          className={`test-cases-tab ${tab === "testFiles" ? "active" : ""}`}
-          onClick={() => onTabChange("testFiles")}
-        >
-          测试文件
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "notifications"}
-          className={`test-cases-tab ${tab === "notifications" ? "active" : ""}`}
-          onClick={() => onTabChange("notifications")}
-        >
-          通知
-        </button>
-        <button
-          role="tab"
           aria-selected={tab === "context"}
           className={`test-cases-tab ${tab === "context" ? "active" : ""}`}
           onClick={() => onTabChange("context")}
@@ -1631,95 +1630,6 @@ function ProjectSettingsPanel({
           上下文
         </button>
       </div>
-
-      {tab === "behavior" && (
-        <section className="settings-card">
-          <label className="settings-toggle-row">
-            <span>
-              <strong>应用计划后自动运行</strong>
-              <span className="muted">计划应用后立即开始一次测试运行，不用再点运行。</span>
-            </span>
-            <input
-              type="checkbox"
-              checked={behavior.autoRunOnApply}
-              onChange={(event) => {
-                const next = { ...behavior, autoRunOnApply: event.target.checked };
-                setBehavior(next);
-                void saveSettings({ autoRunOnApply: next.autoRunOnApply });
-              }}
-            />
-          </label>
-          <label className="settings-toggle-row">
-            <span>
-              <strong>复用浏览器会话</strong>
-              <span className="muted">同一个运行里的用例共用浏览器上下文，速度更快。</span>
-            </span>
-            <input
-              type="checkbox"
-              checked={behavior.reuseSession}
-              onChange={(event) => {
-                const next = { ...behavior, reuseSession: event.target.checked };
-                setBehavior(next);
-                void saveSettings({ reuseSession: next.reuseSession });
-              }}
-            />
-          </label>
-          <label className="settings-field">
-            <span>失败重试次数</span>
-            <select
-              className="setup-input"
-              value={behavior.retries}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                setBehavior({ ...behavior, retries: value });
-                void saveSettings({ retries: value });
-              }}
-            >
-              <option value={0}>不重试</option>
-              <option value={1}>重试 1 次</option>
-              <option value={2}>重试 2 次</option>
-            </select>
-          </label>
-        </section>
-      )}
-
-      {tab === "testFiles" && (
-        <section className="settings-card">
-          <div className="settings-field">
-            <span>测试文件</span>
-            <p className="muted">
-              应用计划后，用例会作为可执行的操作/断言步骤保存；Runner 在 Playwright Chromium
-              中实时执行，截图、HTML 快照与运行视频会保存到该次运行目录。
-            </p>
-          </div>
-          <div className="settings-field">
-            <span>生成位置</span>
-            <code className="settings-code">backend/runner/midscene_run/executions/</code>
-          </div>
-        </section>
-      )}
-
-      {tab === "notifications" && (
-        <section className="settings-card">
-          <label className="settings-toggle-row">
-            <span>
-              <strong>运行完成提醒</strong>
-              <span className="muted">运行结束时，在应用内提醒你通过和失败的用例数。</span>
-            </span>
-            <input
-              type="checkbox"
-              checked={notifyRunFinished}
-              onChange={(event) => {
-                setNotifyRunFinished(event.target.checked);
-                void saveSettings({ notifyRunFinished: event.target.checked });
-              }}
-            />
-          </label>
-          <p className="muted settings-note">
-            工单系统与聊天工具集成暂未开放；当前提醒只出现在应用内。
-          </p>
-        </section>
-      )}
 
       {tab === "general" && (
         <>
@@ -1768,13 +1678,85 @@ function ProjectSettingsPanel({
         </>
       )}
 
-      {tab === "context" && <ProjectContextPanel projectId={projectId} />}
+      {tab === "context" && (
+        <div className="project-settings-context">
+          <section className="settings-card">
+            <div className="settings-card-head">
+              <strong>项目来源</strong>
+              <span className="muted small">
+                Agent 编写和执行测试时读取的仓库与文档。
+              </span>
+            </div>
+            <div className="context-source-list">
+              <div className="context-source-row">
+                <span className="row-icon">⌘</span>
+                <div className="context-text">
+                  <strong>关联代码仓</strong>
+                  <span>
+                    {repoSummary
+                      ? `${String(repoSummary.repoFullName ?? "Gitea 仓库")} · ${
+                          Array.isArray(repoSummary.techStack)
+                            ? repoSummary.techStack.join(", ")
+                            : "已关联"
+                        }`
+                      : "还没有关联代码仓库"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={onAddCode}
+                >
+                  {repoSummary ? "更换" : "添加"}
+                </button>
+              </div>
+              <div className="context-source-docs">
+                <div className="context-source-row">
+                  <span className="row-icon">▤</span>
+                  <div className="context-text">
+                    <strong>上传的文档</strong>
+                    <span>
+                      {documents.length
+                        ? `${documents.length} 个文档`
+                        : "暂无。在对话或创建项目时上传 PRD 或规格"}
+                    </span>
+                  </div>
+                </div>
+                {documents.length > 0 && (
+                  <ul className="context-document-list">
+                    {documents.map((doc) => (
+                      <li key={doc.path}>
+                        <span>{doc.name}</span>
+                        <code>{doc.path.split("/").pop() ?? doc.path}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </section>
+          <section className="settings-card settings-card-memory">
+            <div className="settings-card-head">
+              <strong>Agent 写的上下文</strong>
+              <span className="muted small">
+                主 Agent 与 Discovery 写入的项目记忆，可直接编辑 Markdown。
+              </span>
+            </div>
+            <ProjectContextPanel projectId={projectId} />
+          </section>
+        </div>
+      )}
 
       {tab === "environment" && (
         <>
           <section className="settings-card">
-            <div className="settings-card-head">
-              <strong>{environments.length} 个环境</strong>
+            <div className="settings-card-head settings-card-head-between">
+              <div className="settings-card-title">
+                <strong>{environments.length} 个环境</strong>
+                <span className="muted small">
+                  每个环境都有自己的地址和测试账号。
+                </span>
+              </div>
               <button
                 type="button"
                 className="secondary-button"
@@ -1783,33 +1765,62 @@ function ProjectSettingsPanel({
                 <Plus size={13} /> 新建环境
               </button>
             </div>
-            <div className="panel-list">
-              {environments.map((environment) => (
-                <div className="panel-list-row static" key={environment.id} data-environment-id={environment.id}>
-                  <button
-                    type="button"
-                    className="panel-list-main env-list-open"
-                    onClick={() => setEditingEnvironment(environment)}
+            <div className="env-settings-list">
+              {environments.map((environment) => {
+                const openEdit = () => setEditingEnvironment(environment);
+                return (
+                  <div
+                    className="env-settings-row env-row-clickable"
+                    key={environment.id}
+                    data-environment-id={environment.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={openEdit}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        openEdit();
+                      }
+                    }}
                   >
-                    <span className="badge badge-outline">{environment.name}</span>
-                    <span className="panel-list-title">
-                      {environment.baseUrl || "还没有地址"}
-                    </span>
-                    <span className="muted">
-                      {environment.hasAccount
-                        ? `账号已设置${environment.passwordLast4 ? ` · 末四位 ${environment.passwordLast4}` : ""}`
-                        : "没有测试账号"}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => setEditingEnvironment(environment)}
-                  >
-                    编辑
-                  </button>
-                </div>
-              ))}
+                    <span className="env-icon">◎</span>
+                    <div className="env-settings-info">
+                      <div className="env-settings-line">
+                        <strong>{environment.name}</strong>
+                        <span
+                          className={`badge ${
+                            environment.hasAccount ? "badge-pass" : "badge-muted"
+                          }`}
+                        >
+                          {environment.hasAccount
+                            ? `账号已设置${
+                                environment.passwordLast4
+                                  ? ` · 末四位 ${environment.passwordLast4}`
+                                  : ""
+                              }`
+                            : "未设置测试账号"}
+                        </span>
+                      </div>
+                      <span className="env-settings-url">
+                        {environment.baseUrl || "还没有环境地址"}
+                      </span>
+                    </div>
+                    {environment.hasAccount && (
+                      <button
+                        type="button"
+                        className="text-button danger-text"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void removeAccount(environment.id);
+                        }}
+                      >
+                        移除
+                      </button>
+                    )}
+                    <ChevronRight size={16} className="muted-icon" />
+                  </div>
+                );
+              })}
               {!environments.length && (
                 <div className="explore-empty">还没有环境。添加一个后，运行会使用它的地址。</div>
               )}
@@ -1823,8 +1834,10 @@ function ProjectSettingsPanel({
               onSaved={(saved) => {
                 setEditingEnvironment(undefined);
                 void loadEnvironments();
+                void loadSources();
                 onEnvironmentActivated?.(saved.id);
                 onEnvironmentsChanged?.();
+                window.dispatchEvent(new Event("reintest:project-updated"));
               }}
               onDeleted={(environmentId) => {
                 setEditingEnvironment(undefined);
@@ -1832,6 +1845,7 @@ function ProjectSettingsPanel({
                   previous.filter((item) => item.id !== environmentId),
                 );
                 onEnvironmentsChanged?.();
+                window.dispatchEvent(new Event("reintest:project-updated"));
               }}
             />
           )}
@@ -4647,6 +4661,7 @@ function SetupPanel({
   environments,
   repoSummary,
   environmentCount,
+  refreshKey,
   onAddCode,
   onConfirm,
   onReject,
@@ -4655,7 +4670,8 @@ function SetupPanel({
 }: SetupPanelProps) {
   const proposed = pending?.kind === "confirm" && pending.status === "proposed";
   const draft = project?.status === "draft" && !proposed;
-  const [contextTab, setContextTab] = useState<"sources" | "testFiles" | "outputs">("sources");
+  const [contextTab, setContextTab] = useState<"sources" | "memory">("sources");
+  const [memoryCount, setMemoryCount] = useState(0);
   const [accounts, setAccounts] = useState<
     Record<string, { username: string; last4: string | null } | null>
   >({});
@@ -4668,21 +4684,6 @@ function SetupPanel({
     undefined,
   );
   const [envRefresh, setEnvRefresh] = useState(0);
-  const [testFiles, setTestFiles] = useState<ProjectCaseRow[]>([]);
-  const [outputs, setOutputs] = useState<{
-    execution: {
-      id: string;
-      status: string;
-      runSource: string | null;
-      environmentName: string;
-      total: number;
-      passed: number;
-      failed: number;
-      blocked: number;
-      createdAt: string;
-    } | null;
-    artifacts: Array<{ id: string; kind: string; path: string; mime: string | null }>;
-  }>({ execution: null, artifacts: [] });
 
   const environmentList = useMemo(() => {
     if (proposed) return [];
@@ -4690,19 +4691,40 @@ function SetupPanel({
     return environment ? [environment] : [];
   }, [proposed, environments, environment]);
 
-  const testFileGroups = useMemo(() => {
-    const map = new Map<string, { name: string; count: number }>();
-    for (const item of testFiles) {
-      const key = item.categorySlug ?? "default";
-      const group = map.get(key) ?? {
-        name: item.categoryName ?? item.categorySlug ?? "默认用例集",
-        count: 0,
-      };
-      group.count += 1;
-      map.set(key, group);
+  const documents = useMemo(() => {
+    for (const item of environmentList) {
+      const sources = (
+        (item as EnvironmentOption).variables as Record<string, unknown> | undefined
+      )?.sources as Record<string, unknown> | undefined;
+      if (Array.isArray(sources?.documents) && sources.documents.length) {
+        return sources.documents as ProjectDocumentRef[];
+      }
     }
-    return [...map.entries()];
-  }, [testFiles]);
+    return [] as ProjectDocumentRef[];
+  }, [environmentList]);
+
+  const sourceCount = (repoSummary ? 1 : 0) + (documents.length ? 1 : 0);
+
+  useEffect(() => {
+    if (!projectId) {
+      setMemoryCount(0);
+      return;
+    }
+    let cancelled = false;
+    const loadCount = async () => {
+      const response = await authFetch(`/api/v1/projects/${projectId}/context`);
+      if (!response.ok || cancelled) return;
+      const body = (await response.json()) as { entries?: unknown[] };
+      if (!cancelled) setMemoryCount(body.entries?.length ?? 0);
+    };
+    void loadCount();
+    const onEvent = () => void loadCount();
+    window.addEventListener("reintest:project-updated", onEvent);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("reintest:project-updated", onEvent);
+    };
+  }, [projectId, refreshKey, envRefresh]);
 
   useEffect(() => {
     if (!projectId) {
@@ -4738,34 +4760,7 @@ function SetupPanel({
     return () => {
       cancelled = true;
     };
-  }, [projectId, environmentList, envRefresh]);
-
-  useEffect(() => {
-    if (!projectId) return;
-    let cancelled = false;
-    void (async () => {
-      const [filesResponse, outputsResponse] = await Promise.all([
-        authFetch(`/api/v1/projects/${projectId}/test-cases`),
-        authFetch(`/api/v1/projects/${projectId}/outputs`),
-      ]);
-      if (cancelled) return;
-      if (filesResponse.ok) {
-        const body = (await filesResponse.json()) as { cases?: ProjectCaseRow[] };
-        setTestFiles(body.cases ?? []);
-      }
-      if (outputsResponse.ok) {
-        setOutputs(
-          (await outputsResponse.json()) as {
-            execution: typeof outputs.execution;
-            artifacts: typeof outputs.artifacts;
-          },
-        );
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
+  }, [projectId, environmentList, envRefresh, refreshKey]);
 
   const saveAccount = async () => {
     if (!projectId || !accountEnvId || accountBusy) return;
@@ -4797,28 +4792,6 @@ function SetupPanel({
     } finally {
       setAccountBusy(false);
     }
-  };
-
-  const removeAccount = async (environmentId: string) => {
-    if (!projectId) return;
-    if (!window.confirm("确定移除这个测试账号吗？")) return;
-    const response = await authFetch(
-      `/api/v1/projects/${projectId}/environments/${environmentId}/account`,
-      { method: "DELETE" },
-    );
-    if (response.ok) {
-      setAccounts((previous) => ({ ...previous, [environmentId]: null }));
-    }
-  };
-
-  const openOutputArtifact = async (artifactId: string) => {
-    if (!outputs.execution) return;
-    const response = await authFetch(
-      `/api/v1/executions/${outputs.execution.id}/artifacts/${artifactId}`,
-    );
-    if (!response.ok) return;
-    const blob = await response.blob();
-    window.open(URL.createObjectURL(blob), "_blank");
   };
 
   if (draft) {
@@ -4857,25 +4830,19 @@ function SetupPanel({
     environmentList.find((item) => item.id === accountEnvId) ?? null;
 
   return (
-    <div className="panel-body">
-      <div className="setup-summary-row">
-        <div className="setup-summary-text">
-          <div className="panel-summary">
-            <span>
-              {proposed
-                ? `${name || "项目"} · 待创建`
-                : `${environmentList.length || environmentCount || 1} 个环境 · ${repoSummary ? 1 : 0} of 2 sources`}
-            </span>
-            <InfoTip title="关于项目设置">
-              每个环境都有自己的地址与测试账号。没有测试账号时只会测试公开页面；
-              测试文件按用例集展示，产出会链接到最近一次运行。
-            </InfoTip>
-          </div>
-          {proposed && (
+    <div
+      className={`panel-body ${
+        contextTab === "memory" ? "setup-body--memory" : ""
+      }`}
+    >
+      {proposed && (
+        <div className="setup-summary-row">
+          <div className="setup-summary-text">
+            <div className="panel-summary">
+              <span>{name || "项目"} · 待创建</span>
+            </div>
             <p className="setup-summary-hint">没有测试账号时，只会测试公开页面。</p>
-          )}
-        </div>
-        {proposed && (
+          </div>
           <div className="setup-proposal-actions">
             <button className="secondary-button" disabled={busy} onClick={onReject}>
               暂不
@@ -4884,8 +4851,8 @@ function SetupPanel({
               创建项目
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       <section className="setup-section">
         <div className="section-head">
@@ -5042,17 +5009,6 @@ function SetupPanel({
                   >
                     {environmentAccount ? "更新测试账号" : "添加测试账号"}
                   </button>
-                  {environmentAccount && item.id && (
-                    <button
-                      className="text-button danger-text"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void removeAccount(item.id!);
-                      }}
-                    >
-                      移除
-                    </button>
-                  )}
                   <ChevronRight size={16} className="muted-icon" />
                 </div>
               );
@@ -5083,133 +5039,70 @@ function SetupPanel({
       <section className="setup-section">
         <div className="section-head">
           <button className="section-title">上下文 <ChevronDown size={14} /></button>
+          <button
+            className="text-button"
+            onClick={() => onManageSettings?.("context")}
+          >
+            管理
+          </button>
         </div>
         <div className="context-tabs">
           <button
             className={`context-tab ${contextTab === "sources" ? "active" : ""}`}
             onClick={() => setContextTab("sources")}
           >
-            来源 <span>0 of 2</span>
+            来源 <span>{sourceCount} of 2</span>
           </button>
           <button
-            className={`context-tab ${contextTab === "testFiles" ? "active" : ""}`}
-            onClick={() => setContextTab("testFiles")}
+            className={`context-tab ${contextTab === "memory" ? "active" : ""}`}
+            onClick={() => setContextTab("memory")}
           >
-            测试文件 <span>{testFiles.length}</span>
-          </button>
-          <button
-            className={`context-tab ${contextTab === "outputs" ? "active" : ""}`}
-            onClick={() => setContextTab("outputs")}
-          >
-            产出 <span>{outputs.execution ? outputs.artifacts.length : 0}</span>
+            项目记忆 <span>{memoryCount}</span>
           </button>
         </div>
-        {contextTab === "testFiles" ? (
-          <div className="setup-card context-card">
-            {testFiles.length ? (
-              <>
-                <div className="context-row">
-                  <span className="row-icon">▤</span>
-                  <div className="context-text">
-                    <strong>{testFiles.length} 条测试用例</strong>
-                    <span>{testFileGroups.length} 个用例集</span>
-                  </div>
-                </div>
-                {testFileGroups.map(([key, group]) => (
-                  <div className="context-row" key={key}>
-                    <span className="row-icon">▤</span>
-                    <div className="context-text">
-                      <strong>{group.name}</strong>
-                      <span>{group.count} 条用例</span>
-                    </div>
-                  </div>
-                ))}
-              </>
-            ) : (
-              <div className="context-empty">还没有测试文件。Agent 生成的用例文件会显示在这里。</div>
-            )}
-          </div>
-        ) : contextTab === "outputs" ? (
-          <div className="setup-card context-card">
-            {outputs.execution ? (
-              <>
-                <div className="context-row">
-                  <span className="row-icon">▤</span>
-                  <div className="context-text">
-                    <strong>
-                      最近一次运行 · {outputs.execution.passed} 通过
-                      {outputs.execution.failed
-                        ? `, ${outputs.execution.failed} 失败`
-                        : ""}
-                      {outputs.execution.blocked
-                        ? `, ${outputs.execution.blocked} 阻塞`
-                        : ""}
-                    </strong>
-                    <span>
-                      {new Date(outputs.execution.createdAt).toLocaleString("zh-CN")} ·
-                      环境 {outputs.execution.environmentName}
-                    </span>
-                  </div>
-                  <a
-                    className="secondary-button"
-                    href={`/projects/${projectId}/runs/${outputs.execution.id}`}
-                  >
-                    查看运行
-                  </a>
-                </div>
-                {outputs.artifacts.length ? (
-                  outputs.artifacts.map((item) => (
-                    <div className="context-row" key={item.id}>
-                      <span className="row-icon">▤</span>
-                      <div className="context-text">
-                        <strong>{item.kind}</strong>
-                        <span>{item.path.split("/").pop() ?? item.path}</span>
-                      </div>
-                      <button
-                        className="secondary-button"
-                        onClick={() => void openOutputArtifact(item.id)}
-                      >
-                        打开
-                      </button>
-                    </div>
-                  ))
-                ) : (
-                  <div className="context-empty">这次运行没有产物。</div>
-                )}
-              </>
-            ) : (
-              <div className="context-empty">
-                还没有产出。运行结束后生成的报告与产物会显示在这里。
-              </div>
-            )}
+        {contextTab === "memory" ? (
+          <div className="setup-card setup-memory">
+            <ProjectContextPanel
+              projectId={projectId}
+              refreshKey={refreshKey}
+              onCountChange={setMemoryCount}
+              onChanged={() => {
+                setEnvRefresh((value) => value + 1);
+                window.dispatchEvent(new Event("reintest:project-updated"));
+              }}
+            />
           </div>
         ) : (
-        <div className="setup-card context-card">
-          <div className="context-row">
-            <span className="row-icon">⌘</span>
-            <div className="context-text">
-              <strong>代码</strong>
-              <span>
-                {repoSummary
-                  ? `${String(repoSummary.repoFullName ?? "Gitea 仓库")} · ${Array.isArray(repoSummary.techStack) ? repoSummary.techStack.join(", ") : "linked"}`
-                  : "None yet. Give the agent a Git repository, like gitea.xa.rdev.tech/you/app"}
-              </span>
+          <div className="setup-card context-card">
+            <div className="context-row">
+              <span className="row-icon">⌘</span>
+              <div className="context-text">
+                <strong>代码</strong>
+                <span>
+                  {repoSummary
+                    ? `${String(repoSummary.repoFullName ?? "Gitea 仓库")} · ${Array.isArray(repoSummary.techStack) ? repoSummary.techStack.join(", ") : "linked"}`
+                    : "None yet. Give the agent a Git repository, like gitea.xa.rdev.tech/you/app"}
+                </span>
+              </div>
+              <button className="secondary-button" onClick={onAddCode}>
+                {repoSummary ? "更换" : "添加"}
+              </button>
             </div>
-            <button className="secondary-button" onClick={onAddCode}>
-              {repoSummary ? "更换" : "添加"}
-            </button>
-          </div>
-          <div className="context-row">
-            <span className="row-icon">▤</span>
-            <div className="context-text">
-              <strong>文档</strong>
-              <span>暂无。附加 PRD 或规格</span>
+            <div className="context-row">
+              <span className="row-icon">▤</span>
+              <div className="context-text">
+                <strong>文档</strong>
+                <span>
+                  {documents.length
+                    ? `${documents.length} 个文档：${documents
+                        .map((doc) => doc.name)
+                        .join("、")}`
+                    : "暂无。附加 PRD 或规格"}
+                </span>
+              </div>
             </div>
-            <button className="secondary-button">附加</button>
           </div>
-        </div>
         )}
-        <button className="text-button manage-sources">管理来源</button>
       </section>
       {accountEnvId && (
         <div className="modal-backdrop" onClick={() => setAccountEnvId(null)}>
@@ -7660,9 +7553,9 @@ export function ProjectPage({
     name: string;
     baseUrl: string;
   } | null>(isPreview ? { name: "Default", baseUrl: "https://example.com/" } : null);
-  const [environments, setEnvironments] = useState<
-    Array<{ id?: string; name: string; baseUrl: string }>
-  >(isPreview ? [{ name: "Default", baseUrl: "https://example.com/" }] : []);
+  const [environments, setEnvironments] = useState<EnvironmentOption[]>(
+    isPreview ? [{ name: "Default", baseUrl: "https://example.com/" }] : [],
+  );
   const [applyEnvironmentId, setApplyEnvironmentId] = useState("");
   const [environmentRequest, setEnvironmentRequest] = useState<{
     title: string;
@@ -7870,6 +7763,8 @@ export function ProjectPage({
           }
           onEnvironmentsChanged={() => setEnvironmentRefresh((value) => value + 1)}
           onEnvironmentActivated={changeEnvironment}
+          repoSummary={repoSummary}
+          onAddCode={() => void openRepoPicker()}
         />
       );
     }
@@ -8499,11 +8394,7 @@ export function ProjectPage({
     void (async () => {
       const response = await authFetch(`/api/v1/projects/${projectId}/environments`);
       if (!response.ok) return;
-      const rows = (await response.json()) as Array<{
-        id: string;
-        name: string;
-        baseUrl: string;
-      }>;
+      const rows = (await response.json()) as EnvironmentOption[];
       setEnvironmentCount(rows.length);
       setEnvironments(rows);
       setApplyEnvironmentId((current) =>
@@ -8522,10 +8413,50 @@ export function ProjectPage({
       const response = await authFetch(`/api/v1/projects/${projectId}/repo`);
       if (response.ok) {
         const data = (await response.json()) as { summary?: Record<string, unknown> };
-        if (data.summary) setRepoSummary({ repoFullName: "", ...data.summary });
+        setRepoSummary(
+          data.summary ? { repoFullName: "", ...data.summary } : null,
+        );
       }
     })();
-  }, [projectId]);
+  }, [projectId, environmentRefresh]);
+
+  // Agents write environments and project context without emitting dedicated
+  // UI events. Refresh on relevant session events, window focus and a slow
+  // poll so the setup panel never shows stale data.
+  const projectDataEventSeq =
+    events
+      .filter(
+        (event) =>
+          event.type === "tool_end" ||
+          event.type === "pending_result" ||
+          event.type === "run_finished" ||
+          event.type === "agent_run_finished",
+      )
+      .at(-1)?.seq ?? 0;
+  useEffect(() => {
+    if (!projectId || isPreview || !projectDataEventSeq) return;
+    setEnvironmentRefresh((value) => value + 1);
+  }, [projectId, isPreview, projectDataEventSeq]);
+
+  useEffect(() => {
+    if (!projectId || isPreview) return;
+    const refresh = () => setEnvironmentRefresh((value) => value + 1);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 5000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("reintest:project-updated", refresh);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("reintest:project-updated", refresh);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [projectId, isPreview]);
 
   const changeEnvironment = useCallback(
     (environmentId: string) => {
@@ -9166,6 +9097,7 @@ export function ProjectPage({
           </div>
         )}
 
+        <div className="panel-scroll">
         {activePage ? (
           renderActivePage()
         ) : (
@@ -9183,6 +9115,7 @@ export function ProjectPage({
             environments={environments}
             repoSummary={repoSummary}
             environmentCount={environmentCount}
+            refreshKey={environmentRefresh}
             onManageSettings={(tab) =>
               openPage({
                 id: "settings",
@@ -9250,6 +9183,7 @@ export function ProjectPage({
         )}
         </>
         )}
+        </div>
       </div>
 
       {collapsed && mode !== "session" && (

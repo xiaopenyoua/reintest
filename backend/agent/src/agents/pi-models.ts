@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -77,7 +78,10 @@ export async function ensurePiModelsFile(
     }
     if (existing !== content) {
       mkdirSync(dirname(GENERATED_PATH), { recursive: true });
-      writeFileSync(GENERATED_PATH, `${content}\n`, "utf8");
+      // Atomic replace: concurrent workers/subagents may be reading this file.
+      const temporary = `${GENERATED_PATH}.${process.pid}.${randomUUID()}.tmp`;
+      writeFileSync(temporary, `${content}\n`, "utf8");
+      renameSync(temporary, GENERATED_PATH);
     }
     return GENERATED_PATH;
   } catch (error) {

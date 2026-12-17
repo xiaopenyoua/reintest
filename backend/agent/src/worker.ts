@@ -24,6 +24,7 @@ import { env } from "./env.js";
 import { createReintestSession } from "./session.js";
 import { appendAgentEvent } from "./pending.js";
 import { loadWorkspaceAgents, pickOrchestrator } from "./agents/registry.js";
+import { createSkillReadTracker } from "./agents/skills.js";
 import {
   generateScriptsForGroup,
   type CodegenGroupResult,
@@ -199,6 +200,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
     const agentRunStartedAt = Date.now();
     const snapshotAgents = agents.map((agent) => ({
       key: agent.key,
+      system: agent.system,
       name: agent.name,
       description: agent.description,
       runtime: agent.runtime,
@@ -285,16 +287,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       });
       runningSessions.set(job.sessionId, session);
 
-      for (const skill of orchestrator.skills) {
-        await appendEvent(job.sessionId, "skill_loaded", {
-          skill,
-          agentKey: orchestrator.key,
-          agentRunId,
-          depth: 0,
-          source: "system_prompt",
-          detail: "已加载并追加到系统提示词",
-        });
-      }
+      const skillReadTracker = createSkillReadTracker(orchestrator.key);
 
       // Abort requests can land on a different replica's control worker. The
       // API writes stop_reason='abort_requested'; the replica that actually
@@ -336,6 +329,11 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
               });
               break;
             case "tool_execution_start":
+              skillReadTracker.start(
+                event.toolCallId,
+                event.toolName,
+                event.args,
+              );
               await appendEvent(job.sessionId, "tool_start", {
                 toolCallId: event.toolCallId,
                 toolName: event.toolName,
@@ -344,7 +342,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
                 agentRunId,
               });
               break;
-            case "tool_execution_end":
+            case "tool_execution_end": {
               await appendEvent(job.sessionId, "tool_end", {
                 toolCallId: event.toolCallId,
                 toolName: event.toolName,
@@ -354,7 +352,23 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
                 agentKey: orchestrator.key,
                 agentRunId,
               });
+              const loadedSkill = skillReadTracker.end(
+                event.toolCallId,
+                event.isError,
+              );
+              if (loadedSkill) {
+                await appendEvent(job.sessionId, "skill_loaded", {
+                  skill: loadedSkill,
+                  toolCallId: event.toolCallId,
+                  agentKey: orchestrator.key,
+                  agentRunId,
+                  depth: 0,
+                  source: "read_tool",
+                  detail: "模型通过 read 读取 SKILL.md",
+                });
+              }
               break;
+            }
             case "agent_settled":
               await appendEvent(job.sessionId, "run_settled", {});
               break;

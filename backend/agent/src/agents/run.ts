@@ -7,6 +7,7 @@ import { appendAgentEvent } from "../pending.js";
 import { createRuntimeSession } from "./create-session.js";
 import { summarizeToolArgs, summarizeToolResult } from "./event-utils.js";
 import type { SubagentResult, SubagentStatus } from "./runtime.js";
+import { createSkillReadTracker } from "./skills.js";
 
 async function safeAppend(
   sessionId: string,
@@ -66,6 +67,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       agents: input.agents,
       sessionId: input.sessionId,
       workspaceId: input.workspaceId,
+      agentRunId: runId,
       inMemory: true,
       systemPromptSuffix: input.systemPromptSuffix,
       depth,
@@ -90,16 +92,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     };
   }
 
-  for (const skill of input.definition.skills) {
-    await safeAppend(input.sessionId, "skill_loaded", {
-      skill,
-      agentKey: input.definition.key,
-      agentRunId: runId,
-      depth,
-      source: "system_prompt",
-      detail: "已加载并追加到系统提示词",
-    });
-  }
+  const skillReadTracker = createSkillReadTracker(input.definition.key);
 
   let proposeCalled = false;
   let proposeError: string | null = null;
@@ -114,6 +107,11 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       if (payload.toolName === "propose_test_plan" && input.definition.key === "healer") {
         proposeCalled = true;
       }
+      skillReadTracker.start(
+        payload.toolCallId ?? "",
+        payload.toolName ?? "",
+        payload.args,
+      );
       void safeAppend(input.sessionId, "tool_start", {
         toolCallId: payload.toolCallId ?? randomUUID(),
         toolName: payload.toolName ?? "",
@@ -138,8 +136,9 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
           ? summarizeToolResult(payload.result).slice(0, 600)
           : null;
       }
+      const toolCallId = payload.toolCallId ?? randomUUID();
       void safeAppend(input.sessionId, "tool_end", {
-        toolCallId: payload.toolCallId ?? randomUUID(),
+        toolCallId,
         toolName: payload.toolName ?? "",
         isError: Boolean(payload.isError),
         durationMs: payload.durationMs ?? null,
@@ -148,6 +147,21 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         agentRunId: runId,
         depth,
       });
+      const loadedSkill = skillReadTracker.end(
+        payload.toolCallId ?? "",
+        Boolean(payload.isError),
+      );
+      if (loadedSkill) {
+        void safeAppend(input.sessionId, "skill_loaded", {
+          skill: loadedSkill,
+          toolCallId,
+          agentKey: input.definition.key,
+          agentRunId: runId,
+          depth,
+          source: "read_tool",
+          detail: "模型通过 read 读取 SKILL.md",
+        });
+      }
     }
   });
 

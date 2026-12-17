@@ -490,6 +490,9 @@ export function AgentDispatchPanel({
             fitViewOptions={{ padding: 0.22 }}
             minZoom={0.38}
             maxZoom={1.25}
+            zoomOnScroll={false}
+            panOnScroll={false}
+            preventScrolling={false}
             nodesDraggable={false}
             nodesConnectable={false}
             elementsSelectable

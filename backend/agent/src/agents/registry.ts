@@ -4,6 +4,7 @@ import {
   DEFAULT_AGENTS,
   DEFAULT_AGENTS_VERSION,
   skillsForAgentKey,
+  type AgentSystem,
   type AgentSummary,
 } from "@reintest/shared";
 import { db } from "../db.js";
@@ -15,6 +16,7 @@ function toDefinition(row: AgentRow): AgentSummary {
     id: row.id,
     workspaceId: row.workspaceId,
     key: row.key,
+    system: row.system === "execution" ? "execution" : "authoring",
     name: row.name,
     description: row.description,
     runtime: "pi",
@@ -39,6 +41,7 @@ export function fallbackAgents(workspaceId: string): AgentSummary[] {
     id: `default:${agent.key}`,
     workspaceId,
     key: agent.key,
+    system: agent.system,
     name: agent.name,
     description: agent.description,
     runtime: agent.runtime,
@@ -59,6 +62,7 @@ export function fallbackAgents(workspaceId: string): AgentSummary[] {
 function sortAgents(rows: AgentSummary[]): AgentSummary[] {
   const order = new Map(DEFAULT_AGENTS.map((agent, index) => [agent.key, index]));
   return [...rows].sort((a, b) => {
+    if (a.system !== b.system) return a.system === "authoring" ? -1 : 1;
     if (a.isOrchestrator !== b.isOrchestrator) return a.isOrchestrator ? -1 : 1;
     const ai = order.get(a.key) ?? 100;
     const bi = order.get(b.key) ?? 100;
@@ -71,6 +75,7 @@ export async function ensureWorkspaceAgents(workspaceId: string): Promise<void> 
   const existing = await db
     .select({
       key: agents.key,
+      system: agents.system,
       version: agents.version,
       isBuiltin: agents.isBuiltin,
       isCustomized: agents.isCustomized,
@@ -86,6 +91,7 @@ export async function ensureWorkspaceAgents(workspaceId: string): Promise<void> 
         missing.map((agent) => ({
           workspaceId,
           key: agent.key,
+          system: agent.system,
           name: agent.name,
           description: agent.description,
           runtime: agent.runtime,
@@ -114,6 +120,7 @@ export async function ensureWorkspaceAgents(workspaceId: string): Promise<void> 
     await db
       .update(agents)
       .set({
+        system: agent.system,
         name: agent.name,
         description: agent.description,
         runtime: agent.runtime,
@@ -132,6 +139,24 @@ export async function ensureWorkspaceAgents(workspaceId: string): Promise<void> 
           eq(agents.isCustomized, false),
         ),
       );
+  }
+
+  // System assignment is a platform boundary, not a prompt customization: keep
+  // built-in rows aligned even when the user customized their soul/tools.
+  for (const agent of DEFAULT_AGENTS) {
+    const row = byKey.get(agent.key);
+    if (row?.isBuiltin && row.system !== agent.system) {
+      await db
+        .update(agents)
+        .set({ system: agent.system, updatedAt: new Date() })
+        .where(
+          and(
+            eq(agents.workspaceId, workspaceId),
+            eq(agents.key, agent.key),
+            eq(agents.isBuiltin, true),
+          ),
+        );
+    }
   }
 }
 
@@ -154,13 +179,23 @@ export async function loadWorkspaceAgents(workspaceId: string): Promise<AgentSum
   }
 }
 
-export function pickOrchestrator(list: AgentSummary[]): AgentSummary {
+export function pickOrchestrator(
+  list: AgentSummary[],
+  system: AgentSystem = "authoring",
+): AgentSummary {
+  const fallbackList = fallbackAgents(list[0]?.workspaceId ?? "");
   const fallback =
-    fallbackAgents(list[0]?.workspaceId ?? "").find((agent) => agent.isOrchestrator) ??
-    fallbackAgents(list[0]?.workspaceId ?? "")[0]!;
+    fallbackList.find(
+      (agent) => agent.isOrchestrator && agent.system === system,
+    ) ?? fallbackList[0]!;
+  const inSystem = list.filter((agent) => agent.system === system);
   return (
-    list.find((agent) => agent.isOrchestrator && agent.enabled) ??
-    list.find((agent) => agent.key === "orchestrator" && agent.enabled) ??
+    inSystem.find((agent) => agent.isOrchestrator && agent.enabled) ??
+    inSystem.find(
+      (agent) =>
+        agent.key === (system === "execution" ? "executor" : "orchestrator") &&
+        agent.enabled,
+    ) ??
     fallback
   );
 }

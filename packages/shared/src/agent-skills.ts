@@ -50,6 +50,7 @@ export const AGENT_SKILL_CATALOG: AgentSkillInfo[] = [
 
 /** Which skills the runtime currently injects for each built-in agent key. */
 const SKILL_KEYS_BY_AGENT: Record<string, string[]> = {
+  executor: [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
   discovery: [WEB_APP_EXPLORATION, UI_REVIEW_CHECKLIST],
   planner: [NATURAL_LANGUAGE_TEST_CASES],
   generator: [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],

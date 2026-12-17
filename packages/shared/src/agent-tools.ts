@@ -175,12 +175,45 @@ const ORCHESTRATOR_EXCLUDED_TOOLS = new Set([
   "save_test_code",
 ]);
 
-/** Tools every orchestrator starts with. */
+/** Tools every authoring orchestrator starts with. */
 export const DEFAULT_ORCHESTRATOR_TOOLS = AGENT_TOOL_NAMES.filter(
   (name) => !ORCHESTRATOR_EXCLUDED_TOOLS.has(name),
 );
 
+/**
+ * Execution-plane agents share project context/environment read-only. Even if
+ * an execution agent definition lists one of these tools, runtime selection
+ * strips them so execution can never mutate project, environment or plans.
+ */
+export const EXECUTION_FORBIDDEN_TOOLS = new Set([
+  "create_project",
+  "update_environment",
+  "request_secret",
+  "AskUserQuestion",
+  "control_panel",
+  "request_heal",
+  "propose_test_plan",
+  "write_project_context",
+  "propose_context_entry",
+]);
+
+/** Tools every execution orchestrator starts with. */
+export const DEFAULT_EXECUTION_ORCHESTRATOR_TOOLS = [
+  "get_project_context",
+  "get_run_context",
+  "browser",
+  "save_test_code",
+  ...WORKSPACE_READ_TOOLS,
+];
+
 export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
+  executor: [
+    "get_project_context",
+    "get_run_context",
+    "browser",
+    "save_test_code",
+    ...WORKSPACE_READ_TOOLS,
+  ],
   discovery: [
     "browser",
     "get_project_context",

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,9 +16,58 @@ export interface AgentSkillText {
 }
 
 /**
- * Pi's lazy skill catalog is only injected when a read/bash tool is available
- * (see system-prompt.js). Reintest agents expose only platform tools, so load
- * each bundled skill server-side and append it to the agent prompt.
+ * Skill paths handed to Pi's DefaultResourceLoader.additionalSkillPaths.
+ *
+ * Pi only advertises each skill's name/description/location in the system
+ * prompt; the full SKILL.md is read on demand by the agent through `read`.
+ * This helper returns the explicit skill directories bound to one agent.
+ */
+export function skillPathsForAgentKey(agentKey: string): string[] {
+  return skillsForAgentKey(agentKey)
+    .map((key) => join(SKILLS_ROOT, key))
+    .filter((dir) => existsSync(join(dir, "SKILL.md")));
+}
+
+/**
+ * Detect a `read` tool call that loads a bound SKILL.md so the session event
+ * log can record the real skill-load action.
+ */
+export function skillKeyForReadPath(
+  agentKey: string,
+  value: unknown,
+): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const normalized = value.trim().replace(/\\/g, "/");
+  for (const key of skillsForAgentKey(agentKey)) {
+    const suffix = `/skills/${key}/SKILL.md`;
+    const absolute = join(SKILLS_ROOT, key, "SKILL.md").replace(/\\/g, "/");
+    if (normalized === absolute || normalized.endsWith(suffix)) return key;
+  }
+  return null;
+}
+
+export function createSkillReadTracker(agentKey: string) {
+  const pending = new Map<string, string>();
+  return {
+    start(toolCallId: string, toolName: string, args: unknown): void {
+      if (toolName !== "read" || !args || typeof args !== "object") return;
+      const skill = skillKeyForReadPath(
+        agentKey,
+        (args as { path?: unknown }).path,
+      );
+      if (skill) pending.set(toolCallId, skill);
+    },
+    end(toolCallId: string, isError: boolean): string | null {
+      const skill = pending.get(toolCallId) ?? null;
+      pending.delete(toolCallId);
+      return skill && !isError ? skill : null;
+    },
+  };
+}
+
+/**
+ * Validation helper: load full skill text for checks/tests. Runtime loading is
+ * handled by Pi's lazy skill catalog (skillPathsForAgentKey).
  */
 export function loadSkillText(key: string): string | null {
   if (cache.has(key)) return cache.get(key) ?? null;

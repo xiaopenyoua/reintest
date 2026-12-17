@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Trash2, Check, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Check, FileText, Plus, Trash2 } from "lucide-react";
 import {
   PROJECT_CONTEXT_CATEGORIES,
   PROJECT_CONTEXT_CATEGORY_HINTS,
@@ -8,6 +8,7 @@ import {
   type ProjectContextEntry,
 } from "@reintest/shared";
 import { authFetch } from "../keycloak";
+import { MarkdownText } from "./MarkdownText";
 
 interface Draft {
   id?: string;
@@ -25,11 +26,23 @@ const EMPTY_DRAFT: Draft = {
 };
 
 /**
- * Project settings → 上下文. Humans read and edit the same memory the agents
- * use; healer proposals stay in a separate section until accepted.
+ * Project memory written by agents (and editable by humans). Left column lists
+ * the memory files; right column shows the selected file as Markdown and lets
+ * the user create, edit, accept or delete entries.
  */
-export function ProjectContextPanel({ projectId }: { projectId?: string }) {
+export function ProjectContextPanel({
+  projectId,
+  refreshKey = 0,
+  onChanged,
+  onCountChange,
+}: {
+  projectId?: string;
+  refreshKey?: number;
+  onChanged?: () => void;
+  onCountChange?: (count: number) => void;
+}) {
   const [entries, setEntries] = useState<ProjectContextEntry[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,32 +52,45 @@ export function ProjectContextPanel({ projectId }: { projectId?: string }) {
     const response = await authFetch(`/api/v1/projects/${projectId}/context`);
     if (!response.ok) return;
     const body = (await response.json()) as { entries: ProjectContextEntry[] };
-    setEntries(body.entries ?? []);
-  }, [projectId]);
+    const next = body.entries ?? [];
+    setEntries(next);
+    onCountChange?.(next.length);
+    setSelectedId((current) => {
+      if (current && next.some((entry) => entry.id === current)) return current;
+      return (
+        next.find((entry) => entry.status === "active")?.id ??
+        next[0]?.id ??
+        null
+      );
+    });
+  }, [projectId, onCountChange]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
-  const grouped = useMemo(() => {
-    const active = new Map<ProjectContextCategory, ProjectContextEntry[]>();
-    const proposed: ProjectContextEntry[] = [];
-    const rejected: ProjectContextEntry[] = [];
-    for (const entry of entries) {
-      if (entry.status === "proposed") {
-        proposed.push(entry);
-        continue;
-      }
-      if (entry.status === "rejected") {
-        rejected.push(entry);
-        continue;
-      }
-      const list = active.get(entry.category) ?? [];
-      list.push(entry);
-      active.set(entry.category, list);
-    }
-    return { active, proposed, rejected };
-  }, [entries]);
+  // Agents write project context through tools without emitting UI events; poll
+  // while visible and react to focus/visibility so the panel stays fresh.
+  useEffect(() => {
+    if (!projectId) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 5000);
+    const onEvent = () => void load();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    window.addEventListener("reintest:project-updated", onEvent);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("reintest:project-updated", onEvent);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [projectId, load]);
+
+  const selected =
+    entries.find((entry) => entry.id === selectedId) ?? null;
 
   const save = async () => {
     if (!projectId || !draft || saving) return;
@@ -103,37 +129,50 @@ export function ProjectContextPanel({ projectId }: { projectId?: string }) {
         );
         return;
       }
+      const saved = (await response.json()) as ProjectContextEntry;
       setDraft(null);
+      if (saved.id) setSelectedId(saved.id);
       await load();
+      onChanged?.();
     } finally {
       setSaving(false);
     }
   };
 
-  const act = async (entry: ProjectContextEntry, action: "accept" | "drop") => {
+  const remove = async (entry: ProjectContextEntry) => {
     if (!projectId) return;
-    if (action === "accept") {
-      await authFetch(
-        `/api/v1/projects/${projectId}/context/${entry.id}/accept`,
-        { method: "POST" },
-      );
-    } else {
-      await authFetch(`/api/v1/projects/${projectId}/context/${entry.id}`, {
-        method: "DELETE",
-      });
-    }
+    if (!window.confirm(`确定删除「${entry.title}」吗？`)) return;
+    await authFetch(`/api/v1/projects/${projectId}/context/${entry.id}`, {
+      method: "DELETE",
+    });
     await load();
+    onChanged?.();
+  };
+
+  const accept = async (entry: ProjectContextEntry) => {
+    if (!projectId) return;
+    await authFetch(
+      `/api/v1/projects/${projectId}/context/${entry.id}/accept`,
+      { method: "POST" },
+    );
+    await load();
+    onChanged?.();
   };
 
   if (!projectId) {
     return <div className="explore-empty">先选择一个项目。</div>;
   }
 
+  const activeId = draft?.id ?? (draft ? null : selectedId);
+
   return (
-    <div className="project-context">
-      <section className="settings-card">
-        <div className="settings-card-head">
-          <strong>项目上下文（Agent 记忆）</strong>
+    <div className="project-memory">
+      <aside className="project-memory-sidebar">
+        <div className="project-memory-sidebar-head">
+          <div className="project-memory-count">
+            <strong>项目记忆</strong>
+            <span className="muted small">{entries.length} 个文件</span>
+          </div>
           <button
             type="button"
             className="secondary-button"
@@ -142,59 +181,113 @@ export function ProjectContextPanel({ projectId }: { projectId?: string }) {
               setDraft({ ...EMPTY_DRAFT });
             }}
           >
-            <Plus size={13} /> 新增记忆
+            <Plus size={13} /> 新建
           </button>
         </div>
-        <p className="muted">
-          主 Agent 和 Discovery 会写入已验证的事实；Generator/Healer 只读，Healer
-          的修复经验以提案形式出现在下方，确认后才会进入记忆。不要存放密码或密钥。
-        </p>
-        {draft && (
-          <div className="project-context-editor">
-            <label className="settings-field">
-              <span>分类</span>
-              <select
-                className="setup-input"
-                value={draft.category}
-                onChange={(event) =>
-                  setDraft({
-                    ...draft,
-                    category: event.target.value as ProjectContextCategory,
-                  })
-                }
-              >
-                {PROJECT_CONTEXT_CATEGORIES.map((category) => (
-                  <option key={category} value={category}>
-                    {PROJECT_CONTEXT_CATEGORY_LABELS[category]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="muted">{PROJECT_CONTEXT_CATEGORY_HINTS[draft.category]}</p>
-            <label className="settings-field">
-              <span>标题</span>
-              <input
-                className="setup-input"
-                value={draft.title}
-                maxLength={120}
-                placeholder="例如：登录入口与测试账号用途"
-                onChange={(event) => setDraft({ ...draft, title: event.target.value })}
-              />
-            </label>
-            <label className="settings-field">
-              <span>内容</span>
+        <div className="project-memory-file-list">
+          {entries.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              className={`project-memory-file ${
+                activeId === entry.id ? "active" : ""
+              }`}
+              onClick={() => {
+                setDraft(null);
+                setError(null);
+                setSelectedId(entry.id);
+              }}
+            >
+              <FileText size={14} />
+              <span className="project-memory-file-text">
+                <strong>{entry.title}</strong>
+                <span>
+                  {PROJECT_CONTEXT_CATEGORY_LABELS[entry.category]}
+                  {entry.status === "proposed" ? " · 待确认" : ""}
+                </span>
+              </span>
+            </button>
+          ))}
+          {!entries.length && (
+            <div className="project-memory-empty">
+              Agent 在探索中写入，或点击“新建”手动添加。
+            </div>
+          )}
+        </div>
+      </aside>
+
+      <section
+        className={`project-memory-detail ${draft ? "editing" : ""}`}
+      >
+        {draft ? (
+          <div className="project-memory-editor">
+            <div className="project-memory-detail-head">
+              <strong>{draft.id ? "编辑记忆" : "新建记忆"}</strong>
+              <span className="muted small">Markdown</span>
+            </div>
+            <div className="project-memory-editor-meta">
+              <label className="settings-field project-memory-category-field">
+                <span>分类</span>
+                <select
+                  className="setup-input"
+                  value={draft.category}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      category: event.target.value as ProjectContextCategory,
+                    })
+                  }
+                >
+                  {PROJECT_CONTEXT_CATEGORIES.map((category) => (
+                    <option key={category} value={category}>
+                      {PROJECT_CONTEXT_CATEGORY_LABELS[category]}
+                    </option>
+                  ))}
+                </select>
+                <span className="muted small project-memory-hint">
+                  {PROJECT_CONTEXT_CATEGORY_HINTS[draft.category]}
+                </span>
+              </label>
+              <label className="settings-field">
+                <span>标题</span>
+                <input
+                  className="setup-input"
+                  value={draft.title}
+                  maxLength={120}
+                  placeholder="例如：登录入口与测试账号用途"
+                  onChange={(event) =>
+                    setDraft({ ...draft, title: event.target.value })
+                  }
+                />
+              </label>
+            </div>
+            <label className="settings-field project-memory-content-field">
+              <span className="project-memory-content-label">
+                <span>内容（Markdown）</span>
+                <span className="muted small">{draft.content.length}/8000</span>
+              </span>
               <textarea
-                className="setup-input project-context-textarea"
+                className="setup-input project-memory-textarea"
                 value={draft.content}
                 maxLength={8000}
-                placeholder="记录已验证的路由、账号、业务规则、测试数据或已知问题。"
+                placeholder="记录已验证的路由、账号、业务规则、测试数据或已知问题，支持 Markdown 格式。"
                 onChange={(event) =>
                   setDraft({ ...draft, content: event.target.value })
                 }
               />
             </label>
             {error && <p className="settings-error">{error}</p>}
-            <div className="project-context-actions">
+            <div className="project-context-actions project-memory-editor-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setDraft(null);
+                  setError(null);
+                }}
+              >
+                取消
+              </button>
               <button
                 type="button"
                 className="primary-button"
@@ -203,112 +296,86 @@ export function ProjectContextPanel({ projectId }: { projectId?: string }) {
               >
                 {saving ? "保存中…" : "保存"}
               </button>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setDraft(null)}
-              >
-                取消
-              </button>
             </div>
           </div>
-        )}
-      </section>
-
-      {grouped.proposed.length > 0 && (
-        <section className="settings-card">
-          <div className="settings-card-head">
-            <strong>待确认的修复提案（{grouped.proposed.length}）</strong>
-            <span className="muted small">来自 Healer；确认后成为项目记忆。</span>
-          </div>
-          {grouped.proposed.map((entry) => (
-            <div className="project-context-entry proposed" key={entry.id}>
-              <div className="project-context-entry-head">
+        ) : selected ? (
+          <div className="project-memory-viewer">
+            <div className="project-memory-detail-head">
+              <div className="project-memory-title">
                 <span className="badge badge-outline">
-                  {PROJECT_CONTEXT_CATEGORY_LABELS[entry.category]}
+                  {PROJECT_CONTEXT_CATEGORY_LABELS[selected.category]}
                 </span>
-                <strong>{entry.title}</strong>
-                <span className="muted small">{entry.agentKey ?? "agent"}</span>
+                <strong>{selected.title}</strong>
+                {selected.status === "proposed" && (
+                  <span className="badge badge-warn">待确认</span>
+                )}
+                <span className="muted small">
+                  {selected.source === "user"
+                    ? "手动"
+                    : selected.agentKey ?? "Agent"}{" "}
+                  · v{selected.version}
+                </span>
               </div>
-              <p className="project-context-content">{entry.content}</p>
               <div className="project-context-actions">
+                {selected.status === "proposed" && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => void accept(selected)}
+                  >
+                    <Check size={13} /> 接受
+                  </button>
+                )}
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={() => void act(entry, "accept")}
+                  onClick={() => {
+                    setError(null);
+                    setDraft({
+                      id: selected.id,
+                      category: selected.category,
+                      title: selected.title,
+                      content: selected.content,
+                      status: "active",
+                    });
+                  }}
                 >
-                  <Check size={13} /> 接受
+                  编辑
                 </button>
                 <button
                   type="button"
-                  className="text-button"
-                  onClick={() => void act(entry, "drop")}
+                  className="text-button danger-text"
+                  onClick={() => void remove(selected)}
                 >
-                  <X size={13} /> 丢弃
+                  <Trash2 size={13} /> 删除
                 </button>
               </div>
             </div>
-          ))}
-        </section>
-      )}
-
-      {PROJECT_CONTEXT_CATEGORIES.map((category) => {
-        const list = grouped.active.get(category) ?? [];
-        if (!list.length) return null;
-        return (
-          <section className="settings-card" key={category}>
-            <div className="settings-card-head">
-              <strong>{PROJECT_CONTEXT_CATEGORY_LABELS[category]}</strong>
-              <span className="muted small">
-                {PROJECT_CONTEXT_CATEGORY_HINTS[category]}
-              </span>
+            {error && <p className="settings-error">{error}</p>}
+            <div className="project-memory-content">
+              <MarkdownText text={selected.content} />
             </div>
-            {list.map((entry) => (
-              <div className="project-context-entry" key={entry.id}>
-                <div className="project-context-entry-head">
-                  <strong>{entry.title}</strong>
-                  <span className="muted small">
-                    {entry.source === "user" ? "手动" : entry.agentKey ?? "Agent"} · v
-                    {entry.version}
-                  </span>
-                </div>
-                <p className="project-context-content">{entry.content}</p>
-                <div className="project-context-actions">
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => {
-                      setError(null);
-                      setDraft({
-                        id: entry.id,
-                        category: entry.category,
-                        title: entry.title,
-                        content: entry.content,
-                        status: "active",
-                      });
-                    }}
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => void act(entry, "drop")}
-                  >
-                    <Trash2 size={13} /> 删除
-                  </button>
-                </div>
-              </div>
-            ))}
-          </section>
-        );
-      })}
-
-      {!grouped.active.size && !grouped.proposed.length && !draft && (
-        <div className="explore-empty">
-          还没有项目记忆。Agent 在探索中会写入，或在这里手动添加。
-        </div>
-      )}
+          </div>
+        ) : (
+          <div className="project-memory-empty-detail">
+            <strong>还没有项目记忆</strong>
+            <p className="muted">
+              主 Agent 和 Discovery 会写入已验证的事实；Healer
+              的修复经验以提案形式出现，确认后才会进入记忆。不要存放密码或密钥。
+            </p>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                setError(null);
+                setDraft({ ...EMPTY_DRAFT });
+              }}
+            >
+              <Plus size={13} /> 新增记忆
+            </button>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

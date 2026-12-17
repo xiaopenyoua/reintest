@@ -1,37 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { PLAYWRIGHT_PYTHON_TEST_SCRIPTS } from "@reintest/shared";
+import { loadSkillText } from "./skills.js";
 
-const SKILL_DIR = fileURLToPath(
-  new URL("../../skills/playwright-python-test-scripts", import.meta.url),
-);
-
-let skillCache: string | null = null;
 function playwrightSkill(): string {
-  if (skillCache !== null) return skillCache;
-  try {
-    const parts = [readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8").trim()];
-    try {
-      for (const name of readdirSync(join(SKILL_DIR, "references"))
-        .filter((item) => item.endsWith(".md"))
-        .sort()) {
-        parts.push(
-          `\n\n## Reference: ${name}\n\n${readFileSync(
-            join(SKILL_DIR, "references", name),
-            "utf8",
-          ).trim()}`,
-        );
-      }
-    } catch {
-      // references are optional
-    }
-    skillCache = parts.join("\n");
-    return skillCache;
-  } catch {
-    skillCache = "";
-    return "";
-  }
+  return loadSkillText(PLAYWRIGHT_PYTHON_TEST_SCRIPTS) ?? "";
 }
 
 function providerBaseUrl(): string {
@@ -87,6 +61,8 @@ export interface WriterCase {
 
 export interface WriterInput {
   item: WriterCase;
+  /** Execution-plane generator agent soul (read-only context/environment). */
+  soul?: string | null;
   environmentName: string;
   baseUrl: string;
   environmentText?: string | null;
@@ -200,7 +176,10 @@ function validateStructure(
     const position = anchorMatches.indexOf(anchor);
     const end = anchorMatches[position + 1]?.start ?? code.length;
     const slice = code.slice(anchor.start, end);
-    if (!semanticLocator.test(slice)) {
+    if (
+      !semanticLocator.test(slice) &&
+      !/\bawait\s+page\.goto\s*\(/.test(slice)
+    ) {
       return {
         ok: false,
         error: `action step ${anchor.index} has no semantic locator`,
@@ -294,7 +273,11 @@ function buildPrompt(input: WriterInput, previousError?: string): string {
   ].join("\n");
 }
 
-async function chat(prompt: string, model: string): Promise<string> {
+async function chat(
+  prompt: string,
+  model: string,
+  systemPrompt: string,
+): Promise<string> {
   const apiKey = process.env.LLM_API_KEY ?? "";
   if (!apiKey) throw new Error("LLM_API_KEY is not configured");
   const controller = new AbortController();
@@ -314,8 +297,7 @@ async function chat(prompt: string, model: string): Promise<string> {
         messages: [
           {
             role: "system",
-            content:
-              "You are a production Playwright Python test generator. Return a complete executable script only.",
+            content: systemPrompt,
           },
           { role: "user", content: prompt },
         ],
@@ -358,13 +340,16 @@ export async function writeScript(input: WriterInput): Promise<{
 }> {
   const startedAt = Date.now();
   const model = input.model || process.env.LLM_MODEL || "DeepSeek-V4.1-Flash-1017";
+  const systemPrompt =
+    input.soul?.trim() ||
+    "You are a production Playwright Python test generator. Return a complete executable script only.";
   let previousError: string | undefined;
   let attempts = 0;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     attempts += 1;
     let raw: string;
     try {
-      raw = await chat(buildPrompt(input, previousError), model);
+      raw = await chat(buildPrompt(input, previousError), model, systemPrompt);
     } catch (error) {
       return {
         ok: false,

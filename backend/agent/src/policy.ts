@@ -9,25 +9,36 @@ function lexicallyInside(root: string, target: string): boolean {
   return target === root || target.startsWith(`${root}${sep}`);
 }
 
-async function isInsideWorkspace(
-  workspaceDir: string | undefined,
-  value: unknown,
-): Promise<boolean> {
-  if (!workspaceDir || typeof value !== "string" || !value.trim()) return true;
-  const path = value.trim();
-  if (path.startsWith("~")) return false;
-  const root = resolve(workspaceDir);
-  const target = isAbsolute(path) ? resolve(path) : resolve(root, path);
+async function isInsideRoot(root: string, target: string): Promise<boolean> {
   if (!lexicallyInside(root, target)) return false;
-  // A repository can contain symlinks. Resolve the real path so a link inside
-  // the workspace cannot point at a file outside it.
+  // Resolve real paths so a symlink inside the root cannot escape it.
   try {
-    const [realRoot, realTarget] = await Promise.all([realpath(root), realpath(target)]);
+    const [realRoot, realTarget] = await Promise.all([
+      realpath(root),
+      realpath(target),
+    ]);
     return lexicallyInside(realRoot, realTarget);
   } catch {
     // The target does not exist yet; the lexical check above is the boundary.
     return true;
   }
+}
+
+async function isAllowedPath(
+  workspaceDir: string | undefined,
+  extraReadableRoots: string[],
+  value: unknown,
+): Promise<boolean> {
+  if (!workspaceDir || typeof value !== "string" || !value.trim()) return true;
+  const path = value.trim();
+  if (path.startsWith("~")) return false;
+  const workspaceRoot = resolve(workspaceDir);
+  const target = isAbsolute(path) ? resolve(path) : resolve(workspaceRoot, path);
+  if (await isInsideRoot(workspaceRoot, target)) return true;
+  for (const root of extraReadableRoots) {
+    if (await isInsideRoot(resolve(root), target)) return true;
+  }
+  return false;
 }
 
 /**
@@ -44,6 +55,7 @@ async function isInsideWorkspace(
 export function createPolicyExtension(
   allowedToolNames: Iterable<string>,
   workspaceDir?: string,
+  extraReadableRoots: string[] = [],
 ): ExtensionFactory {
   const allowed = new Set(allowedToolNames);
   return (pi) => {
@@ -57,10 +69,10 @@ export function createPolicyExtension(
       }
       if (PATH_TOOLS.has(event.toolName)) {
         const input = event.input as Record<string, unknown> | undefined;
-        if (input && !(await isInsideWorkspace(workspaceDir, input.path))) {
+        if (input && !(await isAllowedPath(workspaceDir, extraReadableRoots, input.path))) {
           return {
             block: true,
-            reason: `Path ${String(input.path)} is outside the session workspace`,
+            reason: `Path ${String(input.path)} is outside the session workspace and readable skill directories`,
             terminate: false,
           };
         }

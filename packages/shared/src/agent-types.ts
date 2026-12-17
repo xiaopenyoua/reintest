@@ -1,6 +1,7 @@
 import type { AgentSkillInfo } from "./agent-skills.js";
 
 export type AgentRuntimeId = "pi";
+export type AgentSystem = "authoring" | "execution";
 
 export type AgentToolCategory = "platform" | "web" | "code" | "system";
 
@@ -15,6 +16,8 @@ export interface AgentSummary {
   id: string;
   workspaceId: string;
   key: string;
+  /** Which agent plane owns this definition. */
+  system: AgentSystem;
   name: string;
   description: string;
   runtime: AgentRuntimeId;
@@ -64,6 +67,7 @@ export interface AgentCatalogResponse {
 
 export interface CreateAgentRequest {
   key?: string;
+  system?: AgentSystem;
   name: string;
   description?: string;
   model?: string | null;

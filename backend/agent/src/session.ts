@@ -32,6 +32,7 @@ export async function createReintestSession(
     agents,
     sessionId: options.sessionId ?? "",
     workspaceId: definition.workspaceId,
+    agentRunId: options.agentRunId,
     sessionFile: options.sessionFile,
     runtimeSessionId: options.runtimeSessionId,
     inMemory: options.inMemory,

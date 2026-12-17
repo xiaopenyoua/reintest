@@ -218,6 +218,7 @@ export const agents = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     key: text("key").notNull(),
+    system: text("system").notNull().default("authoring"),
     name: text("name").notNull(),
     description: text("description").notNull().default(""),
     runtime: text("runtime").notNull().default("pi"),
@@ -239,9 +240,10 @@ export const agents = pgTable(
   (t) => [
     uniqueIndex("agents_workspace_key_uq").on(t.workspaceId, t.key),
     index("agents_workspace_idx").on(t.workspaceId),
-    uniqueIndex("agents_one_orchestrator_uq")
-      .on(t.workspaceId)
+    uniqueIndex("agents_one_orchestrator_per_system_uq")
+      .on(t.workspaceId, t.system)
       .where(sql`"is_orchestrator" = true`),
+    check("agents_system_ck", sql`"system" in ('authoring', 'execution')`),
     check("agents_runtime_ck", sql`"runtime" in ('pi', 'claude-code')`),
     check("agents_tools_array_ck", sql`jsonb_typeof("tools") = 'array'`),
     check("agents_subagents_array_ck", sql`jsonb_typeof("subagents") = 'array'`),

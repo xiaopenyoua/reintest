@@ -311,8 +311,19 @@ export async function generateScriptsForGroup(
   hooks?: { onCaseStart?: (caseKey: string) => Promise<void> | void },
 ): Promise<CodegenGroupResult[]> {
   const agents = await loadWorkspaceAgents(input.workspaceId);
-  const generator = agents.find((agent) => agent.key === "generator" && agent.enabled);
-  if (!generator) throw new Error("generator agent is not configured");
+  const generator = agents.find(
+    (agent) =>
+      agent.key === "generator" &&
+      agent.system === "execution" &&
+      agent.enabled,
+  );
+  if (!generator) throw new Error("execution generator agent is not configured");
+  const executor = agents.find(
+    (agent) =>
+      agent.key === "executor" &&
+      agent.system === "execution" &&
+      agent.enabled,
+  );
   const context = await loadCaseContext(
     input.projectId,
     input.caseKeys,
@@ -396,10 +407,11 @@ export async function generateScriptsForGroup(
         }
         const written = await writeScript({
           item,
+          soul: generator.soul,
           environmentName: context.environment?.name ?? "default",
           baseUrl: context.environment?.baseUrl ?? "",
           environmentText: context.environment?.text,
-          model: generator.model,
+          model: generator.model ?? executor?.model,
           grounding,
           projectMemory,
         });
@@ -483,10 +495,11 @@ export async function generateScriptsForGroup(
             }
             const repaired = await writeScript({
               item,
+              soul: generator.soul,
               environmentName: context.environment?.name ?? "default",
               baseUrl: context.environment?.baseUrl ?? "",
               environmentText: context.environment?.text,
-              model: generator.model,
+              model: generator.model ?? executor?.model,
               grounding,
               projectMemory,
               repair: { code, failure: verdict.output },
@@ -543,7 +556,7 @@ export async function generateScriptsForGroup(
           }
         }
       }
-      result.model = generator.model ?? null;
+      result.model = generator.model ?? executor?.model ?? null;
       result.stages = stages;
       result.startedAt = new Date(caseStarted).toISOString();
       result.finishedAt = new Date().toISOString();

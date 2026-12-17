@@ -48,6 +48,8 @@ export interface PageSnapshot {
 }
 
 interface BrowserSession {
+  sessionId: string;
+  key: string;
   connection: CdpConnection;
   target: CdpTarget;
   counter: number;
@@ -129,11 +131,11 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-function scheduleIdleClose(sessionId: string): void {
-  const current = sessions.get(sessionId);
+function scheduleIdleClose(sessionId: string, key = sessionId): void {
+  const current = sessions.get(key);
   if (!current) return;
   clearTimeout(current.timer);
-  current.timer = setTimeout(() => void closeBrowser(sessionId), IDLE_MS);
+  current.timer = setTimeout(() => void closeBrowser(sessionId, key), IDLE_MS);
   current.timer.unref();
 }
 
@@ -267,10 +269,13 @@ async function authenticateContext(
   }
 }
 
-async function getSession(sessionId: string): Promise<BrowserSession> {
-  const existing = sessions.get(sessionId);
+async function getSession(
+  sessionId: string,
+  key = sessionId,
+): Promise<BrowserSession> {
+  const existing = sessions.get(key);
   if (existing) {
-    scheduleIdleClose(sessionId);
+    scheduleIdleClose(sessionId, key);
     return existing;
   }
   const browser = await getBrowser();
@@ -283,14 +288,16 @@ async function getSession(sessionId: string): Promise<BrowserSession> {
   const timer = setTimeout(() => undefined, IDLE_MS);
   timer.unref();
   const created: BrowserSession = {
+    sessionId,
+    key,
     connection: browser.connection,
     target,
     counter: 0,
     timer,
     authenticated,
   };
-  sessions.set(sessionId, created);
-  scheduleIdleClose(sessionId);
+  sessions.set(key, created);
+  scheduleIdleClose(sessionId, key);
   return created;
 }
 
@@ -326,9 +333,13 @@ function summarizeSnapshot(pageSnapshot: PageSnapshot): string {
   return `${lines.join("\n")}\n\n${text}`.trim();
 }
 
-export async function openBrowser(sessionId: string, url: string): Promise<PageSnapshot> {
+export async function openBrowser(
+  sessionId: string,
+  url: string,
+  browserKey = sessionId,
+): Promise<PageSnapshot> {
   const normalized = blankSafe(url);
-  let session = sessions.get(sessionId);
+  let session = sessions.get(browserKey);
   const openStep = randomUUID();
   if (!session) {
     const started = Date.now();
@@ -338,7 +349,7 @@ export async function openBrowser(sessionId: string, url: string): Promise<PageS
       status: "running",
       index: 1,
     });
-    session = await getSession(sessionId);
+    session = await getSession(sessionId, browserKey);
     await emitStep(sessionId, {
       id: openStep,
       title: "打开浏览器",
@@ -352,7 +363,7 @@ export async function openBrowser(sessionId: string, url: string): Promise<PageS
       session.connection,
       session.target,
     ).catch(() => false);
-    scheduleIdleClose(sessionId);
+    scheduleIdleClose(sessionId, browserKey);
   }
   const stepId = randomUUID();
   const index = session.counter + 2;
@@ -422,10 +433,11 @@ async function elementByRef(
 export async function clickBrowserRef(
   sessionId: string,
   ref: number,
+  browserKey = sessionId,
 ): Promise<PageSnapshot> {
-  const session = sessions.get(sessionId);
+  const session = sessions.get(browserKey);
   if (!session) throw new Error("浏览器还没有打开，请先调用 browser({action:'open'})。");
-  scheduleIdleClose(sessionId);
+  scheduleIdleClose(sessionId, browserKey);
   const stepId = randomUUID();
   const started = Date.now();
   const index = session.counter + 10;
@@ -492,10 +504,11 @@ export async function typeBrowserRef(
   ref: number,
   text: string,
   submit = false,
+  browserKey = sessionId,
 ): Promise<PageSnapshot> {
-  const session = sessions.get(sessionId);
+  const session = sessions.get(browserKey);
   if (!session) throw new Error("浏览器还没有打开，请先调用 browser({action:'open'})。");
-  scheduleIdleClose(sessionId);
+  scheduleIdleClose(sessionId, browserKey);
   const stepId = randomUUID();
   const started = Date.now();
   const index = session.counter + 10;
@@ -578,10 +591,13 @@ export async function typeBrowserRef(
   }
 }
 
-export async function readBrowser(sessionId: string): Promise<PageSnapshot> {
-  const session = sessions.get(sessionId);
+export async function readBrowser(
+  sessionId: string,
+  browserKey = sessionId,
+): Promise<PageSnapshot> {
+  const session = sessions.get(browserKey);
   if (!session) throw new Error("浏览器还没有打开，请先调用 browser({action:'open'})。");
-  scheduleIdleClose(sessionId);
+  scheduleIdleClose(sessionId, browserKey);
   const stepId = randomUUID();
   const started = Date.now();
   const index = session.counter + 10;
@@ -613,26 +629,40 @@ export async function readBrowser(sessionId: string): Promise<PageSnapshot> {
   return pageSnapshot;
 }
 
-export async function closeBrowser(sessionId: string): Promise<void> {
-  const session = sessions.get(sessionId);
+async function closeBrowserEntry(key: string): Promise<void> {
+  const session = sessions.get(key);
   if (!session) return;
-  sessions.delete(sessionId);
+  sessions.delete(key);
   clearTimeout(session.timer);
   await disposeTarget(session.connection, session.target).catch(() => undefined);
 }
 
+export async function closeBrowser(
+  sessionId: string,
+  browserKey?: string,
+): Promise<void> {
+  if (browserKey) {
+    await closeBrowserEntry(browserKey);
+    return;
+  }
+  const keys = [...sessions.entries()]
+    .filter(([, session]) => session.sessionId === sessionId)
+    .map(([key]) => key);
+  await Promise.all(keys.map((key) => closeBrowserEntry(key)));
+}
+
 /** Internal accessor for experiment harnesses; not exposed as a tool. */
-export function browserTargetForSession(sessionId: string): {
+export function browserTargetForSession(sessionId: string, browserKey = sessionId): {
   connection: CdpConnection;
   target: CdpTarget;
 } | null {
-  const session = sessions.get(sessionId);
+  const session = sessions.get(browserKey);
   return session ? { connection: session.connection, target: session.target } : null;
 }
 
 export async function shutdownBrowsers(): Promise<void> {
-  for (const sessionId of [...sessions.keys()]) {
-    await closeBrowser(sessionId);
+  for (const key of [...sessions.keys()]) {
+    await closeBrowserEntry(key);
   }
   await closeSharedBrowser();
 }

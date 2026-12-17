@@ -13,6 +13,7 @@ import {
   type AgentSession,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { EXECUTION_FORBIDDEN_TOOLS } from "@reintest/shared";
 import { resolvePiProvider } from "@reintest/runtime-config";
 import { env } from "../env.js";
 import { createPolicyExtension } from "../policy.js";
@@ -21,6 +22,7 @@ import { ensureSessionWorkspace } from "../workspace.js";
 import { createPlatformTools, selectPlatformTools } from "./tool-catalog.js";
 import { createDelegationTool, createListAgentsTool } from "./delegation-tool.js";
 import { ensurePiModelsFile } from "./pi-models.js";
+import { skillPathsForAgentKey } from "./skills.js";
 import {
   buildSystemPrompt,
   canDelegate,
@@ -58,6 +60,25 @@ function createWorkspaceTools(
   return tools;
 }
 
+const modelRuntimeCache = new Map<string, Promise<ModelRuntime>>();
+
+function getCachedModelRuntime(
+  modelsPath: string,
+  authPath: string,
+): Promise<ModelRuntime> {
+  const key = `${modelsPath}\0${authPath}`;
+  const existing = modelRuntimeCache.get(key);
+  if (existing) return existing;
+  const created = ModelRuntime.create({ modelsPath, authPath }).catch(
+    (error) => {
+      modelRuntimeCache.delete(key);
+      throw error;
+    },
+  );
+  modelRuntimeCache.set(key, created);
+  return created;
+}
+
 export async function createPiRuntimeSession(
   input: CreateRuntimeInput,
 ): Promise<RuntimeSession> {
@@ -65,11 +86,16 @@ export async function createPiRuntimeSession(
   const modelName =
     input.definition.model?.trim() || provider.defaultModel || env.llmModel;
   const generatedModelsPath = await ensurePiModelsFile(provider, modelName);
-  const modelRuntime = await ModelRuntime.create({
-    modelsPath: generatedModelsPath ?? env.modelsPath,
-    authPath: join(env.agentDir, "auth.json"),
-  });
-  const model = modelRuntime.getModel("reintest", modelName);
+  const modelsPath = generatedModelsPath ?? env.modelsPath;
+  const authPath = join(env.agentDir, "auth.json");
+  let modelRuntime = await getCachedModelRuntime(modelsPath, authPath);
+  let model = modelRuntime.getModel("reintest", modelName);
+  if (!model) {
+    // The shared models.json may have been updated; rebuild once before failing.
+    modelRuntimeCache.delete(`${modelsPath}\0${authPath}`);
+    modelRuntime = await getCachedModelRuntime(modelsPath, authPath);
+    model = modelRuntime.getModel("reintest", modelName);
+  }
   if (!model) {
     throw new Error(`Model reintest/${modelName} is not configured`);
   }
@@ -87,12 +113,25 @@ export async function createPiRuntimeSession(
       ? SessionManager.open(input.sessionFile)
       : SessionManager.create(workspaceDir, env.sessionDir);
 
-  const platformTools = createPlatformTools(input.sessionId, input.definition.key);
-  const selected = selectPlatformTools(platformTools, input.definition.tools);
+  const browserKey = input.agentRunId
+    ? `${input.sessionId}:${input.agentRunId}`
+    : input.sessionId;
+  const allowedToolNames =
+    input.definition.system === "execution"
+      ? input.definition.tools.filter(
+          (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
+        )
+      : input.definition.tools;
+  const platformTools = createPlatformTools(
+    input.sessionId,
+    input.definition.key,
+    browserKey,
+  );
+  const selected = selectPlatformTools(platformTools, allowedToolNames);
   const workspaceTools = createWorkspaceTools(
     input.sessionId,
     workspaceDir,
-    input.definition.tools,
+    allowedToolNames,
   );
   const children = canDelegate(input)
     ? resolveAvailableAgents({ definition: input.definition, agents: input.agents })
@@ -103,6 +142,8 @@ export async function createPiRuntimeSession(
     systemPromptSuffix: input.systemPromptSuffix,
     depth: input.depth ?? 0,
   });
+  const skillPaths = skillPathsForAgentKey(input.definition.key);
+  const settingsManager = SettingsManager.inMemory({}, { projectTrusted: false });
   const withDelegation =
     children.length && input.onDelegate
       ? [
@@ -131,13 +172,21 @@ export async function createPiRuntimeSession(
   const resourceLoader = new DefaultResourceLoader({
     cwd: workspaceDir,
     agentDir: env.agentDir,
+    settingsManager,
     noExtensions: true,
-    extensionFactories: [createPolicyExtension(allowedNames, workspaceDir)],
+    extensionFactories: [
+      createPolicyExtension(allowedNames, workspaceDir, skillPaths),
+    ],
+    // Load only the skills explicitly bound to this agent as a lazy catalog;
+    // the model reads SKILL.md through the read tool when the task matches.
     noSkills: true,
+    additionalSkillPaths: skillPaths,
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
-    systemPrompt,
+    systemPromptOverride: () => systemPrompt,
+    // Do not discover untrusted workspace .pi/APPEND_SYSTEM.md or global ones.
+    appendSystemPromptOverride: () => [],
   });
   await resourceLoader.reload();
 
@@ -147,7 +196,7 @@ export async function createPiRuntimeSession(
     model,
     thinkingLevel: "off",
     sessionManager,
-    settingsManager: SettingsManager.inMemory(),
+    settingsManager,
     resourceLoader,
     noTools: "builtin",
     customTools: withDelegation,
