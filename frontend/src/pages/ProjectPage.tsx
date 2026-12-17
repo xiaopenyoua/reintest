@@ -7507,6 +7507,8 @@ function RealTranscript({
   );
 }
 
+type PanelNavSource = "user" | "agent" | "system";
+
 export function ProjectPage({
   projectId,
   sessionId,
@@ -7690,11 +7692,51 @@ export function ProjectPage({
   const [planEditorRequest, setPlanEditorRequest] = useState(0);
   const [dismissedPlanVersions, setDismissedPlanVersions] = useState<string[]>([]);
   const panelSeqRef = useRef(0);
+  const followStorageKey = sessionId
+    ? `reintest:panel-follow:${sessionId}`
+    : `reintest:panel-follow:${projectId ?? "none"}`;
+  const [panelFollowMode, setPanelFollowMode] = useState<"following" | "user">(
+    () => {
+      try {
+        return sessionStorage.getItem(followStorageKey) === "user"
+          ? "user"
+          : "following";
+      } catch {
+        return "following";
+      }
+    },
+  );
+  const latestSuggestionRef = useRef<{
+    tab: ProjectPanelTab;
+    expanded?: boolean;
+    seq: number;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      setPanelFollowMode(
+        sessionStorage.getItem(followStorageKey) === "user"
+          ? "user"
+          : "following",
+      );
+    } catch {
+      setPanelFollowMode("following");
+    }
+  }, [followStorageKey]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(followStorageKey, panelFollowMode);
+    } catch {
+      // ignore storage failures
+    }
+  }, [followStorageKey, panelFollowMode]);
 
   const clearPlanEditorRequest = useCallback(() => setPlanEditorRequest(0), []);
 
   const openPage = useCallback(
-    (page: PanelPageState) => {
+    (page: PanelPageState, source: PanelNavSource = "user") => {
+      if (source === "user") setPanelFollowMode("user");
       setPages((previous) =>
         previous.some((item) => item.id === page.id)
           ? previous.map((item) =>
@@ -7713,7 +7755,8 @@ export function ProjectPage({
   );
 
   const openPanel = useCallback(
-    (panel: ProjectPanelTab, replace = false) => {
+    (panel: ProjectPanelTab, replace = false, source: PanelNavSource = "user") => {
+      if (source === "user") setPanelFollowMode("user");
       setCollapsed(false);
       if (!projectId) return;
       navigate(projectViewPath(projectId, { kind: "panel", panel, sessionId }), {
@@ -7723,7 +7766,17 @@ export function ProjectPage({
     [projectId, sessionId, navigate],
   );
 
+  const resumeAgentFollow = useCallback(() => {
+    setPanelFollowMode("following");
+    const suggestion = latestSuggestionRef.current;
+    if (!suggestion) return;
+    openPanel(suggestion.tab, true, "agent");
+    if (suggestion.expanded === false) setCollapsed(true);
+    else setCollapsed(false);
+  }, [openPanel]);
+
   const closePage = (id: string) => {
+    setPanelFollowMode("user");
     setPages((previous) => previous.filter((item) => item.id !== id));
     if (id !== activePage || !projectId) return;
     navigate(
@@ -8163,12 +8216,30 @@ export function ProjectPage({
     if (!last || last.seq <= panelSeqRef.current) return;
     panelSeqRef.current = last.seq;
     const tab = last.payload.tab;
-    if (tab === "setup" || tab === "exploration" || tab === "plan") {
-      openPanel(tab, true);
+    const expanded =
+      typeof last.payload.expanded === "boolean"
+        ? last.payload.expanded
+        : undefined;
+    const validTab =
+      tab === "setup" || tab === "exploration" || tab === "plan"
+        ? tab
+        : null;
+    if (validTab) {
+      latestSuggestionRef.current = { tab: validTab, expanded, seq: last.seq };
+    } else if (expanded !== undefined) {
+      latestSuggestionRef.current = {
+        tab: latestSuggestionRef.current?.tab ?? panelTab,
+        expanded,
+        seq: last.seq,
+      };
     }
-    if (last.payload.expanded === false) setCollapsed(true);
-    if (last.payload.expanded === true) setCollapsed(false);
-  }, [events, openPanel]);
+    // Once the user manually controls the panel, Agent suggestions never steal
+    // focus; they are kept in latestSuggestionRef for an explicit resume.
+    if (panelFollowMode !== "following") return;
+    if (validTab) openPanel(validTab, true, "agent");
+    if (expanded === false) setCollapsed(true);
+    if (expanded === true) setCollapsed(false);
+  }, [events, openPanel, panelFollowMode, panelTab]);
 
   const displayPlan = isPreview ? plan : realPlan;
 
@@ -8540,7 +8611,7 @@ export function ProjectPage({
 
   useEffect(() => {
     if (mode !== "session" && view.kind === "panel" && view.panel === "agents") {
-      openPanel("setup", true);
+      openPanel("setup", true, "system");
     }
   }, [mode, view, openPanel]);
 
@@ -9036,6 +9107,33 @@ export function ProjectPage({
             </div>
           </div>
           <div className="panel-tools">
+            {mode === "session" && (
+              <button
+                type="button"
+                className={`panel-follow-toggle ${
+                  panelFollowMode === "following" ? "following" : "user"
+                }`}
+                title={
+                  panelFollowMode === "following"
+                    ? "正在跟随 Agent 自动切换页签；点击改为由我控制"
+                    : "已由我控制页签；点击恢复跟随 Agent"
+                }
+                aria-pressed={panelFollowMode === "following"}
+                onClick={() => {
+                  if (panelFollowMode === "following") setPanelFollowMode("user");
+                  else resumeAgentFollow();
+                }}
+              >
+                {panelFollowMode === "following" ? (
+                  <Sparkles size={13} />
+                ) : (
+                  <MousePointer2 size={13} />
+                )}
+                <span>
+                  {panelFollowMode === "following" ? "跟随 Agent" : "由我控制"}
+                </span>
+              </button>
+            )}
             <button className="icon-button ghost" title="展开面板" onClick={() => setCollapsed(false)}>
               <Maximize2 size={15} />
             </button>

@@ -90,6 +90,17 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     };
   }
 
+  for (const skill of input.definition.skills) {
+    await safeAppend(input.sessionId, "skill_loaded", {
+      skill,
+      agentKey: input.definition.key,
+      agentRunId: runId,
+      depth,
+      source: "system_prompt",
+      detail: "已加载并追加到系统提示词",
+    });
+  }
+
   let proposeCalled = false;
   let proposeError: string | null = null;
 

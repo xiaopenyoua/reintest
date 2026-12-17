@@ -2,6 +2,7 @@ import { createElement, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Activity,
+  BookOpen,
   Bot,
   CheckCircle2,
   ChevronDown,
@@ -137,6 +138,7 @@ function oneLine(text: string, max = 240): string {
 }
 
 function toolIcon(name: string) {
+  if (name === "skill") return <BookOpen size={11} />;
   if (name === "browser" || name.startsWith("browser_")) return <Globe size={11} />;
   if (name.startsWith("gitea_") || name.includes("repo")) return <Code2 size={11} />;
   if (name === "read" || name === "grep" || name === "find" || name === "ls")

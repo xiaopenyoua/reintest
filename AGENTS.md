@@ -64,7 +64,7 @@ Project Agent（唯一对话控制平面，orchestrator）
   - `generator`：把已应用计划中的单条自然语言用例转成经过验证的 Playwright Python 脚本，通过 `save_test_code` 持久化；遵循 `playwright-python-test-scripts` skill。
   - `healer`：复盘失败证据，按根因修订自然语言用例或给出诊断；遵循自然语言用例 skill；只提交提案，不改脚本。
   - 工作区自定义 Agent：通过 `/settings → Agent` 新增，默认 `enabled=true`、`is_orchestrator=false`，会被 Project Agent 自动发现。适合 UI 审查、安全检查等专项能力。
-- **计划编写归属**：测试计划的创建和修改默认由 `planner` 专项子 Agent 完成——主 Agent 在证据足够后调用 `run_specialist({agent:"planner", task:...})`，不得把计划编写规则内联成自己的固定步骤。只有单条用例的极小措辞修正，或工作区未启用 planner 时，主 Agent 才可直接调用 `propose_test_plan`。
+- **计划编写归属**：测试计划的创建和修改默认由 `planner` 专项子 Agent 完成——主 Agent 在证据足够后调用 `run_specialist({agent:"planner", task:...})`，不得把计划编写规则内联成自己的固定步骤。Project Agent 不持有 `propose_test_plan` 工具；若工作区没有可用 planner，应告知用户而不是自己写计划。
 
 ### 2.2 提示词（soul）写法
 - 一个 Agent 只承担一个清晰职责；先说明身份/目标，再说明可用工具、输入来源、输出格式、禁止事项和失败处理。
@@ -85,9 +85,10 @@ Project Agent（唯一对话控制平面，orchestrator）
   - **Generator**：`browser`、`get_project_context`、`get_run_context`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`；不写计划、不写环境。
   - **Healer**：`get_project_context`、`get_run_context`、`propose_test_plan`、`propose_context_entry`、`browser`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境。
 - 环境/凭据/项目创建只归 Project Agent；计划归 Planner；脚本归 Generator；失败归因修订归 Healer。
-- Skill（`backend/agent/skills/`）通过 `skillsForAgentKey` 按内置 agent key 追加到系统提示词（discovery: `web-app-exploration` + `ui-review-checklist`；planner: 自然语言用例；generator: Playwright 脚本；healer: 两者），不是工具调用。Skill 不会作为 tool_start 出现在工具 trace 里，但已写入 `agent_run_started` 事件与 `agent_snapshot` 的 `skills` 字段，前端“Agent 调度”的 Agent 卡片/详情面板会显示 SKILLS 数量与名称。
+- Skill（`backend/agent/skills/`）通过 `skillsForAgentKey` 按内置 agent key 追加到系统提示词（discovery: `web-app-exploration` + `ui-review-checklist`；planner: 自然语言用例；generator: Playwright 脚本；healer: 两者），不是工具调用。Skill 在运行时通过 `skill_loaded` 事件记录（并随 `agent_run_started` 的 `skills` 字段与 `agent_snapshot` 快照保存），前端“Agent 调度”的 Agent 卡片/详情面板显示 SKILLS 数量与名称，并在 TOOL TRACE 中以 `skill` 行展示加载的 Skill key（旧事件缺少 `skill_loaded` 时由前端根据 `skills` 字段补全）。
 - 新工具加入 `AGENT_TOOL_CATALOG`（`packages/shared/src/agent-tools.ts`）和 `backend/agent/src/agents/tool-catalog.ts` 工厂，否则 `check:agents` 会失败。
 - 自动注入的工具：`list_agents` 与 `run_specialist` 在存在可用子 Agent 时自动启用，不需要也不应写进静态工具目录。
+- 右侧面板页签采用“Agent 跟随模式”：默认 `following`，用户手动点击任意面板/页面页签后进入 `user` 控制状态，Agent 的 `panel_state` 只记录建议页签，不再抢切页；点击面板顶部“跟随 Agent / 由我控制”可恢复跟随并打开最新建议页签。
 - 需要用户确认的副作用必须通过 `pending_actions`/提案机制，不允许子 Agent 或普通工具绕过；保持每会话一张等待卡的不变量。
 
 ### 2.4 定义存储、版本与发布

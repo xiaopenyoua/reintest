@@ -285,6 +285,17 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       });
       runningSessions.set(job.sessionId, session);
 
+      for (const skill of orchestrator.skills) {
+        await appendEvent(job.sessionId, "skill_loaded", {
+          skill,
+          agentKey: orchestrator.key,
+          agentRunId,
+          depth: 0,
+          source: "system_prompt",
+          detail: "已加载并追加到系统提示词",
+        });
+      }
+
       // Abort requests can land on a different replica's control worker. The
       // API writes stop_reason='abort_requested'; the replica that actually
       // owns the run polls it and aborts its own session.

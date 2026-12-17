@@ -496,7 +496,19 @@ body.resizing-columns, body.resizing-columns * {
 }
 .tab-count { background: var(--blue-weak); color: var(--blue); border-radius: 5px; padding: 1px 4px; font-size: 9.5px; }
 .add-tab { color: var(--text-faint); flex: 0 0 auto; }
-.panel-tools { display: flex; gap: 2px; flex: 0 0 auto; }
+.panel-tools { display: flex; gap: 4px; flex: 0 0 auto; align-items: center; }
+.panel-follow-toggle {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 8px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--card);
+  color: var(--muted); font-size: 11px; white-space: nowrap; cursor: pointer;
+}
+.panel-follow-toggle:hover { color: var(--text); }
+.panel-follow-toggle.following {
+  color: #0f6b50; border-color: rgba(4, 120, 87, 0.25);
+  background: var(--green-weak);
+}
+.panel-follow-toggle.user { color: var(--text-soft); }
 .panel-body { padding: 18px 24px 30px; max-width: 1160px; width: 100%; }
 .panel-summary { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; margin-bottom: 16px; }
 .panel-page-summary { gap: 8px; margin-bottom: 12px; min-width: 0; }

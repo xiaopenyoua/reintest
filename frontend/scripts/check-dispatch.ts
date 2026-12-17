@@ -99,10 +99,19 @@ assert(modern.runs.get("main")?.status === "done", "main should be done");
 assert(modern.runs.get("child")?.status === "done", "child should be done");
 assert(modern.runs.get("child")?.parentRunId === "main", "child parent");
 assert(modern.runs.get("main")?.tools.length === 2, "main tools");
-assert(modern.runs.get("child")?.tools.length === 1, "child tools");
+assert(modern.runs.get("child")?.tools.length === 2, "child tools");
 assert(
   modern.runs.get("child")?.skills[0] === "natural-language-test-cases",
   "child skills",
+);
+assert(
+  modern.runs.get("child")?.tools[0]?.name === "skill" &&
+    modern.runs.get("child")?.tools[0]?.args === "natural-language-test-cases",
+  "child skill trace synthesized from skills",
+);
+assert(
+  modern.runs.get("child")?.tools[1]?.name === "propose_test_plan",
+  "child tool order after skill trace",
 );
 assert(modern.runs.get("main")?.skills.length === 0, "main skills default empty");
 

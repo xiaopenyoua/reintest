@@ -133,6 +133,32 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
       }
       continue;
     }
+    if (event.type === "skill_loaded") {
+      const agentRunId =
+        typeof payload.agentRunId === "string" ? payload.agentRunId : null;
+      const run = agentRunId ? runs.get(agentRunId) : null;
+      const skill = typeof payload.skill === "string" ? payload.skill : "";
+      if (run && skill) {
+        const exists = run.tools.some(
+          (item) => item.name === "skill" && item.args === skill,
+        );
+        if (!exists) {
+          run.tools.push({
+            id: `skill-${event.seq}`,
+            name: "skill",
+            status: "done",
+            startedAt: event.createdAt,
+            endedAt: event.createdAt,
+            args: skill,
+            detail:
+              typeof payload.detail === "string"
+                ? payload.detail
+                : "已加载并追加到系统提示词",
+          });
+        }
+      }
+      continue;
+    }
     if (event.type === "tool_start") {
       const toolName = String(payload.toolName ?? "");
       const toolCallId = String(payload.toolCallId ?? `tool-${event.seq}`);
@@ -220,6 +246,27 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
         legacyMain.endedAt = event.createdAt;
         if (typeof payload.error === "string") legacyMain.error = payload.error;
       }
+    }
+  }
+
+  // Older events carried `skills` on agent_run_started but did not emit
+  // skill_loaded; synthesize those rows so TOOL TRACE always shows skills.
+  for (const run of runs.values()) {
+    const missing = run.skills.filter(
+      (skill) =>
+        !run.tools.some((item) => item.name === "skill" && item.args === skill),
+    );
+    if (missing.length) {
+      const synthetic: DispatchTool[] = missing.map((skill) => ({
+        id: `skill-${run.runId}-${skill}`,
+        name: "skill",
+        status: "done",
+        startedAt: run.startedAt,
+        endedAt: run.startedAt,
+        args: skill,
+        detail: "已加载并追加到系统提示词",
+      }));
+      run.tools.unshift(...synthetic);
     }
   }
 
