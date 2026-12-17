@@ -52,9 +52,62 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
-    name: "get_project_context",
-    label: "读取项目上下文",
-    description: "读取项目、环境、代码仓摘要与已有测试计划。",
+    name: "get_project_info",
+    label: "读取项目信息",
+    description: "读取当前项目的名称、类型、状态、项目级指令与基础元数据。",
+    category: "platform",
+  },
+  {
+    name: "get_environment_info",
+    label: "读取环境信息",
+    description:
+      "读取项目测试环境列表与当前环境的地址、安全变量、测试账号可用性（不返回密码明文）。",
+    category: "platform",
+  },
+  {
+    name: "get_repo_info",
+    label: "读取代码仓信息",
+    description: "读取最近关联代码仓的仓库名、默认分支、提交与摘要。",
+    category: "platform",
+  },
+  {
+    name: "get_test_plan",
+    label: "读取测试计划",
+    description:
+      "读取项目测试计划的版本与用例摘要，或按 caseKey 查看单条用例及步骤；支持按版本、limit 细粒度查询。",
+    category: "platform",
+  },
+  {
+    name: "list_project_memory",
+    label: "列出项目记忆目录",
+    description:
+      "列出项目记忆文件目录：按分类分组返回标题、版本、更新时间等元数据，不返回正文。",
+    category: "platform",
+  },
+  {
+    name: "read_project_memory",
+    label: "读取项目记忆文件",
+    description: "按分类与标题读取单条项目记忆文件正文。",
+    category: "platform",
+  },
+  {
+    name: "write_project_memory",
+    label: "写入项目记忆文件",
+    description:
+      "创建或更新单条项目记忆文件（按分类+标题 upsert）；只记录已验证事实，不记录密钥。",
+    category: "platform",
+  },
+  {
+    name: "delete_project_memory",
+    label: "删除项目记忆文件",
+    description: "按分类与标题删除单条项目记忆文件。",
+    category: "platform",
+  },
+  {
+    name: "propose_project_memory",
+    label: "提交项目记忆提案",
+    description:
+      "提交单条 proposed 项目记忆提案；只有用户在项目设置中确认后才会成为项目记忆。",
     category: "platform",
   },
   {
@@ -65,9 +118,9 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
   },
   {
     name: "request_heal",
-    label: "准备 Healer 任务",
+    label: "准备修复任务",
     description:
-      "对失败用例执行确定性的修复准备层（失败分类、轮次预算、用例级锁），返回证据包；随后由主 Agent 调用 Healer。",
+      "对失败用例执行确定性的修复准备层（失败分类、轮次预算、用例级锁），返回分类结果与证据包，供主 Agent 决定处理方式或委派对象。",
     category: "platform",
   },
   {
@@ -80,20 +133,6 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     name: "save_test_code",
     label: "保存测试脚本",
     description: "把已生成并自检过的 Playwright Python 脚本写入当前用例。",
-    category: "platform",
-  },
-  {
-    name: "write_project_context",
-    label: "写入项目上下文",
-    description:
-      "把已验证的项目事实（路由、账号、业务规则、测试数据、已知问题）写入项目上下文，作为后续所有 Agent 的记忆。",
-    category: "platform",
-  },
-  {
-    name: "propose_context_entry",
-    label: "提交上下文提案",
-    description:
-      "把修复经验作为上下文提案提交；只有用户在项目设置中确认后才会成为项目记忆。",
     category: "platform",
   },
   {
@@ -170,7 +209,7 @@ export const WORKSPACE_READ_TOOLS = [
  */
 const ORCHESTRATOR_EXCLUDED_TOOLS = new Set([
   ...WORKSPACE_TOOL_NAMES,
-  "propose_context_entry",
+  "propose_project_memory",
   "propose_test_plan",
   "save_test_code",
 ]);
@@ -193,13 +232,23 @@ export const EXECUTION_FORBIDDEN_TOOLS = new Set([
   "control_panel",
   "request_heal",
   "propose_test_plan",
-  "write_project_context",
-  "propose_context_entry",
+  "write_project_memory",
+  "delete_project_memory",
+  "propose_project_memory",
 ]);
+
+const PROJECT_READ_TOOLS = [
+  "get_project_info",
+  "get_environment_info",
+  "get_repo_info",
+  "get_test_plan",
+  "list_project_memory",
+  "read_project_memory",
+];
 
 /** Tools every execution orchestrator starts with. */
 export const DEFAULT_EXECUTION_ORCHESTRATOR_TOOLS = [
-  "get_project_context",
+  ...PROJECT_READ_TOOLS,
   "get_run_context",
   "browser",
   "save_test_code",
@@ -208,7 +257,7 @@ export const DEFAULT_EXECUTION_ORCHESTRATOR_TOOLS = [
 
 export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   executor: [
-    "get_project_context",
+    ...PROJECT_READ_TOOLS,
     "get_run_context",
     "browser",
     "save_test_code",
@@ -216,28 +265,30 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   ],
   discovery: [
     "browser",
-    "get_project_context",
-    "write_project_context",
+    ...PROJECT_READ_TOOLS,
+    "write_project_memory",
+    "delete_project_memory",
     ...WORKSPACE_TOOL_NAMES,
   ],
   planner: [
     "browser",
-    "get_project_context",
+    ...PROJECT_READ_TOOLS,
     "propose_test_plan",
     ...WORKSPACE_READ_TOOLS,
   ],
   generator: [
     "browser",
-    "get_project_context",
+    ...PROJECT_READ_TOOLS,
     "get_run_context",
     "save_test_code",
     ...WORKSPACE_READ_TOOLS,
   ],
   healer: [
-    "get_project_context",
+    ...PROJECT_READ_TOOLS,
     "get_run_context",
     "propose_test_plan",
-    "propose_context_entry",
+    "save_test_code",
+    "propose_project_memory",
     "browser",
     ...WORKSPACE_READ_TOOLS,
   ],

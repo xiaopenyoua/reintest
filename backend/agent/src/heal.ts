@@ -22,7 +22,7 @@ import {
 } from "@reintest/shared";
 import { db } from "./db.js";
 import { appendAgentEvent } from "./pending.js";
-import { projectContextForPrompt } from "./project-context.js";
+import { projectMemoryIndexForPrompt } from "./project-context.js";
 
 export const HEAL_REQUEST_MARKER = "[[reintest:heal_request]]";
 
@@ -32,6 +32,7 @@ export interface HealEvidence {
   title: string;
   goal: string;
   steps: string[];
+  stepItems: Array<{ type: string; description: string }>;
   status: string;
   failureClass: string | null;
   failureSignature: string | null;
@@ -43,6 +44,8 @@ export interface HealEvidence {
   projectMemory: string;
   previousHeals: string[];
   verificationFailures: string[];
+  /** Script currently compiled for the case (null when not generated yet). */
+  script: string | null;
 }
 
 export async function buildHealEvidence(
@@ -130,7 +133,7 @@ export async function buildHealEvidence(
     .orderBy(desc(healRuns.createdAt))
     .limit(5);
 
-  const projectMemory = await projectContextForPrompt(run.projectId);
+  const projectMemory = await projectMemoryIndexForPrompt(run.projectId);
   const verifyIds = previous
     .map((row) => row.verifyCaseResultId)
     .filter((value): value is string => Boolean(value));
@@ -156,6 +159,10 @@ export async function buildHealEvidence(
     title: testCase?.title ?? caseKey,
     goal: testCase?.description ?? "",
     steps: steps.map((step) => `${step.type}: ${step.description}`),
+    stepItems: steps.map((step) => ({
+      type: step.type,
+      description: step.description,
+    })),
     status: caseResult.status,
     failureClass: caseResult.failureClass,
     failureSignature: caseResult.failureSignature,
@@ -177,99 +184,72 @@ export async function buildHealEvidence(
       (row) => `${row.status} ${row.classification ?? ""} ${row.reason ?? ""}`.trim(),
     ),
     verificationFailures,
+    script: testCase?.generatedCode ?? null,
   };
 }
 
-/** The message the orchestrator receives. It stays recognizable in the UI. */
-export function formatHealRequest(
-  healRunId: string,
-  evidence: HealEvidence,
-): string {
-  const payload = {
-    healRunId,
-    executionId: evidence.executionId,
-    caseKey: evidence.caseKey,
-    title: evidence.title,
-    failure: {
-      class: evidence.failureClass,
-      signature: evidence.failureSignature,
-      error: evidence.failureError,
-      cause: evidence.failureCause,
-      fixPrompt: evidence.failureFixPrompt,
-    },
-    case: {
-      title: evidence.title,
-      goal: evidence.goal,
-      steps: evidence.steps,
-    },
-    observed: {
-      steps: evidence.observedSteps,
-      touches: evidence.observedTouches,
-    },
-    previousHeals: evidence.previousHeals,
-    verificationFailures: evidence.verificationFailures,
-    projectMemory: evidence.projectMemory.slice(0, 3_000),
-  };
-  return [
-    HEAL_REQUEST_MARKER,
-    "运行页的「让 Agent 看看」触发了这次请求。请在本会话内调用",
-    'run_specialist({agent:"healer", task:"..."})，把下面的证据完整交给它。Healer 只能修改自然语言用例，',
-    "不能修改 Playwright Python 脚本；不要调用 save_test_code。",
-    "如果 previousHeals 中有上一轮修订、verificationFailures 非空，请把上一轮验证失败的原始错误一并交给 Healer，让它修正上一轮修订中仍不正确的断言或用例步骤。",
-    "拿到 Healer 结论后，用中文汇总 判定 / 根因 / 建议改动，并说明用户确认计划后会重新生成脚本。",
-    "",
-    "```json",
-    JSON.stringify(payload, null, 2),
-    "```",
-  ].join("\n");
+export interface HealPreparedItem {
+  healRunId: string;
+  caseKey: string;
+  kind: "ready" | "skipped" | "budget" | "in_progress" | "regenerating";
+  classification: HealClassification | null;
+  reason: string;
+  round: number;
+  evidence?: HealEvidence;
 }
 
 /**
- * One chat turn for a run-level heal batch. The orchestrator must invoke the
- * healer once with every case; the healer proposes all revisions in one plan.
+ * The message the orchestrator receives for a run-page heal request. It is a
+ * conversational brief with deterministic preparation results and evidence, not
+ * an orchestration script: the main agent decides how to handle or delegate it.
  */
-export function formatHealBatchRequest(
-  items: Array<{ healRunId: string; evidence: HealEvidence }>,
+export function formatHealContext(
+  executionId: string,
+  items: HealPreparedItem[],
 ): string {
-  const first = items[0]!;
+  const firstEvidence = items.find((item) => item.evidence)?.evidence;
   const payload = {
-    executionId: first.evidence.executionId,
+    executionId,
     count: items.length,
     cases: items.map((item) => ({
       healRunId: item.healRunId,
-      caseKey: item.evidence.caseKey,
-      title: item.evidence.title,
-      failure: {
-        class: item.evidence.failureClass,
-        signature: item.evidence.failureSignature,
-        error: item.evidence.failureError,
-        cause: item.evidence.failureCause,
-        fixPrompt: item.evidence.failureFixPrompt,
-      },
-      case: {
-        title: item.evidence.title,
-        goal: item.evidence.goal,
-        steps: item.evidence.steps,
-      },
-      observed: {
-        steps: item.evidence.observedSteps,
-        touches: item.evidence.observedTouches,
-      },
-      previousHeals: item.evidence.previousHeals,
-      verificationFailures: item.evidence.verificationFailures,
+      caseKey: item.caseKey,
+      status: item.kind,
+      classification: item.classification,
+      reason: item.reason,
+      round: item.round,
+      ...(item.evidence
+        ? {
+            title: item.evidence.title,
+            goal: item.evidence.goal,
+            steps: item.evidence.steps,
+            stepItems: item.evidence.stepItems,
+            failure: {
+              class: item.evidence.failureClass,
+              signature: item.evidence.failureSignature,
+              error: item.evidence.failureError,
+              cause: item.evidence.failureCause,
+              fixPrompt: item.evidence.failureFixPrompt,
+            },
+            currentScript: item.evidence.script,
+            observed: {
+              steps: item.evidence.observedSteps,
+              touches: item.evidence.observedTouches,
+            },
+            previousHeals: item.evidence.previousHeals,
+            verificationFailures: item.evidence.verificationFailures,
+          }
+        : {}),
     })),
-    projectMemory: first.evidence.projectMemory.slice(0, 3_000),
+    projectMemory: (firstEvidence?.projectMemory ?? "").slice(0, 3_000),
   };
   return [
     HEAL_REQUEST_MARKER,
-    "运行页的「让 Agent 看看」触发了这次请求，本次运行共有 " +
-      items.length +
-      " 条失败用例需要 Healer 诊断。",
-    "请只调用一次 run_specialist({agent:\"healer\", task:\"...\"})，把下面全部用例的证据一起交给它；",
-    "要求 Healer 在一个回合内核准所有用例，并在结束前调用一次 propose_test_plan，",
-    "一次性提交所有需要修订的用例（未修改的用例不要重复提交）。",
-    "不要按用例分别多次调用 Healer。Healer 只能修改自然语言用例，不能修改 Playwright Python 脚本。",
-    "拿到 Healer 结论后，用中文汇总 判定 / 根因 / 建议改动，并说明用户确认计划后会重新生成脚本。",
+    "用户请求查看并修复这次运行中的失败用例（运行页「让 Agent 看看」入口）。",
+    "下面是平台确定性准备层返回的分类、状态与证据；请据此自行判断根因与处理方式：",
+    "先读取运行证据，再通过 list_agents 发现当前可用的专项 Agent，按专长决定是否委派、委派给谁，或向用户说明为何无需/不能通过修订用例修复。",
+    "用例与脚本修改仍需通过提案交由用户确认，不能改变用例原意或削弱断言。",
+    "如果某条用例状态为 regenerating，说明平台已安排重新生成脚本并启动验证运行，无需再委派同一条用例。",
     "",
     "```json",
     JSON.stringify(payload, null, 2),
@@ -602,10 +582,13 @@ async function findHealerProposedVersion(row: HealRow): Promise<
         ),
       )
       .limit(1);
-    if (!newCase?.semanticHash) continue;
+    if (!newCase) continue;
 
     const [oldCase] = await db
-      .select({ semanticHash: testCases.semanticHash })
+      .select({
+        semanticHash: testCases.semanticHash,
+        generatedCode: testCases.generatedCode,
+      })
       .from(testCases)
       .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
       .where(
@@ -617,7 +600,10 @@ async function findHealerProposedVersion(row: HealRow): Promise<
         ),
       )
       .limit(1);
-    if (oldCase?.semanticHash === newCase.semanticHash) continue;
+    const semanticsUnchanged = oldCase?.semanticHash === newCase.semanticHash;
+    const codeUnchanged =
+      (oldCase?.generatedCode ?? null) === (newCase.generatedCode ?? null);
+    if (semanticsUnchanged && codeUnchanged) continue;
     return {
       versionId: candidate.version.id,
       version: candidate.version.version,

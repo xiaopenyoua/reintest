@@ -66,6 +66,8 @@ interface EngineEvent {
   seq?: number;
   action?: string;
   elementMeta?: Record<string, unknown> | null;
+  label?: string;
+  stepTotal?: number;
   failureSignature?: string;
   failureClass?: string;
   failureError?: string;
@@ -104,6 +106,39 @@ async function upsertStep(
       ...values,
     });
   }
+}
+
+
+async function writeLiveActivity(
+  executionId: string,
+  caseKey: string,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const payload = {
+    caseKey,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+  await db
+    .execute(
+      sql`
+        update executions
+        set stats = jsonb_set(
+          coalesce(stats, '{}'::jsonb),
+          '{live}',
+          coalesce(stats -> 'live', '{}'::jsonb) || jsonb_build_object(
+            ${caseKey}::text,
+            coalesce(stats -> 'live' -> ${caseKey}, '{}'::jsonb) || ${JSON.stringify(payload)}::jsonb
+          ),
+          true
+        ),
+        updated_at = now()
+        where id = ${executionId}
+      `,
+    )
+    .catch((error) => {
+      console.error("[runner] failed to persist live activity", error);
+    });
 }
 
 function escapeHtml(value: string): string {
@@ -252,6 +287,18 @@ async function handleJob(
     }
     claimEpoch = claimed.epoch;
 
+    const caseStartedAt = new Date().toISOString();
+    await writeLiveActivity(job.executionId, job.caseKey, {
+      phase: "preparing",
+      label: "准备执行环境",
+      stepIndex: null,
+      stepTotal: job.steps?.length || null,
+      pageUrl: null,
+      action: null,
+      startedAt: caseStartedAt,
+      phaseStartedAt: caseStartedAt,
+    });
+
     await rm(caseDir, { recursive: true, force: true });
     await mkdir(outputDir, { recursive: true });
     await db.delete(resultSteps).where(eq(resultSteps.caseResultId, job.caseResultId));
@@ -278,6 +325,13 @@ async function handleJob(
       // looks faster on paper, but any logout/session-regeneration case makes
       // every later case bounce to /login. A fresh login per case is cheap,
       // isolated, and removes a whole class of false failures.
+      await writeLiveActivity(job.executionId, job.caseKey, {
+        phase: "auth",
+        label: "注入登录态",
+        pageUrl: job.baseUrl ?? null,
+        action: null,
+        phaseStartedAt: new Date().toISOString(),
+      });
       const storageState = await loginAndCaptureStorageState(account);
       await writeFile(storageStatePath, JSON.stringify(storageState), "utf8");
     }
@@ -326,6 +380,15 @@ async function handleJob(
         variables: environmentVariables,
       });
     }
+
+    await writeLiveActivity(job.executionId, job.caseKey, {
+      phase: "starting",
+      label: "启动执行器",
+      pageUrl: job.baseUrl ?? null,
+      stepTotal: scriptMode ? null : job.steps?.length || null,
+      action: null,
+      phaseStartedAt: new Date().toISOString(),
+    });
 
     const child = spawn("python3", [runEngine], {
       env: {
@@ -376,6 +439,20 @@ async function handleJob(
           if (event.type === "start") {
             continue;
           }
+          if (event.type === "phase") {
+            enqueueDb(() =>
+              writeLiveActivity(job.executionId, job.caseKey, {
+                phase: event.phase ?? "running",
+                label: event.label ?? "执行测试脚本",
+                stepIndex: null,
+                stepTotal: event.stepTotal ?? null,
+                pageUrl: event.pageUrl ?? null,
+                action: null,
+                phaseStartedAt: new Date().toISOString(),
+              }),
+            );
+            continue;
+          }
           if (event.type === "touch" && typeof event.seq === "number") {
             enqueueDb(async () => {
               await db.insert(executionTouches).values({
@@ -387,21 +464,42 @@ async function handleJob(
                 elementMeta: event.elementMeta ?? null,
                 screenshotPath: event.screenshotPath ?? null,
               });
+              const metaStep = event.elementMeta?.stepIndex;
+              await writeLiveActivity(job.executionId, job.caseKey, {
+                phase: "step",
+                label: event.action ?? "读取页面",
+                action: event.action ?? null,
+                pageUrl: event.pageUrl ?? null,
+                ...(typeof metaStep === "number" ? { stepIndex: metaStep } : {}),
+                ...(scriptMode && typeof metaStep === "number"
+                  ? {}
+                  : { stepTotal: job.steps?.length || null }),
+                phaseStartedAt: new Date().toISOString(),
+              });
             });
             continue;
           }
           if (event.type === "step" && typeof event.stepIndex === "number") {
             if (event.phase === "start") {
-              enqueueDb(() =>
-                upsertStep(job.caseResultId, event.stepIndex!, {
+              enqueueDb(async () => {
+                await upsertStep(job.caseResultId, event.stepIndex!, {
                   plannedType: event.plannedType ?? null,
                   actualAction: event.actualAction ?? null,
                   status: "running",
-                }),
-              );
+                });
+                await writeLiveActivity(job.executionId, job.caseKey, {
+                  phase: "step",
+                  label: event.actualAction ?? event.plannedType ?? "执行步骤",
+                  action: event.actualAction ?? event.plannedType ?? null,
+                  stepIndex: event.stepIndex!,
+                  stepTotal: job.steps?.length || null,
+                  pageUrl: event.pageUrl ?? null,
+                  phaseStartedAt: new Date().toISOString(),
+                });
+              });
             } else {
-              enqueueDb(() =>
-                upsertStep(job.caseResultId, event.stepIndex!, {
+              enqueueDb(async () => {
+                await upsertStep(job.caseResultId, event.stepIndex!, {
                   plannedType: event.plannedType ?? null,
                   actualAction: event.actualAction ?? null,
                   status: event.status ?? "failed",
@@ -410,8 +508,16 @@ async function handleJob(
                   pageTitle: event.pageTitle ?? null,
                   screenshotPath: event.screenshotPath ?? null,
                   htmlPath: event.htmlPath ?? null,
-                }),
-              );
+                });
+                await writeLiveActivity(job.executionId, job.caseKey, {
+                  phase: "step",
+                  label: event.actualAction ?? event.plannedType ?? "执行步骤",
+                  action: event.actualAction ?? event.plannedType ?? null,
+                  stepIndex: event.stepIndex!,
+                  pageUrl: event.pageUrl ?? null,
+                  phaseStartedAt: new Date().toISOString(),
+                });
+              });
             }
             continue;
           }
@@ -543,6 +649,16 @@ async function handleJob(
     console.log("[runner] lease lost before finalize", job.caseKey);
     return;
   }
+
+  await writeLiveActivity(job.executionId, job.caseKey, {
+    phase: status === "passed" ? "passed" : "failed",
+    label: status === "passed" ? "用例通过" : "用例失败",
+    action:
+      status === "passed" ? null : failureSignature ?? failureError ?? null,
+    pageUrl: null,
+    stepIndex: null,
+    phaseStartedAt: new Date().toISOString(),
+  });
 
   // A case can be the verification run of a healer repair. Close the heal row
   // here so the original run page shows the real outcome of the fix.

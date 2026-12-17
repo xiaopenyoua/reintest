@@ -478,6 +478,20 @@ def main():
     except Exception as exc:
         print("[runner] failed to instrument script: %s" % exc, file=sys.stderr, flush=True)
 
+    try:
+        total_steps = len(anchors(instrumented_path.read_text(encoding="utf-8")))
+    except Exception:
+        total_steps = 0
+    emit(
+        {
+            "type": "phase",
+            "phase": "running_script",
+            "label": "执行测试脚本",
+            "stepTotal": total_steps,
+            "pageUrl": str(job.get("baseUrl") or "") or None,
+        }
+    )
+
     started = time.time()
     status = "passed"
     signature = None

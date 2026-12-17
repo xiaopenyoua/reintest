@@ -34,7 +34,7 @@ docs/
 - 会话与 Agent：Pi SDK 会话运行时与 SSE 事件回放；内置 orchestrator / discovery / planner / generator / healer 五个 Agent，支持项目级结构化上下文记忆（`project_context`，人工确认后注入提示词）。`/settings → Agent` 可编辑每个 Agent 的 Soul、工具、子 Agent 与独立模型（默认继承 `LLM_MODEL`），模型列表从 `LLM_BASE_URL` 动态发现，支持恢复默认、启停、版本冲突检测与审计；会话右侧面板提供「Agent 调度」实时投影。
 - 测试计划与用例：对话式提问 / 计划提案 / 确认与拒绝、计划版本 diff 与 apply、表单 / YAML 双视图编辑、测试用例列表与详情。
 - 脚本生成与执行：按调度链并发生成 Playwright Python 脚本（结构 / 锚点校验 + live smoke + 最多 2 次自动修复，语义哈希命中时复用脚本）；runner 执行脚本并实时落库步骤、截图、HTML、元素触碰与视频，运行页提供地图 / 列表 / 调度视图、SSE 刷新与 HTML 报告。
-- 修复闭环：运行页「让 Agent 看看」与对话入口进入 Healer 准备层（失败分类、请求级轮次预算、用例级锁）；修订以计划提案待人工确认，应用并运行后自动验证。
+- 修复闭环：运行页「让 Agent 看看」与对话入口共用主 Agent 对话流程；平台准备层只产出确定性失败分类、证据、请求级轮次预算与用例级锁，由主 Agent 动态发现并委派专项 Agent；用例/脚本修订以计划提案待人工确认，应用并运行后自动验证。
 - 架构与实现文档：Agent 架构见 `docs/agents/agent-architecture-v2.md`，脚本 / 执行流水线见 `docs/agents/pipeline.md`，Skill 标准见 `docs/agents/skills.md`，工作区与沙箱见 `docs/agents/workspace-and-sandbox.md`，前端路由见 `docs/routes.md`。
 
 ## 本地开发

@@ -228,7 +228,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
           runId,
         );
         await runPrompt(
-          `${detail}\n请立即调用一次 propose_test_plan，把修订后的自然语言用例写入计划（保留 caseKey、步骤顺序与只读约束）；不要只回复文字，也不要修改 Playwright Python 脚本。如果确实不需要修改用例，请只回复“无需修改用例”。`,
+          `${detail}\n请立即调用一次 propose_test_plan，提交修订后的自然语言用例（保留 caseKey 与断言覆盖）；如需同步修复脚本，随后调用 save_test_code 保存与修订步骤对应的脚本（保留原有 awaited expect() 断言，不要改变用例测试目标）。如果确实不需要修改用例或脚本，请只回复“无需修改用例”。`,
         );
       }
       if (!proposeCalled && !proposeError) {

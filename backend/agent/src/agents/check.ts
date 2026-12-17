@@ -133,6 +133,57 @@ assert(
   "orchestrator must not own plan/script authoring tools",
 );
 assert(
+  !defaultOrchestrator.soul.includes('run_specialist({agent:"healer"'),
+  "orchestrator soul must not hardcode healer delegation",
+);
+assert(
+  DEFAULT_SPECIALIST_TOOLS.healer!.includes("propose_test_plan") &&
+    DEFAULT_SPECIALIST_TOOLS.healer!.includes("save_test_code"),
+  "healer must own plan and script revision tools",
+);
+const splitContextTools = [
+  "get_project_info",
+  "get_environment_info",
+  "get_repo_info",
+  "get_test_plan",
+  "list_project_memory",
+  "read_project_memory",
+  "write_project_memory",
+  "delete_project_memory",
+  "propose_project_memory",
+];
+for (const name of splitContextTools) {
+  assert(
+    AGENT_TOOL_NAMES.includes(name),
+    `split context tool ${name} is missing from the catalog`,
+  );
+}
+assert(
+  !AGENT_TOOL_NAMES.includes("get_project_context") &&
+    !AGENT_TOOL_NAMES.includes("write_project_context") &&
+    !AGENT_TOOL_NAMES.includes("propose_context_entry"),
+  "aggregate context tools must be removed after the split",
+);
+assert(
+  defaultOrchestrator.tools.includes("list_project_memory") &&
+    defaultOrchestrator.tools.includes("read_project_memory") &&
+    defaultOrchestrator.tools.includes("write_project_memory") &&
+    defaultOrchestrator.tools.includes("delete_project_memory") &&
+    !defaultOrchestrator.tools.includes("propose_project_memory"),
+  "orchestrator must own memory CRUD but only curate active files",
+);
+assert(
+  DEFAULT_SPECIALIST_TOOLS.healer!.includes("propose_project_memory") &&
+    !DEFAULT_SPECIALIST_TOOLS.healer!.includes("write_project_memory") &&
+    !DEFAULT_SPECIALIST_TOOLS.healer!.includes("delete_project_memory"),
+  "healer may only propose project memory entries",
+);
+assert(
+  DEFAULT_SPECIALIST_TOOLS.discovery!.includes("write_project_memory") &&
+    DEFAULT_SPECIALIST_TOOLS.discovery!.includes("delete_project_memory"),
+  "discovery must be able to curate active project memory files",
+);
+assert(
   !DEFAULT_SPECIALIST_TOOLS.discovery!.includes("update_environment") &&
     !DEFAULT_SPECIALIST_TOOLS.planner!.includes("update_environment") &&
     !DEFAULT_SPECIALIST_TOOLS.healer!.includes("update_environment"),
@@ -214,7 +265,7 @@ for (const key of ALL_SKILL_KEYS) {
 }
 for (const key of ALL_SKILL_KEYS) {
   assert(
-    !/(propose_test_plan|get_project_context|run_specialist|browser\(\{action)/.test(
+    !/(propose_test_plan|get_project_info|get_environment_info|get_test_plan|list_project_memory|read_project_memory|write_project_memory|delete_project_memory|propose_project_memory|run_specialist|browser\(\{action)/.test(
       loadSkillText(key)!,
     ),
     `skill ${key} must not depend on platform tools`,

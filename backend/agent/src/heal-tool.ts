@@ -29,16 +29,16 @@ const params = Type.Object({
 
 /**
  * Chat entry to the heal preparation layer. The tool performs classification,
- * round budget and the per-case lock, then hands the orchestrator an evidence
- * pack so it can call run_specialist({agent:"healer"}) in the same turn. It never edits
- * the script itself.
+ * round budget and the per-case lock, then returns the classification, status
+ * and evidence pack so the main agent can decide how to handle or delegate it.
+ * It never edits the script itself.
  */
 export function createRequestHealTool(sessionId: string): ToolDefinition<typeof params> {
   return {
     name: "request_heal",
     label: "Request healer",
     description:
-      "Prepare a healer task for one failed case from the latest run. Runs the deterministic preparation layer (failure classification, round budget, per-case lock) and returns the evidence pack. After it returns kind=ready, call run_specialist({agent:'healer', task:'...'}) with that evidence. The healer may only revise natural-language cases.",
+      "Prepare a failed case from the latest run. Runs the deterministic preparation layer (failure classification, round budget, per-case lock) and returns the classification, status and evidence pack so the main agent can decide how to handle or delegate it. Case/script revisions still go through user-confirmed proposals.",
     parameters: params,
     async execute(_toolCallId, input) {
       const [session] = await db
@@ -118,8 +118,8 @@ export function createRequestHealTool(sessionId: string): ToolDefinition<typeof 
       if (prepared.kind !== "ready") {
         const message =
           prepared.kind === "regenerating"
-            ? `已交由 Generator 重新生成脚本并启动验证运行（${prepared.reason}）。不要调用 run_specialist({agent:"healer"})，请用中文告诉用户正在重新生成脚本并验证，结果会自动更新在运行页。`
-            : `Healer 未启动（${prepared.kind}）：${prepared.reason}\n不要调用 run_specialist({agent:"healer"})。请把原因用中文告诉用户。`;
+            ? `已交由平台重新生成脚本并启动验证运行（${prepared.reason}）。无需再委派同一条用例，请用中文告诉用户正在重新生成脚本并验证，结果会自动更新在运行页。`
+            : `准备层未进入用例修订（${prepared.kind}）：${prepared.reason}\n请根据该原因处理：需要时向用户说明为何不能通过修订用例修复。`;
         return {
           content: [
             {
@@ -140,8 +140,8 @@ export function createRequestHealTool(sessionId: string): ToolDefinition<typeof 
           {
             type: "text",
             text: [
-              "Heal preparation passed. Call run_specialist({agent:\"healer\", task:\"...\"}) with the evidence below.",
-              "The healer may only revise natural-language cases; it must never write or modify the Python script.",
+              "修复准备层已通过（kind=ready）。下面是确定性分类结果与证据包；请据此判断处理方式，并通过 list_agents 选择当前可用的专项 Agent 委派，或向用户说明结论。",
+              "任何用例/脚本修改都必须以提案形式交由用户确认；不能改变用例原意或削弱断言。",
               "",
               JSON.stringify(
                 {
@@ -161,11 +161,15 @@ export function createRequestHealTool(sessionId: string): ToolDefinition<typeof 
                     title: prepared.evidence.title,
                     goal: prepared.evidence.goal,
                     steps: prepared.evidence.steps,
+                    stepItems: prepared.evidence.stepItems,
                   },
+                  currentScript: prepared.evidence.script,
                   observed: {
                     steps: prepared.evidence.observedSteps,
                     touches: prepared.evidence.observedTouches,
                   },
+                  previousHeals: prepared.evidence.previousHeals,
+                  verificationFailures: prepared.evidence.verificationFailures,
                   projectMemory: prepared.evidence.projectMemory.slice(0, 3_000),
                 },
                 null,

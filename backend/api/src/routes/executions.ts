@@ -808,11 +808,13 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
           completed_count: number;
           cases_at: Date | string | null;
           touch_at: Date | string | null;
+          execution_updated_at: Date | string | null;
         }>(sql`
           select
             e.status,
             e.expected_count,
             e.completed_count,
+            e.updated_at as execution_updated_at,
             (select max(r.updated_at) from execution_case_results r where r.execution_id = e.id) as cases_at,
             (select max(t.created_at) from execution_touches t
               join execution_case_results r on r.id = t.case_result_id
@@ -828,6 +830,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
             completed_count: number;
             cases_at: Date | string | null;
             touch_at: Date | string | null;
+            execution_updated_at: Date | string | null;
           }>;
         }).rows?.[0];
         if (!execution) {
@@ -840,6 +843,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
           execution.completed_count,
           iso(execution.cases_at) ?? "",
           iso(execution.touch_at) ?? "",
+          iso(execution.execution_updated_at) ?? "",
         ].join("|");
         if (next !== signature) {
           signature = next;

@@ -10,6 +10,7 @@ import {
   executionCaseResults,
   executionTouches,
   executions,
+  healRuns,
   planVersions,
   plans,
   projects,
@@ -606,39 +607,119 @@ export function createGetRunContextTool(sessionId: string): ToolDefinition<typeo
   };
 }
 
-export function createGetProjectContextTool(sessionId: string): ToolDefinition<typeof contextParams> {
+const testPlanParams = Type.Object({
+  version: Type.Optional(Type.Number({ minimum: 1 })),
+  caseKey: Type.Optional(Type.String({ minLength: 1 })),
+  includeSteps: Type.Optional(Type.Boolean()),
+  limit: Type.Optional(Type.Number({ minimum: 1, maximum: 200 })),
+});
+
+const environmentInfoParams = Type.Object({
+  environmentId: Type.Optional(Type.String({ minLength: 1 })),
+});
+
+async function loadSessionProject(
+  sessionId: string,
+): Promise<{ projectId: string | null; environmentId: string | null }> {
+  const [session] = await db
+    .select({
+      projectId: agentSessions.projectId,
+      environmentId: agentSessions.environmentId,
+    })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, sessionId))
+    .limit(1);
   return {
-    name: "get_project_context",
-    label: "Get project context",
+    projectId: session?.projectId ?? null,
+    environmentId: session?.environmentId ?? null,
+  };
+}
+
+function toolError(message: string) {
+  return {
+    content: [{ type: "text" as const, text: message }],
+    details: { ok: false },
+    isError: true,
+  } as never;
+}
+
+export function createGetProjectInfoTool(
+  sessionId: string,
+): ToolDefinition<typeof contextParams> {
+  return {
+    name: "get_project_info",
+    label: "Get project info",
     description:
-      "Read the current project, environment, repository summary, and existing test plan cases. Call this before asking setup questions or proposing tests so you do not duplicate existing coverage.",
+      "Read the current project's id, name, type, status and instructions. Use get_environment_info, get_repo_info, get_test_plan and list_project_memory for the other context slices.",
     parameters: contextParams,
     async execute() {
-      const [session] = await db
-        .select()
-        .from(agentSessions)
-        .where(eq(agentSessions.id, sessionId))
-        .limit(1);
-      if (!session?.projectId) {
+      const { projectId } = await loadSessionProject(sessionId);
+      if (!projectId) {
         return {
-          content: [{ type: "text", text: JSON.stringify({ project: null, plans: [] }) }],
+          content: [{ type: "text", text: JSON.stringify({ project: null }) }],
           details: { projectId: null },
         };
       }
-
       const [project] = await db
         .select()
         .from(projects)
-        .where(eq(projects.id, session.projectId))
+        .where(eq(projects.id, projectId))
         .limit(1);
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              project: project
+                ? {
+                    id: project.id,
+                    name: project.name,
+                    type: project.type,
+                    status: project.status,
+                    instructions: project.instructions,
+                    createdAt: project.createdAt,
+                    updatedAt: project.updatedAt,
+                  }
+                : null,
+            }),
+          },
+        ],
+        details: { projectId },
+      };
+    },
+  };
+}
+
+export function createGetEnvironmentInfoTool(
+  sessionId: string,
+): ToolDefinition<typeof environmentInfoParams> {
+  return {
+    name: "get_environment_info",
+    label: "Get environment info",
+    description:
+      "Read the project's test environments and the selected/current environment: base URL, login URL, test-account username, password availability (never the password) and safe variables.",
+    parameters: environmentInfoParams,
+    async execute(_toolCallId, params) {
+      const { projectId, environmentId } = await loadSessionProject(sessionId);
+      if (!projectId) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({ environments: [], currentEnvironment: null }),
+            },
+          ],
+          details: { projectId: null },
+        };
+      }
       const environmentsRows = await db
         .select()
         .from(environments)
-        .where(eq(environments.projectId, session.projectId))
-        .limit(5);
+        .where(eq(environments.projectId, projectId))
+        .limit(10);
       const environmentContext = await loadEnvironmentContext(
-        session.projectId,
-        session.environmentId,
+        projectId,
+        params.environmentId ?? environmentId,
       ).catch(() => null);
       const environmentAccounts = environmentsRows.length
         ? await db
@@ -655,110 +736,340 @@ export function createGetProjectContextTool(sessionId: string): ToolDefinition<t
               ),
             )
         : [];
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              environments: environmentsRows.map((environment) => ({
+                id: environment.id,
+                name: environment.name,
+                baseUrl: environment.baseUrl,
+                authType: environment.authType,
+                variables:
+                  environmentContext?.id === environment.id
+                    ? environmentContext.safeVariables
+                    : undefined,
+                hasAccount: environmentAccounts.some(
+                  (row) =>
+                    row.environmentId === environment.id &&
+                    row.kind === "username",
+                ),
+                passwordLast4:
+                  environmentAccounts.find(
+                    (row) =>
+                      row.environmentId === environment.id &&
+                      row.kind === "password",
+                  )?.last4 ?? null,
+                current: environmentContext?.id === environment.id,
+              })),
+              currentEnvironment: environmentContext
+                ? {
+                    id: environmentContext.id,
+                    name: environmentContext.name,
+                    baseUrl: environmentContext.baseUrl,
+                    authType: environmentContext.authType,
+                    loginUrl: environmentContext.account.loginUrl,
+                    username: environmentContext.account.username,
+                    passwordAvailable: environmentContext.account.passwordAvailable,
+                    passwordLast4: environmentContext.account.passwordLast4,
+                    safeVariables: environmentContext.safeVariables,
+                  }
+                : null,
+            }),
+          },
+        ],
+        details: { projectId, environmentId: environmentContext?.id ?? null },
+      };
+    },
+  };
+}
+
+export function createGetRepoInfoTool(
+  sessionId: string,
+): ToolDefinition<typeof contextParams> {
+  return {
+    name: "get_repo_info",
+    label: "Get repository info",
+    description:
+      "Read the latest linked repository snapshot for the project: repository name, default branch, commit and summary. Use workspace tools to inspect actual code.",
+    parameters: contextParams,
+    async execute() {
+      const { projectId } = await loadSessionProject(sessionId);
+      if (!projectId) {
+        return {
+          content: [{ type: "text", text: JSON.stringify({ repository: null }) }],
+          details: { projectId: null },
+        };
+      }
       const [repo] = await db
-        .select({ repoFullName: repoSnapshots.repoFullName, summary: repoSnapshots.summary })
+        .select({
+          repoFullName: repoSnapshots.repoFullName,
+          defaultBranch: repoSnapshots.defaultBranch,
+          commitSha: repoSnapshots.commitSha,
+          summary: repoSnapshots.summary,
+          createdAt: repoSnapshots.createdAt,
+        })
         .from(repoSnapshots)
-        .where(eq(repoSnapshots.projectId, session.projectId))
+        .where(eq(repoSnapshots.projectId, projectId))
         .orderBy(desc(repoSnapshots.createdAt))
         .limit(1);
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              repository: repo
+                ? {
+                    repoFullName: repo.repoFullName,
+                    defaultBranch: repo.defaultBranch,
+                    commitSha: repo.commitSha,
+                    summary: repo.summary,
+                    snapshotAt: repo.createdAt,
+                  }
+                : null,
+            }),
+          },
+        ],
+        details: { projectId, hasRepository: Boolean(repo) },
+      };
+    },
+  };
+}
 
+export function createGetTestPlanTool(
+  sessionId: string,
+): ToolDefinition<typeof testPlanParams> {
+  return {
+    name: "get_test_plan",
+    label: "Get test plan",
+    description:
+      "Read the project's test plan at a fine granularity: version metadata plus a paginated case summary, or one case with its steps when caseKey is given. includeSteps controls whether list results carry steps (default false); limit defaults to 100 (max 200).",
+    parameters: testPlanParams,
+    async execute(_toolCallId, params) {
+      const { projectId } = await loadSessionProject(sessionId);
+      if (!projectId) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({ plan: null, versions: [], cases: [] }),
+            },
+          ],
+          details: { projectId: null },
+        };
+      }
       const [plan] = await db
         .select()
         .from(plans)
-        .where(eq(plans.projectId, session.projectId))
+        .where(eq(plans.projectId, projectId))
         .limit(1);
+      if (!plan) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({ plan: null, versions: [], cases: [] }),
+            },
+          ],
+          details: { projectId, hasPlan: false },
+        };
+      }
+      const versions = await db
+        .select({
+          version: planVersions.version,
+          status: planVersions.status,
+          hash: planVersions.hash,
+          createdAt: planVersions.createdAt,
+        })
+        .from(planVersions)
+        .where(eq(planVersions.planId, plan.id))
+        .orderBy(desc(planVersions.version))
+        .limit(10);
+      const versionMeta = versions.map((item) => ({
+        version: item.version,
+        status: item.status,
+        hash: item.hash,
+        createdAt: item.createdAt,
+      }));
 
-      const versions = plan
-        ? await db
+      let selected:
+        | (typeof planVersions.$inferSelect)
+        | undefined;
+      if (params.version !== undefined) {
+        const [row] = await db
+          .select()
+          .from(planVersions)
+          .where(
+            and(
+              eq(planVersions.planId, plan.id),
+              eq(planVersions.version, params.version),
+            ),
+          )
+          .limit(1);
+        selected = row;
+      } else {
+        const [active] = await db
+          .select()
+          .from(planVersions)
+          .where(
+            and(
+              eq(planVersions.planId, plan.id),
+              eq(planVersions.version, plan.activeVersion),
+              eq(planVersions.status, "applied"),
+            ),
+          )
+          .limit(1);
+        selected = active;
+        if (!selected) {
+          const [latest] = await db
             .select()
             .from(planVersions)
             .where(eq(planVersions.planId, plan.id))
             .orderBy(desc(planVersions.version))
-            .limit(1)
-        : [];
-
-      const planContext = [];
-      for (const version of versions) {
-        const cases = await db
-          .select()
-          .from(testCases)
-          .where(eq(testCases.planVersionId, version.id))
-          .limit(30);
-        const caseContext = [];
-        for (const testCase of cases) {
-          const steps = await db
-            .select()
-            .from(testCaseSteps)
-            .where(eq(testCaseSteps.testCaseId, testCase.id))
-            .orderBy(testCaseSteps.stepIndex)
-            .limit(20);
-          caseContext.push({
-            key: testCase.caseKey,
-            title: testCase.title,
-            priority: testCase.priority,
-            description: testCase.description,
-            category: testCase.categorySlug,
-            steps: steps.map((step) => ({ type: step.type, description: step.description })),
-          });
+            .limit(1);
+          selected = latest;
         }
-        planContext.push({
-          version: version.version,
-          status: version.status,
-          hash: version.hash,
-          cases: caseContext,
-        });
       }
-
-      const context = {
-        project: project
-          ? {
-              id: project.id,
-              name: project.name,
-              type: project.type,
-              status: project.status,
-              instructions: project.instructions,
-            }
-          : null,
-        environments: environmentsRows.map((environment) => ({
-          id: environment.id,
-          name: environment.name,
-          baseUrl: environment.baseUrl,
-          authType: environment.authType,
-          variables:
-            environmentContext?.id === environment.id
-              ? environmentContext.safeVariables
-              : undefined,
-          hasAccount: environmentAccounts.some(
-            (row) =>
-              row.environmentId === environment.id && row.kind === "username",
-          ),
-          passwordLast4:
-            environmentAccounts.find(
-              (row) =>
-                row.environmentId === environment.id && row.kind === "password",
-            )?.last4 ?? null,
-          current: environmentContext?.id === environment.id,
-        })),
-        currentEnvironment: environmentContext
-          ? {
-              id: environmentContext.id,
-              name: environmentContext.name,
-              baseUrl: environmentContext.baseUrl,
-              loginUrl: environmentContext.account.loginUrl,
-              username: environmentContext.account.username,
-              passwordAvailable: environmentContext.account.passwordAvailable,
-              passwordLast4: environmentContext.account.passwordLast4,
-            }
-          : null,
-        repository: repo
-          ? { repoFullName: repo.repoFullName, summary: repo.summary }
-          : null,
-        plans: planContext,
+      if (!selected) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                plan: { id: plan.id, activeVersion: plan.activeVersion },
+                versions: versionMeta,
+                cases: [],
+              }),
+            },
+          ],
+          details: { projectId, version: null },
+        };
+      }
+      const selectedMeta = {
+        number: selected.version,
+        status: selected.status,
+        hash: selected.hash,
+        createdAt: selected.createdAt,
+        isActive:
+          selected.version === plan.activeVersion && selected.status === "applied",
       };
 
+      if (params.caseKey) {
+        const [testCase] = await db
+          .select()
+          .from(testCases)
+          .where(
+            and(
+              eq(testCases.planVersionId, selected.id),
+              eq(testCases.caseKey, params.caseKey),
+            ),
+          )
+          .limit(1);
+        if (!testCase) {
+          return toolError(
+            `Test case ${params.caseKey} not found in plan version ${selected.version}.`,
+          );
+        }
+        const steps = await db
+          .select()
+          .from(testCaseSteps)
+          .where(eq(testCaseSteps.testCaseId, testCase.id))
+          .orderBy(testCaseSteps.stepIndex);
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                plan: { id: plan.id, activeVersion: plan.activeVersion },
+                versions: versionMeta,
+                version: selectedMeta,
+                case: {
+                  key: testCase.caseKey,
+                  title: testCase.title,
+                  priority: testCase.priority,
+                  description: testCase.description,
+                  category: testCase.categorySlug,
+                  steps:
+                    params.includeSteps === false
+                      ? undefined
+                      : steps.map((step) => ({
+                          type: step.type,
+                          description: step.description,
+                        })),
+                },
+              }),
+            },
+          ],
+          details: { projectId, version: selected.version, caseKey: testCase.caseKey },
+        };
+      }
+
+      const allCases = await db
+        .select({
+          id: testCases.id,
+          caseKey: testCases.caseKey,
+          title: testCases.title,
+          priority: testCases.priority,
+          description: testCases.description,
+          categorySlug: testCases.categorySlug,
+        })
+        .from(testCases)
+        .where(eq(testCases.planVersionId, selected.id))
+        .orderBy(testCases.caseKey);
+      const limit = Math.min(Math.max(params.limit ?? 100, 1), 200);
+      const page = allCases.slice(0, limit);
+      const stepsByCase = new Map<
+        string,
+        Array<{ type: string; description: string }>
+      >();
+      if (params.includeSteps && page.length) {
+        const stepRows = await db
+          .select()
+          .from(testCaseSteps)
+          .where(
+            inArray(
+              testCaseSteps.testCaseId,
+              page.map((item) => item.id),
+            ),
+          )
+          .orderBy(testCaseSteps.stepIndex);
+        for (const step of stepRows) {
+          const list = stepsByCase.get(step.testCaseId) ?? [];
+          list.push({ type: step.type, description: step.description });
+          stepsByCase.set(step.testCaseId, list);
+        }
+      }
       return {
-        content: [{ type: "text", text: JSON.stringify(context) }],
-        details: { projectId: session.projectId, plans: planContext.length },
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              plan: { id: plan.id, activeVersion: plan.activeVersion },
+              versions: versionMeta,
+              version: selectedMeta,
+              total: allCases.length,
+              limit,
+              truncated: allCases.length > page.length,
+              cases: page.map((item) => ({
+                key: item.caseKey,
+                title: item.title,
+                priority: item.priority,
+                description: item.description,
+                category: item.categorySlug,
+                ...(params.includeSteps
+                  ? { steps: stepsByCase.get(item.id) ?? [] }
+                  : {}),
+              })),
+            }),
+          },
+        ],
+        details: {
+          projectId,
+          version: selected.version,
+          total: allCases.length,
+          returned: page.length,
+        },
       };
     },
   };
@@ -797,7 +1108,10 @@ const planParams = Type.Object({
   useCases: Type.Array(planUseCase, { minItems: 1 }),
 });
 
-export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typeof planParams> {
+export function createProposeTestPlanTool(
+  sessionId: string,
+  agentKey = "",
+): ToolDefinition<typeof planParams> {
   return {
     name: "propose_test_plan",
     label: "Propose test plan",
@@ -920,6 +1234,29 @@ export function createProposeTestPlanTool(sessionId: string): ToolDefinition<typ
           });
         });
         const proposedKeys = new Set(proposedCases.map((item) => item.caseKey));
+        if (agentKey === "healer") {
+          // Correspondence guard: a repair may revise an existing case, never
+          // replace it with a different scenario and never drop assertions.
+          for (const item of proposedCases) {
+            const existing = activeCases.find((row) => row.caseKey === item.caseKey);
+            if (!existing) {
+              throw new Error(
+                `修复 Agent 不能新增用例 ${item.caseKey}，只能在原有用例上修订。`,
+              );
+            }
+            const oldAssertions = (activeStepsByCase.get(existing.id) ?? []).filter(
+              (step) => step.type === "assertion",
+            ).length;
+            const nextAssertions = item.steps.filter(
+              (step) => step.type === "assertion",
+            ).length;
+            if (nextAssertions < oldAssertions) {
+              throw new Error(
+                `用例 ${item.caseKey} 的断言步骤从 ${oldAssertions} 减少到 ${nextAssertions}；修复不能削弱或删除断言，请保留原用例的测试目标与断言覆盖。`,
+              );
+            }
+          }
+        }
         const preservedCases = activeCases
           .filter((row) => !proposedKeys.has(row.caseKey))
           .map((row) => ({
@@ -1418,12 +1755,13 @@ const saveTestCodeParams = Type.Object({
 
 export function createSaveTestCodeTool(
   sessionId: string,
+  agentKey = "",
 ): ToolDefinition<typeof saveTestCodeParams> {
   return {
     name: "save_test_code",
     label: "Save test code",
     description:
-      "Save the complete Playwright Python script for one applied test case. Call exactly once per case after writing the script. The platform validates that the script has one @@ts-step anchor per case step before persisting.",
+      "Save the complete Playwright Python script for one applied test case. Call exactly once per case after writing the script. The platform validates that the script has one @@ts-step anchor per case step before persisting. For the repair specialist this saves against its pending plan proposal, preserving the original test intent and assertions.",
     parameters: saveTestCodeParams,
     async execute(_toolCallId, params) {
       const [session] = await db
@@ -1468,12 +1806,63 @@ export function createSaveTestCodeTool(
           isError: true,
         } as never;
       }
+      const isHealer = agentKey === "healer";
+      let targetVersion = active;
+      if (isHealer) {
+        const [proposed] = await db
+          .select()
+          .from(planVersions)
+          .where(
+            and(
+              eq(planVersions.planId, plan.id),
+              eq(planVersions.status, "proposed"),
+            ),
+          )
+          .orderBy(desc(planVersions.version))
+          .limit(1);
+        if (!proposed) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "修复脚本必须先调用 propose_test_plan 提交用例提案（原样用例也可以），再调用 save_test_code 保存对应脚本。",
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          } as never;
+        }
+        const [activeHeal] = await db
+          .select({ id: healRuns.id })
+          .from(healRuns)
+          .where(
+            and(
+              eq(healRuns.sessionId, sessionId),
+              eq(healRuns.caseKey, params.caseKey),
+              inArray(healRuns.status, ["queued", "running"]),
+            ),
+          )
+          .limit(1);
+        if (!activeHeal) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `当前会话没有用例 ${params.caseKey} 进行中的修复任务，不能保存修复脚本。`,
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          } as never;
+        }
+        targetVersion = proposed;
+      }
       const [testCase] = await db
         .select()
         .from(testCases)
         .where(
           and(
-            eq(testCases.planVersionId, active.id),
+            eq(testCases.planVersionId, targetVersion.id),
             eq(testCases.caseKey, params.caseKey),
           ),
         )
@@ -1490,6 +1879,31 @@ export function createSaveTestCodeTool(
         .from(testCaseSteps)
         .where(eq(testCaseSteps.testCaseId, testCase.id))
         .orderBy(testCaseSteps.stepIndex);
+      let originalAssertions = 0;
+      let originalCode: string | null = null;
+      if (isHealer) {
+        const [originalCase] = await db
+          .select()
+          .from(testCases)
+          .where(
+            and(
+              eq(testCases.planVersionId, active.id),
+              eq(testCases.caseKey, params.caseKey),
+            ),
+          )
+          .limit(1);
+        if (originalCase) {
+          const originalSteps = await db
+            .select()
+            .from(testCaseSteps)
+            .where(eq(testCaseSteps.testCaseId, originalCase.id))
+            .orderBy(testCaseSteps.stepIndex);
+          originalAssertions = originalSteps.filter(
+            (step) => step.type === "assertion",
+          ).length;
+          originalCode = originalCase.generatedCode ?? null;
+        }
+      }
       const labelPairs = withCommonLabels(
         extractLabelPairs(
           await evidenceTextForCase(session.projectId, params.caseKey),
@@ -1587,6 +2001,35 @@ export function createSaveTestCodeTool(
           details: { ok: false },
           isError: true,
         } as never;
+      }
+      if (isHealer) {
+        if (assertionCount < originalAssertions) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `修复脚本只有 ${assertionCount} 个断言步骤，少于原用例的 ${originalAssertions} 个。修复必须保留原用例的断言覆盖，不能删除或降级断言。`,
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          } as never;
+        }
+        const originalExpectCount = originalCode
+          ? (originalCode.match(/\bawait\s+expect\s*\(/g) ?? []).length
+          : 0;
+        if (originalExpectCount > 0 && expectCount < originalExpectCount) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `修复脚本只有 ${expectCount} 个 awaited expect() 断言，少于原脚本的 ${originalExpectCount} 个。修复可以修正定位器或流程，但不能削弱原断言；如原断言本身有误，请说明原因或先与用户确认。`,
+              },
+            ],
+            details: { ok: false },
+            isError: true,
+          } as never;
+        }
       }
       const generatedAt = new Date();
       const semanticHash = caseSemanticHash({

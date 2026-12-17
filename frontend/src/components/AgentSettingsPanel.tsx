@@ -466,7 +466,7 @@ export function AgentSettingsPanel({
           method: "POST",
           body: JSON.stringify({
             name: newName.trim(),
-            tools: ["get_project_context", "read_web_page"],
+            tools: ["get_project_info", "list_project_memory", "read_project_memory"],
           }),
         },
       );

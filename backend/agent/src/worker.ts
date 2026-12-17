@@ -42,14 +42,13 @@ import {
 } from "./workspace.js";
 import { removeSandbox, shutdownSandboxes, cleanupOrphanSandboxes } from "./sandbox.js";
 import { closeBrowser, shutdownBrowsers } from "./browser.js";
-import { projectContextForPrompt } from "./project-context.js";
+import { projectMemoryIndexForPrompt } from "./project-context.js";
 import {
   finalizeHealRunsForSession,
-  formatHealBatchRequest,
-  formatHealRequest,
+  formatHealContext,
   HEAL_REQUEST_MARKER,
   prepareHeal,
-  type HealEvidence,
+  type HealPreparedItem,
 } from "./heal.js";
 
 interface AgentRunJob {
@@ -260,7 +259,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         return "";
       },
     );
-    const projectMemory = await projectContextForPrompt(row.projectId);
+    const projectMemory = await projectMemoryIndexForPrompt(row.projectId);
     const suffix = [
       projectContext,
       environmentContext?.text,
@@ -912,8 +911,8 @@ createWorker<HealRequestJob>(
     if (entry === "button") {
       const text =
         activeRows.length === 1
-          ? `让 Agent 修复失败用例：${activeRows[0]!.caseKey}`
-          : `让 Agent 修复这次运行失败的 ${activeRows.length} 条用例`;
+          ? `让 Agent 看看：修复失败用例 ${activeRows[0]!.caseKey}`
+          : `让 Agent 看看：这次运行有 ${activeRows.length} 条失败用例`;
       await appendEvent(
         job.data.sessionId,
         "user_message",
@@ -927,7 +926,7 @@ createWorker<HealRequestJob>(
     }
 
     const budgetKey = job.data.budgetKey ?? randomUUID();
-    const readyItems: Array<{ healRunId: string; evidence: HealEvidence }> = [];
+    const preparedItems: HealPreparedItem[] = [];
     for (const healRow of activeRows) {
       try {
         const prepared = await prepareHeal({
@@ -946,8 +945,13 @@ createWorker<HealRequestJob>(
             .update(healRuns)
             .set({ status: "running", updatedAt: new Date(), error: null })
             .where(eq(healRuns.id, prepared.healRunId));
-          readyItems.push({
+          preparedItems.push({
             healRunId: prepared.healRunId,
+            caseKey: healRow.caseKey,
+            kind: "ready",
+            classification: prepared.classification,
+            reason: prepared.reason,
+            round: prepared.round,
             evidence: prepared.evidence,
           });
           console.log(
@@ -965,6 +969,14 @@ createWorker<HealRequestJob>(
             })
             .where(eq(healRuns.id, healRow.id));
         }
+        preparedItems.push({
+          healRunId: healRow.id,
+          caseKey: healRow.caseKey,
+          kind: prepared.kind,
+          classification: prepared.classification,
+          reason: prepared.reason,
+          round: prepared.round,
+        });
         console.log(`[agent] heal ${healRow.caseKey} -> ${prepared.kind}`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -974,14 +986,19 @@ createWorker<HealRequestJob>(
           .set({ status: "failed", error: message, updatedAt: new Date() })
           .where(eq(healRuns.id, healRow.id))
           .catch(() => undefined);
+        preparedItems.push({
+          healRunId: healRow.id,
+          caseKey: healRow.caseKey,
+          kind: "skipped",
+          classification: null,
+          reason: `准备失败：${message}`,
+          round: healRow.round ?? 0,
+        });
       }
     }
 
-    if (readyItems.length) {
-      const text =
-        readyItems.length === 1
-          ? formatHealRequest(readyItems[0]!.healRunId, readyItems[0]!.evidence)
-          : formatHealBatchRequest(readyItems);
+    if (preparedItems.length) {
+      const text = formatHealContext(job.data.executionId, preparedItems);
       await enqueueDurable(db, {
         queueName: QUEUES.agentRun,
         jobName: "agent.run",
@@ -989,7 +1006,7 @@ createWorker<HealRequestJob>(
           sessionId: job.data.sessionId,
           text,
           kind: "internal",
-          healRunIds: readyItems.map((item) => item.healRunId),
+          healRunIds: preparedItems.map((item) => item.healRunId),
         },
         options: {
           attempts: 1,

@@ -671,6 +671,15 @@ def main():
     video_path = None
     started = time.time()
     try:
+        emit(
+            {
+                "type": "phase",
+                "phase": "browser",
+                "label": "启动浏览器",
+                "stepTotal": len(steps),
+                "pageUrl": base_url or None,
+            }
+        )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             context_kwargs = {
@@ -684,6 +693,15 @@ def main():
             context = browser.new_context(**context_kwargs)
             page = context.new_page()
             page.set_default_timeout(step_timeout)
+            emit(
+                {
+                    "type": "phase",
+                    "phase": "opening",
+                    "label": "打开目标页面",
+                    "stepTotal": len(steps),
+                    "pageUrl": base_url or None,
+                }
+            )
             if base_url:
                 page.goto(base_url, wait_until="domcontentloaded", timeout=30000)
                 settle_page(page, 8.0)

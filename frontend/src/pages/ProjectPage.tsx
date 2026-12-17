@@ -1113,6 +1113,8 @@ function RunPanel({
               cases={detail.cases}
               running={running}
               now={now}
+              stats={detail.execution.stats}
+              executionStatus={detail.execution.status}
               highlightCaseKey={hoverCaseKey}
               highlightElement={
                 selectedPage && selectedElement
@@ -6834,13 +6836,19 @@ const TOOL_TITLES: Record<string, string> = {
   update_environment: "更新测试环境",
   request_secret: "收集测试凭据",
   AskUserQuestion: "询问用户",
-  get_project_context: "读取项目上下文",
+  get_project_info: "读取项目信息",
+  get_environment_info: "读取环境信息",
+  get_repo_info: "读取代码仓信息",
+  get_test_plan: "读取测试计划",
   get_run_context: "读取运行上下文",
+  list_project_memory: "列出项目记忆目录",
+  read_project_memory: "读取项目记忆文件",
+  write_project_memory: "写入项目记忆文件",
+  delete_project_memory: "删除项目记忆文件",
+  propose_project_memory: "提交项目记忆提案",
   request_heal: "准备修复任务",
   propose_test_plan: "生成测试计划",
   save_test_code: "保存测试脚本",
-  write_project_context: "更新项目上下文",
-  propose_context_entry: "提交上下文建议",
   echo: "回声测试",
   run_specialist: "调用子 Agent",
   list_agents: "查看子 Agent 列表",

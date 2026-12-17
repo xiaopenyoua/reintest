@@ -3,8 +3,11 @@ import {
   createAskUserQuestionTool,
   createControlPanelTool,
   createCreateProjectTool,
-  createGetProjectContextTool,
+  createGetEnvironmentInfoTool,
+  createGetProjectInfoTool,
+  createGetRepoInfoTool,
   createGetRunContextTool,
+  createGetTestPlanTool,
   createProposeTestPlanTool,
   createRequestSecretTool,
   createSaveTestCodeTool,
@@ -14,8 +17,11 @@ import {
 import { createBrowserTool } from "../browser-tool.js";
 import { createWorkspaceSyncTool } from "../workspace-tools.js";
 import {
-  createProposeContextEntryTool,
-  createWriteProjectContextTool,
+  createDeleteProjectMemoryTool,
+  createListProjectMemoryTool,
+  createProposeProjectMemoryTool,
+  createReadProjectMemoryTool,
+  createWriteProjectMemoryTool,
 } from "../context-tools.js";
 import { createRequestHealTool } from "../heal-tool.js";
 
@@ -30,17 +36,23 @@ export function createPlatformTools(
     createCreateProjectTool(sessionId),
     createAskUserQuestionTool(sessionId),
     createControlPanelTool(sessionId),
-    createGetProjectContextTool(sessionId),
+    createGetProjectInfoTool(sessionId),
+    createGetEnvironmentInfoTool(sessionId),
+    createGetRepoInfoTool(sessionId),
+    createGetTestPlanTool(sessionId),
     createGetRunContextTool(sessionId),
+    createListProjectMemoryTool(sessionId),
+    createReadProjectMemoryTool(sessionId),
+    createWriteProjectMemoryTool(sessionId, agentKey),
+    createDeleteProjectMemoryTool(sessionId),
+    createProposeProjectMemoryTool(sessionId, agentKey),
     createRequestHealTool(sessionId),
-    createProposeTestPlanTool(sessionId),
-    createSaveTestCodeTool(sessionId),
+    createProposeTestPlanTool(sessionId, agentKey),
+    createSaveTestCodeTool(sessionId, agentKey),
     createUpdateEnvironmentTool(sessionId),
     createRequestSecretTool(sessionId),
     createBrowserTool(sessionId, browserKey),
     createWorkspaceSyncTool(sessionId),
-    createWriteProjectContextTool(sessionId, agentKey),
-    createProposeContextEntryTool(sessionId, agentKey),
   ];
   return new Map(tools.map((tool) => [tool.name, tool]));
 }

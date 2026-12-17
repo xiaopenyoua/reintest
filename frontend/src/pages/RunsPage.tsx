@@ -14,6 +14,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { authFetch } from "../keycloak";
+import RunPreparationLoader from "../components/RunPreparationLoader";
+import RunActivityBar from "../components/RunActivityBar";
 
 interface ExecutionRow {
   id: string;
@@ -405,6 +407,8 @@ export function RunMap({
   focusPage,
   onNodeClick,
   now = Date.now(),
+  stats,
+  executionStatus,
 }: {
   cases: ExecutionDetail["cases"];
   running: boolean;
@@ -414,6 +418,8 @@ export function RunMap({
   focusPage?: string | null;
   onNodeClick?: (page: string) => void;
   now?: number;
+  stats?: Record<string, unknown> | null;
+  executionStatus?: string;
 }) {
   // Positions are assigned once per page and never reshuffled. New pages are
   // appended to the grid so the camera never targets a stale coordinate.
@@ -498,31 +504,6 @@ export function RunMap({
     return map;
   }, [cases, now]);
 
-  const latestLiveAction = useMemo(() => {
-    let latest: { touch: ExecutionTouch; caseKey: string } | null = null;
-    for (const item of cases) {
-      if (item.status !== "running") continue;
-      const touch = item.touches?.[item.touches.length - 1];
-      if (
-        touch &&
-        (!latest ||
-          new Date(touch.createdAt).getTime() >
-            new Date(latest.touch.createdAt).getTime())
-      ) {
-        latest = { touch, caseKey: item.caseKey };
-      }
-    }
-    if (!latest) return null;
-    const page = latest.touch.pageUrl ? pathLabel(latest.touch.pageUrl) : "";
-    return {
-      caseKey: latest.caseKey,
-      text: latest.touch.action
-        ? `${latest.caseKey} · ${touchLabel(latest.touch)}`
-        : page
-          ? `Reading ${page}`
-          : "Waiting for the page...",
-    };
-  }, [cases]);
 
   const activePages = highlightCaseKey
     ? new Set(graph.casePaths.get(highlightCaseKey) ?? [])
@@ -590,31 +571,25 @@ export function RunMap({
   };
 
   if (!graph.order.length) {
+    // The preparation loader covers the whole pre-evidence phase, including
+    // cases that already started but have not produced page evidence yet.
+    // As soon as the first evidence arrives (graph.order non-empty) the map
+    // and camera take over directly.
     if (running) {
       return (
         <div className="run-map run-map-live" data-camera-state="loading">
-          <div className="run-map-loader">
-            <div className="run-map-loader-mark">
-              {Array.from({ length: 16 }).map((_, index) => (
-                <i
-                  key={index}
-                  style={{
-                    ["--rot" as string]: `${index * 22.5}deg`,
-                    animationDelay: `${index * 0.07}s`,
-                  }}
-                />
-              ))}
-              <strong>R</strong>
-            </div>
-            <div className="run-map-loader-pill">
-              <span className="run-map-loader-dots">···</span>
-              {cases.some((item) => item.status === "running")
-                ? "Opening the browsers..."
-                : cases.some((item) => item.status === "pending")
-                  ? `Generating ${cases.filter((item) => item.status === "pending").length} test scripts...`
-                  : "Preparing tests..."}
-            </div>
-          </div>
+          <RunPreparationLoader
+            cases={cases}
+            stats={stats}
+            executionStatus={executionStatus}
+          />
+          <RunActivityBar
+            cases={cases}
+            stats={stats}
+            executionStatus={executionStatus}
+            running={running}
+            now={now}
+          />
         </div>
       );
     }
@@ -746,19 +721,13 @@ export function RunMap({
           onState={setCameraState}
         />
       </ReactFlow>
-      {running && graph.order.length > 0 && cases.some((item) => item.status === "pending") && (
-        <div className="run-phase-pill">
-          <span className="run-phase-spinner" />
-          Generating {cases.filter((item) => item.status === "pending").length} test scripts...
-        </div>
-      )}
-      {running && latestLiveAction && (
-        <div className="run-live-pill" data-testid="live-action">
-          <span className="run-live-dot" />
-          <strong>{latestLiveAction.caseKey}</strong>
-          <span>{latestLiveAction.text.includes(" · ") ? latestLiveAction.text.split(" · ").slice(1).join(" · ") : latestLiveAction.text}</span>
-        </div>
-      )}
+      <RunActivityBar
+        cases={cases}
+        stats={stats}
+        executionStatus={executionStatus}
+        running={running}
+        now={now}
+      />
     </div>
   );
 }
