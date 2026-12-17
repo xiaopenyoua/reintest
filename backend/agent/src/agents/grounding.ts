@@ -1,13 +1,24 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { sql } from "drizzle-orm";
+import { executions } from "@reintest/db";
 import type { EnvironmentCredentials } from "../environment-context.js";
-import { getStorageState, runProcess } from "../script-verify.js";
+import { db } from "../db.js";
+import { getStorageState } from "../script-verify.js";
+
+const RUNNER_MIDSCENE_ROOT = fileURLToPath(
+  new URL("../../../runner/midscene_run", import.meta.url),
+);
 
 const PROBE = String.raw`
 import asyncio
 import json
 import os
+from pathlib import Path
 
 from playwright.async_api import async_playwright
 
@@ -15,7 +26,7 @@ from playwright.async_api import async_playwright
 async def main() -> None:
     urls = json.loads(os.environ["GROUND_URLS"])
     state = os.environ.get("STORAGE_STATE") or None
-    out = []
+    out_dir = os.environ.get("GROUND_OUT_DIR") or ""
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True)
         context = await browser.new_context(
@@ -23,10 +34,10 @@ async def main() -> None:
             storage_state=state,
             locale=os.environ.get("PAGE_LOCALE") or None,
         )
-        for target in urls:
+        for index, target in enumerate(urls):
             page = await context.new_page()
             page.set_default_timeout(12_000)
-            item = {"url": target}
+            item = {"type": "page", "index": index, "url": target}
             try:
                 response = await page.goto(target, wait_until="domcontentloaded")
                 item["status"] = response.status if response else None
@@ -40,12 +51,19 @@ async def main() -> None:
                 except Exception:
                     item["text"] = ""
                 item["url"] = page.url
+                if out_dir:
+                    try:
+                        Path(out_dir).mkdir(parents=True, exist_ok=True)
+                        shot_path = str(Path(out_dir) / ("page-%d.png" % index))
+                        await page.screenshot(path=shot_path)
+                        item["screenshot"] = shot_path
+                    except Exception:
+                        pass
             except Exception as error:
                 item["error"] = str(error)[:800]
-            out.append(item)
+            print(json.dumps(item, ensure_ascii=False), flush=True)
             await page.close()
         await browser.close()
-    print(json.dumps(out, ensure_ascii=False))
 
 
 asyncio.run(main())
@@ -59,6 +77,29 @@ export interface GroundingInput {
   steps: Array<{ description: string }>;
   observedUrls: string[];
   needsLoggedOut: boolean;
+  executionId?: string;
+  caseKey?: string;
+}
+
+interface GroundingStatsPage {
+  url: string;
+  title?: string;
+  status?: number | null;
+  screenshotPath?: string;
+  error?: string;
+  at: string;
+}
+
+interface ProbePage {
+  type?: string;
+  index?: number;
+  url?: string;
+  status?: number | null;
+  title?: string;
+  aria?: string;
+  text?: string;
+  error?: string;
+  screenshot?: string;
 }
 
 function candidateUrls(input: GroundingInput): string[] {
@@ -88,6 +129,81 @@ function candidateUrls(input: GroundingInput): string[] {
   return [...new Set(urls.map((url) => url.replace(/\/+$/, "") || url))].slice(0, 4);
 }
 
+async function writeGroundingStats(
+  executionId: string | undefined,
+  caseKey: string | undefined,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  if (!executionId || !caseKey) return;
+  const payload = { ...patch, updatedAt: new Date().toISOString() };
+  await db
+    .execute(
+      sql`
+        update executions
+        set stats = jsonb_set(
+          coalesce(stats, '{}'::jsonb),
+          '{grounding}',
+          coalesce(stats -> 'grounding', '{}'::jsonb) || jsonb_build_object(
+            ${caseKey}::text,
+            coalesce(stats -> 'grounding' -> ${caseKey}, '{}'::jsonb) || ${JSON.stringify(payload)}::jsonb
+          ),
+          true
+        ),
+        updated_at = now()
+        where id = ${executionId}
+      `,
+    )
+    .catch((error) => {
+      console.error("[grounding] failed to persist stats", error);
+    });
+}
+
+function runGroundingProbe(
+  scriptPath: string,
+  env: Record<string, string>,
+  timeoutMs: number,
+  onPage: (page: ProbePage) => void,
+): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((done) => {
+    const child = spawn("python3", [scriptPath], {
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let buffer = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done({ code, stderr });
+    };
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line) as ProbePage;
+          if (parsed && parsed.type === "page") onPage(parsed);
+        } catch {
+          // ignore non-json output
+        }
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+      if (stderr.length > 8000) stderr = stderr.slice(-8000);
+    });
+    child.on("error", () => finish(1));
+    child.on("close", (code) => finish(code));
+  });
+}
+
 /**
  * Capture a compact ARIA + visible-text snapshot of the pages a case touches.
  * The generator uses this instead of guessing labels from plan prose, which is
@@ -102,9 +218,18 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
   const pending = inFlight.get(key);
   if (pending) return pending;
   const run = (async () => {
+    const executionId = input.executionId;
+    const caseKey = input.caseKey;
+    const safeKey = (caseKey ?? "").replace(/[^a-zA-Z0-9._-]/g, "_");
+    const outDir =
+      executionId && safeKey
+        ? resolve(RUNNER_MIDSCENE_ROOT, "executions", executionId, "grounding", safeKey)
+        : "";
+    if (outDir) await mkdir(outDir, { recursive: true }).catch(() => undefined);
     const env: Record<string, string> = {
       GROUND_URLS: JSON.stringify(urls),
     };
+    if (outDir) env.GROUND_OUT_DIR = outDir;
     if (!input.needsLoggedOut) {
       try {
         env.STORAGE_STATE = await getStorageState(input.credentials);
@@ -112,14 +237,46 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
         // The probe still runs logged out; the writer will see the redirect.
       }
     }
-    const { writeFile, unlink } = await import("node:fs/promises");
     const path = resolve(tmpdir(), `reintest-ground-${randomUUID()}.py`);
     await writeFile(path, PROBE, "utf8");
+    const startedAt = new Date().toISOString();
+    if (executionId && caseKey) {
+      await writeGroundingStats(executionId, caseKey, {
+        status: "running",
+        pages: [],
+        activeIndex: -1,
+        startedAt,
+        finishedAt: null,
+        error: null,
+      });
+    }
+    const probePages: ProbePage[] = [];
+    const statPages: GroundingStatsPage[] = [];
+    let writeChain: Promise<void> = Promise.resolve();
     try {
-      const result = await runProcess("python3", [path], env, 90_000);
-      if (result.code !== 0) return "";
-      const pages = JSON.parse(result.output.trim()) as Array<Record<string, unknown>>;
-      const evidence = pages
+      const result = await runGroundingProbe(path, env, 90_000, (raw) => {
+        probePages.push(raw);
+        const page: GroundingStatsPage = {
+          url: String(raw.url ?? ""),
+          title: raw.title ?? undefined,
+          status: raw.status ?? null,
+          screenshotPath: raw.screenshot ?? undefined,
+          error: raw.error ?? undefined,
+          at: new Date().toISOString(),
+        };
+        statPages.push(page);
+        writeChain = writeChain
+          .then(() =>
+            writeGroundingStats(executionId, caseKey, {
+              status: "running",
+              pages: statPages.map((item) => ({ ...item })),
+              activeIndex: statPages.length - 1,
+            }),
+          )
+          .catch(() => undefined);
+      });
+      await writeChain;
+      const evidence = probePages
         .map((page) => {
           const lines = [
             `PAGE ${String(page.url ?? "")} · status=${String(page.status ?? "?")} · title=${String(page.title ?? "")}`,
@@ -131,9 +288,26 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
         })
         .join("\n\n---\n\n")
         .slice(0, 20_000);
-      cache.set(key, { at: Date.now(), value: evidence });
+      if (executionId && caseKey) {
+        await writeGroundingStats(executionId, caseKey, {
+          status: statPages.length ? "done" : "skipped",
+          pages: statPages.map((item) => ({ ...item })),
+          activeIndex: statPages.length ? statPages.length - 1 : -1,
+          finishedAt: new Date().toISOString(),
+          error: result.code === 0 ? null : "页面取证进程异常退出",
+        });
+      }
+      if (evidence) cache.set(key, { at: Date.now(), value: evidence });
       return evidence;
     } catch {
+      if (executionId && caseKey) {
+        await writeGroundingStats(executionId, caseKey, {
+          status: "error",
+          pages: statPages.map((item) => ({ ...item })),
+          finishedAt: new Date().toISOString(),
+          error: "页面取证失败",
+        });
+      }
       return "";
     } finally {
       await unlink(path).catch(() => undefined);

@@ -10,7 +10,6 @@ import {
   executionCaseResults,
   executionTouches,
   executions,
-  healRuns,
   planVersions,
   plans,
   projects,
@@ -503,115 +502,335 @@ export function createControlPanelTool(sessionId: string): ToolDefinition<typeof
 
 const contextParams = Type.Object({});
 
-const runContextParams = Type.Object({
-  runId: Type.Optional(Type.String()),
-  limit: Type.Optional(Type.Number({ minimum: 1, maximum: 5 })),
+const listRunsParams = Type.Object({
+  status: Type.Optional(
+    Type.Union([
+      Type.Literal("dispatching"),
+      Type.Literal("running"),
+      Type.Literal("completed"),
+      Type.Literal("failed"),
+      Type.Literal("cancelled"),
+    ]),
+  ),
+  limit: Type.Optional(Type.Number({ minimum: 1, maximum: 50 })),
 });
 
-export function createGetRunContextTool(sessionId: string): ToolDefinition<typeof runContextParams> {
+const testRunParams = Type.Object({
+  runId: Type.String({ minLength: 1 }),
+  status: Type.Optional(
+    Type.Union([
+      Type.Literal("pending"),
+      Type.Literal("running"),
+      Type.Literal("passed"),
+      Type.Literal("failed"),
+      Type.Literal("skipped"),
+    ]),
+  ),
+  caseKey: Type.Optional(Type.String({ minLength: 1 })),
+  limit: Type.Optional(Type.Number({ minimum: 1, maximum: 200 })),
+  offset: Type.Optional(Type.Number({ minimum: 0 })),
+});
+
+const caseResultParams = Type.Object({
+  runId: Type.String({ minLength: 1 }),
+  caseKey: Type.String({ minLength: 1 }),
+});
+
+export function createListTestRunsTool(
+  sessionId: string,
+): ToolDefinition<typeof listRunsParams> {
   return {
-    name: "get_run_context",
-    label: "Get run context",
+    name: "list_test_runs",
+    label: "List test runs",
     description:
-      "Read recent test-run results for the current project: per-case status, failure Error/Cause/Fix, executed steps and artifacts. Use this before analyzing failures so conclusions are based on the actual run, not guesses.",
-    parameters: runContextParams,
+      "List recent test runs for the current project with status, timestamps, source and per-run pass/fail counts. Supports status filter and limit (default 10, max 50).",
+    parameters: listRunsParams,
     async execute(_toolCallId, params) {
-      const [session] = await db
-        .select()
-        .from(agentSessions)
-        .where(eq(agentSessions.id, sessionId))
-        .limit(1);
-      if (!session?.projectId) {
+      const { projectId } = await loadSessionProject(sessionId);
+      if (!projectId) {
         return {
           content: [{ type: "text", text: JSON.stringify({ projectId: null, runs: [] }) }],
           details: { projectId: null },
         };
       }
-
-      const requestedRunId = params.runId?.trim();
-      const runRows = requestedRunId
+      const filters = [eq(executions.projectId, projectId)];
+      if (params.status) filters.push(eq(executions.status, params.status));
+      const limit = Math.min(Math.max(params.limit ?? 10, 1), 50);
+      const rows = await db
+        .select()
+        .from(executions)
+        .where(and(...filters))
+        .orderBy(desc(executions.createdAt))
+        .limit(limit);
+      const ids = rows.map((row) => row.id);
+      const resultRows = ids.length
         ? await db
-            .select()
-            .from(executions)
-            .where(eq(executions.id, requestedRunId))
-            .limit(1)
-        : await db
-            .select()
-            .from(executions)
-            .where(eq(executions.projectId, session.projectId))
-            .orderBy(desc(executions.createdAt))
-            .limit(Math.min(Math.max(params.limit ?? 2, 1), 5));
-
-      const runs = [];
-      for (const run of runRows) {
-        if (run.projectId !== session.projectId) continue;
-        const caseRows = await db
-          .select()
-          .from(executionCaseResults)
-          .where(eq(executionCaseResults.executionId, run.id))
-          .limit(30);
-        const runArtifacts = await db
-          .select({ id: artifacts.id, kind: artifacts.kind, resultId: artifacts.resultId })
-          .from(artifacts)
-          .where(eq(artifacts.executionId, run.id))
-          .limit(50);
-        const cases = [];
-        for (const row of caseRows) {
-          const stepRows = await db
-            .select()
-            .from(resultSteps)
-            .where(eq(resultSteps.caseResultId, row.id))
-            .orderBy(resultSteps.stepIndex);
-          cases.push({
-            caseKey: row.caseKey,
-            status: row.status,
-            failureClass: row.failureClass,
-            failureSignature: row.failureSignature,
-            failureError: row.failureError,
-            failureCause: row.failureCause,
-            failureFixPrompt: row.failureFixPrompt,
-            steps: stepRows.map((step) => ({
-              stepIndex: step.stepIndex,
-              plannedType: step.plannedType,
-              actualAction: step.actualAction,
-              status: step.status,
-              durationMs: step.durationMs,
-              pageUrl: step.pageUrl,
-              pageTitle: step.pageTitle,
-              hasScreenshot: Boolean(step.screenshotPath),
-              hasHtml: Boolean(step.htmlPath),
-            })),
-          });
-        }
-        const passed = cases.filter((item) => item.status === "passed").length;
-        const failed = cases.filter((item) => item.status === "failed").length;
-        const blocked = cases.filter((item) => item.status === "skipped").length;
-        runs.push({
-          id: run.id,
-          status: run.status,
-          createdAt: run.createdAt,
-          total: cases.length,
-          passed,
-          failed,
-          blocked,
-          artifacts: runArtifacts,
-          cases,
-        });
+            .select({
+              executionId: executionCaseResults.executionId,
+              status: executionCaseResults.status,
+            })
+            .from(executionCaseResults)
+            .where(inArray(executionCaseResults.executionId, ids))
+        : [];
+      const counts = new Map<
+        string,
+        { total: number; passed: number; failed: number; blocked: number }
+      >();
+      for (const row of resultRows) {
+        const entry =
+          counts.get(row.executionId) ??
+          { total: 0, passed: 0, failed: 0, blocked: 0 };
+        entry.total += 1;
+        if (row.status === "passed") entry.passed += 1;
+        else if (row.status === "failed") entry.failed += 1;
+        else if (row.status === "skipped") entry.blocked += 1;
+        counts.set(row.executionId, entry);
       }
-
       return {
-        content: [{ type: "text", text: JSON.stringify({ projectId: session.projectId, runs }) }],
-        details: { projectId: session.projectId, runs: runs.length },
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              projectId,
+              limit,
+              runs: rows.map((run) => {
+                const entry =
+                  counts.get(run.id) ??
+                  { total: 0, passed: 0, failed: 0, blocked: 0 };
+                return {
+                  id: run.id,
+                  status: run.status,
+                  createdAt: run.createdAt,
+                  source: run.runSource,
+                  expectedCount: run.expectedCount,
+                  completedCount: run.completedCount,
+                  total: entry.total,
+                  passed: entry.passed,
+                  failed: entry.failed,
+                  blocked: entry.blocked,
+                };
+              }),
+            }),
+          },
+        ],
+        details: { projectId, runs: rows.length },
       };
     },
   };
 }
 
-const testPlanParams = Type.Object({
-  version: Type.Optional(Type.Number({ minimum: 1 })),
-  caseKey: Type.Optional(Type.String({ minLength: 1 })),
+export function createGetTestRunTool(
+  sessionId: string,
+): ToolDefinition<typeof testRunParams> {
+  return {
+    name: "get_test_run",
+    label: "Get test run",
+    description:
+      "Read one test run: summary counts plus a filtered, paginated case-result list. Use status='failed' to see failed cases; for full failure details of a case use get_test_case_result.",
+    parameters: testRunParams,
+    async execute(_toolCallId, params) {
+      const { projectId } = await loadSessionProject(sessionId);
+      if (!projectId) return toolError("No project is attached to this session.");
+      const [run] = await db
+        .select()
+        .from(executions)
+        .where(eq(executions.id, params.runId))
+        .limit(1);
+      if (!run || run.projectId !== projectId) {
+        return toolError(`Test run not found: ${params.runId}`);
+      }
+      const allResults = await db
+        .select({
+          id: executionCaseResults.id,
+          caseKey: executionCaseResults.caseKey,
+          status: executionCaseResults.status,
+          failureClass: executionCaseResults.failureClass,
+          failureSignature: executionCaseResults.failureSignature,
+          failureError: executionCaseResults.failureError,
+          failureCause: executionCaseResults.failureCause,
+          failureFixPrompt: executionCaseResults.failureFixPrompt,
+        })
+        .from(executionCaseResults)
+        .where(eq(executionCaseResults.executionId, run.id))
+        .orderBy(executionCaseResults.caseKey);
+      const summary = {
+        total: allResults.length,
+        passed: allResults.filter((row) => row.status === "passed").length,
+        failed: allResults.filter((row) => row.status === "failed").length,
+        blocked: allResults.filter((row) => row.status === "skipped").length,
+        pending: allResults.filter((row) => row.status === "pending").length,
+        running: allResults.filter((row) => row.status === "running").length,
+      };
+      const filtered = allResults.filter((row) => {
+        if (params.status && row.status !== params.status) return false;
+        if (params.caseKey && row.caseKey !== params.caseKey) return false;
+        return true;
+      });
+      const limit = Math.min(Math.max(params.limit ?? 100, 1), 200);
+      const offset = Math.max(params.offset ?? 0, 0);
+      const page = filtered.slice(offset, offset + limit);
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              run: {
+                id: run.id,
+                status: run.status,
+                createdAt: run.createdAt,
+                source: run.runSource,
+                expectedCount: run.expectedCount,
+                completedCount: run.completedCount,
+              },
+              summary,
+              matched: filtered.length,
+              limit,
+              offset,
+              truncated: offset + page.length < filtered.length,
+              cases: page.map((row) => ({
+                caseKey: row.caseKey,
+                status: row.status,
+                failureClass: row.failureClass,
+                failureSignature: row.failureSignature,
+                failureError: row.failureError
+                  ? row.failureError.length > 2000
+                    ? `${row.failureError.slice(0, 2000)}…`
+                    : row.failureError
+                  : null,
+                failureCause: row.failureCause,
+                failureFixPrompt: row.failureFixPrompt,
+              })),
+            }),
+          },
+        ],
+        details: {
+          projectId,
+          runId: run.id,
+          matched: filtered.length,
+          returned: page.length,
+        },
+      };
+    },
+  };
+}
+
+export function createGetTestCaseResultTool(
+  sessionId: string,
+): ToolDefinition<typeof caseResultParams> {
+  return {
+    name: "get_test_case_result",
+    label: "Get test case result",
+    description:
+      "Read one case's full result in a run: failure classification/signature/error/cause/fix prompt, executed steps, element touches and artifacts.",
+    parameters: caseResultParams,
+    async execute(_toolCallId, params) {
+      const { projectId } = await loadSessionProject(sessionId);
+      if (!projectId) return toolError("No project is attached to this session.");
+      const [run] = await db
+        .select()
+        .from(executions)
+        .where(eq(executions.id, params.runId))
+        .limit(1);
+      if (!run || run.projectId !== projectId) {
+        return toolError(`Test run not found: ${params.runId}`);
+      }
+      const [result] = await db
+        .select()
+        .from(executionCaseResults)
+        .where(
+          and(
+            eq(executionCaseResults.executionId, run.id),
+            eq(executionCaseResults.caseKey, params.caseKey),
+          ),
+        )
+        .limit(1);
+      if (!result) {
+        return toolError(
+          `Case result not found: ${params.caseKey} in run ${params.runId}`,
+        );
+      }
+      const steps = await db
+        .select()
+        .from(resultSteps)
+        .where(eq(resultSteps.caseResultId, result.id))
+        .orderBy(resultSteps.stepIndex)
+        .limit(200);
+      const touches = await db
+        .select()
+        .from(executionTouches)
+        .where(eq(executionTouches.caseResultId, result.id))
+        .orderBy(executionTouches.seq)
+        .limit(120);
+      const caseArtifacts = await db
+        .select({
+          id: artifacts.id,
+          kind: artifacts.kind,
+          resultId: artifacts.resultId,
+          size: artifacts.size,
+          mime: artifacts.mime,
+        })
+        .from(artifacts)
+        .where(and(eq(artifacts.executionId, run.id), eq(artifacts.resultId, result.id)))
+        .limit(50);
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              run: {
+                id: run.id,
+                status: run.status,
+                createdAt: run.createdAt,
+                source: run.runSource,
+              },
+              result: {
+                caseKey: result.caseKey,
+                status: result.status,
+                failureClass: result.failureClass,
+                failureSignature: result.failureSignature,
+                failureError: result.failureError,
+                failureCause: result.failureCause,
+                failureFixPrompt: result.failureFixPrompt,
+                updatedAt: result.updatedAt,
+              },
+              steps: steps.map((step) => ({
+                stepIndex: step.stepIndex,
+                plannedType: step.plannedType,
+                actualAction: step.actualAction,
+                status: step.status,
+                durationMs: step.durationMs,
+                pageUrl: step.pageUrl,
+                pageTitle: step.pageTitle,
+                hasScreenshot: Boolean(step.screenshotPath),
+                hasHtml: Boolean(step.htmlPath),
+              })),
+              touches: touches.map((touch) => ({
+                seq: touch.seq,
+                action: touch.action,
+                pageUrl: touch.pageUrl,
+                pageTitle: touch.pageTitle,
+                elementMeta: touch.elementMeta,
+              })),
+              artifacts: caseArtifacts,
+            }),
+          },
+        ],
+        details: { projectId, runId: run.id, caseKey: result.caseKey },
+      };
+    },
+  };
+}
+
+const listCasesParams = Type.Object({
+  category: Type.Optional(Type.String({ minLength: 1 })),
+  search: Type.Optional(Type.String({ minLength: 1 })),
   includeSteps: Type.Optional(Type.Boolean()),
-  limit: Type.Optional(Type.Number({ minimum: 1, maximum: 200 })),
+  limit: Type.Optional(Type.Number({ minimum: 1, maximum: 500 })),
+  offset: Type.Optional(Type.Number({ minimum: 0 })),
+});
+
+const caseKeyParams = Type.Object({
+  caseKey: Type.String({ minLength: 1 }),
 });
 
 const environmentInfoParams = Type.Object({
@@ -650,7 +869,7 @@ export function createGetProjectInfoTool(
     name: "get_project_info",
     label: "Get project info",
     description:
-      "Read the current project's id, name, type, status and instructions. Use get_environment_info, get_repo_info, get_test_plan and list_project_memory for the other context slices.",
+      "Read the current project's id, name, type, status and instructions. Use get_environment_info, get_repo_info, list_test_cases and list_project_memory for the other context slices.",
     parameters: contextParams,
     async execute() {
       const { projectId } = await loadSessionProject(sessionId);
@@ -837,188 +1056,109 @@ export function createGetRepoInfoTool(
   };
 }
 
-export function createGetTestPlanTool(
+async function loadActiveCases(projectId: string) {
+  const [plan] = await db
+    .select()
+    .from(plans)
+    .where(eq(plans.projectId, projectId))
+    .limit(1);
+  if (!plan) return { plan: null, version: null, cases: [] as Array<typeof testCases.$inferSelect> };
+  if (!plan.activeVersion) {
+    return { plan, version: null, cases: [] as Array<typeof testCases.$inferSelect> };
+  }
+  const [version] = await db
+    .select()
+    .from(planVersions)
+    .where(
+      and(
+        eq(planVersions.planId, plan.id),
+        eq(planVersions.version, plan.activeVersion),
+        eq(planVersions.status, "applied"),
+      ),
+    )
+    .limit(1);
+  if (!version) return { plan, version: null, cases: [] as Array<typeof testCases.$inferSelect> };
+  const cases = await db
+    .select()
+    .from(testCases)
+    .where(eq(testCases.planVersionId, version.id))
+    .orderBy(testCases.caseKey);
+  return { plan, version, cases };
+}
+
+export function createListTestCasesTool(
   sessionId: string,
-): ToolDefinition<typeof testPlanParams> {
+): ToolDefinition<typeof listCasesParams> {
   return {
-    name: "get_test_plan",
-    label: "Get test plan",
+    name: "list_test_cases",
+    label: "List test cases",
     description:
-      "Read the project's test plan at a fine granularity: version metadata plus a paginated case summary, or one case with its steps when caseKey is given. includeSteps controls whether list results carry steps (default false); limit defaults to 100 (max 200).",
-    parameters: testPlanParams,
+      "List all current test cases of the project (the active case set). Supports category/search filters, includeSteps, limit (default 200, max 500) and offset. Use get_test_case for one case's full detail.",
+    parameters: listCasesParams,
     async execute(_toolCallId, params) {
       const { projectId } = await loadSessionProject(sessionId);
       if (!projectId) {
         return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ plan: null, versions: [], cases: [] }),
-            },
-          ],
+          content: [{ type: "text", text: JSON.stringify({ total: 0, cases: [] }) }],
           details: { projectId: null },
         };
       }
-      const [plan] = await db
-        .select()
-        .from(plans)
-        .where(eq(plans.projectId, projectId))
-        .limit(1);
-      if (!plan) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ plan: null, versions: [], cases: [] }),
-            },
-          ],
-          details: { projectId, hasPlan: false },
-        };
-      }
-      const versions = await db
-        .select({
-          version: planVersions.version,
-          status: planVersions.status,
-          hash: planVersions.hash,
-          createdAt: planVersions.createdAt,
-        })
-        .from(planVersions)
-        .where(eq(planVersions.planId, plan.id))
-        .orderBy(desc(planVersions.version))
-        .limit(10);
-      const versionMeta = versions.map((item) => ({
-        version: item.version,
-        status: item.status,
-        hash: item.hash,
-        createdAt: item.createdAt,
-      }));
-
-      let selected:
-        | (typeof planVersions.$inferSelect)
-        | undefined;
-      if (params.version !== undefined) {
-        const [row] = await db
-          .select()
-          .from(planVersions)
-          .where(
-            and(
-              eq(planVersions.planId, plan.id),
-              eq(planVersions.version, params.version),
-            ),
-          )
-          .limit(1);
-        selected = row;
-      } else {
-        const [active] = await db
-          .select()
-          .from(planVersions)
-          .where(
-            and(
-              eq(planVersions.planId, plan.id),
-              eq(planVersions.version, plan.activeVersion),
-              eq(planVersions.status, "applied"),
-            ),
-          )
-          .limit(1);
-        selected = active;
-        if (!selected) {
-          const [latest] = await db
-            .select()
-            .from(planVersions)
-            .where(eq(planVersions.planId, plan.id))
-            .orderBy(desc(planVersions.version))
-            .limit(1);
-          selected = latest;
-        }
-      }
-      if (!selected) {
+      const loaded = await loadActiveCases(projectId);
+      if (!loaded.plan || !loaded.version) {
         return {
           content: [
             {
               type: "text",
               text: JSON.stringify({
-                plan: { id: plan.id, activeVersion: plan.activeVersion },
-                versions: versionMeta,
+                total: 0,
+                limit: 0,
+                offset: 0,
+                truncated: false,
                 cases: [],
               }),
             },
           ],
-          details: { projectId, version: null },
+          details: { projectId, total: 0 },
         };
       }
-      const selectedMeta = {
-        number: selected.version,
-        status: selected.status,
-        hash: selected.hash,
-        createdAt: selected.createdAt,
-        isActive:
-          selected.version === plan.activeVersion && selected.status === "applied",
-      };
-
-      if (params.caseKey) {
-        const [testCase] = await db
-          .select()
-          .from(testCases)
-          .where(
-            and(
-              eq(testCases.planVersionId, selected.id),
-              eq(testCases.caseKey, params.caseKey),
-            ),
-          )
-          .limit(1);
-        if (!testCase) {
-          return toolError(
-            `Test case ${params.caseKey} not found in plan version ${selected.version}.`,
-          );
+      const categoryNames = new Map<string, string>();
+      const strategy = loaded.version.strategy as
+        | { categories?: Array<{ slug?: unknown; name?: unknown }> }
+        | undefined;
+      for (const category of strategy?.categories ?? []) {
+        if (typeof category.slug === "string" && typeof category.name === "string") {
+          categoryNames.set(category.slug, category.name);
         }
-        const steps = await db
-          .select()
-          .from(testCaseSteps)
-          .where(eq(testCaseSteps.testCaseId, testCase.id))
-          .orderBy(testCaseSteps.stepIndex);
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                plan: { id: plan.id, activeVersion: plan.activeVersion },
-                versions: versionMeta,
-                version: selectedMeta,
-                case: {
-                  key: testCase.caseKey,
-                  title: testCase.title,
-                  priority: testCase.priority,
-                  description: testCase.description,
-                  category: testCase.categorySlug,
-                  steps:
-                    params.includeSteps === false
-                      ? undefined
-                      : steps.map((step) => ({
-                          type: step.type,
-                          description: step.description,
-                        })),
-                },
-              }),
-            },
-          ],
-          details: { projectId, version: selected.version, caseKey: testCase.caseKey },
-        };
       }
-
-      const allCases = await db
-        .select({
-          id: testCases.id,
-          caseKey: testCases.caseKey,
-          title: testCases.title,
-          priority: testCases.priority,
-          description: testCases.description,
-          categorySlug: testCases.categorySlug,
-        })
-        .from(testCases)
-        .where(eq(testCases.planVersionId, selected.id))
-        .orderBy(testCases.caseKey);
-      const limit = Math.min(Math.max(params.limit ?? 100, 1), 200);
-      const page = allCases.slice(0, limit);
+      const categoryFilter = params.category?.trim();
+      const search = params.search?.trim().toLowerCase();
+      const filtered = loaded.cases.filter((row) => {
+        if (categoryFilter) {
+          const name = categoryNames.get(row.categorySlug ?? "");
+          if (
+            row.categorySlug !== categoryFilter &&
+            !(name && name.toLowerCase() === categoryFilter.toLowerCase())
+          ) {
+            return false;
+          }
+        }
+        if (search) {
+          const haystack = [
+            row.caseKey,
+            row.title,
+            row.description ?? "",
+            row.categorySlug ?? "",
+            categoryNames.get(row.categorySlug ?? "") ?? "",
+          ]
+            .join("\n")
+            .toLowerCase();
+          if (!haystack.includes(search)) return false;
+        }
+        return true;
+      });
+      const limit = Math.min(Math.max(params.limit ?? 200, 1), 500);
+      const offset = Math.max(params.offset ?? 0, 0);
+      const page = filtered.slice(offset, offset + limit);
       const stepsByCase = new Map<
         string,
         Array<{ type: string; description: string }>
@@ -1045,18 +1185,17 @@ export function createGetTestPlanTool(
           {
             type: "text",
             text: JSON.stringify({
-              plan: { id: plan.id, activeVersion: plan.activeVersion },
-              versions: versionMeta,
-              version: selectedMeta,
-              total: allCases.length,
+              total: filtered.length,
               limit,
-              truncated: allCases.length > page.length,
+              offset,
+              truncated: offset + page.length < filtered.length,
               cases: page.map((item) => ({
                 key: item.caseKey,
                 title: item.title,
                 priority: item.priority,
                 description: item.description,
                 category: item.categorySlug,
+                categoryName: categoryNames.get(item.categorySlug ?? "") ?? undefined,
                 ...(params.includeSteps
                   ? { steps: stepsByCase.get(item.id) ?? [] }
                   : {}),
@@ -1066,9 +1205,103 @@ export function createGetTestPlanTool(
         ],
         details: {
           projectId,
-          version: selected.version,
-          total: allCases.length,
+          total: filtered.length,
           returned: page.length,
+        },
+      };
+    },
+  };
+}
+
+export function createGetTestCaseTool(
+  sessionId: string,
+): ToolDefinition<typeof caseKeyParams> {
+  return {
+    name: "get_test_case",
+    label: "Get test case",
+    description:
+      "Read one test case by caseKey from the project's current case set: title, description, priority, category, full steps and dependency/resource settings.",
+    parameters: caseKeyParams,
+    async execute(_toolCallId, params) {
+      const { projectId } = await loadSessionProject(sessionId);
+      if (!projectId) return toolError("No project is attached to this session.");
+      const loaded = await loadActiveCases(projectId);
+      if (!loaded.version) {
+        return toolError("Project has no active test cases yet.");
+      }
+      const testCase = loaded.cases.find((row) => row.caseKey === params.caseKey);
+      if (!testCase) {
+        return toolError(`Test case not found: ${params.caseKey}`);
+      }
+      const steps = await db
+        .select()
+        .from(testCaseSteps)
+        .where(eq(testCaseSteps.testCaseId, testCase.id))
+        .orderBy(testCaseSteps.stepIndex);
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              case: {
+                key: testCase.caseKey,
+                title: testCase.title,
+                priority: testCase.priority,
+                description: testCase.description,
+                category: testCase.categorySlug,
+                steps: steps.map((step) => ({
+                  type: step.type,
+                  description: step.description,
+                })),
+                runSettings: testCase.runSettings ?? null,
+                hasCode: Boolean(testCase.generatedCode),
+                codeGeneratedAt: testCase.codeGeneratedAt,
+              },
+            }),
+          },
+        ],
+        details: { projectId, caseKey: testCase.caseKey },
+      };
+    },
+  };
+}
+
+export function createGetTestCaseCodeTool(
+  sessionId: string,
+): ToolDefinition<typeof caseKeyParams> {
+  return {
+    name: "get_test_case_code",
+    label: "Get test case code",
+    description:
+      "Read the Playwright Python script currently compiled for one test case by caseKey, with generation time.",
+    parameters: caseKeyParams,
+    async execute(_toolCallId, params) {
+      const { projectId } = await loadSessionProject(sessionId);
+      if (!projectId) return toolError("No project is attached to this session.");
+      const loaded = await loadActiveCases(projectId);
+      if (!loaded.version) {
+        return toolError("Project has no active test cases yet.");
+      }
+      const testCase = loaded.cases.find((row) => row.caseKey === params.caseKey);
+      if (!testCase) {
+        return toolError(`Test case not found: ${params.caseKey}`);
+      }
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              caseKey: testCase.caseKey,
+              title: testCase.title,
+              code: testCase.generatedCode ?? null,
+              generatedAt: testCase.codeGeneratedAt,
+            }),
+          },
+        ],
+        details: {
+          projectId,
+          caseKey: testCase.caseKey,
+          hasCode: Boolean(testCase.generatedCode),
         },
       };
     },
@@ -1083,41 +1316,609 @@ function slugify(value: string): string {
     .slice(0, 48) || "case";
 }
 
-const planStep = Type.Object({
+const caseStepSchema = Type.Object({
   type: Type.Union([Type.Literal("action"), Type.Literal("assertion")]),
   description: Type.String({ minLength: 1 }),
 });
 
-const planCase = Type.Object({
-  key: Type.Optional(Type.String()),
+const createCaseSchema = Type.Object({
+  key: Type.Optional(Type.String({ minLength: 1 })),
+  category: Type.Optional(Type.String({ minLength: 1 })),
   title: Type.String({ minLength: 1 }),
   priority: Type.Optional(Type.String()),
   description: Type.Optional(Type.String()),
   dependsOn: Type.Optional(Type.Array(Type.String())),
   mutates: Type.Optional(Type.Array(Type.String())),
   isolationScope: Type.Optional(Type.String()),
-  steps: Type.Array(planStep, { minItems: 1 }),
+  steps: Type.Array(caseStepSchema, { minItems: 1 }),
 });
 
-const planUseCase = Type.Object({
-  title: Type.String({ minLength: 1 }),
-  cases: Type.Array(planCase, { minItems: 1 }),
+const createCasesParams = Type.Object({
+  cases: Type.Array(createCaseSchema, { minItems: 1 }),
 });
 
-const planParams = Type.Object({
-  useCases: Type.Array(planUseCase, { minItems: 1 }),
+const updateCaseSchema = Type.Object({
+  caseKey: Type.String({ minLength: 1 }),
+  category: Type.Optional(Type.String({ minLength: 1 })),
+  title: Type.Optional(Type.String({ minLength: 1 })),
+  priority: Type.Optional(Type.String()),
+  description: Type.Optional(Type.String()),
+  dependsOn: Type.Optional(Type.Array(Type.String())),
+  mutates: Type.Optional(Type.Array(Type.String())),
+  isolationScope: Type.Optional(Type.String()),
+  steps: Type.Optional(Type.Array(caseStepSchema, { minItems: 1 })),
 });
 
-export function createProposeTestPlanTool(
+const updateCasesParams = Type.Object({
+  cases: Type.Array(updateCaseSchema, { minItems: 1 }),
+});
+
+interface CaseStepInput {
+  type: "action" | "assertion";
+  description: string;
+}
+
+interface CreateCaseInput {
+  key?: string;
+  category?: string;
+  title: string;
+  priority?: string;
+  description?: string;
+  dependsOn?: string[];
+  mutates?: string[];
+  isolationScope?: string;
+  steps: CaseStepInput[];
+}
+
+interface UpdateCaseInput {
+  caseKey: string;
+  category?: string;
+  title?: string;
+  priority?: string;
+  description?: string;
+  dependsOn?: string[];
+  mutates?: string[];
+  isolationScope?: string;
+  steps?: CaseStepInput[];
+}
+
+interface ProposedCaseItem {
+  caseKey: string;
+  categorySlug: string;
+  title: string;
+  description: string | null;
+  priority: string;
+  steps: Array<{ type: string; description: string }>;
+  semanticHash: string;
+  dependsOn: string[];
+  mutates: string[];
+  isolationScope: string | null;
+  orderIndex: number;
+  preserveCode: boolean;
+  preservedCode: string | null;
+  preservedCodeAt: Date | null;
+}
+
+async function submitCaseProposal(input: {
+  sessionId: string;
+  projectId: string;
+  agentKey: string;
+  mode: "create" | "update";
+  createCases?: CreateCaseInput[];
+  updateCases?: UpdateCaseInput[];
+}) {
+  const result = await db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(plans)
+      .values({ projectId: input.projectId })
+      .onConflictDoNothing({ target: plans.projectId })
+      .returning();
+    const plan =
+      inserted ??
+      (
+        await tx
+          .select()
+          .from(plans)
+          .where(eq(plans.projectId, input.projectId))
+          .limit(1)
+      )[0];
+    if (!plan) throw new Error("failed to ensure plan");
+
+    const [latest] = await tx
+      .select({ version: planVersions.version })
+      .from(planVersions)
+      .where(eq(planVersions.planId, plan.id))
+      .orderBy(desc(planVersions.version))
+      .limit(1);
+    const version = (latest?.version ?? 0) + 1;
+
+    const [active] = plan.activeVersion
+      ? await tx
+          .select()
+          .from(planVersions)
+          .where(
+            and(
+              eq(planVersions.planId, plan.id),
+              eq(planVersions.version, plan.activeVersion),
+              eq(planVersions.status, "applied"),
+            ),
+          )
+          .limit(1)
+      : [];
+    const activeCases = active
+      ? await tx
+          .select()
+          .from(testCases)
+          .where(eq(testCases.planVersionId, active.id))
+      : [];
+    const activeSteps = activeCases.length
+      ? await tx
+          .select()
+          .from(testCaseSteps)
+          .where(
+            inArray(
+              testCaseSteps.testCaseId,
+              activeCases.map((row) => row.id),
+            ),
+          )
+          .orderBy(testCaseSteps.stepIndex)
+      : [];
+    const activeStepsByCase = new Map<
+      string,
+      Array<{ type: string; description: string }>
+    >();
+    for (const step of activeSteps) {
+      const list = activeStepsByCase.get(step.testCaseId) ?? [];
+      list.push({ type: step.type, description: step.description });
+      activeStepsByCase.set(step.testCaseId, list);
+    }
+    const existingByKey = new Map(activeCases.map((row) => [row.caseKey, row]));
+
+    const categories = new Map<
+      string,
+      { slug: string; name: string; caseKeys: string[] }
+    >();
+    const activeStrategy = (active?.strategy ?? {}) as {
+      categories?: Array<{ slug?: unknown; name?: unknown }>;
+    };
+    for (const category of activeStrategy.categories ?? []) {
+      if (
+        typeof category.slug !== "string" ||
+        typeof category.name !== "string"
+      ) {
+        continue;
+      }
+      categories.set(category.slug, {
+        slug: category.slug,
+        name: category.name,
+        caseKeys: [],
+      });
+    }
+    for (const row of activeCases) {
+      const slug = row.categorySlug ?? "plan";
+      if (!categories.has(slug)) {
+        categories.set(slug, { slug, name: slug, caseKeys: [] });
+      }
+    }
+    const resolveCategory = (nameInput?: string | null): string => {
+      const name = nameInput?.trim() || "常规用例";
+      for (const category of categories.values()) {
+        if (category.name === name) return category.slug;
+      }
+      const base = slugify(name) || "case";
+      let slug = base;
+      let suffix = 2;
+      while (categories.has(slug)) {
+        slug = `${base}-${suffix}`;
+        suffix += 1;
+      }
+      categories.set(slug, { slug, name, caseKeys: [] });
+      return slug;
+    };
+
+    let changedItems: ProposedCaseItem[];
+    if (input.mode === "create") {
+      const usedKeys = new Set(activeCases.map((row) => row.caseKey));
+      changedItems = (input.createCases ?? []).map((item, index) => {
+        let caseKey = item.key?.trim() || "";
+        if (caseKey) {
+          if (usedKeys.has(caseKey)) {
+            throw new Error(
+              `用例 ${caseKey} 已存在；修改已有用例请使用 update_test_cases。`,
+            );
+          }
+        } else {
+          const base = slugify(item.title) || "case";
+          let candidate = base;
+          let suffix = 2;
+          while (usedKeys.has(candidate)) {
+            candidate = `${base}-${suffix}`;
+            suffix += 1;
+          }
+          caseKey = candidate;
+        }
+        usedKeys.add(caseKey);
+        const steps = item.steps.map((step) => ({
+          type: step.type,
+          description: step.description,
+        }));
+        const description = item.description?.trim() ? item.description : null;
+        return {
+          caseKey,
+          categorySlug: resolveCategory(item.category),
+          title: item.title,
+          description,
+          priority: item.priority ?? "Medium",
+          steps,
+          semanticHash: caseSemanticHash({
+            title: item.title,
+            description,
+            steps,
+          }),
+          dependsOn: item.dependsOn ?? [],
+          mutates: item.mutates ?? [],
+          isolationScope: item.isolationScope ?? null,
+          orderIndex: activeCases.length + index,
+          preserveCode: false,
+          preservedCode: null,
+          preservedCodeAt: null,
+        } satisfies ProposedCaseItem;
+      });
+    } else {
+      const seen = new Set<string>();
+      changedItems = (input.updateCases ?? []).map((item) => {
+        const caseKey = item.caseKey.trim();
+        if (seen.has(caseKey)) {
+          throw new Error(`修改列表中存在重复用例 ${caseKey}。`);
+        }
+        seen.add(caseKey);
+        const existing = existingByKey.get(caseKey);
+        if (!existing) {
+          throw new Error(
+            `用例 ${caseKey} 不存在；update_test_cases 只能修改已有用例。`,
+          );
+        }
+        const oldSteps = activeStepsByCase.get(existing.id) ?? [];
+        const steps = (item.steps ?? oldSteps).map((step) => ({
+          type: step.type,
+          description: step.description,
+        }));
+        if (input.agentKey === "healer") {
+          const oldAssertions = oldSteps.filter(
+            (step) => step.type === "assertion",
+          ).length;
+          const nextAssertions = steps.filter(
+            (step) => step.type === "assertion",
+          ).length;
+          if (nextAssertions < oldAssertions) {
+            throw new Error(
+              `用例 ${caseKey} 的断言步骤从 ${oldAssertions} 减少到 ${nextAssertions}；修复不能削弱或删除断言，请保留原用例的测试目标与断言覆盖。`,
+            );
+          }
+        }
+        const title = item.title ?? existing.title;
+        const description =
+          item.description !== undefined
+            ? item.description.trim()
+              ? item.description
+              : null
+            : existing.description;
+        const priority = item.priority ?? existing.priority ?? "Medium";
+        const categorySlug =
+          item.category !== undefined
+            ? resolveCategory(item.category)
+            : existing.categorySlug ?? resolveCategory(undefined);
+        if (!categories.has(categorySlug)) {
+          categories.set(categorySlug, {
+            slug: categorySlug,
+            name: categorySlug,
+            caseKeys: [],
+          });
+        }
+        const oldSettings = (existing.runSettings ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const dependsOn =
+          item.dependsOn ??
+          (Array.isArray(oldSettings.dependsOn)
+            ? oldSettings.dependsOn.map(String)
+            : []);
+        const mutates =
+          item.mutates ??
+          (Array.isArray(oldSettings.mutates)
+            ? oldSettings.mutates.map(String)
+            : []);
+        const isolationScope =
+          item.isolationScope !== undefined
+            ? item.isolationScope
+            : typeof oldSettings.isolationScope === "string"
+              ? oldSettings.isolationScope
+              : null;
+        const orderIndex =
+          typeof oldSettings.orderIndex === "number"
+            ? oldSettings.orderIndex
+            : 0;
+        const semanticHash = caseSemanticHash({
+          title,
+          description,
+          steps,
+        });
+        const sameSemantics = existing.semanticHash === semanticHash;
+        return {
+          caseKey,
+          categorySlug,
+          title,
+          description,
+          priority,
+          steps,
+          semanticHash,
+          dependsOn,
+          mutates,
+          isolationScope,
+          orderIndex,
+          preserveCode: sameSemantics,
+          preservedCode: sameSemantics ? existing.generatedCode ?? null : null,
+          preservedCodeAt: sameSemantics ? existing.codeGeneratedAt ?? null : null,
+        } satisfies ProposedCaseItem;
+      });
+    }
+
+    const changedKeys = new Set(changedItems.map((item) => item.caseKey));
+    const preservedCases = activeCases
+      .filter((row) => !changedKeys.has(row.caseKey))
+      .map((row) => ({
+        caseKey: row.caseKey,
+        categorySlug: row.categorySlug ?? "plan",
+        title: row.title,
+        description: row.description,
+        priority: row.priority ?? "Medium",
+        steps: activeStepsByCase.get(row.id) ?? [],
+        semanticHash: row.semanticHash,
+        generatedCode: row.generatedCode,
+        codeGeneratedAt: row.codeGeneratedAt,
+        runSettings: row.runSettings,
+      }));
+    for (const item of [...changedItems, ...preservedCases]) {
+      const slug = item.categorySlug ?? "plan";
+      if (!categories.has(slug)) {
+        categories.set(slug, { slug, name: slug, caseKeys: [] });
+      }
+      categories.get(slug)!.caseKeys.push(item.caseKey);
+    }
+
+    const hash = createHash("sha256")
+      .update(
+        JSON.stringify({
+          proposed: changedItems.map((item) => ({
+            caseKey: item.caseKey,
+            categorySlug: item.categorySlug,
+            title: item.title,
+            description: item.description,
+            priority: item.priority,
+            steps: item.steps,
+            semanticHash: item.semanticHash,
+            dependsOn: item.dependsOn,
+            mutates: item.mutates,
+            isolationScope: item.isolationScope,
+            orderIndex: item.orderIndex,
+          })),
+          preserved: preservedCases.map((item) => ({
+            caseKey: item.caseKey,
+            title: item.title,
+            description: item.description,
+            priority: item.priority,
+            categorySlug: item.categorySlug,
+            steps: item.steps,
+            semanticHash: item.semanticHash,
+          })),
+        }),
+      )
+      .digest("hex");
+
+    const [created] = await tx
+      .insert(planVersions)
+      .values({
+        planId: plan.id,
+        version,
+        hash,
+        strategy: { categories: [...categories.values()] },
+        status: "proposed",
+      })
+      .returning();
+    if (!created) throw new Error("failed to create plan version");
+
+    const priorVersions = await tx
+      .select({ id: planVersions.id })
+      .from(planVersions)
+      .where(
+        and(
+          eq(planVersions.planId, plan.id),
+          lt(planVersions.version, version),
+        ),
+      )
+      .orderBy(desc(planVersions.version));
+    const previousVersionId = priorVersions[0]?.id;
+    const priorCases = priorVersions.length
+      ? await tx
+          .select({
+            planVersionId: testCases.planVersionId,
+            caseKey: testCases.caseKey,
+            semanticHash: testCases.semanticHash,
+            generatedCode: testCases.generatedCode,
+            codeGeneratedAt: testCases.codeGeneratedAt,
+          })
+          .from(testCases)
+          .where(
+            inArray(
+              testCases.planVersionId,
+              priorVersions.map((row) => row.id),
+            ),
+          )
+      : [];
+    const previousByKey = new Map<string, (typeof priorCases)[number]>();
+    const bySemanticHash = new Map<string, Array<(typeof priorCases)[number]>>();
+    for (const priorCase of priorCases) {
+      if (priorCase.planVersionId === previousVersionId) {
+        previousByKey.set(priorCase.caseKey, priorCase);
+      }
+      if (priorCase.semanticHash && priorCase.generatedCode) {
+        const list = bySemanticHash.get(priorCase.semanticHash) ?? [];
+        list.push(priorCase);
+        bySemanticHash.set(priorCase.semanticHash, list);
+      }
+    }
+
+    for (const item of changedItems) {
+      let reused:
+        | { generatedCode: string | null; codeGeneratedAt: Date | null }
+        | undefined;
+      if (item.preserveCode) {
+        reused = {
+          generatedCode: item.preservedCode,
+          codeGeneratedAt: item.preservedCodeAt,
+        };
+      } else {
+        const semanticHash = item.semanticHash;
+        const previousCase = previousByKey.get(item.caseKey);
+        if (
+          previousCase?.generatedCode &&
+          previousCase.semanticHash === semanticHash
+        ) {
+          reused = {
+            generatedCode: previousCase.generatedCode,
+            codeGeneratedAt: previousCase.codeGeneratedAt,
+          };
+        } else {
+          const candidates = bySemanticHash.get(semanticHash) ?? [];
+          const codes = new Set(
+            candidates.map((candidate) => candidate.generatedCode),
+          );
+          if (candidates.length > 0 && codes.size === 1) {
+            reused = {
+              generatedCode: candidates[0]!.generatedCode!,
+              codeGeneratedAt: candidates[0]!.codeGeneratedAt,
+            };
+          }
+        }
+      }
+      const [testCase] = await tx
+        .insert(testCases)
+        .values({
+          planVersionId: created.id,
+          caseKey: item.caseKey,
+          semanticHash: item.semanticHash,
+          slug: item.caseKey,
+          title: item.title,
+          description: item.description,
+          priority: item.priority,
+          categorySlug: item.categorySlug,
+          generatedCode: reused?.generatedCode ?? null,
+          codeGeneratedAt: reused?.codeGeneratedAt ?? null,
+          runSettings: {
+            dependsOn: item.dependsOn,
+            mutates: item.mutates,
+            isolationScope: item.isolationScope,
+            orderIndex: item.orderIndex,
+          },
+        })
+        .returning();
+      if (!testCase) throw new Error("failed to create test case");
+      for (const [stepIndex, step] of item.steps.entries()) {
+        await tx.insert(testCaseSteps).values({
+          testCaseId: testCase.id,
+          stepIndex,
+          type: step.type,
+          description: step.description,
+        });
+      }
+    }
+
+    for (const item of preservedCases) {
+      const [testCase] = await tx
+        .insert(testCases)
+        .values({
+          planVersionId: created.id,
+          caseKey: item.caseKey,
+          semanticHash: item.semanticHash,
+          slug: item.caseKey,
+          title: item.title,
+          description: item.description,
+          priority: item.priority,
+          categorySlug: item.categorySlug,
+          generatedCode: item.generatedCode,
+          codeGeneratedAt: item.codeGeneratedAt,
+          runSettings: item.runSettings,
+        })
+        .returning();
+      if (!testCase) throw new Error("failed to preserve test case");
+      for (const [stepIndex, step] of item.steps.entries()) {
+        await tx.insert(testCaseSteps).values({
+          testCaseId: testCase.id,
+          stepIndex,
+          type: step.type,
+          description: step.description,
+        });
+      }
+    }
+
+    return {
+      planVersion: created,
+      changedCount: changedItems.length,
+      preservedCount: preservedCases.length,
+      totalCount: changedItems.length + preservedCases.length,
+      caseKeys: [
+        ...changedItems.map((item) => item.caseKey),
+        ...preservedCases.map((item) => item.caseKey),
+      ],
+      changedCaseKeys: changedItems.map((item) => item.caseKey),
+    };
+  });
+
+  await appendAgentEvent(input.sessionId, "panel_state", {
+    tab: "plan",
+    expanded: true,
+  });
+  const total = result.totalCount;
+  await appendAgentEvent(input.sessionId, "plan_proposal", {
+    planVersionId: result.planVersion.id,
+    version: result.planVersion.version,
+    total,
+    changes: result.changedCount,
+    preserved: result.preservedCount,
+    caseKeys: result.caseKeys,
+    changedCaseKeys: result.changedCaseKeys,
+  });
+  const verb = input.mode === "create" ? "创建" : "修改";
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: `已提出${verb} ${result.changedCount} 条用例（${result.changedCaseKeys.join(", ")}），保留现有 ${result.preservedCount} 条，共 ${total} 条。修改/新增用例需用户确认：请在右侧“计划”面板审阅并应用；尚未生效或运行。`,
+      },
+    ],
+    details: {
+      ok: true,
+      planVersionId: result.planVersion.id,
+      version: result.planVersion.version,
+      total,
+      changes: result.changedCount,
+      preserved: result.preservedCount,
+      changedCaseKeys: result.changedCaseKeys,
+    },
+  };
+}
+
+export function createCreateTestCasesTool(
   sessionId: string,
   agentKey = "",
-): ToolDefinition<typeof planParams> {
+): ToolDefinition<typeof createCasesParams> {
   return {
-    name: "propose_test_plan",
-    label: "Propose test plan",
+    name: "create_test_cases",
+    label: "Create test cases",
     description:
-      "Create a proposed test plan (use cases, cases, action/assertion steps). This does not apply or run anything; the user reviews it in the Plan tab.",
-    parameters: planParams,
+      "Create one or several test cases in a single pending proposal (cases array; one item is a single create). Existing cases are preserved; this does not apply or run anything — the user reviews and confirms the proposal.",
+    parameters: createCasesParams,
     async execute(_toolCallId, params) {
       const [session] = await db
         .select()
@@ -1125,399 +1926,62 @@ export function createProposeTestPlanTool(
         .where(eq(agentSessions.id, sessionId))
         .limit(1);
       const projectId = session?.projectId;
-      if (!projectId) {
-        return {
-          content: [{ type: "text", text: "No project is attached to this session." }],
-          details: { ok: false },
-          isError: true,
-        } as never;
-      }
-
-      const {
-        planVersion,
-        proposedCount,
-        preservedCount,
-        totalCount,
-        caseKeys,
-        changedCaseKeys,
-      } = await db.transaction(async (tx) => {
-        const [inserted] = await tx
-          .insert(plans)
-          .values({ projectId })
-          .onConflictDoNothing({ target: plans.projectId })
-          .returning();
-        const plan =
-          inserted ??
-          (
-            await tx
-              .select()
-              .from(plans)
-              .where(eq(plans.projectId, projectId))
-              .limit(1)
-          )[0];
-        if (!plan) throw new Error("failed to ensure plan");
-
-        const [latest] = await tx
-          .select({ version: planVersions.version })
-          .from(planVersions)
-          .where(eq(planVersions.planId, plan.id))
-          .orderBy(desc(planVersions.version))
-          .limit(1);
-        const version = (latest?.version ?? 0) + 1;
-
-        // A proposal is incremental: keep every case from the currently applied
-        // plan and add/overwrite only what the agent proposed. Otherwise each
-        // apply would archive the old version and silently drop earlier cases.
-        const [active] = plan.activeVersion
-          ? await tx
-              .select()
-              .from(planVersions)
-              .where(
-                and(
-                  eq(planVersions.planId, plan.id),
-                  eq(planVersions.version, plan.activeVersion),
-                  eq(planVersions.status, "applied"),
-                ),
-              )
-              .limit(1)
-          : [];
-        const activeCases = active
-          ? await tx
-              .select()
-              .from(testCases)
-              .where(eq(testCases.planVersionId, active.id))
-          : [];
-        const activeSteps = activeCases.length
-          ? await tx
-              .select()
-              .from(testCaseSteps)
-              .where(
-                inArray(
-                  testCaseSteps.testCaseId,
-                  activeCases.map((row) => row.id),
-                ),
-              )
-              .orderBy(testCaseSteps.stepIndex)
-          : [];
-        const activeStepsByCase = new Map<
-          string,
-          Array<{ type: string; description: string }>
-        >();
-        for (const step of activeSteps) {
-          const list = activeStepsByCase.get(step.testCaseId) ?? [];
-          list.push({ type: step.type, description: step.description });
-          activeStepsByCase.set(step.testCaseId, list);
-        }
-
-        const proposedCases = params.useCases.flatMap((useCase, index) => {
-          const categorySlug = `${slugify(useCase.title)}-${index + 1}`;
-          return useCase.cases.map((item, caseIndex) => {
-            const caseKey =
-              item.key ?? `${categorySlug}-${caseIndex + 1}`;
-            return {
-              caseKey,
-              categorySlug,
-              title: item.title,
-              description: item.description ?? null,
-              priority: item.priority ?? "Medium",
-              steps: item.steps,
-              semanticHash: caseSemanticHash({
-                title: item.title,
-                description: item.description ?? null,
-                steps: item.steps,
-              }),
-              dependsOn: item.dependsOn ?? [],
-              mutates: item.mutates ?? [],
-              isolationScope: item.isolationScope ?? null,
-              orderIndex: caseIndex,
-            };
-          });
+      if (!projectId) return toolError("No project is attached to this session.");
+      try {
+        return await submitCaseProposal({
+          sessionId,
+          projectId,
+          agentKey,
+          mode: "create",
+          createCases: params.cases as CreateCaseInput[],
         });
-        const proposedKeys = new Set(proposedCases.map((item) => item.caseKey));
-        if (agentKey === "healer") {
-          // Correspondence guard: a repair may revise an existing case, never
-          // replace it with a different scenario and never drop assertions.
-          for (const item of proposedCases) {
-            const existing = activeCases.find((row) => row.caseKey === item.caseKey);
-            if (!existing) {
-              throw new Error(
-                `修复 Agent 不能新增用例 ${item.caseKey}，只能在原有用例上修订。`,
-              );
-            }
-            const oldAssertions = (activeStepsByCase.get(existing.id) ?? []).filter(
-              (step) => step.type === "assertion",
-            ).length;
-            const nextAssertions = item.steps.filter(
-              (step) => step.type === "assertion",
-            ).length;
-            if (nextAssertions < oldAssertions) {
-              throw new Error(
-                `用例 ${item.caseKey} 的断言步骤从 ${oldAssertions} 减少到 ${nextAssertions}；修复不能削弱或删除断言，请保留原用例的测试目标与断言覆盖。`,
-              );
-            }
-          }
-        }
-        const preservedCases = activeCases
-          .filter((row) => !proposedKeys.has(row.caseKey))
-          .map((row) => ({
-            caseKey: row.caseKey,
-            categorySlug: row.categorySlug ?? "plan",
-            title: row.title,
-            description: row.description,
-            priority: row.priority ?? "Medium",
-            steps: activeStepsByCase.get(row.id) ?? [],
-            semanticHash: row.semanticHash,
-            generatedCode: row.generatedCode,
-            codeGeneratedAt: row.codeGeneratedAt,
-            runSettings: row.runSettings,
-          }));
-
-        const categories = new Map<
-          string,
-          { slug: string; name: string; caseKeys: string[] }
-        >();
-        const activeStrategy = (active?.strategy ?? {}) as {
-          categories?: Array<{ slug?: unknown; name?: unknown }>;
-        };
-        for (const category of activeStrategy.categories ?? []) {
-          if (
-            typeof category.slug !== "string" ||
-            typeof category.name !== "string"
-          ) {
-            continue;
-          }
-          categories.set(category.slug, {
-            slug: category.slug,
-            name: category.name,
-            caseKeys: [],
-          });
-        }
-        for (const [index, useCase] of params.useCases.entries()) {
-          const slug = `${slugify(useCase.title)}-${index + 1}`;
-          if (!categories.has(slug)) {
-            categories.set(slug, {
-              slug,
-              name: useCase.title,
-              caseKeys: [],
-            });
-          }
-        }
-        for (const item of [...proposedCases, ...preservedCases]) {
-          const slug = item.categorySlug ?? "plan";
-          if (!categories.has(slug)) {
-            categories.set(slug, { slug, name: slug, caseKeys: [] });
-          }
-          categories.get(slug)!.caseKeys.push(item.caseKey);
-        }
-
-        const hash = createHash("sha256")
-          .update(
-            JSON.stringify({
-              proposed: proposedCases,
-              preserved: preservedCases.map((item) => ({
-                caseKey: item.caseKey,
-                title: item.title,
-                description: item.description,
-                priority: item.priority,
-                categorySlug: item.categorySlug,
-                steps: item.steps,
-                semanticHash: item.semanticHash,
-              })),
-            }),
-          )
-          .digest("hex");
-
-        const [created] = await tx
-          .insert(planVersions)
-          .values({
-            planId: plan.id,
-            version,
-            hash,
-            strategy: { categories: [...categories.values()] },
-            status: "proposed",
-          })
-          .returning();
-        if (!created) throw new Error("failed to create plan version");
-
-        // Reuse compiled scripts across plan versions when the natural-language
-        // definition of a case is unchanged. The semantic hash is the cache key.
-        const priorVersions = await tx
-          .select({ id: planVersions.id })
-          .from(planVersions)
-          .where(
-            and(
-              eq(planVersions.planId, plan.id),
-              lt(planVersions.version, version),
-            ),
-          )
-          .orderBy(desc(planVersions.version));
-        const previousVersionId = priorVersions[0]?.id;
-        const priorCases = priorVersions.length
-          ? await tx
-              .select({
-                planVersionId: testCases.planVersionId,
-                caseKey: testCases.caseKey,
-                semanticHash: testCases.semanticHash,
-                generatedCode: testCases.generatedCode,
-                codeGeneratedAt: testCases.codeGeneratedAt,
-              })
-              .from(testCases)
-              .where(
-                inArray(
-                  testCases.planVersionId,
-                  priorVersions.map((row) => row.id),
-                ),
-              )
-          : [];
-        const previousByKey = new Map<string, (typeof priorCases)[number]>();
-        const bySemanticHash = new Map<string, Array<(typeof priorCases)[number]>>();
-        for (const priorCase of priorCases) {
-          if (priorCase.planVersionId === previousVersionId) {
-            previousByKey.set(priorCase.caseKey, priorCase);
-          }
-          if (priorCase.semanticHash && priorCase.generatedCode) {
-            const list = bySemanticHash.get(priorCase.semanticHash) ?? [];
-            list.push(priorCase);
-            bySemanticHash.set(priorCase.semanticHash, list);
-          }
-        }
-
-        for (const item of proposedCases) {
-          const semanticHash = item.semanticHash;
-          const previousCase = previousByKey.get(item.caseKey);
-          let reused:
-            | { generatedCode: string; codeGeneratedAt: Date | null }
-            | undefined;
-          if (
-            previousCase?.generatedCode &&
-            previousCase.semanticHash === semanticHash
-          ) {
-            reused = {
-              generatedCode: previousCase.generatedCode,
-              codeGeneratedAt: previousCase.codeGeneratedAt,
-            };
-          } else {
-            // Fallback: a previous version may have compiled the same case
-            // under a different key. Only reuse when every match agrees.
-            const candidates = bySemanticHash.get(semanticHash) ?? [];
-            const codes = new Set(
-              candidates.map((candidate) => candidate.generatedCode),
-            );
-            if (candidates.length > 0 && codes.size === 1) {
-              reused = {
-                generatedCode: candidates[0]!.generatedCode!,
-                codeGeneratedAt: candidates[0]!.codeGeneratedAt,
-              };
-            }
-          }
-          const [testCase] = await tx
-            .insert(testCases)
-            .values({
-              planVersionId: created.id,
-              caseKey: item.caseKey,
-              semanticHash,
-              slug: item.caseKey,
-              title: item.title,
-              description: item.description,
-              priority: item.priority,
-              categorySlug: item.categorySlug,
-              generatedCode: reused?.generatedCode ?? null,
-              codeGeneratedAt: reused?.codeGeneratedAt ?? null,
-              runSettings: {
-                dependsOn: item.dependsOn,
-                mutates: item.mutates,
-                isolationScope: item.isolationScope,
-                orderIndex: item.orderIndex,
-              },
-            })
-            .returning();
-          if (!testCase) throw new Error("failed to create test case");
-          for (const [stepIndex, step] of item.steps.entries()) {
-            await tx.insert(testCaseSteps).values({
-              testCaseId: testCase.id,
-              stepIndex,
-              type: step.type,
-              description: step.description,
-            });
-          }
-        }
-
-        // Preserve previously applied cases (including their compiled scripts)
-        // so an incremental proposal never deletes existing coverage.
-        for (const item of preservedCases) {
-          const [testCase] = await tx
-            .insert(testCases)
-            .values({
-              planVersionId: created.id,
-              caseKey: item.caseKey,
-              semanticHash: item.semanticHash,
-              slug: item.caseKey,
-              title: item.title,
-              description: item.description,
-              priority: item.priority,
-              categorySlug: item.categorySlug,
-              generatedCode: item.generatedCode,
-              codeGeneratedAt: item.codeGeneratedAt,
-              runSettings: item.runSettings,
-            })
-            .returning();
-          if (!testCase) throw new Error("failed to preserve test case");
-          for (const [stepIndex, step] of item.steps.entries()) {
-            await tx.insert(testCaseSteps).values({
-              testCaseId: testCase.id,
-              stepIndex,
-              type: step.type,
-              description: step.description,
-            });
-          }
-        }
-
-        return {
-          planVersion: created,
-          proposedCount: proposedCases.length,
-          preservedCount: preservedCases.length,
-          totalCount: proposedCases.length + preservedCases.length,
-          caseKeys: [
-            ...proposedCases.map((item) => item.caseKey),
-            ...preservedCases.map((item) => item.caseKey),
-          ],
-          changedCaseKeys: proposedCases.map((item) => item.caseKey),
-        };
-      });
-
-      await appendAgentEvent(sessionId, "panel_state", { tab: "plan", expanded: true });
-      const total = totalCount;
-      await appendAgentEvent(sessionId, "plan_proposal", {
-        planVersionId: planVersion.id,
-        version: planVersion.version,
-        total,
-        changes: proposedCount,
-        preserved: preservedCount,
-        caseKeys,
-        changedCaseKeys,
-      });
-      return {
-        content: [
-          {
-            type: "text",
-            text:
-              preservedCount > 0
-                ? `已提出 ${proposedCount} 条新增/修改用例，并保留已应用的 ${preservedCount} 条，共 ${total} 条（plan version ${planVersion.version}）。请在右侧“计划”面板审阅；尚未应用或运行。`
-                : `已生成 ${total} 条测试用例的提案（plan version ${planVersion.version}）。请在右侧“计划”面板审阅；尚未应用或运行。`,
-          },
-        ],
-        details: {
-          planVersionId: planVersion.id,
-          version: planVersion.version,
-          total,
-          changes: proposedCount,
-          preserved: preservedCount,
-        },
-      };
+      } catch (error) {
+        return toolError(
+          `Failed to create test cases: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
     },
   };
 }
 
+export function createUpdateTestCasesTool(
+  sessionId: string,
+  agentKey = "",
+): ToolDefinition<typeof updateCasesParams> {
+  return {
+    name: "update_test_cases",
+    label: "Update test cases",
+    description:
+      "Update one or several existing test cases in a single pending proposal (cases array keyed by caseKey; one item is a single update). Existing cases not listed are preserved; this does not apply or run anything — the user reviews and confirms the proposal.",
+    parameters: updateCasesParams,
+    async execute(_toolCallId, params) {
+      const [session] = await db
+        .select()
+        .from(agentSessions)
+        .where(eq(agentSessions.id, sessionId))
+        .limit(1);
+      const projectId = session?.projectId;
+      if (!projectId) return toolError("No project is attached to this session.");
+      try {
+        return await submitCaseProposal({
+          sessionId,
+          projectId,
+          agentKey,
+          mode: "update",
+          updateCases: params.cases as UpdateCaseInput[],
+        });
+      } catch (error) {
+        return toolError(
+          `Failed to update test cases: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    },
+  };
+}
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1761,7 +2225,7 @@ export function createSaveTestCodeTool(
     name: "save_test_code",
     label: "Save test code",
     description:
-      "Save the complete Playwright Python script for one applied test case. Call exactly once per case after writing the script. The platform validates that the script has one @@ts-step anchor per case step before persisting. For the repair specialist this saves against its pending plan proposal, preserving the original test intent and assertions.",
+      "Save the complete Playwright Python script for one applied test case. Call exactly once per case after writing the script. The platform validates that the script has one @@ts-step anchor per case step before persisting. For the repair specialist this saves against its pending case proposal, preserving the original test intent and assertions.",
     parameters: saveTestCodeParams,
     async execute(_toolCallId, params) {
       const [session] = await db
@@ -1825,30 +2289,7 @@ export function createSaveTestCodeTool(
             content: [
               {
                 type: "text",
-                text: "修复脚本必须先调用 propose_test_plan 提交用例提案（原样用例也可以），再调用 save_test_code 保存对应脚本。",
-              },
-            ],
-            details: { ok: false },
-            isError: true,
-          } as never;
-        }
-        const [activeHeal] = await db
-          .select({ id: healRuns.id })
-          .from(healRuns)
-          .where(
-            and(
-              eq(healRuns.sessionId, sessionId),
-              eq(healRuns.caseKey, params.caseKey),
-              inArray(healRuns.status, ["queued", "running"]),
-            ),
-          )
-          .limit(1);
-        if (!activeHeal) {
-          return {
-            content: [
-              {
-                type: "text",
-                text: `当前会话没有用例 ${params.caseKey} 进行中的修复任务，不能保存修复脚本。`,
+                text: "修复脚本必须先调用 update_test_cases 提交用例提案（仅传 caseKey 也可以），再调用 save_test_code 保存对应脚本。",
               },
             ],
             details: { ok: false },

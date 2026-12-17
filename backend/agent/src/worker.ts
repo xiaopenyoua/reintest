@@ -692,6 +692,7 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
       caseKeys: job.cases.map((item) => item.caseKey),
       force: Boolean(job.force),
       environmentId: job.environmentId,
+      executionId: job.executionId,
     },
     {
       onAgentMeta: (meta) =>

@@ -155,7 +155,8 @@ function describeLiveCase(item: RunLoaderCase): { detail: string; stepText: stri
     return { detail: action ? `${stepText} · ${action}` : stepText, stepText };
   }
   if (lastTouch) {
-    const where = pathOnly(lastTouch.pageUrl);
+    const rawPath = pathOnly(lastTouch.pageUrl);
+    const where = rawPath === "/" ? "" : rawPath;
     const detail = touchAction
       ? where
         ? `${where} · ${touchAction}`
@@ -236,15 +237,13 @@ function describeLiveRecord(record?: LiveActivityRecord): string {
     record.stepTotal > 0;
   const stepText = hasStep
     ? `步骤 ${(record.stepIndex as number) + 1}/${record.stepTotal}`
-    : typeof record.stepTotal === "number" && record.stepTotal > 0
-      ? `共 ${record.stepTotal} 步`
-      : "";
+    : "";
   const path = pathOnly(record.pageUrl);
   const pieces: string[] = [];
   if (label && label !== action) pieces.push(label);
   if (stepText) pieces.push(stepText);
   if (action) pieces.push(action);
-  if (path && record.phase !== "auth") pieces.push(path);
+  if (path && path !== "/" && record.phase !== "auth") pieces.push(path);
   return pieces.join(" · ");
 }
 
@@ -252,7 +251,6 @@ interface LoaderView {
   label: string;
   detail: string;
   elapsed: string;
-  tone: "running" | "done" | "failed";
   count: string;
   nodes: Array<{ id: string; chip: string; active: boolean }>;
 }
@@ -261,7 +259,6 @@ export function deriveRunActivityView(
   cases: RunLoaderCase[],
   stats: Record<string, unknown> | null | undefined,
   executionStatus: string | undefined,
-  running = true,
   now = Date.now(),
 ): LoaderView {
   const codegenRaw: Record<string, CodegenRecord> =
@@ -306,7 +303,6 @@ export function deriveRunActivityView(
   let detail = "";
   let elapsed = "";
   let count = "";
-  const tone: LoaderView["tone"] = "running";
 
   if (runningCases > 0) {
     label = "正在执行测试用例";
@@ -406,38 +402,7 @@ export function deriveRunActivityView(
     return { id, chip: chipTextFor(item, record), active };
   });
 
-  if (
-    !running &&
-    executionStatus &&
-    ["completed", "failed", "cancelled"].includes(executionStatus)
-  ) {
-    const passedCases = cases.filter((item) => item.status === "passed").length;
-    const failedCases = cases.filter(
-      (item) => item.status === "failed" || item.status === "error",
-    ).length;
-    const skippedCases = cases.filter((item) => item.status === "skipped").length;
-    elapsed = "";
-    count = `${passedCases}/${total}`;
-    if (executionStatus === "cancelled") {
-      label = "运行已取消";
-      detail = `通过 ${passedCases}/${total}`;
-      return { label, detail, elapsed, tone: "failed", count, nodes };
-    }
-    if (failedCases > 0 || executionStatus === "failed") {
-      label = "运行结束 · 存在失败用例";
-      detail = `通过 ${passedCases} · 失败 ${failedCases}${
-        skippedCases ? ` · 跳过 ${skippedCases}` : ""
-      }`;
-      return { label, detail, elapsed, tone: "failed", count, nodes };
-    }
-    label = "运行完成";
-    detail = skippedCases
-      ? `通过 ${passedCases} · 跳过 ${skippedCases}`
-      : `通过 ${passedCases}/${total}`;
-    return { label, detail, elapsed, tone: "done", count, nodes };
-  }
-
-  return { label, detail, elapsed, tone, count, nodes };
+  return { label, detail, elapsed, count, nodes };
 }
 
 interface FilamentSpec {
@@ -717,7 +682,7 @@ export default function RunPreparationLoader({
   executionStatus,
 }: RunPreparationLoaderProps) {
   const view = useMemo(
-    () => deriveRunActivityView(cases, stats, executionStatus, true, Date.now()),
+    () => deriveRunActivityView(cases, stats, executionStatus, Date.now()),
     [cases, stats, executionStatus],
   );
   const scene = useMemo(() => buildScene(), []);

@@ -1,5 +1,9 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
-import { chromium, type BrowserContext } from "playwright";
+import { chromium, request, type BrowserContext } from "playwright";
 
 type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
 import { environments, executions, secrets } from "@reintest/db";
@@ -130,6 +134,155 @@ export async function loadExecutionAuthContext(
   };
 }
 
+const AUTH_CACHE_TTL_MS = Math.max(
+  30_000,
+  Number(process.env.AUTH_STATE_CACHE_TTL_MS ?? 30 * 60 * 1000) || 30 * 60 * 1000,
+);
+
+function authCacheKey(account: TestAccount): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        baseUrl: account.baseUrl,
+        username: account.username,
+        password: account.password,
+        login: account.login ?? null,
+      }),
+    )
+    .digest("hex");
+}
+
+function authCacheDir(): string {
+  return join(tmpdir(), "reintest-auth-cache");
+}
+
+function authCacheFile(account: TestAccount): string {
+  return join(authCacheDir(), `${authCacheKey(account)}.json`);
+}
+
+function stateCipherKey(): Buffer {
+  return createHash("sha256").update(env.secretMasterKey).digest();
+}
+
+function encryptStorageState(state: StorageState): { data: string; iv: string } {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", stateCipherKey(), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(JSON.stringify(state), "utf8"),
+    cipher.final(),
+  ]);
+  return {
+    data: Buffer.concat([encrypted, cipher.getAuthTag()]).toString("base64"),
+    iv: iv.toString("base64"),
+  };
+}
+
+function decryptStorageState(data: string, iv: string): StorageState {
+  const raw = Buffer.from(data, "base64");
+  if (raw.length <= 16) throw new Error("invalid cached storage state");
+  const tag = raw.subarray(raw.length - 16);
+  const body = raw.subarray(0, raw.length - 16);
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    stateCipherKey(),
+    Buffer.from(iv, "base64"),
+  );
+  decipher.setAuthTag(tag);
+  const json = Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
+  return JSON.parse(json) as StorageState;
+}
+
+async function storageStateIsAlive(
+  account: TestAccount,
+  state: StorageState,
+): Promise<boolean> {
+  if (!state.cookies.length && !(state.origins ?? []).some((item) => (item.localStorage ?? []).length > 0)) {
+    return false;
+  }
+  try {
+    const client = await request.newContext({
+      storageState: state,
+      ignoreHTTPSErrors: true,
+    });
+    try {
+      const response = await client.get(account.baseUrl, { timeout: 5_000 });
+      if (!response.ok()) return false;
+      try {
+        const pathname = new URL(response.url()).pathname.toLowerCase();
+        if (/(^|\/)(login|signin|sign-in|auth)(\/|$)/.test(pathname)) return false;
+      } catch {
+        // ignore URL parsing issues
+      }
+      const html = await response.text();
+      if (/<input[^>]+type=["']password["']/i.test(html.slice(0, 300_000))) {
+        return false;
+      }
+      return true;
+    } finally {
+      await client.dispose();
+    }
+  } catch {
+    return false;
+  }
+}
+
+export async function readCachedStorageState(
+  account: TestAccount,
+): Promise<StorageState | null> {
+  if (!env.secretMasterKey) return null;
+  const file = authCacheFile(account);
+  try {
+    const raw = JSON.parse(await readFile(file, "utf8")) as {
+      data?: string;
+      iv?: string;
+      expiresAt?: number;
+    };
+    if (
+      !raw.data ||
+      !raw.iv ||
+      typeof raw.expiresAt !== "number" ||
+      raw.expiresAt <= Date.now()
+    ) {
+      await unlink(file).catch(() => undefined);
+      return null;
+    }
+    const state = decryptStorageState(raw.data, raw.iv);
+    if (!(await storageStateIsAlive(account, state))) {
+      await unlink(file).catch(() => undefined);
+      return null;
+    }
+    // Sliding expiry: keep active reruns warm without reviving dead sessions.
+    await writeCachedStorageState(account, state).catch(() => undefined);
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedStorageState(
+  account: TestAccount,
+  state: StorageState,
+): Promise<void> {
+  if (!env.secretMasterKey) return;
+  const dir = authCacheDir();
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = authCacheFile(account);
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(
+    temp,
+    JSON.stringify({
+      ...encryptStorageState(state),
+      expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+    }),
+    { mode: 0o600 },
+  );
+  await rename(temp, file);
+}
+
+export async function invalidateCachedStorageState(account: TestAccount): Promise<void> {
+  await unlink(authCacheFile(account)).catch(() => undefined);
+}
+
 export async function loginAndCaptureStorageState(
   account: TestAccount,
 ): Promise<StorageState> {
@@ -199,6 +352,7 @@ export async function loginAndCaptureStorageState(
     if (!hasSession(state)) {
       throw new AuthSetupError("登录没有产生可复用的会话。");
     }
+    await writeCachedStorageState(account, state).catch(() => undefined);
     return state;
   } finally {
     await browser.close();

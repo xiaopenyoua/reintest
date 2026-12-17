@@ -21,8 +21,10 @@ import {
 import { db, pool } from "./db.js";
 import {
   AuthSetupError,
+  invalidateCachedStorageState,
   loadExecutionAuthContext,
   loginAndCaptureStorageState,
+  readCachedStorageState,
 } from "./auth.js";
 
 interface ExecutionRunJob {
@@ -325,14 +327,15 @@ async function handleJob(
       // looks faster on paper, but any logout/session-regeneration case makes
       // every later case bounce to /login. A fresh login per case is cheap,
       // isolated, and removes a whole class of false failures.
+      const cachedState = await readCachedStorageState(account);
       await writeLiveActivity(job.executionId, job.caseKey, {
         phase: "auth",
-        label: "注入登录态",
+        label: cachedState ? "复用登录态" : "注入登录态",
         pageUrl: job.baseUrl ?? null,
         action: null,
         phaseStartedAt: new Date().toISOString(),
       });
-      const storageState = await loginAndCaptureStorageState(account);
+      const storageState = cachedState ?? (await loginAndCaptureStorageState(account));
       await writeFile(storageStatePath, JSON.stringify(storageState), "utf8");
     }
 
@@ -465,6 +468,15 @@ async function handleJob(
                 screenshotPath: event.screenshotPath ?? null,
               });
               const metaStep = event.elementMeta?.stepIndex;
+              if (
+                account &&
+                event.pageUrl &&
+                /(?:^|\/)(logout|signout|sign-out|login|signin|sign-in)(?:\/|$|\?)/i.test(
+                  event.pageUrl,
+                )
+              ) {
+                await invalidateCachedStorageState(account).catch(() => undefined);
+              }
               await writeLiveActivity(job.executionId, job.caseKey, {
                 phase: "step",
                 label: event.action ?? "读取页面",

@@ -6839,15 +6839,19 @@ const TOOL_TITLES: Record<string, string> = {
   get_project_info: "读取项目信息",
   get_environment_info: "读取环境信息",
   get_repo_info: "读取代码仓信息",
-  get_test_plan: "读取测试计划",
-  get_run_context: "读取运行上下文",
+  list_test_cases: "列出项目用例",
+  get_test_case: "读取单条用例",
+  get_test_case_code: "读取用例脚本",
+  create_test_cases: "创建用例",
+  update_test_cases: "修改用例",
+  list_test_runs: "列出测试运行",
+  get_test_run: "读取单次运行",
+  get_test_case_result: "读取用例运行结果",
   list_project_memory: "列出项目记忆目录",
   read_project_memory: "读取项目记忆文件",
   write_project_memory: "写入项目记忆文件",
   delete_project_memory: "删除项目记忆文件",
   propose_project_memory: "提交项目记忆提案",
-  request_heal: "准备修复任务",
-  propose_test_plan: "生成测试计划",
   save_test_code: "保存测试脚本",
   echo: "回声测试",
   run_specialist: "调用子 Agent",
@@ -6993,7 +6997,9 @@ function AgentStepsCard({
       step.status === "done",
   ).length;
   const planUpdates = steps.filter(
-    (step) => step.name === "propose_test_plan" && step.status === "done",
+    (step) =>
+      (step.name === "create_test_cases" || step.name === "update_test_cases") &&
+      step.status === "done",
   ).length;
   const pagesRead =
     new Set(browserSteps.map((step) => step.pageUrl).filter(Boolean)).size +

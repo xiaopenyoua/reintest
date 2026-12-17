@@ -104,7 +104,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         toolName?: string;
         args?: unknown;
       };
-      if (payload.toolName === "propose_test_plan" && input.definition.key === "healer") {
+      if (payload.toolName === "update_test_cases" && input.definition.key === "healer") {
         proposeCalled = true;
       }
       skillReadTracker.start(
@@ -130,7 +130,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         durationMs?: number;
         result?: unknown;
       };
-      if (payload.toolName === "propose_test_plan" && input.definition.key === "healer") {
+      if (payload.toolName === "update_test_cases" && input.definition.key === "healer") {
         proposeCalled = true;
         proposeError = payload.isError
           ? summarizeToolResult(payload.result).slice(0, 600)
@@ -221,14 +221,14 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     if (input.definition.key === "healer") {
       for (let attempt = 0; attempt < 2 && (!proposeCalled || proposeError); attempt += 1) {
         const detail = proposeError
-          ? `上一次 propose_test_plan 失败：${proposeError}`
-          : "你还没有调用 propose_test_plan。";
+          ? `上一次 update_test_cases 失败：${proposeError}`
+          : "你还没有调用 update_test_cases。";
         console.warn(
-          `[agent] healer missing propose_test_plan, nudge ${attempt + 1}`,
+          `[agent] healer missing update_test_cases, nudge ${attempt + 1}`,
           runId,
         );
         await runPrompt(
-          `${detail}\n请立即调用一次 propose_test_plan，提交修订后的自然语言用例（保留 caseKey 与断言覆盖）；如需同步修复脚本，随后调用 save_test_code 保存与修订步骤对应的脚本（保留原有 awaited expect() 断言，不要改变用例测试目标）。如果确实不需要修改用例或脚本，请只回复“无需修改用例”。`,
+          `${detail}\n请立即调用一次 update_test_cases，提交修订后的自然语言用例（cases 数组，保留 caseKey 与断言覆盖）；如需同步修复脚本，随后调用 save_test_code 保存与修订步骤对应的脚本（保留原有 awaited expect() 断言，不要改变用例测试目标）。如果确实不需要修改用例或脚本，请只回复“无需修改用例”。`,
         );
       }
       if (!proposeCalled && !proposeError) {

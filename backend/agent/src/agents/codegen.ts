@@ -358,6 +358,7 @@ export async function generateScriptsForGroup(
     caseKeys: string[];
     force?: boolean;
     environmentId?: string | null;
+    executionId?: string;
   },
   hooks?: CodegenHooks,
 ): Promise<CodegenGroupResult[]> {
@@ -515,6 +516,8 @@ export async function generateScriptsForGroup(
             steps: item.steps,
             observedUrls,
             needsLoggedOut,
+            executionId: input.executionId,
+            caseKey,
           }).catch(() => "");
           await finishStage(
             groundingStage,
@@ -662,6 +665,8 @@ export async function generateScriptsForGroup(
                 steps: item.steps,
                 observedUrls,
                 needsLoggedOut,
+                executionId: input.executionId,
+                caseKey,
               }).catch(() => "");
               await finishStage(
                 regroundStage,

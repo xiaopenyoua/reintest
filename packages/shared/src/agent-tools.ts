@@ -71,10 +71,37 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
-    name: "get_test_plan",
-    label: "读取测试计划",
+    name: "list_test_cases",
+    label: "列出项目用例",
     description:
-      "读取项目测试计划的版本与用例摘要，或按 caseKey 查看单条用例及步骤；支持按版本、limit 细粒度查询。",
+      "获取项目当前全部生效用例的摘要：caseKey、标题、优先级、描述、分类；支持 category、search、includeSteps、limit、offset。",
+    category: "platform",
+  },
+  {
+    name: "get_test_case",
+    label: "读取单条用例",
+    description:
+      "按 caseKey 读取单条用例的标题、描述、优先级、完整步骤与依赖/资源设置。",
+    category: "platform",
+  },
+  {
+    name: "get_test_case_code",
+    label: "读取用例脚本",
+    description: "按 caseKey 读取该用例当前编译出的 Playwright Python 脚本及生成时间。",
+    category: "platform",
+  },
+  {
+    name: "create_test_cases",
+    label: "创建用例",
+    description:
+      "创建单个或批量用例（cases 数组，1 条即单个创建）；生成待用户确认的提案，不直接生效。",
+    category: "platform",
+  },
+  {
+    name: "update_test_cases",
+    label: "修改用例",
+    description:
+      "修改单个或批量已有用例（cases 数组，1 条即单个修改）；生成待用户确认的提案，不直接生效。",
     category: "platform",
   },
   {
@@ -111,22 +138,24 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
-    name: "get_run_context",
-    label: "读取运行上下文",
-    description: "读取最近测试运行的状态、失败原因、步骤与产物。",
-    category: "platform",
-  },
-  {
-    name: "request_heal",
-    label: "准备修复任务",
+    name: "list_test_runs",
+    label: "列出测试运行",
     description:
-      "对失败用例执行确定性的修复准备层（失败分类、轮次预算、用例级锁），返回分类结果与证据包，供主 Agent 决定处理方式或委派对象。",
+      "列出项目最近的测试运行（id、状态、时间、来源、总数/通过/失败数）；支持 status 与 limit。",
     category: "platform",
   },
   {
-    name: "propose_test_plan",
-    label: "提交测试计划",
-    description: "生成待审阅的测试计划版本（用例与步骤）。",
+    name: "get_test_run",
+    label: "读取单次运行",
+    description:
+      "读取单次运行的用例结果列表；支持 status（如 failed）、caseKey、limit、offset 过滤，返回失败摘要与分页信息。",
+    category: "platform",
+  },
+  {
+    name: "get_test_case_result",
+    label: "读取用例运行结果",
+    description:
+      "读取单次运行中某条用例的完整失败信息（分类/签名/错误/原因/修复提示）、执行步骤、触点与产物。",
     category: "platform",
   },
   {
@@ -202,27 +231,51 @@ export const WORKSPACE_READ_TOOLS = [
 ];
 
 /**
- * The orchestrator is the conversational control plane: it owns project /
- * environment / credential / plan-approval tools, but delegates plan authoring
- * (propose_test_plan) and script authoring (save_test_code) to specialists.
- * Workspace inspection and context proposals also stay with specialists.
+ * Tool groups shared across agents. Assignments are explicit per agent so a
+ * new platform tool is never silently granted to every default agent.
  */
-const ORCHESTRATOR_EXCLUDED_TOOLS = new Set([
-  ...WORKSPACE_TOOL_NAMES,
-  "propose_project_memory",
-  "propose_test_plan",
-  "save_test_code",
-]);
+const PROJECT_META_READ_TOOLS = [
+  "get_project_info",
+  "get_environment_info",
+  "get_repo_info",
+];
 
-/** Tools every authoring orchestrator starts with. */
-export const DEFAULT_ORCHESTRATOR_TOOLS = AGENT_TOOL_NAMES.filter(
-  (name) => !ORCHESTRATOR_EXCLUDED_TOOLS.has(name),
-);
+const CASE_LIST_READ_TOOLS = ["list_test_cases", "get_test_case"];
+const CASE_CODE_READ_TOOLS = ["get_test_case_code"];
+const RUN_READ_TOOLS = [
+  "list_test_runs",
+  "get_test_run",
+  "get_test_case_result",
+];
+const MEMORY_READ_TOOLS = ["list_project_memory", "read_project_memory"];
 
 /**
- * Execution-plane agents share project context/environment read-only. Even if
- * an execution agent definition lists one of these tools, runtime selection
- * strips them so execution can never mutate project, environment or plans.
+ * Authoring control plane (conversational entry). It owns project, environment
+ * and credential writes plus active project-memory curation, and reads all
+ * platform evidence, but delegates case authoring and script authoring to
+ * specialists. `echo` remains an opt-in debug tool for workspace custom agents.
+ */
+export const DEFAULT_ORCHESTRATOR_TOOLS = [
+  "create_project",
+  "update_environment",
+  "request_secret",
+  "AskUserQuestion",
+  "control_panel",
+  ...PROJECT_META_READ_TOOLS,
+  ...CASE_LIST_READ_TOOLS,
+  ...CASE_CODE_READ_TOOLS,
+  ...RUN_READ_TOOLS,
+  ...MEMORY_READ_TOOLS,
+  "write_project_memory",
+  "delete_project_memory",
+  "browser",
+];
+
+/**
+ * Execution-plane agents share project context/environment/case/run evidence
+ * read-only. Even if an execution agent definition lists one of these tools,
+ * runtime selection strips them so execution can never mutate project,
+ * environment, cases or memory.
  */
 export const EXECUTION_FORBIDDEN_TOOLS = new Set([
   "create_project",
@@ -230,26 +283,24 @@ export const EXECUTION_FORBIDDEN_TOOLS = new Set([
   "request_secret",
   "AskUserQuestion",
   "control_panel",
-  "request_heal",
-  "propose_test_plan",
+  "create_test_cases",
+  "update_test_cases",
   "write_project_memory",
   "delete_project_memory",
   "propose_project_memory",
 ]);
 
-const PROJECT_READ_TOOLS = [
-  "get_project_info",
-  "get_environment_info",
-  "get_repo_info",
-  "get_test_plan",
-  "list_project_memory",
-  "read_project_memory",
+const EXECUTION_READ_TOOLS = [
+  ...PROJECT_META_READ_TOOLS,
+  ...CASE_LIST_READ_TOOLS,
+  ...CASE_CODE_READ_TOOLS,
+  ...MEMORY_READ_TOOLS,
+  ...RUN_READ_TOOLS,
 ];
 
 /** Tools every execution orchestrator starts with. */
 export const DEFAULT_EXECUTION_ORCHESTRATOR_TOOLS = [
-  ...PROJECT_READ_TOOLS,
-  "get_run_context",
+  ...EXECUTION_READ_TOOLS,
   "browser",
   "save_test_code",
   ...WORKSPACE_READ_TOOLS,
@@ -257,36 +308,42 @@ export const DEFAULT_EXECUTION_ORCHESTRATOR_TOOLS = [
 
 export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   executor: [
-    ...PROJECT_READ_TOOLS,
-    "get_run_context",
+    ...EXECUTION_READ_TOOLS,
     "browser",
     "save_test_code",
     ...WORKSPACE_READ_TOOLS,
   ],
   discovery: [
     "browser",
-    ...PROJECT_READ_TOOLS,
+    ...PROJECT_META_READ_TOOLS,
+    ...CASE_LIST_READ_TOOLS,
+    ...MEMORY_READ_TOOLS,
     "write_project_memory",
     "delete_project_memory",
     ...WORKSPACE_TOOL_NAMES,
   ],
   planner: [
     "browser",
-    ...PROJECT_READ_TOOLS,
-    "propose_test_plan",
+    ...PROJECT_META_READ_TOOLS,
+    ...CASE_LIST_READ_TOOLS,
+    ...MEMORY_READ_TOOLS,
+    "create_test_cases",
+    "update_test_cases",
     ...WORKSPACE_READ_TOOLS,
   ],
   generator: [
     "browser",
-    ...PROJECT_READ_TOOLS,
-    "get_run_context",
+    ...EXECUTION_READ_TOOLS,
     "save_test_code",
     ...WORKSPACE_READ_TOOLS,
   ],
   healer: [
-    ...PROJECT_READ_TOOLS,
-    "get_run_context",
-    "propose_test_plan",
+    ...PROJECT_META_READ_TOOLS,
+    ...CASE_LIST_READ_TOOLS,
+    ...CASE_CODE_READ_TOOLS,
+    ...RUN_READ_TOOLS,
+    ...MEMORY_READ_TOOLS,
+    "update_test_cases",
     "save_test_code",
     "propose_project_memory",
     "browser",

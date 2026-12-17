@@ -41,16 +41,6 @@
   0%, 100% { opacity: 0.35; transform: scale(0.85); }
   50% { opacity: 1; transform: scale(1.15); }
 }
-.run-activity-bar[data-tone="done"] .run-activity-bar-dot {
-  background: var(--green, #047857);
-  box-shadow: 0 0 0 3px rgba(4, 120, 87, 0.12);
-  animation: none;
-}
-.run-activity-bar[data-tone="failed"] .run-activity-bar-dot {
-  background: var(--red, #be123c);
-  box-shadow: 0 0 0 3px rgba(190, 18, 60, 0.12);
-  animation: none;
-}
 .run-activity-bar-label {
   overflow: hidden;
   text-overflow: ellipsis;

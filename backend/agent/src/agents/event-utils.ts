@@ -74,21 +74,26 @@ export function summarizeToolArgs(toolName: string, args: unknown): string {
   }
   if (typeof args !== "object") return "";
   const value = args as Record<string, unknown>;
-  if (toolName === "propose_test_plan") {
-    const useCases = Array.isArray(value.useCases) ? value.useCases : [];
-    const cases = useCases.reduce(
-      (sum, useCase) =>
-        sum +
-        (useCase &&
-        typeof useCase === "object" &&
-        Array.isArray((useCase as { cases?: unknown }).cases)
-          ? ((useCase as { cases: unknown[] }).cases.length)
-          : 0),
-      0,
-    );
-    return `${useCases.length} 个用例集 · ${cases} 条用例`;
+  if (
+    (toolName === "create_test_cases" || toolName === "update_test_cases") &&
+    Array.isArray(value.cases)
+  ) {
+    const labels = value.cases
+      .slice(0, 4)
+      .map((item) => {
+        if (!item || typeof item !== "object") return "";
+        const record = item as { caseKey?: unknown; key?: unknown; title?: unknown };
+        return String(record.caseKey ?? record.key ?? record.title ?? "");
+      })
+      .filter(Boolean);
+    return `${value.cases.length} 条用例${labels.length ? ` · ${labels.join(", ")}` : ""}`.slice(0, 240);
   }
-  if (toolName === "save_test_code" && typeof value.caseKey === "string") {
+  if (
+    (toolName === "save_test_code" ||
+      toolName === "get_test_case" ||
+      toolName === "get_test_case_code") &&
+    typeof value.caseKey === "string"
+  ) {
     return value.caseKey.slice(0, 120);
   }
   if (toolName === "AskUserQuestion" && Array.isArray(value.questions)) {

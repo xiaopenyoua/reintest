@@ -35,7 +35,7 @@ Execution Plane（独立 headless 执行体系，不经过对话）
 - **双 Agent 体系（authoring / execution）**：
   - 每个 Agent 定义带 `system: "authoring" | "execution"`；`resolveAvailableAgents` 只在同一 system 内发现非 orchestrator 的专项子 Agent。
   - **Authoring 系统**：`orchestrator`（主）+ `discovery / planner / healer`；`orchestrator` 看不到 `generator`。拥有项目/环境/凭据/上下文/计划/用例的写工具。
-  - **Execution 系统**：`executor`（执行主 Agent）+ `generator`（脚本生成）；只读项目上下文与环境信息；运行时对 `EXECUTION_FORBIDDEN_TOOLS` 做硬过滤（即使误配工具也不可执行 `create_project/update_environment/request_secret/AskUserQuestion/control_panel/request_heal/propose_test_plan/write_project_memory/delete_project_memory/propose_project_memory`）。
+  - **Execution 系统**：`executor`（执行主 Agent）+ `generator`（脚本生成）；只读项目上下文与环境信息；运行时对 `EXECUTION_FORBIDDEN_TOOLS` 做硬过滤（即使误配工具也不可执行 `create_project/update_environment/request_secret/AskUserQuestion/control_panel/create_test_cases/update_test_cases/write_project_memory/delete_project_memory/propose_project_memory`）。
   - 每个 system 各有一个 `is_orchestrator=true` 的主 Agent；`pickOrchestrator(list)` 默认选 authoring。
 - **动态发现与委托协议**：
   - `list_agents`：返回同 system 可用专项子 Agent 的 `key/name/description/tools/model`；
@@ -50,7 +50,7 @@ Execution Plane（独立 headless 执行体系，不经过对话）
   - 每轮 run 快照 `agents` 配置到 `agent_sessions.agent_snapshot`（含 `configHash`），仅作审计；
   - `session_events` 保存 `run_started/finished`、`agent_run_started/finished`、`tool_start/end`、`message`、`plan_proposal`、`pending_created` 等；前端 `agent-dispatch-data.ts` 从 SSE 事件投影调度图；
   - `agent_run_started/finished` 与工具事件带 `agentKey/agentRunId/depth/parentRunId`，支持并行子 Agent 同时显示。
-- **项目上下文（记忆）**：`project_context` 表按项目存储文件式记忆（路径为 `category/title`，分类 `app_structure/auth/business_rules/test_data/known_issues/repair_lessons/conventions/sources`），状态 `active/proposed/rejected`。提示词只注入 active 记忆的**目录索引**（`projectMemoryIndexForPrompt`），Agent 通过 `list_project_memory` 获取目录元数据、`read_project_memory` 读取单条正文；orchestrator/discovery 可用 `write_project_memory` / `delete_project_memory` 维护 active 文件；healer 只能用 `propose_project_memory` 写 proposed；planner/generator 只读。`get_project_info` / `get_environment_info` / `get_repo_info` / `get_test_plan` 分别提供项目、环境、代码仓与测试计划的细粒度读取，不再有聚合的 `get_project_context`。
+- **项目上下文（记忆）**：`project_context` 表按项目存储文件式记忆（路径为 `category/title`，分类 `app_structure/auth/business_rules/test_data/known_issues/repair_lessons/conventions/sources`），状态 `active/proposed/rejected`。提示词只注入 active 记忆的**目录索引**（`projectMemoryIndexForPrompt`），Agent 通过 `list_project_memory` 获取目录元数据、`read_project_memory` 读取单条正文；orchestrator/discovery 可用 `write_project_memory` / `delete_project_memory` 维护 active 文件；healer 只能用 `propose_project_memory` 写 proposed；planner/generator 只读。`get_project_info` / `get_environment_info` / `get_repo_info` / `list_test_cases` / `get_test_case` / `get_test_case_code` 分别提供项目、环境、代码仓与用例的细粒度读取；`list_test_runs` / `get_test_run` / `get_test_case_result` 提供运行与失败证据；不再有聚合的 `get_project_context`、`get_test_plan`、`get_run_context`、`request_heal`。
 - **安全与审批**：
   - 写操作/敏感操作走 `pending_actions`（`confirm` / `question` / `secret`），每会话最多一个 `proposed` 等待卡（DB 唯一约束）；
   - `create_project` 需用户确认；`request_secret` 安全卡片把密码加密写入环境 `secrets`，密码不进入对话、事件、工具参数或模型上下文；
@@ -63,7 +63,8 @@ Execution Plane（独立 headless 执行体系，不经过对话）
   - Runner 执行独立 async Playwright Python 脚本，产出步骤/截图/HTML/元素触碰/视频/报告，失败按签名分类；
   - 修复预处理 `packages/shared/src/heal.ts` 确定性分类：`environment_issue` / `generation_error` / `syntax_error` / `likely_flaky` / `case_intent` / `product_defect` / `script_issue` 分别给出分类与目标提示；准备层只产出分类、证据、轮次预算与锁，不替代主 Agent 的编排决策；`heal_runs` 管理 `verifying/awaiting_approval` 等状态；
   - 「让 Agent 看看」与对话修复共用同一对话入口：按钮只把失败上下文和准备层证据送入会话，由主 Agent 通过 `list_agents` 发现并决定是否/向谁委派专项 Agent；
-  - Healer 可以修订**自然语言用例**及与之对应的 Playwright Python 脚本（`propose_test_plan` + `save_test_code`，均以提案待用户确认），但必须保持原用例 `caseKey`、测试目标与断言强度一致（不得把“创建项目”改成“查看项目”或删减/弱化断言）；脚本实际改动写入提案版本，应用并运行后自动验证。
+  - 用例面向 Agent 没有独立的“测试计划”对象：测试计划就是项目当前的全部用例。新增/修改用例通过 `create_test_cases` / `update_test_cases`（单条或批量 `cases` 数组）提交提案，**修改自然语言用例必须经用户确认**后才生效；内部 `planVersions` 仅作为提案/应用/版本化的实现机制；
+  - Healer 可以修订**自然语言用例**及与之对应的 Playwright Python 脚本（`update_test_cases` + `save_test_code`，均以提案待用户确认），但必须保持原用例 `caseKey`、测试目标与断言强度一致（不得把“创建项目”改成“查看项目”或删减/弱化断言）；脚本实际改动写入提案版本，应用并运行后自动验证。
 
 ## 2. Agent 定义准则
 
@@ -72,13 +73,13 @@ Execution Plane（独立 headless 执行体系，不经过对话）
 - **专项子 Agent**：每个子 Agent 是**有明确专长和工具集的能力体**，不是可互换的通用 Agent。当前内置：
   - **Authoring 系统**：
     - `discovery`：只读勘察网页/代码仓/文档，输出事实笔记与证据，可写项目上下文；不写计划。
-    - `planner`：基于 discovery 证据、用户目标和约束起草/修改自然语言测试计划与用例，通过 `propose_test_plan` 提交提案；不写脚本。
+    - `planner`：基于 discovery 证据、用户目标和约束起草/修改自然语言用例，通过 `create_test_cases` / `update_test_cases` 批量提交提案；不写脚本。
     - `healer`：复盘失败证据，按根因修订自然语言用例和/或对应脚本，但必须保持用例原意与断言强度；遵循自然语言用例与 Playwright 脚本 skill；只提交提案，不改动已应用版本。
   - **Execution 系统**：
     - `executor`：执行体系主 Agent，只读项目上下文/环境，协调脚本生成与执行结果；不进入对话会话。
     - `generator`：只读项目上下文/环境，把已应用计划中的单条自然语言用例转成经过验证的 Playwright Python 脚本，通过 `save_test_code` 持久化；遵循 `playwright-python-test-scripts` skill。
   - 工作区自定义 Agent：通过 `/settings → Agent` 新增，默认 `system=authoring`、`enabled=true`、`is_orchestrator=false`，会被同系统主 Agent 自动发现（也可通过 API 指定 `system`）。适合 UI 审查、安全检查等专项能力。
-- **计划编写归属**：测试计划的创建和修改默认由 `planner` 专项子 Agent 完成——主 Agent 在证据足够后调用 `run_specialist({agent:"planner", task:...})`，不得把计划编写规则内联成自己的固定步骤。Project Agent 不持有 `propose_test_plan` 工具；若工作区没有可用 planner，应告知用户而不是自己写计划。
+- **用例编写归属**：用例的创建和修改默认由 `planner` 专项子 Agent 完成——主 Agent 在证据足够后调用 `run_specialist({agent:"planner", task:...})`，不得把用例编写规则内联成自己的固定步骤。Project Agent 不持有 `create_test_cases` / `update_test_cases` 工具；若工作区没有可用 planner，应告知用户而不是自己写用例。
 
 ### 2.2 提示词（soul）写法
 - 一个 Agent 只承担一个清晰职责；先说明身份/目标，再说明可用工具、输入来源、输出格式、禁止事项和失败处理。
@@ -93,18 +94,39 @@ Execution Plane（独立 headless 执行体系，不经过对话）
 
 ### 2.3 工具权限原则
 - 每个 Agent 的 `tools` 是最小权限白名单：只给完成本职责必需的工具。
-  - **Project Agent**：`create_project`、`update_environment`、`request_secret`、`AskUserQuestion`、`control_panel`、`get_project_info`、`get_environment_info`、`get_repo_info`、`get_test_plan`、`get_run_context`、`list_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`、`request_heal`、`browser`，以及自动注入的 `list_agents` / `run_specialist`，外加 `echo`。不拥有 `propose_test_plan` / `save_test_code` / 工作区工具 / `propose_project_memory`。
-  - **Discovery（authoring）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`get_test_plan`、`list_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`、`workspace_sync` + `read/grep/find/ls/bash`；不写环境、不写计划。
-  - **Planner（authoring）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`get_test_plan`、`list_project_memory`、`read_project_memory`、`propose_test_plan`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境。
-  - **Healer（authoring）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`get_test_plan`、`list_project_memory`、`read_project_memory`、`get_run_context`、`propose_test_plan`、`save_test_code`、`propose_project_memory`、`browser`、`workspace_sync` + `read/grep/find/ls`；不写环境；脚本修订只能写入待确认提案版本。
-  - **Execution 主 Agent（executor）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`get_test_plan`、`list_project_memory`、`read_project_memory`、`get_run_context`、`browser`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`（+ 同系统 `list_agents/run_specialist`）；不拥有任何项目/环境/计划/上下文写工具。
-  - **Generator（execution）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`get_test_plan`、`list_project_memory`、`read_project_memory`、`get_run_context`、`browser`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`；只读项目上下文与环境，只写脚本产物。
+  - **Project Agent**：`create_project`、`update_environment`、`request_secret`、`AskUserQuestion`、`control_panel`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`、`browser`，以及自动注入的 `list_agents` / `run_specialist`，不拥有 `create_test_cases` / `update_test_cases` / `save_test_code` / 工作区工具 / `propose_project_memory`；`echo` 仅作为自定义调试工具保留在目录中。
+  - **Discovery（authoring）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`list_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`、`workspace_sync` + `read/grep/find/ls/bash`；不写环境、不写用例、不读不修改脚本。
+  - **Planner（authoring）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`list_project_memory`、`read_project_memory`、`create_test_cases`、`update_test_cases`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境、不读脚本。
+  - **Healer（authoring）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`update_test_cases`、`save_test_code`、`propose_project_memory`、`browser`、`workspace_sync` + `read/grep/find/ls`；不写环境；只能修改已有用例，不能新增用例。
+  - **Execution 主 Agent（executor）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`browser`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`（+ 同系统 `list_agents/run_specialist`）；不拥有任何项目/环境/用例/上下文写工具。
+  - **Generator（execution）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`browser`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`；只读项目上下文与环境，只写脚本产物。
 - 环境/凭据/项目创建/上下文/计划只归 Authoring Project Agent；计划归 Planner；失败用例修订（自然语言用例及对应脚本提案）归 Healer；常规脚本生成与运行结果归 Execution plane；执行侧通过 `EXECUTION_FORBIDDEN_TOOLS` 在运行时硬过滤写权限。
 - Skill（`backend/agent/skills/`）采用 Pi 原生懒加载：`pi-runtime.ts` 把该 Agent 绑定的 skill 目录作为 `DefaultResourceLoader.additionalSkillPaths` 传入（discovery: `web-app-exploration` + `ui-review-checklist`；planner: 自然语言用例；executor / generator: Playwright 脚本；healer: 两者），系统提示词只包含名称/描述/路径；模型匹配任务后用 `read` 工具读取 `SKILL.md`。`policy.ts` 只读放行 skill 目录，模型真实读取成功后写入 `skill_loaded` 事件（带 `toolCallId`），前端“Agent 调度”把它显示为 TOOL TRACE 的 `skill` 行；没有真实读取就不会显示 Skill 使用。
 - 新工具加入 `AGENT_TOOL_CATALOG`（`packages/shared/src/agent-tools.ts`）和 `backend/agent/src/agents/tool-catalog.ts` 工厂，否则 `check:agents` 会失败。
 - 自动注入的工具：`list_agents` 与 `run_specialist` 在存在可用子 Agent 时自动启用，不需要也不应写进静态工具目录。
 - 右侧面板页签采用“Agent 跟随模式”：默认 `following`，用户手动点击任意面板/页面页签后进入 `user` 控制状态，Agent 的 `panel_state` 只记录建议页签，不再抢切页；点击面板顶部“跟随 Agent / 由我控制”可恢复跟随并打开最新建议页签。
 - 需要用户确认的副作用必须通过 `pending_actions`/提案机制，不允许子 Agent 或普通工具绕过；保持每会话一张等待卡的不变量。
+
+### 2.3.1 默认工具矩阵（最小权限）
+
+| 能力 | Orchestrator | Discovery | Planner | Healer | Executor | Generator |
+|---|---|---|---|---|---|---|
+| 项目/环境/代码仓读取 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 用例列表/单条详情读取 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 用例脚本读取 | ✓ | — | — | ✓ | ✓ | ✓ |
+| 运行/失败证据读取 | ✓ | — | — | ✓ | ✓ | ✓ |
+| 项目记忆读取（目录+单条） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 项目记忆写入/删除 active | ✓ | ✓ | — | — | — | — |
+| 项目记忆 propose | — | — | — | ✓ | — | — |
+| 项目/环境/凭据/交互/面板写工具 | ✓ | — | — | — | — | — |
+| 创建用例提案 | — | — | ✓ | — | — | — |
+| 修改用例提案 | — | — | ✓ | ✓ | — | — |
+| 保存脚本 | — | — | — | ✓ | ✓ | ✓ |
+| 浏览器 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 工作区代码读取 | — | ✓（+bash） | ✓ | ✓ | ✓ | ✓ |
+| 动态委派 `list_agents`/`run_specialist` | ✓ | — | — | — | ✓ | — |
+
+说明：执行平面（Executor/Generator）在运行时按 `EXECUTION_FORBIDDEN_TOOLS` 硬过滤所有写项目/环境/用例/记忆工具；用例新增/修改和脚本修订只生成待用户确认的提案版本，应用后才生效。
 
 ### 2.4 定义存储、版本与发布
 - 内置 Agent 定义在 `packages/shared/src/agent-defaults.ts`；改变内置提示词/工具/描述时递增 `DEFAULT_AGENTS_VERSION`。`registry.ts` 的 `ensureWorkspaceAgents` 会把未定制（`is_customized=false`）的内置 Agent 滚动到新版本；用户手工编辑过的保留。
@@ -124,7 +146,7 @@ Execution Plane（独立 headless 执行体系，不经过对话）
 - 并行子 Agent 共享同一会话工作目录与浏览器，当前仅适合无写冲突的独立只读任务；有副作用的操作应串行或放在执行平面。
 - 代码生成/修复流程的既有约束：
   - `save_test_code` 必须通过锚点/结构/locator 校验与 live 验证；
-  - Healer 必须先 `propose_test_plan` 再 `save_test_code`（脚本修订挂在提案版本上），且不得削弱断言、不得改变用例测试目标；
+  - Healer 必须先 `update_test_cases` 再 `save_test_code`（脚本修订挂在提案版本上），且不得削弱断言、不得改变用例测试目标；
   - 失败分类在准备层确定性完成，不要为了省事把所有失败都交给 LLM Healer；
   - 修改修复流程时保留 `heal_runs` 的预算、锁与验证状态机。
 

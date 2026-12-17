@@ -641,6 +641,40 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
     return reply.send(createReadStream(filePath));
   });
 
+  app.get(
+    "/v1/executions/:executionId/grounding/:caseKey/:pageIndex/asset",
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { executionId, caseKey, pageIndex } = request.params as {
+        executionId: string;
+        caseKey: string;
+        pageIndex: string;
+      };
+      const found = await findExecutionForUser(executionId, auth.user.id);
+      if (!found) return reply.code(404).send({ error: "not_found" });
+      const stats = (found.execution.stats ?? null) as Record<string, unknown> | null;
+      const grounding = stats?.grounding as
+        | Record<string, { pages?: Array<{ screenshotPath?: string | null }> }>
+        | undefined;
+      const entry = grounding?.[caseKey];
+      const index = Number(pageIndex);
+      const page =
+        Number.isInteger(index) && index >= 0 ? entry?.pages?.[index] : undefined;
+      const shotPath = page?.screenshotPath;
+      if (!shotPath) return reply.code(404).send({ error: "not_found" });
+      const root = fileURLToPath(new URL("../../../runner/midscene_run", import.meta.url));
+      const filePath = resolve(shotPath);
+      if (!filePath.startsWith(resolve(root))) {
+        return reply.code(403).send({ error: "forbidden" });
+      }
+      const info = await stat(filePath).catch(() => null);
+      if (!info?.isFile()) return reply.code(404).send({ error: "not_found" });
+      reply.header("Cache-Control", "private, max-age=60");
+      reply.type(imageContentType(filePath));
+      return reply.send(createReadStream(filePath));
+    },
+  );
+
   // Run-level triage entry used by the run page "让 Agent 看看" button.
   app.post(
     "/v1/executions/:executionId/heal",

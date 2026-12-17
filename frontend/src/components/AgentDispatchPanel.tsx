@@ -146,14 +146,15 @@ function toolIcon(name: string) {
   if (name === "bash") return <Terminal size={11} />;
   if (name === "workspace_sync") return <GitBranch size={11} />;
   if (name === "read_web_page") return <Compass size={11} />;
-  if (name === "propose_test_plan") return <ListTree size={11} />;
+  if (name === "create_test_cases" || name === "update_test_cases")
+    return <ListTree size={11} />;
   if (name === "save_test_code") return <Save size={11} />;
   if (name === "AskUserQuestion") return <MessageCircle size={11} />;
   if (name === "run_specialist" || name === "list_agents") return <GitBranch size={11} />;
   if (
     name.startsWith("get_") ||
-    name.includes("project_memory") ||
-    name === "get_run_context"
+    name.startsWith("list_") ||
+    name.includes("project_memory")
   )
     return <FileText size={11} />;
   if (name === "create_project" || name === "update_environment")

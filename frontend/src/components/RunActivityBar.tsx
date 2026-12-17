@@ -9,23 +9,20 @@ export default function RunActivityBar({
   cases,
   stats,
   executionStatus,
-  running,
   now,
 }: {
   cases: RunLoaderCase[];
   stats?: Record<string, unknown> | null;
   executionStatus?: string;
-  running: boolean;
   now: number;
 }) {
   const view = useMemo(
-    () => deriveRunActivityView(cases, stats, executionStatus, running, now),
-    [cases, stats, executionStatus, running, now],
+    () => deriveRunActivityView(cases, stats, executionStatus, now),
+    [cases, stats, executionStatus, now],
   );
   return (
     <div
       className="run-activity-bar"
-      data-tone={view.tone}
       role="status"
       aria-live="polite"
       data-testid="run-activity-bar"

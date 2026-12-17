@@ -128,24 +128,38 @@ assert(
   "orchestrator soul must delegate plan authoring to the planner specialist",
 );
 assert(
-  !defaultOrchestrator.tools.includes("propose_test_plan") &&
+  !defaultOrchestrator.tools.includes("create_test_cases") &&
+    !defaultOrchestrator.tools.includes("update_test_cases") &&
     !defaultOrchestrator.tools.includes("save_test_code"),
-  "orchestrator must not own plan/script authoring tools",
+  "orchestrator must not own case/script authoring tools",
 );
 assert(
   !defaultOrchestrator.soul.includes('run_specialist({agent:"healer"'),
   "orchestrator soul must not hardcode healer delegation",
 );
 assert(
-  DEFAULT_SPECIALIST_TOOLS.healer!.includes("propose_test_plan") &&
-    DEFAULT_SPECIALIST_TOOLS.healer!.includes("save_test_code"),
-  "healer must own plan and script revision tools",
+  DEFAULT_SPECIALIST_TOOLS.healer!.includes("update_test_cases") &&
+    DEFAULT_SPECIALIST_TOOLS.healer!.includes("save_test_code") &&
+    !DEFAULT_SPECIALIST_TOOLS.healer!.includes("create_test_cases"),
+  "healer must own case update and script revision tools, but not case creation",
+);
+assert(
+  DEFAULT_SPECIALIST_TOOLS.planner!.includes("create_test_cases") &&
+    DEFAULT_SPECIALIST_TOOLS.planner!.includes("update_test_cases"),
+  "planner must own create/update case proposal tools",
 );
 const splitContextTools = [
   "get_project_info",
   "get_environment_info",
   "get_repo_info",
-  "get_test_plan",
+  "list_test_cases",
+  "get_test_case",
+  "get_test_case_code",
+  "create_test_cases",
+  "update_test_cases",
+  "list_test_runs",
+  "get_test_run",
+  "get_test_case_result",
   "list_project_memory",
   "read_project_memory",
   "write_project_memory",
@@ -158,12 +172,20 @@ for (const name of splitContextTools) {
     `split context tool ${name} is missing from the catalog`,
   );
 }
-assert(
-  !AGENT_TOOL_NAMES.includes("get_project_context") &&
-    !AGENT_TOOL_NAMES.includes("write_project_context") &&
-    !AGENT_TOOL_NAMES.includes("propose_context_entry"),
-  "aggregate context tools must be removed after the split",
-);
+for (const removed of [
+  "get_project_context",
+  "write_project_context",
+  "propose_context_entry",
+  "get_test_plan",
+  "propose_test_plan",
+  "get_run_context",
+  "request_heal",
+]) {
+  assert(
+    !AGENT_TOOL_NAMES.includes(removed),
+    `legacy aggregate tool ${removed} must stay removed`,
+  );
+}
 assert(
   defaultOrchestrator.tools.includes("list_project_memory") &&
     defaultOrchestrator.tools.includes("read_project_memory") &&
@@ -265,7 +287,7 @@ for (const key of ALL_SKILL_KEYS) {
 }
 for (const key of ALL_SKILL_KEYS) {
   assert(
-    !/(propose_test_plan|get_project_info|get_environment_info|get_test_plan|list_project_memory|read_project_memory|write_project_memory|delete_project_memory|propose_project_memory|run_specialist|browser\(\{action)/.test(
+    !/(create_test_cases|update_test_cases|list_test_cases|get_test_case|get_project_info|get_environment_info|list_test_runs|get_test_run|list_project_memory|read_project_memory|write_project_memory|delete_project_memory|propose_project_memory|run_specialist|browser\(\{action)/.test(
       loadSkillText(key)!,
     ),
     `skill ${key} must not depend on platform tools`,

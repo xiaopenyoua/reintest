@@ -16,6 +16,9 @@ import "@xyflow/react/dist/style.css";
 import { authFetch } from "../keycloak";
 import RunPreparationLoader from "../components/RunPreparationLoader";
 import RunActivityBar from "../components/RunActivityBar";
+import RunGroundingMap, {
+  getGroundingEntries,
+} from "../components/RunGroundingMap";
 
 interface ExecutionRow {
   id: string;
@@ -570,7 +573,26 @@ export function RunMap({
     });
   };
 
+  const groundingView = useMemo(() => getGroundingEntries(stats), [stats]);
+
   if (!graph.order.length) {
+    if (running && groundingView) {
+      return (
+        <div
+          className="run-map run-map-flow run-grounding-map"
+          data-camera-state="focus"
+          data-testid="run-grounding-map"
+        >
+          <RunGroundingMap runId={runId} stats={stats} />
+          <RunActivityBar
+            cases={cases}
+            stats={stats}
+            executionStatus={executionStatus}
+            now={now}
+          />
+        </div>
+      );
+    }
     // The preparation loader covers the whole pre-evidence phase, including
     // cases that already started but have not produced page evidence yet.
     // As soon as the first evidence arrives (graph.order non-empty) the map
@@ -587,7 +609,6 @@ export function RunMap({
             cases={cases}
             stats={stats}
             executionStatus={executionStatus}
-            running={running}
             now={now}
           />
         </div>
@@ -721,13 +742,14 @@ export function RunMap({
           onState={setCameraState}
         />
       </ReactFlow>
-      <RunActivityBar
-        cases={cases}
-        stats={stats}
-        executionStatus={executionStatus}
-        running={running}
-        now={now}
-      />
+      {running && (
+        <RunActivityBar
+          cases={cases}
+          stats={stats}
+          executionStatus={executionStatus}
+          now={now}
+        />
+      )}
     </div>
   );
 }
