@@ -163,32 +163,33 @@ export const WORKSPACE_READ_TOOLS = [
 ];
 
 /**
- * Code exploration stays delegated to the discovery specialist: the
- * orchestrator keeps conversational tools and the unified browser tool, but
- * does not read the workspace itself. Context proposals are healer-only.
+ * The orchestrator is the conversational control plane: it owns project /
+ * environment / credential / plan-approval tools, but delegates plan authoring
+ * (propose_test_plan) and script authoring (save_test_code) to specialists.
+ * Workspace inspection and context proposals also stay with specialists.
  */
-const DISCOVERY_OWNED_TOOLS = new Set([
+const ORCHESTRATOR_EXCLUDED_TOOLS = new Set([
   ...WORKSPACE_TOOL_NAMES,
   "propose_context_entry",
+  "propose_test_plan",
+  "save_test_code",
 ]);
 
 /** Tools every orchestrator starts with. */
 export const DEFAULT_ORCHESTRATOR_TOOLS = AGENT_TOOL_NAMES.filter(
-  (name) => !DISCOVERY_OWNED_TOOLS.has(name),
+  (name) => !ORCHESTRATOR_EXCLUDED_TOOLS.has(name),
 );
 
 export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   discovery: [
     "browser",
     "get_project_context",
-    "update_environment",
     "write_project_context",
     ...WORKSPACE_TOOL_NAMES,
   ],
   planner: [
     "browser",
     "get_project_context",
-    "update_environment",
     "propose_test_plan",
     ...WORKSPACE_READ_TOOLS,
   ],
@@ -202,7 +203,6 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   healer: [
     "get_project_context",
     "get_run_context",
-    "update_environment",
     "propose_test_plan",
     "propose_context_entry",
     "browser",

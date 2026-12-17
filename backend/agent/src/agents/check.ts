@@ -7,6 +7,8 @@ import {
   DEFAULT_SPECIALIST_TOOLS,
   NATURAL_LANGUAGE_TEST_CASES,
   PLAYWRIGHT_PYTHON_TEST_SCRIPTS,
+  WEB_APP_EXPLORATION,
+  UI_REVIEW_CHECKLIST,
   skillsForAgentKey,
   type AgentSummary,
 } from "@reintest/shared";
@@ -95,6 +97,21 @@ assert(
     defaultOrchestrator.soul.includes("run_specialist({tasks"),
   "orchestrator soul is missing dynamic discovery/parallel delegation guidance",
 );
+assert(
+  defaultOrchestrator.soul.includes('run_specialist({agent:"planner"'),
+  "orchestrator soul must delegate plan authoring to the planner specialist",
+);
+assert(
+  !defaultOrchestrator.tools.includes("propose_test_plan") &&
+    !defaultOrchestrator.tools.includes("save_test_code"),
+  "orchestrator must not own plan/script authoring tools",
+);
+assert(
+  !DEFAULT_SPECIALIST_TOOLS.discovery!.includes("update_environment") &&
+    !DEFAULT_SPECIALIST_TOOLS.planner!.includes("update_environment") &&
+    !DEFAULT_SPECIALIST_TOOLS.healer!.includes("update_environment"),
+  "environment writes belong to the orchestrator only",
+);
 for (const specialist of defaultChildren) {
   const prompt = buildSystemPrompt({
     definition: specialist,
@@ -121,14 +138,28 @@ assert(
   loadSkillText(PLAYWRIGHT_PYTHON_TEST_SCRIPTS),
   "playwright-python-test-scripts skill failed to load",
 );
-for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS]) {
+assert(
+  loadSkillText(WEB_APP_EXPLORATION),
+  "web-app-exploration skill failed to load",
+);
+assert(
+  loadSkillText(UI_REVIEW_CHECKLIST),
+  "ui-review-checklist skill failed to load",
+);
+const ALL_SKILL_KEYS = [
+  NATURAL_LANGUAGE_TEST_CASES,
+  PLAYWRIGHT_PYTHON_TEST_SCRIPTS,
+  WEB_APP_EXPLORATION,
+  UI_REVIEW_CHECKLIST,
+];
+for (const key of ALL_SKILL_KEYS) {
   const text = loadSkillText(key)!;
   assert(
     !/\b(planner|generator|healer)\b/i.test(text),
     `skill ${key} must not name agent roles`,
   );
 }
-for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS]) {
+for (const key of ALL_SKILL_KEYS) {
   assert(
     !/(propose_test_plan|get_project_context|run_specialist|browser\(\{action)/.test(
       loadSkillText(key)!,
@@ -136,6 +167,11 @@ for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS])
     `skill ${key} must not depend on platform tools`,
   );
 }
+assert(
+  skillsForAgentKey("discovery").includes(WEB_APP_EXPLORATION) &&
+    skillsForAgentKey("discovery").includes(UI_REVIEW_CHECKLIST),
+  "discovery is missing exploration/UI review skills",
+);
 assert(
   skillsForAgentKey("planner").includes(NATURAL_LANGUAGE_TEST_CASES),
   "planner is missing the case-authoring skill",

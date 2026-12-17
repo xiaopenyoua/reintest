@@ -529,11 +529,17 @@ export function AgentDispatchPanel({
                     {run.depth === 0 ? "主 Agent" : "子 Agent"} · {run.role}
                   </span>
                   <em
-                    title={activeTool?.name ?? `${run.tools.length} 次工具`}
+                    title={[
+                      activeTool?.name ?? `${run.tools.length} 次工具`,
+                      ...(run.skills.length
+                        ? [`Skills: ${run.skills.join(", ")}`]
+                        : []),
+                    ].join(" · ")}
                   >
                     {activeTool
                       ? activeTool.name
                       : `${run.tools.length} 次工具 · ${formatDuration(runElapsed(run, now)) || "—"}`}
+                    {run.skills.length ? ` · ${run.skills.length} Skill` : ""}
                   </em>
                 </span>
               </button>
@@ -572,10 +578,26 @@ export function AgentDispatchPanel({
                   ? `/${selected.toolsConfigured.length}`
                   : ""}
               </span>
+              <span title={selected.skills.join("、") || "未绑定 Skill"}>
+                SKILLS {selected.skills.length}
+              </span>
               <span>
                 TIME {formatDuration(runElapsed(selected, now)) || "—"}
               </span>
             </div>
+
+            {selected.skills.length > 0 && (
+              <div className="dd-skills">
+                <span className="dd-block-label">SKILLS</span>
+                <div className="dd-skill-list">
+                  {selected.skills.map((skill) => (
+                    <span className="dd-skill-chip" key={skill}>
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {selected.task && (
               <div className="dd-block">

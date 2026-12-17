@@ -53,6 +53,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     model: input.definition.model,
     version: input.definition.version,
     tools: input.definition.tools,
+    skills: input.definition.skills,
     parentRunId: input.parentRunId,
     depth,
     task: taskPreview,

@@ -10,6 +10,8 @@ export interface AgentSkillInfo {
 export const PLAYWRIGHT_PYTHON_TEST_SCRIPTS =
   "playwright-python-test-scripts";
 export const NATURAL_LANGUAGE_TEST_CASES = "natural-language-test-cases";
+export const WEB_APP_EXPLORATION = "web-app-exploration";
+export const UI_REVIEW_CHECKLIST = "ui-review-checklist";
 
 /**
  * Skill metadata shown in the Agent settings UI. The skill itself is a
@@ -30,10 +32,25 @@ export const AGENT_SKILL_CATALOG: AgentSkillInfo[] = [
       "把测试计划步骤写成 pytest + sync Playwright 脚本：语义定位器、步骤锚点、可重试断言、凭据走环境变量，并在修复时保持断言强度。",
     location: "backend/agent/skills/playwright-python-test-scripts",
   },
+  {
+    key: WEB_APP_EXPLORATION,
+    name: "Web 应用勘察",
+    description:
+      "用真实浏览器与代码仓建立可验证的项目知识：范围控制、路由/表单/鉴权/权限/异常证据、清理测试数据与结构化上下文写入。",
+    location: "backend/agent/skills/web-app-exploration",
+  },
+  {
+    key: UI_REVIEW_CHECKLIST,
+    name: "UI 审查清单",
+    description:
+      "只读的界面与可访问性审查清单：语义结构、视觉一致性、交互状态、本地化与可访问性风险，要求逐条给出证据与未验证项。",
+    location: "backend/agent/skills/ui-review-checklist",
+  },
 ];
 
 /** Which skills the runtime currently injects for each built-in agent key. */
 const SKILL_KEYS_BY_AGENT: Record<string, string[]> = {
+  discovery: [WEB_APP_EXPLORATION, UI_REVIEW_CHECKLIST],
   planner: [NATURAL_LANGUAGE_TEST_CASES],
   generator: [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
   healer: [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS],

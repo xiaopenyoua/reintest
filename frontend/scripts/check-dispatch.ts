@@ -61,6 +61,7 @@ const modern = parseDispatch([
     agentName: "Planner · 计划",
     role: "planner",
     runtime: "pi",
+    skills: ["natural-language-test-cases"],
     parentRunId: "main",
     depth: 1,
     task: "生成计划",
@@ -99,6 +100,11 @@ assert(modern.runs.get("child")?.status === "done", "child should be done");
 assert(modern.runs.get("child")?.parentRunId === "main", "child parent");
 assert(modern.runs.get("main")?.tools.length === 2, "main tools");
 assert(modern.runs.get("child")?.tools.length === 1, "child tools");
+assert(
+  modern.runs.get("child")?.skills[0] === "natural-language-test-cases",
+  "child skills",
+);
+assert(modern.runs.get("main")?.skills.length === 0, "main skills default empty");
 
 const legacy = parseDispatch([
   event("run_started", { text: "旧会话" }, 0),

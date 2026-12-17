@@ -23,6 +23,7 @@ export interface DispatchRun {
   model?: string;
   version?: number;
   toolsConfigured: string[];
+  skills: string[];
   parentRunId: string | null;
   depth: number;
   status: RunStatus;
@@ -81,6 +82,7 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
           model: undefined,
           version: undefined,
           toolsConfigured: [],
+          skills: [],
           parentRunId: null,
           depth: 0,
           status: "running",
@@ -103,6 +105,9 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
           typeof payload.version === "number" ? payload.version : undefined,
         toolsConfigured: Array.isArray(payload.tools)
           ? payload.tools.filter((tool): tool is string => typeof tool === "string")
+          : [],
+        skills: Array.isArray(payload.skills)
+          ? payload.skills.filter((skill): skill is string => typeof skill === "string")
           : [],
         parentRunId:
           typeof payload.parentRunId === "string" ? payload.parentRunId : null,
@@ -151,6 +156,7 @@ export function parseDispatch(events: SessionEvent[]): ParsedDispatch {
           model: undefined,
           version: undefined,
           toolsConfigured: [],
+          skills: [],
           status: "running",
           task,
           startedAt: event.createdAt,
