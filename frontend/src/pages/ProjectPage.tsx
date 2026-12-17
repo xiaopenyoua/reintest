@@ -80,7 +80,6 @@ import {
   type ExecutionDetail,
 } from "./RunsPage";
 import {
-  pendingTitle,
   readQuestions,
   readQuestionsFromArgs,
   toOverrides,
@@ -165,6 +164,7 @@ interface OptimisticSend {
   attachments: ComposerAttachment[];
   repo?: string | null;
   status: "sending" | "sent" | "failed";
+  baseSeq: number;
 }
 
 interface SetupPanelProps {
@@ -6817,48 +6817,6 @@ interface TranscriptNotice {
   label?: string;
 }
 
-function PendingWaitingBlock({ pending }: { pending: PendingActionSummary }) {
-  const isQuestion = pending.kind === "question";
-  const isSecret = pending.kind === "secret";
-  const questionCount = isQuestion ? readQuestions(pending).length : 0;
-  return (
-    <div className="waiting-card">
-      <div className="waiting-head">
-        <span className="waiting-icon">◷</span>
-        <strong>等待你 · 1 步</strong>
-        <ChevronDown size={14} />
-      </div>
-      <div className="waiting-inner">
-        <details open>
-          <summary>
-            {isQuestion
-              ? `正在询问你 ${questionCount} 个问题`
-              : pendingTitle(pending)}
-            <ChevronDown size={14} />
-          </summary>
-          <div className="task-line">
-            {isQuestion
-              ? "等待你的回答"
-              : isSecret
-                ? "等待你在安全卡片中输入凭据"
-                : "等待你的确认"}
-          </div>
-        </details>
-      </div>
-      <div className="waiting-ok">
-        <span className="ok-icon">✓</span>
-        <div>
-          <strong>
-            {isQuestion ? "等待你的回答" : isSecret ? "等待你输入凭据" : "准备就绪"}
-          </strong>
-          <div className="muted small">上方卡片正在等待你的决定。</div>
-        </div>
-        <ChevronDown size={14} />
-      </div>
-    </div>
-  );
-}
-
 interface ToolStepView {
   id: string;
   name: string;
@@ -6873,7 +6831,17 @@ const TOOL_TITLES: Record<string, string> = {
   browser: "浏览器",
   read_web_page: "读取网页",
   create_project: "创建项目",
+  update_environment: "更新测试环境",
+  request_secret: "收集测试凭据",
+  AskUserQuestion: "询问用户",
+  get_project_context: "读取项目上下文",
+  get_run_context: "读取运行上下文",
+  request_heal: "准备修复任务",
   propose_test_plan: "生成测试计划",
+  save_test_code: "保存测试脚本",
+  write_project_context: "更新项目上下文",
+  propose_context_entry: "提交上下文建议",
+  echo: "回声测试",
   run_specialist: "调用子 Agent",
   list_agents: "查看子 Agent 列表",
   control_panel: "切换右侧面板",
@@ -6958,7 +6926,7 @@ function StepRow({
       <div className="agent-step-row">
         <StepIcon status={status} />
         <span className="agent-step-title">{title}</span>
-        {meta && <span className="agent-step-url">{meta}</span>}
+        {meta && <span className="agent-step-url" title={meta}>{meta}</span>}
         {note && <span className="agent-step-note">{note}</span>}
       </div>
     );
@@ -6968,7 +6936,7 @@ function StepRow({
       <summary className="agent-step-row">
         <StepIcon status={status} />
         <span className="agent-step-title">{title}</span>
-        {meta && <span className="agent-step-url">{meta}</span>}
+        {meta && <span className="agent-step-url" title={meta}>{meta}</span>}
         <ChevronDown size={12} className="agent-step-chevron" />
       </summary>
       <pre className="agent-step-detail">{body}</pre>
@@ -7038,7 +7006,7 @@ function AgentStepsCard({
             ? `执行中 · ${activeStep.title} … ${elapsed}s · ${total} 步`
             : `执行中 · ${total} 步`
       }${progress ? ` · ${progress}` : ""}`
-    : `${lastFailed ? "已完成（最后一步未成功）" : "已完成"} ${total} 步`;
+    : `${lastFailed ? "已完成（最后一步未成功）" : "已完成"} ${total} 步${progress ? ` · ${progress}` : ""}`;
 
   return (
     <div className="agent-steps">
@@ -7065,7 +7033,7 @@ function AgentStepsCard({
       {open && (
         <div className="agent-steps-body">
           {steps.length > 0 && (
-            <details className="agent-group">
+            <details className="agent-group" open>
               <summary>
                 <span className="agent-group-label">{steps.length} 个其他步骤</span>
                 <ChevronDown size={13} />
@@ -7086,7 +7054,7 @@ function AgentStepsCard({
           )}
 
           {browserSteps.length > 0 && (
-            <details className="agent-group">
+            <details className="agent-group" open>
               <summary>
                 <span className="agent-group-label">
                   浏览器 · {browserSteps.length} 个浏览器步骤
@@ -7094,16 +7062,21 @@ function AgentStepsCard({
                 <ChevronDown size={13} />
               </summary>
               <div className="agent-step-list">
-                {browserSteps.map((step) => (
-                  <StepRow
-                    key={step.id}
-                    status={step.status}
-                    title={step.title}
-                    meta={step.pageUrl ? pathOf(step.pageUrl) : undefined}
-                    detail={step.detail ?? step.error}
-                    note={step.status === "error" ? "未成功，Agent 继续执行" : undefined}
-                  />
-                ))}
+                {browserSteps.map((step) => {
+                  const path = step.pageUrl ? pathOf(step.pageUrl) : undefined;
+                  // "打开 http://host/path" already shows the path in its title.
+                  const meta = path && !step.title.includes(path) ? path : undefined;
+                  return (
+                    <StepRow
+                      key={step.id}
+                      status={step.status}
+                      title={step.title}
+                      meta={meta}
+                      detail={step.detail ?? step.error}
+                      note={step.status === "error" ? "未成功，Agent 继续执行" : undefined}
+                    />
+                  );
+                })}
               </div>
             </details>
           )}
@@ -7160,27 +7133,52 @@ function CreatedProjectCard({ name, baseUrl }: { name: string; baseUrl?: string 
   );
 }
 
-interface TranscriptTurn {
-  key: number;
-  events: SessionEvent[];
+function formatEventTime(createdAt: string | undefined): string | null {
+  if (!createdAt) return null;
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 }
 
-function groupTurns(events: SessionEvent[]): TranscriptTurn[] {
-  const turns: TranscriptTurn[] = [];
-  let current: TranscriptTurn | null = null;
-  for (const event of events) {
-    if (!current || event.type === "user_message" || event.type === "run_started") {
-      current = { key: turns.length + 1, events: [] };
-      turns.push(current);
+function assistantMessageRole(event: SessionEvent): string | undefined {
+  return (event.payload.message as { role?: string } | undefined)?.role;
+}
+
+// Hide an optimistic bubble once a matching user_message event has arrived.
+// Match by occurrence (after the send's baseline seq) instead of by text alone,
+// so sending the same text twice does not hide the second bubble early.
+function visibleOptimisticMessages(
+  optimistic: OptimisticSend[],
+  events: SessionEvent[],
+): OptimisticSend[] {
+  const userMessages = events.filter((event) => event.type === "user_message");
+  const matchedSeqs = new Set<number>();
+  const visible: OptimisticSend[] = [];
+  for (const item of optimistic) {
+    if (item.status === "failed") {
+      visible.push(item);
+      continue;
     }
-    current.events.push(event);
+    const match = userMessages.find(
+      (event) =>
+        event.seq > item.baseSeq &&
+        !matchedSeqs.has(event.seq) &&
+        textFromEvent(event) === item.fullText,
+    );
+    if (match) matchedSeqs.add(match.seq);
+    else visible.push(item);
   }
-  return turns;
+  return visible;
 }
 
 function RealTranscript({
   events,
   pending,
+  running,
   notices,
   optimistic,
   onRetry,
@@ -7188,6 +7186,7 @@ function RealTranscript({
 }: {
   events: SessionEvent[];
   pending: PendingActionSummary | null;
+  running: boolean;
   notices: TranscriptNotice[];
   optimistic: OptimisticSend[];
   onRetry: (item: OptimisticSend) => void;
@@ -7211,31 +7210,89 @@ function RealTranscript({
     }
   }, [events.length, notices.length, optimistic.length, atBottom]);
 
-  const seenUserTexts = new Set(
-    events.filter((event) => event.type === "user_message").map(textFromEvent),
-  );
-  const visibleOptimistic = optimistic.filter(
-    (item) => item.status === "failed" || !seenUserTexts.has(item.fullText),
-  );
+  const visibleOptimistic = visibleOptimisticMessages(optimistic, events);
 
   if (!events.length && !pending && notices.length === 0 && visibleOptimistic.length === 0) {
-    return <div className="transcript real"><div className="empty-panel">会话已开始，等待 Agent……</div></div>;
+    return (
+      <div className="transcript real" role="log" aria-live="polite" aria-label="会话消息">
+        <div className="empty-panel">会话已开始，等待 Agent……</div>
+      </div>
+    );
   }
-  const turns = groupTurns(events);
-  const turnBySeq = new Map<number, number>();
-  const turnData = new Map<number, { browserSteps: BrowserStepView[]; steps: ToolStepView[] }>();
-  for (const turn of turns) {
-    for (const event of turn.events) turnBySeq.set(event.seq, turn.key);
-    turnData.set(turn.key, {
-      browserSteps: explorationData(turn.events).steps,
-      steps: collectToolSteps(turn.events),
-    });
+  // Split tool/browser traffic into blocks between visible assistant messages
+  // so each steps card sits next to the message it actually belongs to.
+  const stepsCards = new Map<
+    number,
+    { browserSteps: BrowserStepView[]; steps: ToolStepView[] }
+  >();
+  let stepsBlock: SessionEvent[] = [];
+  let stepsBlockStart: number | null = null;
+  const flushStepsBlock = () => {
+    if (stepsBlockStart !== null && stepsBlock.length) {
+      const data = {
+        browserSteps: explorationData(stepsBlock).steps,
+        steps: collectToolSteps(stepsBlock),
+      };
+      if (data.browserSteps.length || data.steps.length) {
+        stepsCards.set(stepsBlockStart, data);
+      }
+    }
+    stepsBlock = [];
+    stepsBlockStart = null;
+  };
+  for (const event of events) {
+    if (
+      event.type === "browser_step" ||
+      event.type === "tool_start" ||
+      event.type === "tool_end"
+    ) {
+      if (stepsBlockStart === null) stepsBlockStart = event.seq;
+      stepsBlock.push(event);
+      continue;
+    }
+    if (
+      event.type === "user_message" ||
+      event.type === "pending_result" ||
+      event.type === "run_started" ||
+      event.type === "run_finished" ||
+      (event.type === "message" &&
+        assistantMessageRole(event) === "assistant" &&
+        Boolean(textFromEvent(event)))
+    ) {
+      flushStepsBlock();
+    }
   }
-  const lastTurnKey = turns.at(-1)?.key;
-  const renderedTurns = new Set<number>();
+  flushStepsBlock();
+  const lastStepsCardSeq = [...stepsCards.keys()].at(-1);
+  // Keep every assistant message as its own bubble so each one keeps its real
+  // timestamp; only mark the later ones in a run as continuations so the role
+  // label is not repeated.
+  const assistantContinuationSeqs = new Set<number>();
+  let previousAssistantSeq: number | null = null;
+  for (const event of events) {
+    if (event.type === "message" && assistantMessageRole(event) === "assistant") {
+      if (textFromEvent(event)) {
+        if (previousAssistantSeq !== null) assistantContinuationSeqs.add(event.seq);
+        previousAssistantSeq = event.seq;
+        continue;
+      }
+    }
+    if (
+      event.type === "user_message" ||
+      event.type === "pending_result" ||
+      event.type === "run_started" ||
+      event.type === "run_finished"
+    ) {
+      previousAssistantSeq = null;
+    }
+  }
   return (
     <div
       className="transcript real"
+      role="log"
+      aria-live="polite"
+      aria-relevant="additions"
+      aria-label="会话消息"
       ref={scrollRef}
       onScroll={(event) => {
         const node = event.currentTarget;
@@ -7249,44 +7306,54 @@ function RealTranscript({
           event.type === "tool_start" ||
           event.type === "tool_end"
         ) {
-          const turnKey = turnBySeq.get(event.seq);
-          if (turnKey === undefined || renderedTurns.has(turnKey)) return null;
-          const data = turnData.get(turnKey);
-          if (!data || (!data.browserSteps.length && !data.steps.length)) return null;
-          renderedTurns.add(turnKey);
+          const data = stepsCards.get(event.seq);
+          if (!data) return null;
           return (
             <AgentStepsCard
-              key={`agent-steps-${turnKey}`}
+              key={`agent-steps-${event.seq}`}
               browserSteps={data.browserSteps}
               steps={data.steps}
-              waiting={Boolean(pending) && turnKey === lastTurnKey}
+              waiting={Boolean(pending) && event.seq === lastStepsCardSeq}
               onViewBrowser={onViewBrowser}
             />
           );
         }
         if (event.type === "user_message") {
+          const time = formatEventTime(event.createdAt);
           return (
             <div key={event.seq} className="msg msg-user">
-              <div className="msg-role">你</div>
+              <div className="msg-role">
+                <span>你</span>
+                {time && <span className="msg-time">{time}</span>}
+              </div>
               <div className="msg-body">{textFromEvent(event)}</div>
             </div>
           );
         }
         if (event.type === "message") {
           const text = textFromEvent(event);
-          const role = (event.payload.message as { role?: string } | undefined)?.role;
+          const role = assistantMessageRole(event);
           if (!text || role !== "assistant") return null;
+          const time = formatEventTime(event.createdAt);
+          const continuation = assistantContinuationSeqs.has(event.seq);
           return (
-            <div key={event.seq} className={`msg ${role === "assistant" ? "msg-assistant" : "msg-user"}`}>
-              <div className="msg-role">{role === "assistant" ? "Reintest" : "你"}</div>
+            <div
+              key={event.seq}
+              className={`msg msg-assistant${continuation ? " msg-continuation" : ""}`}
+            >
+              <div className="msg-role">
+                {!continuation && <span>Reintest</span>}
+                {time && <span className="msg-time">{time}</span>}
+              </div>
               <div className="msg-body">
-                {role === "assistant" ? <MarkdownText text={text} /> : text}
+                <MarkdownText text={text} />
               </div>
             </div>
           );
         }
         if (event.type === "pending_result") {
           const decision = String(event.payload.decision ?? "");
+          const time = formatEventTime(event.createdAt);
           const result = event.payload.result as
             | {
                 answers?: Record<string, string | string[]>;
@@ -7300,27 +7367,38 @@ function RealTranscript({
             const questions = readQuestionsFromArgs(event.payload.questions);
             if (!questions.length) return null;
             return (
-              <AnsweredCard
-                key={event.seq}
-                questions={questions}
-                answers={result?.answers ?? {}}
-                freeText={result?.freeText ?? {}}
-              />
+              <div key={event.seq} className="transcript-result">
+                <div className="msg-role">
+                  <span>你的回答</span>
+                  {time && <span className="msg-time">{time}</span>}
+                </div>
+                <AnsweredCard
+                  questions={questions}
+                  answers={result?.answers ?? {}}
+                  freeText={result?.freeText ?? {}}
+                />
+              </div>
             );
           }
           if (decision === "confirmed") {
             if (event.payload.toolName === "request_secret") {
               return (
-                <div key={event.seq} className="created-card">
-                  <span className="created-icon">✦</span>
-                  <div className="created-body">
-                    <strong>凭据已加密保存</strong>
-                    {result?.username && (
-                      <span>
-                        {result.username}
-                        {result.passwordLast4 ? ` · ••••${result.passwordLast4}` : ""}
-                      </span>
-                    )}
+                <div key={event.seq} className="transcript-result">
+                  <div className="msg-role">
+                    <span>你的确认</span>
+                    {time && <span className="msg-time">{time}</span>}
+                  </div>
+                  <div className="created-card">
+                    <span className="created-icon">✦</span>
+                    <div className="created-body">
+                      <strong>凭据已加密保存</strong>
+                      {result?.username && (
+                        <span>
+                          {result.username}
+                          {result.passwordLast4 ? ` · ••••${result.passwordLast4}` : ""}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -7329,11 +7407,31 @@ function RealTranscript({
             const name = typeof applied.name === "string" ? applied.name : "";
             if (!name) return null;
             return (
-              <CreatedProjectCard
-                key={event.seq}
-                name={name}
-                baseUrl={typeof applied.baseUrl === "string" ? applied.baseUrl : undefined}
-              />
+              <div key={event.seq} className="transcript-result">
+                <div className="msg-role">
+                  <span>你的确认</span>
+                  {time && <span className="msg-time">{time}</span>}
+                </div>
+                <CreatedProjectCard
+                  name={name}
+                  baseUrl={typeof applied.baseUrl === "string" ? applied.baseUrl : undefined}
+                />
+              </div>
+            );
+          }
+          if (decision === "rejected") {
+            const reason =
+              typeof event.payload.reason === "string" ? event.payload.reason.trim() : "";
+            return (
+              <div key={event.seq} className="transcript-result">
+                <div className="msg-role">
+                  <span>你的决定</span>
+                  {time && <span className="msg-time">{time}</span>}
+                </div>
+                <div className="run-stopped-card">
+                  {reason ? `已拒绝该操作：${reason}` : "已拒绝该操作"}
+                </div>
+              </div>
             );
           }
           return null;
@@ -7345,6 +7443,13 @@ function RealTranscript({
               <div key={event.seq} className="run-error-card">
                 <strong>Agent 运行出错</strong>
                 <span>{String(event.payload.error ?? "未知错误")}</span>
+              </div>
+            );
+          }
+          if (event.payload.stopReason === "aborted") {
+            return (
+              <div key={event.seq} className="run-stopped-card">
+                已停止本次运行
               </div>
             );
           }
@@ -7386,7 +7491,21 @@ function RealTranscript({
           )}
         </div>
       ))}
-      {pending && <PendingWaitingBlock pending={pending} />}
+      {running && !pending && (
+        <div className="msg msg-assistant msg-typing">
+          <div className="msg-role">
+            <span>Reintest</span>
+          </div>
+          <div className="msg-body">
+            <span className="typing-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span>正在处理…</span>
+          </div>
+        </div>
+      )}
       {!atBottom && (
         <button
           type="button"
@@ -7888,10 +8007,11 @@ export function ProjectPage({
   ) => {
     const fullText = withAttachments(raw, attachments, repo);
     const optimisticId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const baseSeq = events.reduce((max, event) => Math.max(max, event.seq), 0);
     if (isRealSession) {
       setOptimisticSends((previous) => [
         ...previous,
-        { id: optimisticId, raw, fullText, attachments, repo, status: "sending" },
+        { id: optimisticId, raw, fullText, attachments, repo, status: "sending", baseSeq },
       ]);
     }
     let ok = false;
@@ -7965,14 +8085,17 @@ export function ProjectPage({
 
   useEffect(() => {
     if (!optimisticSends.length) return;
-    const seen = new Set(
-      events.filter((event) => event.type === "user_message").map(textFromEvent),
-    );
     setOptimisticSends((previous) => {
-      const next = previous.filter(
-        (item) => item.status === "failed" || !seen.has(item.fullText),
+      const next = visibleOptimisticMessages(previous, events);
+      if (next.length === previous.length) return previous;
+      // Keep still-pending items from matching events that already arrived
+      // (including those just consumed by the removed optimistic bubbles).
+      const maxSeq = events.reduce((max, event) => Math.max(max, event.seq), 0);
+      return next.map((item) =>
+        item.status === "failed"
+          ? item
+          : { ...item, baseSeq: Math.max(item.baseSeq, maxSeq) },
       );
-      return next.length === previous.length ? previous : next;
     });
   }, [events, optimisticSends.length]);
   const isRunning = useMemo(() => {
@@ -8745,6 +8868,7 @@ export function ProjectPage({
               <RealTranscript
                 events={events}
                 pending={activePending}
+                running={isRunning}
                 notices={notices}
                 optimistic={optimisticSends}
                 onRetry={(item) =>

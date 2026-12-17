@@ -34,6 +34,57 @@ export interface CodegenStage {
   detail?: string;
 }
 
+export type CodegenPhase =
+  | "queued"
+  | "grounding"
+  | "writing"
+  | "saving"
+  | "verifying"
+  | "repairing"
+  | "reverifying"
+  | "ready"
+  | "failed";
+
+export interface CodegenAgentMeta {
+  system: "execution";
+  orchestrator: {
+    key: string;
+    name: string;
+    model: string | null;
+  };
+  generator: {
+    key: string;
+    name: string;
+    model: string | null;
+    skills: string[];
+  };
+  concurrency: number;
+}
+
+export interface CodegenProgressUpdate {
+  status?: "running" | "done" | "reused" | "error";
+  phase?: CodegenPhase;
+  attempt?: number;
+  maxAttempts?: number;
+  currentStage?: string;
+  stages?: CodegenStage[];
+  model?: string | null;
+  chars?: number;
+  error?: string | null;
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+}
+
+export interface CodegenHooks {
+  onAgentMeta?: (meta: CodegenAgentMeta) => Promise<void> | void;
+  onCaseStart?: (caseKey: string) => Promise<void> | void;
+  onCaseProgress?: (
+    caseKey: string,
+    update: CodegenProgressUpdate,
+  ) => Promise<void> | void;
+}
+
 export interface CodegenGroupResult {
   caseKey: string;
   ok: boolean;
@@ -308,7 +359,7 @@ export async function generateScriptsForGroup(
     force?: boolean;
     environmentId?: string | null;
   },
-  hooks?: { onCaseStart?: (caseKey: string) => Promise<void> | void },
+  hooks?: CodegenHooks,
 ): Promise<CodegenGroupResult[]> {
   const agents = await loadWorkspaceAgents(input.workspaceId);
   const generator = agents.find(
@@ -339,6 +390,28 @@ export async function generateScriptsForGroup(
     1,
     Math.min(4, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 3),
   );
+  const model =
+    generator.model ??
+    executor?.model ??
+    process.env.LLM_MODEL ??
+    null;
+  await Promise.resolve(
+    hooks?.onAgentMeta?.({
+      system: "execution",
+      orchestrator: {
+        key: executor?.key ?? "executor",
+        name: executor?.name ?? "Execution Agent",
+        model: executor?.model ?? model,
+      },
+      generator: {
+        key: generator.key,
+        name: generator.name,
+        model,
+        skills: Array.isArray(generator.skills) ? generator.skills : [],
+      },
+      concurrency: limit,
+    }),
+  ).catch(() => undefined);
   const results: CodegenGroupResult[] = [];
   let cursor = 0;
   const worker = async () => {
@@ -351,9 +424,58 @@ export async function generateScriptsForGroup(
         results.push({ caseKey, ok: false, error: "test case not found" });
         continue;
       }
-      await Promise.resolve(hooks?.onCaseStart?.(caseKey)).catch(() => undefined);
       const caseStarted = Date.now();
+      const startedAtIso = new Date(caseStarted).toISOString();
       const stages: CodegenStage[] = [];
+      const maxAttempts = 2;
+      let attemptUsed = 0;
+      const snapshotStages = () => stages.map((stage) => ({ ...stage }));
+      const report = async (update: CodegenProgressUpdate) => {
+        await Promise.resolve(
+          hooks?.onCaseProgress?.(caseKey, {
+            startedAt: startedAtIso,
+            model,
+            attempt: attemptUsed,
+            maxAttempts,
+            stages: snapshotStages(),
+            ...update,
+          }),
+        ).catch(() => undefined);
+      };
+      const startStage = async (
+        stage: CodegenStage,
+        phase: CodegenPhase,
+        currentStage = stage.label,
+      ) => {
+        stages.push(stage);
+        await report({
+          status: "running",
+          phase,
+          currentStage,
+          stages: snapshotStages(),
+        });
+        return stage;
+      };
+      const finishStage = async (
+        stage: CodegenStage,
+        patch: Partial<CodegenStage>,
+        phase: CodegenPhase,
+        currentStage = stage.label,
+      ) => {
+        Object.assign(stage, patch);
+        await report({
+          status: "running",
+          phase,
+          currentStage,
+          stages: snapshotStages(),
+        });
+      };
+      await Promise.resolve(hooks?.onCaseStart?.(caseKey)).catch(() => undefined);
+      await report({
+        status: "running",
+        phase: "queued",
+        currentStage: "准备处理",
+      });
       const currentHash = caseSemanticHash({
         title: item.title,
         description: item.goal,
@@ -371,6 +493,11 @@ export async function generateScriptsForGroup(
         // Natural-language definition unchanged: reuse the compiled script.
         // Do not open the app or call the model just to re-ground it.
         stages.push({ key: "reuse", label: "复用已有脚本", status: "ok" });
+        await report({
+          status: "running",
+          phase: "ready",
+          currentStage: "复用已有脚本",
+        });
         result = { caseKey, ok: true, chars: 0, reused: true };
       } else {
         if (credentials) {
@@ -379,21 +506,27 @@ export async function generateScriptsForGroup(
             ...(item.observed?.touches ?? []).map((touch) => touch.pageUrl),
           ].filter((url): url is string => Boolean(url));
           const groundingStarted = Date.now();
+          const groundingStage = await startStage(
+            { key: "grounding", label: "页面取证", status: "running" },
+            "grounding",
+          );
           grounding = await groundCasePages({
             credentials,
             steps: item.steps,
             observedUrls,
             needsLoggedOut,
           }).catch(() => "");
-          stages.push({
-            key: "grounding",
-            label: "页面取证",
-            status: grounding ? "ok" : "skipped",
-            durationMs: Date.now() - groundingStarted,
-            detail: grounding
-              ? `${grounding.length} 字符页面证据`
-              : "未取得页面证据",
-          });
+          await finishStage(
+            groundingStage,
+            {
+              status: grounding ? "ok" : "skipped",
+              durationMs: Date.now() - groundingStarted,
+              detail: grounding
+                ? `${grounding.length} 字符页面证据`
+                : "未取得页面证据",
+            },
+            "grounding",
+          );
           console.log(
             `[codegen] grounding ${caseKey} chars=${grounding.length}`,
           );
@@ -404,7 +537,17 @@ export async function generateScriptsForGroup(
             status: "skipped",
             detail: "没有测试账号",
           });
+          await report({
+            status: "running",
+            phase: "grounding",
+            currentStage: "跳过页面取证",
+          });
         }
+        const generateStage = await startStage(
+          { key: "generate", label: "模型生成脚本", status: "running" },
+          "writing",
+          "写代码",
+        );
         const written = await writeScript({
           item,
           soul: generator.soul,
@@ -415,15 +558,18 @@ export async function generateScriptsForGroup(
           grounding,
           projectMemory,
         });
-        stages.push({
-          key: "generate",
-          label: "模型生成脚本",
-          status: written.ok ? "ok" : "error",
-          durationMs: written.durationMs,
-          detail: truncate(
-            written.ok ? `${written.attempts ?? 1} 次模型调用` : written.error,
-          ),
-        });
+        await finishStage(
+          generateStage,
+          {
+            status: written.ok ? "ok" : "error",
+            durationMs: written.durationMs,
+            detail: truncate(
+              written.ok ? `${written.attempts ?? 1} 次模型调用` : written.error,
+            ),
+          },
+          "writing",
+          written.ok ? "写代码完成" : "写代码失败",
+        );
         if (!written.ok || !written.code) {
           result = {
             caseKey,
@@ -432,19 +578,25 @@ export async function generateScriptsForGroup(
           };
         } else {
           const persistStarted = Date.now();
+          const persistStage = await startStage(
+            { key: "persist", label: "保存脚本", status: "running" },
+            "saving",
+          );
           const saved = await persistGeneratedCode({
             workspaceId: input.workspaceId,
             projectId: input.projectId,
             caseKey,
             code: written.code,
           });
-          stages.push({
-            key: "persist",
-            label: "保存脚本",
-            status: saved.ok ? "ok" : "error",
-            durationMs: Date.now() - persistStarted,
-            detail: saved.ok ? undefined : truncate(saved.error),
-          });
+          await finishStage(
+            persistStage,
+            {
+              status: saved.ok ? "ok" : "error",
+              durationMs: Date.now() - persistStarted,
+              detail: saved.ok ? undefined : truncate(saved.error),
+            },
+            "saving",
+          );
           result = saved.ok
             ? { caseKey, ok: true, chars: written.code.length }
             : { caseKey, ok: false, error: saved.error };
@@ -464,35 +616,72 @@ export async function generateScriptsForGroup(
               output: error instanceof Error ? error.message : String(error),
             }));
           const verifyStarted = Date.now();
+          const verifyStage = await startStage(
+            { key: "verify", label: "实跑校验", status: "running" },
+            "verifying",
+            "验证脚本",
+          );
           let verdict = await check();
-          stages.push({
-            key: "verify",
-            label: "实跑校验",
-            status: verdict.ok ? "ok" : "error",
-            durationMs: Date.now() - verifyStarted,
-            detail: verdict.ok ? undefined : truncate(verdict.output),
-          });
+          await finishStage(
+            verifyStage,
+            {
+              status: verdict.ok ? "ok" : "error",
+              durationMs: Date.now() - verifyStarted,
+              detail: verdict.ok ? undefined : truncate(verdict.output),
+            },
+            "verifying",
+            verdict.ok ? "验证通过" : "验证失败",
+          );
           console.log(`[codegen] verify ${caseKey} ok=${verdict.ok}`);
-          for (let attempt = 0; !verdict.ok && attempt < 2; attempt += 1) {
+          for (let attempt = 0; !verdict.ok && attempt < maxAttempts; attempt += 1) {
+            const repairNumber = attempt + 1;
+            attemptUsed = repairNumber;
+            await report({
+              status: "running",
+              phase: "repairing",
+              attempt: repairNumber,
+              currentStage: `准备修复 #${repairNumber}`,
+            });
             if (!grounding && credentials) {
               const observedUrls = [
                 ...(item.observed?.steps ?? []).map((step) => step.pageUrl),
                 ...(item.observed?.touches ?? []).map((touch) => touch.pageUrl),
               ].filter((url): url is string => Boolean(url));
               const groundingStarted = Date.now();
+              const regroundStage = await startStage(
+                {
+                  key: `reground-${repairNumber}`,
+                  label: `补充页面取证 #${repairNumber}`,
+                  status: "running",
+                },
+                "grounding",
+                `补充页面取证 #${repairNumber}`,
+              );
               grounding = await groundCasePages({
                 credentials,
                 steps: item.steps,
                 observedUrls,
                 needsLoggedOut,
               }).catch(() => "");
-              stages.push({
-                key: `reground-${attempt + 1}`,
-                label: `补充页面取证 #${attempt + 1}`,
-                status: grounding ? "ok" : "skipped",
-                durationMs: Date.now() - groundingStarted,
-              });
+              await finishStage(
+                regroundStage,
+                {
+                  status: grounding ? "ok" : "skipped",
+                  durationMs: Date.now() - groundingStarted,
+                },
+                "grounding",
+                `补充页面取证 #${repairNumber}`,
+              );
             }
+            const repairStage = await startStage(
+              {
+                key: `repair-${repairNumber}`,
+                label: `修复脚本 #${repairNumber}`,
+                status: "running",
+              },
+              "repairing",
+              `修复 #${repairNumber}`,
+            );
             const repaired = await writeScript({
               item,
               soul: generator.soul,
@@ -504,13 +693,18 @@ export async function generateScriptsForGroup(
               projectMemory,
               repair: { code, failure: verdict.output },
             });
-            stages.push({
-              key: `repair-${attempt + 1}`,
-              label: `修复脚本 #${attempt + 1}`,
-              status: repaired.ok ? "ok" : "error",
-              durationMs: repaired.durationMs,
-              detail: truncate(repaired.error),
-            });
+            await finishStage(
+              repairStage,
+              {
+                status: repaired.ok ? "ok" : "error",
+                durationMs: repaired.durationMs,
+                detail: truncate(repaired.error),
+              },
+              "repairing",
+              repaired.ok
+                ? `修复 #${repairNumber} 完成`
+                : `修复 #${repairNumber} 失败`,
+            );
             if (!repaired.ok || !repaired.code) {
               result = {
                 caseKey,
@@ -519,6 +713,12 @@ export async function generateScriptsForGroup(
               };
               break;
             }
+            await report({
+              status: "running",
+              phase: "saving",
+              attempt: repairNumber,
+              currentStage: "保存修复脚本",
+            });
             const saved = await persistGeneratedCode({
               workspaceId: input.workspaceId,
               projectId: input.projectId,
@@ -535,16 +735,30 @@ export async function generateScriptsForGroup(
               break;
             }
             const reverifyStarted = Date.now();
+            const reverifyStage = await startStage(
+              {
+                key: `reverify-${repairNumber}`,
+                label: `再次校验 #${repairNumber}`,
+                status: "running",
+              },
+              "reverifying",
+              `再次验证 #${repairNumber}`,
+            );
             verdict = await check();
-            stages.push({
-              key: `reverify-${attempt + 1}`,
-              label: `再次校验 #${attempt + 1}`,
-              status: verdict.ok ? "ok" : "error",
-              durationMs: Date.now() - reverifyStarted,
-              detail: verdict.ok ? undefined : truncate(verdict.output),
-            });
+            await finishStage(
+              reverifyStage,
+              {
+                status: verdict.ok ? "ok" : "error",
+                durationMs: Date.now() - reverifyStarted,
+                detail: verdict.ok ? undefined : truncate(verdict.output),
+              },
+              "reverifying",
+              verdict.ok
+                ? `再次验证 #${repairNumber} 通过`
+                : `再次验证 #${repairNumber} 失败`,
+            );
             console.log(
-              `[codegen] repair ${caseKey} attempt=${attempt + 1} ok=${verdict.ok}`,
+              `[codegen] repair ${caseKey} attempt=${repairNumber} ok=${verdict.ok}`,
             );
             result = verdict.ok
               ? { caseKey, ok: true, chars: code.length }
@@ -556,12 +770,29 @@ export async function generateScriptsForGroup(
           }
         }
       }
-      result.model = generator.model ?? executor?.model ?? null;
+      result.model = model;
       result.stages = stages;
-      result.startedAt = new Date(caseStarted).toISOString();
+      result.startedAt = startedAtIso;
       result.finishedAt = new Date().toISOString();
       result.durationMs = Date.now() - caseStarted;
       results.push(result);
+      await report({
+        status: result.ok ? (result.reused ? "reused" : "done") : "error",
+        phase: result.ok ? "ready" : "failed",
+        currentStage: result.ok
+          ? result.reused
+            ? "复用已有脚本"
+            : "脚本就绪"
+          : "生成失败",
+        model,
+        chars: result.chars ?? 0,
+        error: result.error ?? null,
+        finishedAt: result.finishedAt,
+        durationMs: result.durationMs,
+        attempt: attemptUsed,
+        maxAttempts,
+        stages: snapshotStages(),
+      });
     }
   };
   await Promise.all(

@@ -605,6 +605,29 @@ async function writeCodegenStats(
     });
 }
 
+async function writeAgentDispatchStats(
+  executionId: string,
+  meta: Record<string, unknown>,
+): Promise<void> {
+  await db
+    .execute(
+      sql`
+        update executions
+        set stats = jsonb_set(
+          coalesce(stats, '{}'::jsonb),
+          '{agentDispatch}',
+          ${JSON.stringify(meta)}::jsonb,
+          true
+        ),
+        updated_at = now()
+        where id = ${executionId}
+      `,
+    )
+    .catch((error) => {
+      console.error("[agent] failed to persist agent dispatch stats", error);
+    });
+}
+
 async function handleCodegen(job: CodegenJob): Promise<void> {
   await db
     .update(executions)
@@ -618,23 +641,6 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
     .catch(() => undefined);
 
   const codegenStartedAt = new Date().toISOString();
-  await writeCodegenStats(
-    job.executionId,
-    Object.fromEntries(
-      job.cases.map((item, index) => [
-        item.caseKey,
-        {
-          status: "queued",
-          startedAt: codegenStartedAt,
-          chainId: job.chainId ?? job.groupKey,
-          groupKey: job.groupKey,
-          orderIndex: index,
-          chainSize: job.cases.length,
-        },
-      ]),
-    ),
-  );
-
   const chainMeta = (caseKey: string) => ({
     chainId: job.chainId ?? job.groupKey,
     groupKey: job.groupKey,
@@ -648,6 +654,38 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
         }
       : {}),
   });
+  const caseRecords = new Map<string, Record<string, unknown>>();
+  for (const [index, item] of job.cases.entries()) {
+    caseRecords.set(item.caseKey, {
+      status: "queued",
+      phase: "queued",
+      currentStage: "排队中",
+      startedAt: codegenStartedAt,
+      chainId: job.chainId ?? job.groupKey,
+      groupKey: job.groupKey,
+      orderIndex: index,
+      chainSize: job.cases.length,
+      attempt: 0,
+      maxAttempts: 2,
+      stages: [],
+      model: null,
+      chars: 0,
+    });
+  }
+  await writeCodegenStats(
+    job.executionId,
+    Object.fromEntries([...caseRecords.entries()]),
+  );
+  const persistCase = async (
+    caseKey: string,
+    patch: Record<string, unknown>,
+  ) => {
+    const current = caseRecords.get(caseKey) ?? {};
+    const next = { ...current, ...patch, ...chainMeta(caseKey) };
+    caseRecords.set(caseKey, next);
+    await writeCodegenStats(job.executionId, { [caseKey]: next });
+  };
+
   const results = await generateScriptsForGroup(
     {
       workspaceId: job.workspaceId,
@@ -657,14 +695,20 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
       environmentId: job.environmentId,
     },
     {
-      onCaseStart: (caseKey) =>
-        writeCodegenStats(job.executionId, {
-          [caseKey]: {
-            status: "running",
-            startedAt: new Date().toISOString(),
-            ...chainMeta(caseKey),
-          },
+      onAgentMeta: (meta) =>
+        writeAgentDispatchStats(job.executionId, {
+          ...meta,
+          updatedAt: new Date().toISOString(),
         }),
+      onCaseStart: (caseKey) =>
+        persistCase(caseKey, {
+          status: "running",
+          phase: "queued",
+          currentStage: "准备处理",
+          startedAt: new Date().toISOString(),
+        }),
+      onCaseProgress: (caseKey, update) =>
+        persistCase(caseKey, update as Record<string, unknown>),
     },
   ).catch((error): CodegenGroupResult[] => {
     const message = error instanceof Error ? error.message : String(error);
@@ -678,21 +722,33 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
   await writeCodegenStats(
     job.executionId,
     Object.fromEntries(
-      results.map((item) => [
-        item.caseKey,
-        {
-          status: item.ok ? (item.reused ? "reused" : "done") : "error",
-          ...chainMeta(item.caseKey),
-          reused: item.reused ?? false,
-          model: item.model ?? null,
-          error: item.error ?? null,
-          chars: item.chars ?? 0,
-          stages: item.stages ?? [],
-          startedAt: item.startedAt ?? codegenStartedAt,
-          finishedAt: item.finishedAt ?? new Date().toISOString(),
-          durationMs: item.durationMs ?? null,
-        },
-      ]),
+      results.map((item) => {
+        const current = caseRecords.get(item.caseKey) ?? {};
+        return [
+          item.caseKey,
+          {
+            ...current,
+            ...chainMeta(item.caseKey),
+            status: item.ok ? (item.reused ? "reused" : "done") : "error",
+            phase: item.ok ? "ready" : "failed",
+            currentStage: item.ok
+              ? item.reused
+                ? "复用已有脚本"
+                : "脚本就绪"
+              : "生成失败",
+            reused: item.reused ?? false,
+            model: item.model ?? null,
+            error: item.error ?? null,
+            chars: item.chars ?? 0,
+            stages: item.stages ?? [],
+            attempt: current.attempt ?? 0,
+            maxAttempts: current.maxAttempts ?? 2,
+            startedAt: item.startedAt ?? current.startedAt ?? codegenStartedAt,
+            finishedAt: item.finishedAt ?? new Date().toISOString(),
+            durationMs: item.durationMs ?? null,
+          },
+        ];
+      }),
     ),
   );
 
