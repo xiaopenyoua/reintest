@@ -23,7 +23,6 @@ import { ProjectsPage } from "./pages/ProjectsPage";
 import { NewProjectPage, type NewProjectInput } from "./pages/NewProjectPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { HomePage } from "./pages/HomePage";
-import { GetStartedPage } from "./pages/GetStartedPage";
 import { TestListsPage } from "./pages/TestListsPage";
 import { TestListDetailPage } from "./pages/TestListDetailPage";
 import { TestSchedulesPage } from "./pages/TestSchedulesPage";
@@ -69,7 +68,6 @@ function Layout() {
     }
     if (location.pathname === "/projects/new") return undefined;
     if (location.pathname === "/" || location.pathname.startsWith("/home")) return "home";
-    if (location.pathname.startsWith("/get-started")) return "getStarted";
     if (location.pathname.startsWith("/test-lists")) return "testLists";
     if (location.pathname.startsWith("/test-schedules")) return "testSchedules";
     if (location.pathname.startsWith("/settings")) return "settings";
@@ -396,10 +394,6 @@ function Layout() {
         onNavTop={(key) => {
           if (key === "home") {
             navigate("/");
-            return;
-          }
-          if (key === "getStarted") {
-            navigate("/get-started");
             return;
           }
           if (key === "testLists") {
@@ -762,7 +756,6 @@ export function AppRoutes() {
         <Route index element={<HomePage />} />
         <Route path="projects" element={<ProjectsRoute />} />
         <Route path="home" element={<Navigate to="/" replace />} />
-        <Route path="get-started" element={<GetStartedPage />} />
         <Route path="test-lists" element={<TestListsPage />} />
         <Route path="test-lists/:listId" element={<TestListDetailPage />} />
         <Route path="test-schedules" element={<TestSchedulesPage />} />

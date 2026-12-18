@@ -6,7 +6,6 @@ import {
   Check,
   ChevronsUpDown,
   CalendarClock,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -21,7 +20,6 @@ import {
   Search,
   Settings,
   Share2,
-  Sparkles,
   Sun,
   Trash2,
   User,
@@ -31,17 +29,6 @@ import { useNavigate } from "react-router-dom";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
 import { projectViewPath } from "../project-route";
-
-const GUIDE_HIDDEN_KEY = "reintest:guideHidden";
-const CHECKLIST_TASKS = ["选择第一个项目", "运行第一次测试", "关联代码仓", "确认团队权限"];
-
-function readGuideHidden(): boolean {
-  try {
-    return localStorage.getItem(GUIDE_HIDDEN_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 export type ProjectMenuAction =
   | "sources"
@@ -72,7 +59,7 @@ interface SidebarProps {
   caseCount?: number;
   runCount?: number;
   onNavTop?: (
-    key: "getStarted" | "home" | "testLists" | "testSchedules" | "settings",
+    key: "home" | "testLists" | "testSchedules" | "settings",
   ) => void;
   workspaces?: Array<{ workspaceId: string; name: string; role: string }>;
   activeWorkspaceId?: string | null;
@@ -167,7 +154,6 @@ export function Sidebar({
 }: SidebarProps) {
   const data = useAppData();
   const navigate = useNavigate();
-  const [onboardingDone, setOnboardingDone] = useState(0);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<
     Array<{
@@ -183,58 +169,6 @@ export function Sidebar({
   >([]);
   const [lastSeenAt, setLastSeenAt] = useState("");
   const [serverNow, setServerNow] = useState("");
-  useEffect(() => {
-    const workspaceId = data.activeWorkspaceId;
-    if (!workspaceId) return;
-    let cancelled = false;
-    void (async () => {
-      const [usageResponse, memberResponse] = await Promise.all([
-        authFetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/usage`),
-        authFetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members`),
-      ]);
-      if (cancelled) return;
-      let projects = 0;
-      let runs = 0;
-      let repos = 0;
-      let members = 0;
-      if (usageResponse.ok) {
-        const body = (await usageResponse.json()) as {
-          projects?: number;
-          runs?: number;
-          repos?: number;
-        };
-        projects = body.projects ?? 0;
-        runs = body.runs ?? 0;
-        repos = body.repos ?? 0;
-      }
-      if (memberResponse.ok) {
-        members = ((await memberResponse.json()) as unknown[]).length;
-      }
-      setOnboardingDone(
-        [projects > 0, runs > 0, repos > 0, members > 1].filter(Boolean).length,
-      );
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [data.activeWorkspaceId]);
-
-  useEffect(() => {
-    const onVisibility = (event: Event) => {
-      const detail = (event as CustomEvent<{ hidden?: boolean }>).detail;
-      setGuideHidden(Boolean(detail?.hidden));
-    };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === GUIDE_HIDDEN_KEY) setGuideHidden(event.newValue === "1");
-    };
-    window.addEventListener("reintest:guide-visibility", onVisibility);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener("reintest:guide-visibility", onVisibility);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
-
   const loadNotifications = async () => {
     const workspaceId = data.activeWorkspaceId;
     if (!workspaceId) return;
@@ -317,8 +251,6 @@ export function Sidebar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [submenu, setSubmenu] = useState<"workspaces" | "appearance" | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [checklistOpen, setChecklistOpen] = useState(false);
-  const [guideHidden, setGuideHidden] = useState(readGuideHidden);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [workspaceQuery, setWorkspaceQuery] = useState("");
@@ -405,21 +337,6 @@ export function Sidebar({
       <nav className="nav">
         {mode === "projects" ? (
           <>
-            <NavItem
-              icon={<Sparkles size={15} />}
-              label="开始使用"
-              active={isActive("getStarted")}
-              trailing={
-                <span
-                  className="progress-ring"
-                  style={{
-                    background: `conic-gradient(#6ee7a8 0 ${(onboardingDone / 4) * 100}%, #2c2c30 ${(onboardingDone / 4) * 100}% 100%)`,
-                  }}
-                  title={`入门进度 ${onboardingDone}/4`}
-                />
-              }
-              onClick={() => onNavTop?.("getStarted")}
-            />
             <NavItem icon={<Home size={15} />} label="首页" active={isActive("home")} onClick={() => onNavTop?.("home")} />
             <NavItem icon={<LayoutList size={15} />} label="所有项目" active={isActive("allProjects")} onClick={onProjects} />
             <NavItem
@@ -592,119 +509,6 @@ export function Sidebar({
         <span className="nav-label">文档</span>
         <span className="nav-meta">↗</span>
       </button>
-
-      {mode === "project" && !guideHidden && (
-        <div
-          style={{
-            marginTop: 2,
-            ...(checklistOpen && !collapsed
-              ? {
-                  border: "1px solid rgba(255,255,255,.09)",
-                  borderRadius: 10,
-                  background: "rgba(255,255,255,.03)",
-                  paddingBottom: 2,
-                }
-              : {}),
-          }}
-        >
-          <button
-            className="nav-item checklist"
-            title={`新手清单 ${onboardingDone}/4`}
-            aria-expanded={!collapsed && checklistOpen}
-            onClick={() => {
-              if (collapsed) {
-                onNavTop?.("getStarted");
-                return;
-              }
-              setChecklistOpen((open) => !open);
-            }}
-          >
-            <span className="nav-icon"><ClipboardList size={15} /></span>
-            <span className="nav-label">新手清单</span>
-            <span className="nav-meta">{onboardingDone}/4</span>
-            {!collapsed && (
-              <ChevronDown
-                size={13}
-                style={{
-                  color: "var(--sidebar-muted)",
-                  transform: checklistOpen ? "rotate(180deg)" : "none",
-                  transition: "transform .15s ease",
-                  flex: "0 0 auto",
-                }}
-              />
-            )}
-          </button>
-          {!collapsed && checklistOpen && (
-            <div style={{ margin: "2px 8px 8px 10px", display: "grid", gap: 6 }}>
-              <div
-                style={{
-                  height: 3,
-                  borderRadius: 999,
-                  background: "rgba(255,255,255,.12)",
-                  overflow: "hidden",
-                }}
-              >
-                <span
-                  style={{
-                    display: "block",
-                    height: "100%",
-                    width: `${(onboardingDone / CHECKLIST_TASKS.length) * 100}%`,
-                    borderRadius: 999,
-                    background: "#6ee7a8",
-                  }}
-                />
-              </div>
-              {CHECKLIST_TASKS.map((title, index) => {
-                const done = index < onboardingDone;
-                return (
-                  <button
-                    key={title}
-                    className="nav-item"
-                    onClick={() => onNavTop?.("getStarted")}
-                    style={{
-                      minHeight: 24,
-                      fontSize: 11.5,
-                      padding: "0 2px",
-                      color: done ? "var(--sidebar-muted)" : "var(--sidebar-text)",
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 12,
-                        height: 12,
-                        flex: "0 0 12px",
-                        borderRadius: "50%",
-                        border: done ? "none" : "1px solid rgba(255,255,255,.25)",
-                        background: done ? "#6ee7a8" : "transparent",
-                        color: "#0f1a13",
-                        display: "grid",
-                        placeItems: "center",
-                        fontSize: 9,
-                        lineHeight: 1,
-                      }}
-                    >
-                      {done ? "✓" : ""}
-                    </span>
-                    <span
-                      className="nav-label"
-                      style={{ fontSize: 11.5, color: "inherit" }}
-                    >
-                      {title}
-                    </span>
-                  </button>
-                );
-              })}
-              <button
-                className="nav-item"
-                onClick={() => onNavTop?.("getStarted")}
-                style={{ minHeight: 22, fontSize: 11, padding: "0 2px", color: "#8fb9e8" }}
-              >
-                <span className="nav-label">查看全部 ›</span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
 
       <button
         className={`nav-item checklist ${isActive("activity") ? "active" : ""}`}

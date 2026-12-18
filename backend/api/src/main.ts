@@ -15,6 +15,7 @@ import { apiKeyRoutes } from "./routes/api-keys.js";
 import { uploadRoutes } from "./routes/uploads.js";
 import { agentRoutes } from "./routes/agents.js";
 import { evalRoutes } from "./routes/eval.js";
+import { dashboardRoutes } from "./routes/dashboard.js";
 import { registerScheduleTick, startQueue, stopQueue } from "./queue.js";
 import { sql } from "drizzle-orm";
 
@@ -90,6 +91,7 @@ await app.register(apiKeyRoutes);
 await app.register(uploadRoutes);
 await app.register(agentRoutes);
 await app.register(evalRoutes);
+await app.register(dashboardRoutes);
 
 app.setErrorHandler((error: FastifyError, request, reply) => {
   request.log.error({ err: error }, "request failed");

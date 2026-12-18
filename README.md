@@ -36,6 +36,7 @@ docs/
 - 脚本生成与执行：按调度链并发生成 Playwright Python 脚本（结构 / 锚点校验 + live smoke + 最多 2 次自动修复，语义哈希命中时复用脚本）；runner 执行脚本并实时落库步骤、截图、HTML、元素触碰与视频，运行页提供地图 / 列表 / 调度视图、SSE 刷新与 HTML 报告。
 - 修复闭环：运行页「让 Agent 看看」与对话入口共用主 Agent 对话流程；平台准备层只产出确定性失败分类、证据、请求级轮次预算与用例级锁，由主 Agent 动态发现并委派专项 Agent；用例/脚本修订以计划提案待人工确认，应用并运行后自动验证。
 - 架构与实现文档：Agent 架构见 `docs/agents/agent-architecture-v2.md`，脚本 / 执行流水线见 `docs/agents/pipeline.md`，Skill 标准见 `docs/agents/skills.md`，工作区与沙箱见 `docs/agents/workspace-and-sandbox.md`，前端路由见 `docs/routes.md`。
+- 运行看板：首页（`/`）集成实时运行看板（React + Three.js，每 2 秒轮询 `GET /v1/dashboard/overview`），展示项目、活跃状态（会话对话中或测试运行中，10 分钟活跃窗口）、会话与用例运行并适配浅色 / 深色主题；点击运行卡片可查看开始时间与逐条用例结果（`GET /v1/dashboard/executions/:executionId`）。接口支持 Bearer Token 或工作区 API 密钥（`X-API-Key`）鉴权，会话仅展示当前账号可见内容。
 
 ## 本地开发
 
