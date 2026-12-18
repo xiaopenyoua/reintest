@@ -19,6 +19,21 @@ export interface CreateSessionOptions {
   agents?: AgentSummary[];
   /** Correlation id for the current run (used for dispatch events). */
   agentRunId?: string;
+  /**
+   * Lets subagents recompute the L0 project-memory index when they start, so
+   * memories written earlier in the same turn are visible to them. `parts` is
+   * the structured context suffix (project/environment/repo/workspace) so
+   * roles such as the healer can drop irrelevant channels.
+   */
+  memorySuffixRefresh?: {
+    projectId: string;
+    parts: {
+      project?: string;
+      environment?: string;
+      repo?: string;
+      workspace?: string;
+    };
+  };
 }
 
 export async function createReintestSession(
@@ -46,6 +61,7 @@ export async function createReintestSession(
         definition: child,
         task,
         systemPromptSuffix: options.systemPromptSuffix,
+        memorySuffixRefresh: options.memorySuffixRefresh,
         parentRunId: options.agentRunId ?? null,
         depth: 1,
       }),

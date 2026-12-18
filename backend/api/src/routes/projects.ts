@@ -22,12 +22,17 @@ import {
   users,
 } from "@reintest/db";
 import type {
+  ProjectConfidence,
   ProjectContextCategory,
   ProjectContextStatus,
   ProjectStatus,
   ProjectSummary,
 } from "@reintest/shared";
-import { PROJECT_CONTEXT_CATEGORIES } from "@reintest/shared";
+import {
+  PROJECT_CONTEXT_CATEGORIES,
+  deriveSourceRef,
+  deriveSummary,
+} from "@reintest/shared";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import { db } from "../db.js";
 import { logAudit } from "../audit.js";
@@ -2075,6 +2080,19 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
   // The agents read active entries every turn. Humans can read everything and
   // edit/accept proposals in project settings.
 
+  const CONTEXT_STATUSES: ProjectContextStatus[] = [
+    "active",
+    "proposed",
+    "rejected",
+    "stale",
+    "archived",
+  ];
+  const CONTEXT_CONFIDENCES: ProjectConfidence[] = [
+    "verified",
+    "observed",
+    "hypothesis",
+  ];
+
   const contextBody = (body: unknown) => {
     const raw = (body ?? {}) as Record<string, unknown>;
     const category = String(raw.category ?? "");
@@ -2084,17 +2102,34 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const title = String(raw.title ?? "").trim();
     const content = String(raw.content ?? "").trim();
     if (!title || title.length > 120) return { error: "invalid_title" as const };
-    if (!content || content.length > 8000) return { error: "invalid_content" as const };
+    if (!content || content.length > 4000) return { error: "invalid_content" as const };
     const status = raw.status;
-    const normalizedStatus: ProjectContextStatus =
-      status === "proposed" || status === "rejected" || status === "active"
-        ? status
-        : "active";
+    const normalizedStatus: ProjectContextStatus = CONTEXT_STATUSES.includes(
+      status as ProjectContextStatus,
+    )
+      ? (status as ProjectContextStatus)
+      : "active";
+    const summary =
+      typeof raw.summary === "string" ? raw.summary.trim() : undefined;
+    if (summary && summary.length > 200) return { error: "invalid_summary" as const };
+    const sourceRef =
+      typeof raw.sourceRef === "string" ? raw.sourceRef.trim() : undefined;
+    if (sourceRef && sourceRef.length > 500) {
+      return { error: "invalid_source_ref" as const };
+    }
+    const confidence = CONTEXT_CONFIDENCES.includes(
+      raw.confidence as ProjectConfidence,
+    )
+      ? (raw.confidence as ProjectConfidence)
+      : undefined;
     return {
       category: category as ProjectContextCategory,
       title,
       content,
       status: normalizedStatus,
+      summary,
+      sourceRef,
+      confidence,
     };
   };
 
@@ -2104,10 +2139,16 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     category: row.category,
     title: row.title,
     content: row.content,
+    summary: row.summary,
+    sourceRef: row.sourceRef,
+    confidence: row.confidence,
+    lastVerifiedAt: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null,
     status: row.status,
     source: row.source,
     agentKey: row.agentKey,
     version: row.version,
+    reviewedBy: row.reviewedBy,
+    reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   });
@@ -2139,6 +2180,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const parsed = contextBody(request.body);
     if ("error" in parsed) return reply.code(400).send({ error: parsed.error });
 
+    const now = new Date();
     const [existing] = await db
       .select()
       .from(projectContext)
@@ -2147,18 +2189,28 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           eq(projectContext.projectId, projectId),
           eq(projectContext.category, parsed.category),
           eq(projectContext.title, parsed.title),
+          eq(projectContext.status, parsed.status),
         ),
       )
       .limit(1);
+    const summary = parsed.summary || deriveSummary(parsed.content);
+    const confidence: ProjectConfidence = parsed.confidence ?? "verified";
+    const lastVerifiedAt = confidence === "hypothesis" ? null : now;
+    const sourceRef =
+      parsed.sourceRef ?? deriveSourceRef(parsed.content) ?? existing?.sourceRef ?? null;
     const [row] = existing
       ? await db
           .update(projectContext)
           .set({
             content: parsed.content,
+            summary,
+            sourceRef,
+            confidence,
+            lastVerifiedAt,
             status: parsed.status,
             source: "user",
             version: existing.version + 1,
-            updatedAt: new Date(),
+            updatedAt: now,
           })
           .where(eq(projectContext.id, existing.id))
           .returning()
@@ -2169,6 +2221,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
             category: parsed.category,
             title: parsed.title,
             content: parsed.content,
+            summary,
+            sourceRef,
+            confidence,
+            lastVerifiedAt,
             status: parsed.status,
             source: "user",
             createdBy: auth.user.id,
@@ -2216,6 +2272,9 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         category?: unknown;
         title?: unknown;
         content?: unknown;
+        summary?: unknown;
+        sourceRef?: unknown;
+        confidence?: unknown;
         status?: unknown;
         expectedVersion?: unknown;
       };
@@ -2237,25 +2296,48 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       }
       const content =
         body.content === undefined ? existing.content : String(body.content).trim();
-      if (!content || content.length > 8000) {
+      if (!content || content.length > 4000) {
         return reply.code(400).send({ error: "invalid_content" });
       }
-      const status: ProjectContextStatus =
-        body.status === "active" ||
-        body.status === "proposed" ||
-        body.status === "rejected"
-          ? body.status
-          : (existing.status as ProjectContextStatus);
+      const summary =
+        typeof body.summary === "string"
+          ? body.summary.trim()
+          : deriveSummary(content);
+      if (summary.length > 200) return reply.code(400).send({ error: "invalid_summary" });
+      const sourceRef =
+        typeof body.sourceRef === "string"
+          ? body.sourceRef.trim() || null
+          : (deriveSourceRef(content) ?? existing.sourceRef);
+      if (sourceRef && sourceRef.length > 500) {
+        return reply.code(400).send({ error: "invalid_source_ref" });
+      }
+      const status: ProjectContextStatus = CONTEXT_STATUSES.includes(
+        body.status as ProjectContextStatus,
+      )
+        ? (body.status as ProjectContextStatus)
+        : (existing.status as ProjectContextStatus);
+      const confidence: ProjectConfidence = CONTEXT_CONFIDENCES.includes(
+        body.confidence as ProjectConfidence,
+      )
+        ? (body.confidence as ProjectConfidence)
+        : existing.confidence === "hypothesis"
+          ? "verified"
+          : (existing.confidence as ProjectConfidence);
+      const now = new Date();
       const [row] = await db
         .update(projectContext)
         .set({
           category,
           title,
           content,
+          summary,
+          sourceRef,
+          confidence,
+          lastVerifiedAt: confidence === "hypothesis" ? null : now,
           status,
           source: "user",
           version: existing.version + 1,
-          updatedAt: new Date(),
+          updatedAt: now,
         })
         .where(eq(projectContext.id, existing.id))
         .returning();
@@ -2287,21 +2369,114 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         "member",
       ]);
       if (!membership) return reply.code(403).send({ error: "forbidden" });
-      const [row] = await db
-        .update(projectContext)
-        .set({ status: "active", version: sql`${projectContext.version} + 1`, updatedAt: new Date() })
+      const [proposal] = await db
+        .select()
+        .from(projectContext)
         .where(
           and(
             eq(projectContext.id, entryId),
             eq(projectContext.projectId, projectId),
           ),
         )
-        .returning();
-      if (!row) return reply.code(404).send({ error: "not_found" });
+        .limit(1);
+      if (!proposal) return reply.code(404).send({ error: "not_found" });
+      if (proposal.status !== "proposed") {
+        return reply.code(409).send({ error: "not_proposed" });
+      }
+      const now = new Date();
+      const row = await db.transaction(async (tx) => {
+        const [active] = await tx
+          .select()
+          .from(projectContext)
+          .where(
+            and(
+              eq(projectContext.projectId, projectId),
+              eq(projectContext.category, proposal.category),
+              eq(projectContext.title, proposal.title),
+              eq(projectContext.status, "active"),
+            ),
+          )
+          .limit(1);
+        if (active) {
+          await tx
+            .update(projectContext)
+            .set({ status: "archived", updatedAt: now })
+            .where(eq(projectContext.id, active.id));
+        }
+        const [updated] = await tx
+          .update(projectContext)
+          .set({
+            status: "active",
+            confidence: "verified",
+            lastVerifiedAt: now,
+            reviewedBy: auth.user.id,
+            reviewedAt: now,
+            version: proposal.version + 1,
+            updatedAt: now,
+          })
+          .where(eq(projectContext.id, proposal.id))
+          .returning();
+        return updated ?? null;
+      });
+      if (!row) return reply.code(500).send({ error: "context_write_failed" });
       void logAudit({
         workspaceId: project.workspaceId,
         actorId: auth.user.id,
         action: "project_context.accept",
+        resource: `project_context:${row.id}`,
+        metadata: { category: row.category, title: row.title },
+      });
+      return toContextEntry(row);
+    },
+  );
+
+  app.post(
+    "/v1/projects/:projectId/context/:entryId/reject",
+    async (request, reply) => {
+      const auth = request.auth!;
+      const { projectId, entryId } = request.params as {
+        projectId: string;
+        entryId: string;
+      };
+      const project = await findProjectForUser(projectId, auth.user.id);
+      if (!project) return reply.code(404).send({ error: "not_found" });
+      const membership = requireWorkspaceRole(auth, project.workspaceId, [
+        "owner",
+        "admin",
+        "member",
+      ]);
+      if (!membership) return reply.code(403).send({ error: "forbidden" });
+      const [proposal] = await db
+        .select()
+        .from(projectContext)
+        .where(
+          and(
+            eq(projectContext.id, entryId),
+            eq(projectContext.projectId, projectId),
+          ),
+        )
+        .limit(1);
+      if (!proposal) return reply.code(404).send({ error: "not_found" });
+      if (proposal.status !== "proposed") {
+        return reply.code(409).send({ error: "not_proposed" });
+      }
+      const now = new Date();
+      const [row] = await db
+        .update(projectContext)
+        .set({
+          status: "rejected",
+          reviewedBy: auth.user.id,
+          reviewedAt: now,
+          version: proposal.version + 1,
+          updatedAt: now,
+        })
+        .where(eq(projectContext.id, proposal.id))
+        .returning();
+      if (!row) return reply.code(500).send({ error: "context_write_failed" });
+      void logAudit({
+        workspaceId: project.workspaceId,
+        actorId: auth.user.id,
+        action: "project_context.reject",
         resource: `project_context:${row.id}`,
         metadata: { category: row.category, title: row.title },
       });
@@ -2325,8 +2500,16 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         "member",
       ]);
       if (!membership) return reply.code(403).send({ error: "forbidden" });
+      const now = new Date();
       const [row] = await db
-        .delete(projectContext)
+        .update(projectContext)
+        .set({
+          status: "archived",
+          reviewedBy: auth.user.id,
+          reviewedAt: now,
+          version: sql`${projectContext.version} + 1`,
+          updatedAt: now,
+        })
         .where(
           and(
             eq(projectContext.id, entryId),
@@ -2340,6 +2523,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         actorId: auth.user.id,
         action: "project_context.delete",
         resource: `project_context:${row.id}`,
+        metadata: { soft: true },
       });
       return reply.code(204).send();
     },

@@ -49,8 +49,20 @@ export const PROJECT_CONTEXT_CATEGORY_HINTS: Record<
   sources: "上传的产品文档、关联的代码仓库等输入来源。",
 };
 
-export type ProjectContextStatus = "active" | "proposed" | "rejected";
-export type ProjectContextSource = "agent" | "user";
+export type ProjectContextStatus =
+  | "active"
+  | "proposed"
+  | "rejected"
+  | "stale"
+  | "archived";
+export type ProjectContextSource = "agent" | "user" | "system";
+export type ProjectConfidence = "verified" | "observed" | "hypothesis";
+
+export const PROJECT_CONFIDENCE_LABELS: Record<ProjectConfidence, string> = {
+  verified: "已验证",
+  observed: "观察",
+  hypothesis: "待验证",
+};
 
 export interface ProjectContextEntry {
   id: string;
@@ -58,16 +70,19 @@ export interface ProjectContextEntry {
   category: ProjectContextCategory;
   title: string;
   content: string;
+  summary: string;
+  sourceRef: string | null;
+  confidence: ProjectConfidence;
+  lastVerifiedAt: string | null;
   status: ProjectContextStatus;
   source: ProjectContextSource;
   agentKey: string | null;
   version: number;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
-
-
-
 
 /** Only active entries reach the model. */
 export type ProjectContextPromptEntry = Pick<
@@ -80,6 +95,47 @@ const MAX_ENTRY_CHARS = 1_500;
 
 function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+/**
+ * Derive a one-line navigation summary from a memory body. Markdown headings
+ * are skipped, the first sentence is preferred, and emphasis/list markers are
+ * stripped so the summary reads naturally in the L0 index.
+ */
+export function deriveSummary(content: string, maxLen = 160): string {
+  const lines = content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^#{1,6}\s/.test(line));
+  let text = (lines[0] ?? content).trim();
+  text = text
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^\d+[.)]\s+/, "")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const sentence = text.match(/^.*?[。！？!?](?:\s|$)/);
+  if (sentence && sentence[0].trim().length >= 12) {
+    text = sentence[0].trim();
+  }
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1).trimEnd()}…` : text;
+}
+
+/** Conservative keyword heuristic used for migration and fallback only. */
+export function deriveConfidence(content: string): ProjectConfidence {
+  if (/未验证|未核实|待确认|假设|hypothesis/i.test(content)) return "hypothesis";
+  if (/已验证|已核实|实测|已确认|verified/i.test(content)) return "verified";
+  return "observed";
+}
+
+/** Extract the first URL or source-file path mentioned in the body. */
+export function deriveSourceRef(content: string): string | null {
+  const url = content.match(/https?:\/\/[^\s)`"'<>）)，。；、]+/);
+  if (url?.[0]) return url[0].slice(0, 500);
+  const path = content.match(
+    /(?:^|[\s`(])([\w./-]+\.(?:php|ts|tsx|js|jsx|py|json|md|yml|yaml|sql))/,
+  );
+  return path?.[1] ? path[1].slice(0, 500) : null;
 }
 
 /**

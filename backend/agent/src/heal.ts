@@ -208,6 +208,14 @@ export function formatHealContext(
   items: HealPreparedItem[],
 ): string {
   const firstEvidence = items.find((item) => item.evidence)?.evidence;
+  // The system prompt already carries the L0 memory index; referencing keys
+  // here avoids injecting the same directory twice in one task.
+  const memoryRefs = (firstEvidence?.projectMemory ?? "")
+    .split("\n")
+    .map((line) => line.match(/^- \[([a-z_]+)\] (.+?)(?: — | \(|$)/))
+    .filter((match): match is RegExpMatchArray => Boolean(match))
+    .slice(0, 30)
+    .map((match) => `${match[1]}/${match[2]}`);
   const payload = {
     executionId,
     count: items.length,
@@ -241,7 +249,7 @@ export function formatHealContext(
           }
         : {}),
     })),
-    projectMemory: (firstEvidence?.projectMemory ?? "").slice(0, 3_000),
+    memoryRefs,
   };
   return [
     HEAL_REQUEST_MARKER,

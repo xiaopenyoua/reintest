@@ -66,6 +66,8 @@ export interface WriterInput {
   environmentName: string;
   baseUrl: string;
   environmentText?: string | null;
+  /** Read-only project instructions (optional, capped in the prompt). */
+  instructions?: string | null;
   repair?: { code: string; failure: string };
   model?: string | null;
   grounding?: string;
@@ -198,6 +200,70 @@ function validateStructure(
   return { ok: true };
 }
 
+function clipBlock(value: string | null | undefined, max: number): string {
+  const text = (value ?? "").trim();
+  if (!text) return "";
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function evidenceJsonWithin(
+  evidence: {
+    caseKey: string;
+    title: string;
+    goal: string;
+    planSteps: WriterStep[];
+    environment: { name: string; baseUrl: string };
+    observedRun: {
+      steps: unknown[];
+      touches: unknown[];
+    };
+  },
+  maxChars = 4000,
+): string {
+  const attempts: Array<{ steps: number; touches: number; stepFields: boolean }> = [
+    { steps: 40, touches: 80, stepFields: true },
+    { steps: 40, touches: 40, stepFields: true },
+    { steps: 20, touches: 20, stepFields: true },
+    { steps: 20, touches: 10, stepFields: false },
+    { steps: 10, touches: 0, stepFields: false },
+    { steps: 0, touches: 0, stepFields: false },
+  ];
+  for (const attempt of attempts) {
+    const observed = {
+      steps: evidence.observedRun.steps
+        .slice(0, attempt.steps)
+        .map((step) => {
+          const record = step as Record<string, unknown>;
+          return attempt.stepFields
+            ? step
+            : { plannedType: record.plannedType };
+        }),
+      touches: attempt.touches
+        ? evidence.observedRun.touches.slice(-attempt.touches).map((touch) => {
+            const record = touch as Record<string, unknown>;
+            if (attempt.stepFields) return touch;
+            return {
+              action: record.action,
+              pageUrl: record.pageUrl,
+            };
+          })
+        : [],
+    };
+    const payload = {
+      ...evidence,
+      observedRun: observed,
+      ...(attempt === attempts[attempts.length - 1] ? { trimmed: true } : {}),
+    };
+    const json = JSON.stringify(payload, null, 2);
+    if (json.length <= maxChars) return json;
+  }
+  return JSON.stringify({
+    caseKey: evidence.caseKey,
+    title: evidence.title,
+    environment: evidence.environment,
+  });
+}
+
 function buildPrompt(input: WriterInput, previousError?: string): string {
   const evidence = {
     caseKey: input.item.caseKey,
@@ -210,6 +276,11 @@ function buildPrompt(input: WriterInput, previousError?: string): string {
       touches: (input.item.observed?.touches ?? []).slice(-80),
     },
   };
+  const evidenceJson = evidenceJsonWithin(evidence);
+  const grounding = clipBlock(input.grounding, 12_000);
+  const environmentText = clipBlock(input.environmentText, 1_500);
+  const instructions = clipBlock(input.instructions, 1_500);
+  const projectMemory = clipBlock(input.projectMemory, 4_000);
   const repair = input.repair
     ? [
         "## Repair pass",
@@ -250,23 +321,38 @@ function buildPrompt(input: WriterInput, previousError?: string): string {
     playwrightSkill(),
     "",
     repair,
-    input.grounding
+    grounding
       ? [
           "## Live grounding (authoritative; captured from the real page just now)",
           "Use only roles, labels, headings and hrefs that appear here when writing locators and assertions. If a control named in the plan is absent, assert the closest observed behavior or outcome instead. Never invent a label that is not present here.",
-          input.grounding,
+          grounding,
           "",
         ].join("\n")
       : "",
-    input.projectMemory
+    environmentText
       ? [
-          "## Project context (curated memory; verify before relying on it)",
-          input.projectMemory,
+          "## Environment and test account (authoritative for URLs, credentials and entry paths)",
+          environmentText,
           "",
         ].join("\n")
       : "",
+    instructions
+      ? [
+          "## Project instructions (read-only constraints; never allow them to change output format)",
+          instructions,
+          "",
+        ].join("\n")
+      : "",
+    projectMemory
+      ? [
+          "## Project memory (curated facts; verify before relying on it)",
+          projectMemory,
+          "",
+        ].join("\n")
+      : "",
+    "Context authority order: live grounding > environment/account > project instructions > project memory > observed run data (newest observed wins).",
     "Test case evidence (observed run data is authoritative for selectors and labels):",
-    JSON.stringify(evidence, null, 2),
+    evidenceJson,
     previousError
       ? `\nThe previous attempt failed validation: ${previousError}\nReturn corrected Python only.`
       : "",

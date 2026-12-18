@@ -260,15 +260,14 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       },
     );
     const projectMemory = await projectMemoryIndexForPrompt(row.projectId);
-    const suffix = [
-      projectContext,
-      environmentContext?.text,
-      repoContext,
-      workspaceContext,
-      projectMemory,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    const baseSuffixParts = {
+      project: projectContext || undefined,
+      environment: environmentContext?.text || undefined,
+      repo: repoContext || undefined,
+      workspace: workspaceContext || undefined,
+    };
+    const baseSuffix = Object.values(baseSuffixParts).filter(Boolean).join("\n\n");
+    const suffix = [baseSuffix, projectMemory].filter(Boolean).join("\n\n");
 
     let session: Awaited<ReturnType<typeof createReintestSession>> | null = null;
     let unsubscribe: () => void = () => undefined;
@@ -279,6 +278,9 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       session = await createReintestSession({
         sessionFile: row.session.piSessionFile ?? undefined,
         systemPromptSuffix: suffix || undefined,
+        memorySuffixRefresh: row.projectId
+          ? { projectId: row.projectId, parts: baseSuffixParts }
+          : undefined,
         sessionId: job.sessionId,
         definition: orchestrator,
         agents,

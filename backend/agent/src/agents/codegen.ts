@@ -7,6 +7,7 @@ import {
   executions,
   planVersions,
   plans,
+  projects,
   resultSteps,
   testCaseSteps,
   testCases,
@@ -18,7 +19,8 @@ import { createSaveTestCodeTool } from "../tools.js";
 import { verifyGeneratedScript } from "../script-verify.js";
 import { writeScript } from "./script-writer.js";
 import { groundCasePages } from "./grounding.js";
-import { projectContextForPrompt } from "../project-context.js";
+import { loadProjectContext, projectMemoryIndexForPrompt } from "../project-context.js";
+import { selectProjectMemoryForCase } from "./memory-select.js";
 
 
 function truncate(value: string | undefined, max = 300): string | undefined {
@@ -109,6 +111,11 @@ async function loadCaseContext(
     .where(eq(plans.projectId, projectId))
     .limit(1);
   if (!plan) throw new Error("project has no plan");
+  const [project] = await db
+    .select({ instructions: projects.instructions })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
   const [active] = await db
     .select()
     .from(planVersions)
@@ -192,6 +199,7 @@ async function loadCaseContext(
   return {
     activeVersionId: active.id,
     environment,
+    instructions: project?.instructions?.trim() || null,
     cases: cases.map((testCase) => ({
       caseKey: testCase.caseKey,
       title: testCase.title,
@@ -386,7 +394,8 @@ export async function generateScriptsForGroup(
     input.projectId,
     input.environmentId,
   );
-  const projectMemory = await projectContextForPrompt(input.projectId);
+  const memoryEntries = await loadProjectContext(input.projectId, ["active"]);
+  const fallbackMemoryDigest = await projectMemoryIndexForPrompt(input.projectId);
   const limit = Math.max(
     1,
     Math.min(4, Number(process.env.CODEGEN_CASE_CONCURRENCY) || 3),
@@ -427,6 +436,12 @@ export async function generateScriptsForGroup(
       }
       const caseStarted = Date.now();
       const startedAtIso = new Date(caseStarted).toISOString();
+      const memorySelection = selectProjectMemoryForCase(
+        memoryEntries,
+        { title: item.title, goal: item.goal, steps: item.steps },
+        { fallbackDigest: fallbackMemoryDigest },
+      );
+      const caseMemory = memorySelection.text;
       const stages: CodegenStage[] = [];
       const maxAttempts = 2;
       let attemptUsed = 0;
@@ -557,9 +572,10 @@ export async function generateScriptsForGroup(
           environmentName: context.environment?.name ?? "default",
           baseUrl: context.environment?.baseUrl ?? "",
           environmentText: context.environment?.text,
+          instructions: context.instructions,
           model: generator.model ?? executor?.model,
           grounding,
-          projectMemory,
+          projectMemory: caseMemory,
         });
         await finishStage(
           generateStage,
@@ -693,9 +709,10 @@ export async function generateScriptsForGroup(
               environmentName: context.environment?.name ?? "default",
               baseUrl: context.environment?.baseUrl ?? "",
               environmentText: context.environment?.text,
+              instructions: context.instructions,
               model: generator.model ?? executor?.model,
               grounding,
-              projectMemory,
+              projectMemory: caseMemory,
               repair: { code, failure: verdict.output },
             });
             await finishStage(

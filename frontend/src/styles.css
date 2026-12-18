@@ -3057,3 +3057,13 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
 .settings-error { margin: 0; font-size: 12px; color: var(--red); }
 .settings-saved { color: var(--green); font-size: 11.5px; }
 .danger-card { border-color: var(--border); }
+.project-memory-file-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.project-memory-sidebar-foot { flex: 0 0 auto; padding: 6px 8px 0; }
+.project-memory-meta-row { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.project-memory-archive { display: inline-flex; align-items: center; gap: 4px; }
+.project-settings .settings-card.settings-card-memory {
+  display: flex; flex-direction: column; gap: 14px;
+  flex: 1 1 0; min-height: 0;
+}
+.project-settings .settings-card.settings-card-memory > .settings-card-head { flex: 0 0 auto; }
+.project-settings .settings-card.settings-card-memory > .project-memory { flex: 1 1 0; min-height: 0; height: auto; }

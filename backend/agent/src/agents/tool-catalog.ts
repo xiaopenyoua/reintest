@@ -34,6 +34,7 @@ export function createPlatformTools(
   sessionId: string,
   agentKey = "orchestrator",
   browserKey = sessionId,
+  agentRunId?: string | null,
 ): Map<string, ToolDefinition> {
   const tools: ToolDefinition[] = [
     echoTool,
@@ -53,9 +54,9 @@ export function createPlatformTools(
     createGetTestCaseResultTool(sessionId),
     createListProjectMemoryTool(sessionId),
     createReadProjectMemoryTool(sessionId),
-    createWriteProjectMemoryTool(sessionId, agentKey),
-    createDeleteProjectMemoryTool(sessionId),
-    createProposeProjectMemoryTool(sessionId, agentKey),
+    createWriteProjectMemoryTool(sessionId, agentKey, agentRunId),
+    createDeleteProjectMemoryTool(sessionId, agentKey),
+    createProposeProjectMemoryTool(sessionId, agentKey, agentRunId),
     createSaveTestCodeTool(sessionId, agentKey),
     createUpdateEnvironmentTool(sessionId),
     createRequestSecretTool(sessionId),

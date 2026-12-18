@@ -4,6 +4,7 @@ import { agentSessions } from "@reintest/db";
 import type { AgentSummary } from "@reintest/shared";
 import { db } from "../db.js";
 import { appendAgentEvent } from "../pending.js";
+import { projectMemoryIndexForPrompt } from "../project-context.js";
 import { createRuntimeSession } from "./create-session.js";
 import { summarizeToolArgs, summarizeToolResult } from "./event-utils.js";
 import type { SubagentResult, SubagentStatus } from "./runtime.js";
@@ -28,6 +29,16 @@ export interface RunSubagentInput {
   definition: AgentSummary;
   task: string;
   systemPromptSuffix?: string;
+  /** Refresh the L0 memory index at subagent start (same-turn visibility). */
+  memorySuffixRefresh?: {
+    projectId: string;
+    parts: {
+      project?: string;
+      environment?: string;
+      repo?: string;
+      workspace?: string;
+    };
+  };
   parentRunId: string | null;
   depth?: number;
 }
@@ -62,6 +73,21 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
 
   let session: Awaited<ReturnType<typeof createRuntimeSession>>;
   try {
+    let systemPromptSuffix = input.systemPromptSuffix;
+    if (input.memorySuffixRefresh) {
+      const memoryIndex = await projectMemoryIndexForPrompt(
+        input.memorySuffixRefresh.projectId,
+      ).catch(() => "");
+      const { parts } = input.memorySuffixRefresh;
+      // The healer works from failure evidence, not repository/workspace dumps.
+      const ordered =
+        input.definition.key === "healer"
+          ? [parts.project, parts.environment]
+          : [parts.project, parts.environment, parts.repo, parts.workspace];
+      systemPromptSuffix = [...ordered.filter(Boolean), memoryIndex]
+        .filter(Boolean)
+        .join("\n\n");
+    }
     session = await createRuntimeSession({
       definition: input.definition,
       agents: input.agents,
@@ -69,7 +95,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       workspaceId: input.workspaceId,
       agentRunId: runId,
       inMemory: true,
-      systemPromptSuffix: input.systemPromptSuffix,
+      systemPromptSuffix,
       depth,
     });
   } catch (error) {

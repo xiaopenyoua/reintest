@@ -108,33 +108,35 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     name: "list_project_memory",
     label: "列出项目记忆目录",
     description:
-      "列出项目记忆文件目录：按分类分组返回标题、版本、更新时间等元数据，不返回正文。",
+      "列出项目记忆文件目录：按分类分组返回标题、状态、置信度、摘要、来源、版本、更新时间等元数据（不含正文）；支持 status、updatedAfter、limit。",
     category: "platform",
   },
   {
     name: "read_project_memory",
     label: "读取项目记忆文件",
-    description: "按分类与标题读取单条项目记忆文件正文。",
+    description:
+      "按分类与标题读取单条项目记忆正文、摘要、置信度、来源指针与状态警告。",
     category: "platform",
   },
   {
     name: "write_project_memory",
     label: "写入项目记忆文件",
     description:
-      "创建或更新单条项目记忆文件（按分类+标题 upsert）；只记录已验证事实，不记录密钥。",
+      "创建或更新单条项目记忆文件（按分类+标题）；可传 summary/confidence/sourceRef；写入经过确定性护栏，重复/受保护条目/配额限制会转为待确认提案；只记录已验证事实，不记录密钥。",
     category: "platform",
   },
   {
     name: "delete_project_memory",
-    label: "删除项目记忆文件",
-    description: "按分类与标题删除单条项目记忆文件。",
+    label: "归档项目记忆文件",
+    description:
+      "按分类与标题软归档单条项目记忆文件（不删除审计记录）；人工/系统条目不可由 Agent 归档。",
     category: "platform",
   },
   {
     name: "propose_project_memory",
     label: "提交项目记忆提案",
     description:
-      "提交单条 proposed 项目记忆提案；只有用户在项目设置中确认后才会成为项目记忆。",
+      "提交单条 proposed 项目记忆提案（仅接受 repair_lessons 分类）；只有用户在项目设置中确认后才会成为项目记忆。",
     category: "platform",
   },
   {

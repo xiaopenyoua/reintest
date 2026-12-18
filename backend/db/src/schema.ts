@@ -460,26 +460,67 @@ export const projectContext = pgTable(
     category: text("category").notNull(),
     title: text("title").notNull(),
     content: text("content").notNull(),
+    summary: text("summary").notNull(),
+    sourceRef: text("source_ref"),
+    confidence: text("confidence").notNull().default("observed"),
+    lastVerifiedAt: timestamp("last_verified_at", { withTimezone: true }),
     status: text("status").notNull().default("active"),
     source: text("source").notNull().default("agent"),
     agentKey: text("agent_key"),
     version: integer("version").notNull().default(1),
+    reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("project_context_project_category_title_uq").on(
-      t.projectId,
-      t.category,
-      t.title,
-    ),
+    uniqueIndex("project_context_active_uq")
+      .on(t.projectId, t.category, t.title)
+      .where(sql`"status" = 'active'`),
+    uniqueIndex("project_context_proposed_uq")
+      .on(t.projectId, t.category, t.title)
+      .where(sql`"status" = 'proposed'`),
     index("project_context_project_idx").on(t.projectId),
     index("project_context_status_idx").on(t.projectId, t.status),
     check(
       "project_context_status_ck",
-      sql`"status" in ('active', 'proposed', 'rejected')`,
+      sql`"status" in ('active', 'proposed', 'rejected', 'stale', 'archived')`,
     ),
-    check("project_context_source_ck", sql`"source" in ('agent', 'user')`),
+    check("project_context_source_ck", sql`"source" in ('agent', 'user', 'system')`),
+    check(
+      "project_context_confidence_ck",
+      sql`"confidence" in ('verified', 'observed', 'hypothesis')`,
+    ),
+  ],
+);
+
+export const projectMemoryWriteEvents = pgTable(
+  "project_memory_write_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    entryId: uuid("entry_id"),
+    category: text("category").notNull(),
+    title: text("title").notNull(),
+    operation: text("operation").notNull(),
+    decision: text("decision").notNull(),
+    reasons: jsonb("reasons").$type<string[]>().default([]).notNull(),
+    contentHash: text("content_hash"),
+    actorKind: text("actor_kind").notNull(),
+    actorId: text("actor_id"),
+    agentKey: text("agent_key"),
+    agentRunId: text("agent_run_id"),
+    sessionId: text("session_id"),
+    toolCallId: text("tool_call_id"),
+    sourceRef: text("source_ref"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("project_memory_write_events_project_idx").on(t.projectId, t.createdAt),
+    index("project_memory_write_events_run_idx").on(t.agentRunId),
+    index("project_memory_write_events_session_idx").on(t.sessionId),
   ],
 );
 

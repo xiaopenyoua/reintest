@@ -3,7 +3,12 @@ import { fileURLToPath } from "node:url";
 import { and, asc, eq } from "drizzle-orm";
 import { environments, projectContext } from "@reintest/db";
 import type { DbLike } from "@reintest/queue";
-import type { ProjectDocumentRef } from "@reintest/shared";
+import {
+  deriveConfidence,
+  deriveSourceRef,
+  deriveSummary,
+  type ProjectDocumentRef,
+} from "@reintest/shared";
 
 const uploadRoot = resolve(
   fileURLToPath(new URL("../../agent/uploads", import.meta.url)),
@@ -107,15 +112,23 @@ async function upsertSourceEntry(
       ),
     )
     .limit(1);
+  const now = new Date();
+  const summary = deriveSummary(input.content) || input.title;
+  const sourceRef = deriveSourceRef(input.content);
+  const confidence = deriveConfidence(input.content);
   if (existing) {
     await executor
       .update(projectContext)
       .set({
         content: input.content,
+        summary,
+        sourceRef,
+        confidence,
+        lastVerifiedAt: confidence === "hypothesis" ? null : now,
         status: "active",
-        source: "user",
+        source: "system",
         version: existing.version + 1,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(eq(projectContext.id, existing.id));
     return;
@@ -125,8 +138,12 @@ async function upsertSourceEntry(
     category: "sources",
     title: input.title,
     content: input.content,
+    summary,
+    sourceRef,
+    confidence,
+    lastVerifiedAt: confidence === "hypothesis" ? null : now,
     status: "active",
-    source: "user",
+    source: "system",
     createdBy: input.createdBy ?? null,
   });
 }

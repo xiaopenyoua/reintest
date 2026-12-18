@@ -126,6 +126,7 @@ export async function createPiRuntimeSession(
     input.sessionId,
     input.definition.key,
     browserKey,
+    input.agentRunId ?? null,
   );
   const selected = selectPlatformTools(platformTools, allowedToolNames);
   const workspaceTools = createWorkspaceTools(

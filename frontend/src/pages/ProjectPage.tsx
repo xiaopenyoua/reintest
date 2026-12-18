@@ -6786,7 +6786,7 @@ const TOOL_TITLES: Record<string, string> = {
   list_project_memory: "列出项目记忆目录",
   read_project_memory: "读取项目记忆文件",
   write_project_memory: "写入项目记忆文件",
-  delete_project_memory: "删除项目记忆文件",
+  delete_project_memory: "归档项目记忆文件",
   propose_project_memory: "提交项目记忆提案",
   save_test_code: "保存测试脚本",
   echo: "回声测试",
