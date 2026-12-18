@@ -2396,7 +2396,6 @@ function TestCasePanel({
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [codeGeneratedAt, setCodeGeneratedAt] = useState<string | null>(null);
   const [codeLoading, setCodeLoading] = useState(false);
-  const [codeError, setCodeError] = useState<string | null>(null);
   const [tab, setTab] = useState<ProjectCaseTab>(caseTab ?? "preview");
   useEffect(() => {
     if (caseTab) setTab(caseTab);
@@ -2485,7 +2484,6 @@ function TestCasePanel({
         setDevice(found.runSettings?.device ?? "inherit");
         setGeneratedCode(null);
         setCodeGeneratedAt(found.codeGeneratedAt ?? null);
-        setCodeError(null);
         setSteps(
           (found.steps ?? []).map((step) => ({
             type: step.type === "assertion" ? "assertion" : "action",
@@ -2600,9 +2598,8 @@ function TestCasePanel({
     void load();
   }, [load]);
 
-  // Hydrate the existing generated script when the Code tab is opened. The
-  // code was previously only populated after pressing 生成脚本, so a passed
-  // case showed an empty code tab even though the runner had used a script.
+  // Hydrate the existing generated script when the Code tab is opened, so a
+  // passed case does not show an empty code tab even though the runner used a script.
   const codeHydrated = useRef(false);
   useEffect(() => {
     codeHydrated.current = false;
@@ -2780,59 +2777,6 @@ function TestCasePanel({
       }
     } finally {
       setPickerBusy(false);
-    }
-  };
-
-  const generateCode = async () => {
-    if (!projectId || codeLoading) return;
-    setCodeLoading(true);
-    setCodeError(null);
-    try {
-      const response = await authFetch(
-        `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/code`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            ...(activeEnvironmentId ? { environmentId: activeEnvironmentId } : {}),
-          }),
-        },
-      );
-      if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as { message?: string };
-        setCodeError(body.message ?? `生成失败：${response.status}`);
-        return;
-      }
-      const body = (await response.json()) as {
-        code: string | null;
-        generatedAt: string | null;
-        pending?: boolean;
-      };
-      if (body.pending) {
-        for (let attempt = 0; attempt < 72; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 5_000));
-          const polled = await authFetch(
-            `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/code`,
-          );
-          if (!polled.ok) continue;
-          const result = (await polled.json()) as {
-            code: string | null;
-            generatedAt: string | null;
-          };
-          if (result.code) {
-            setGeneratedCode(result.code);
-            setCodeGeneratedAt(result.generatedAt);
-            return;
-          }
-        }
-        setCodeError("脚本生成超时，请稍后重试或在运行结束后查看生成的脚本。");
-        return;
-      }
-      setGeneratedCode(body.code);
-      setCodeGeneratedAt(body.generatedAt);
-    } catch (error) {
-      setCodeError(error instanceof Error ? error.message : "生成失败");
-    } finally {
-      setCodeLoading(false);
     }
   };
 
@@ -3733,10 +3677,9 @@ function TestCasePanel({
                 : "还没有生成脚本。运行测试时会先由 Agent 写好脚本，再执行脚本。"}
             </p>
           </div>
-          {codeError && <div className="global-error">生成失败：{codeError}</div>}
           {codeLoading ? (
             <div className="test-case-code-loading">
-              <span className="run-live-dot" /> 正在生成脚本…
+              <span className="run-live-dot" /> 正在加载脚本…
             </div>
           ) : generatedCode ? (
             <pre className="test-case-code">{generatedCode}</pre>
@@ -3744,13 +3687,6 @@ function TestCasePanel({
             <div className="test-case-preview-empty">
               <strong>还没有生成脚本</strong>
               <p>运行测试时，Agent 会先写好 Playwright 脚本，再执行脚本并产出结果。</p>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => void generateCode()}
-              >
-                生成脚本
-              </button>
             </div>
           )}
         </>
