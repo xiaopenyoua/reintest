@@ -29,6 +29,10 @@ import {
   generateScriptsForGroup,
   type CodegenGroupResult,
 } from "./agents/codegen.js";
+import {
+  recordAgentCodegenRun,
+  recordAgentEvalEvent,
+} from "./eval.js";
 import { loadEnvironmentContext } from "./environment-context.js";
 import {
   summarizeMessage,
@@ -521,6 +525,10 @@ interface CodegenJob {
   baseUrl: string;
   environmentId?: string | null;
   force?: boolean;
+  entry?: string;
+  planVersionId?: string | null;
+  experimentId?: string | null;
+  execute?: boolean;
   classMeta?: {
     accessMode: "read" | "write" | "mixed";
     resources: string[];
@@ -531,6 +539,7 @@ interface CodegenJob {
     resultId: string;
     testCaseId: string;
     steps: Array<{ type: string; description: string }>;
+    runSettings?: Record<string, unknown> | null;
   }>;
 }
 
@@ -642,19 +651,23 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
     .catch(() => undefined);
 
   const codegenStartedAt = new Date().toISOString();
-  const chainMeta = (caseKey: string) => ({
-    chainId: job.chainId ?? job.groupKey,
-    groupKey: job.groupKey,
-    orderIndex: job.cases.findIndex((entry) => entry.caseKey === caseKey),
-    chainSize: job.cases.length,
-    ...(job.classMeta
-      ? {
-          accessMode: job.classMeta.accessMode,
-          resources: job.classMeta.resources,
-          dependsOn: job.classMeta.dependsOn,
-        }
-      : {}),
-  });
+  const chainMeta = (caseKey: string) => {
+    const chainPosition = job.cases.findIndex((entry) => entry.caseKey === caseKey);
+    return {
+      chainId: job.chainId ?? job.groupKey,
+      groupKey: job.groupKey,
+      orderIndex: chainPosition,
+      chainPosition,
+      chainSize: job.cases.length,
+      ...(job.classMeta
+        ? {
+            accessMode: job.classMeta.accessMode,
+            resources: job.classMeta.resources,
+            dependsOn: job.classMeta.dependsOn,
+          }
+        : {}),
+    };
+  };
   const caseRecords = new Map<string, Record<string, unknown>>();
   for (const [index, item] of job.cases.entries()) {
     caseRecords.set(item.caseKey, {
@@ -748,11 +761,73 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
             startedAt: item.startedAt ?? current.startedAt ?? codegenStartedAt,
             finishedAt: item.finishedAt ?? new Date().toISOString(),
             durationMs: item.durationMs ?? null,
+            firstVerifyOk: item.firstVerifyOk ?? null,
+            repairRounds: item.repairRounds ?? 0,
+            initialStaticOk: item.initialStaticOk ?? null,
+            staticAttempts: item.staticAttempts ?? 0,
+            errorClass: item.errorClass ?? null,
+            tokens: item.tokens ?? null,
           },
         ];
       }),
     ),
   );
+
+  for (const item of results) {
+    const jobCase = job.cases.find((entry) => entry.caseKey === item.caseKey);
+    await recordAgentCodegenRun({
+      executionId: job.executionId,
+      caseKey: item.caseKey,
+      caseResultId: jobCase?.resultId ?? null,
+      reused: Boolean(item.reused),
+      semanticHash: item.semanticHash ?? null,
+      model: item.model ?? null,
+      initialStaticOk: item.initialStaticOk ?? null,
+      staticAttempts: item.staticAttempts ?? 0,
+      firstVerifyOk: item.firstVerifyOk ?? null,
+      repairRounds: item.repairRounds ?? 0,
+      finalOk: item.ok,
+      tokens: item.tokens ?? null,
+      stages: item.stages ?? [],
+      durationMs: item.durationMs ?? null,
+      errorClass: item.errorClass ?? null,
+      error: item.error ?? null,
+      startedAt: item.startedAt ?? null,
+      finishedAt: item.finishedAt ?? null,
+    });
+    await recordAgentEvalEvent({
+      executionId: job.executionId,
+      experimentId: job.experimentId ?? null,
+      caseKey: item.caseKey,
+      type: "codegen.case_finished",
+      payload: {
+        ok: item.ok,
+        reused: Boolean(item.reused),
+        firstVerifyOk: item.firstVerifyOk ?? null,
+        repairRounds: item.repairRounds ?? 0,
+        initialStaticOk: item.initialStaticOk ?? null,
+        staticAttempts: item.staticAttempts ?? 0,
+        tokens: item.tokens ?? null,
+        errorClass: item.errorClass ?? null,
+        durationMs: item.durationMs ?? null,
+      },
+    });
+    if (item.memory) {
+      await recordAgentEvalEvent({
+        executionId: job.executionId,
+        experimentId: job.experimentId ?? null,
+        caseKey: item.caseKey,
+        type: "memory.injected",
+        payload: {
+          format: item.memory.usedFallback ? "index_fallback" : "selected",
+          entryKeys: item.memory.entryKeys,
+          chars: item.memory.chars,
+          budget: item.memory.budgetChars,
+          usedFallback: item.memory.usedFallback,
+        },
+      });
+    }
+  }
 
   const failed = job.cases.filter(
     (item) => !results.find((entry) => entry.caseKey === item.caseKey)?.ok,
@@ -775,6 +850,12 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
     );
     return;
   }
+  if (job.execute === false) {
+    console.log(
+      `[agent] codegen ${job.groupKey} -> codegen-only, skip execution`,
+    );
+    return;
+  }
 
   const rows = await db
     .select({ id: testCases.id, code: testCases.generatedCode })
@@ -791,7 +872,19 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
     caseKey: item.caseKey,
     steps: item.steps,
     code: codeById.get(item.testCaseId) ?? null,
+    runSettings: item.runSettings ?? null,
   }));
+  await recordAgentEvalEvent({
+    executionId: job.executionId,
+    experimentId: job.experimentId ?? null,
+    type: "chain.ready",
+    payload: {
+      chainId: job.chainId ?? `${job.executionId}:chain:0`,
+      caseKeys: chainCases.map((item) => item.caseKey),
+      readyAt: new Date().toISOString(),
+      entry: job.entry ?? null,
+    },
+  });
 
   try {
     await enqueueDurable(db, {
@@ -801,6 +894,11 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
         executionId: job.executionId,
         projectId: job.projectId,
         baseUrl: job.baseUrl,
+        chainId: job.chainId ?? `${job.executionId}:chain:0`,
+        entry: job.entry,
+        planVersionId: job.planVersionId ?? null,
+        experimentId: job.experimentId ?? null,
+        classMeta: job.classMeta,
         cases: chainCases,
       },
       jobId: stableJobId(

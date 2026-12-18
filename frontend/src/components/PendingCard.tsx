@@ -149,13 +149,18 @@ function QuestionCard({
   const safeIndex = Math.min(tabIndex, questions.length - 1);
   const current = questions[safeIndex]!;
   const isLast = safeIndex === questions.length - 1;
+  const freeTextAllowed =
+    current.sensitive !== true && current.allowFreeText !== false;
 
   useEffect(() => {
     onActiveQuestion?.(current.id);
   }, [current.id, onActiveQuestion]);
 
   const answered = (questionId: string): boolean => {
-    if (freeText[questionId]?.trim()) return true;
+    const question = questions.find((item) => item.id === questionId);
+    const canFreeText =
+      question && question.sensitive !== true && question.allowFreeText !== false;
+    if (canFreeText && freeText[questionId]?.trim()) return true;
     const selection = answers[questionId];
     if (Array.isArray(selection)) return selection.length > 0;
     return Boolean(selection);
@@ -167,8 +172,10 @@ function QuestionCard({
     const payloadAnswers: Record<string, string | string[]> = {};
     const payloadFreeText: Record<string, string> = {};
     for (const question of questions) {
+      const canFreeText =
+        question.sensitive !== true && question.allowFreeText !== false;
       const free = freeText[question.id]?.trim();
-      if (free) {
+      if (canFreeText && free) {
         payloadFreeText[question.id] = free;
         continue;
       }
@@ -277,30 +284,36 @@ function QuestionCard({
         })}
       </div>
 
-      <div className="pending-freetext">
-        <span className="pending-freetext-hint">或输入你自己的回答</span>
-        <input
-          type="text"
-          value={currentFreeText}
-          placeholder="输入你的回答"
-          disabled={busy || !proposed}
-          onChange={(event) => {
-            const value = event.target.value;
-            setFreeText((previous) => ({ ...previous, [current.id]: value }));
-            if (value) {
-              setAnswers((previous) => {
-                if (previous[current.id] === undefined) return previous;
-                const next = { ...previous };
-                delete next[current.id];
-                return next;
-              });
-            }
-          }}
-        />
-        {secretWarning && (
-          <div className="pending-error">{SECRET_CHAT_WARNING}</div>
-        )}
-      </div>
+      {freeTextAllowed ? (
+        <div className="pending-freetext">
+          <span className="pending-freetext-hint">或输入你自己的回答</span>
+          <input
+            type="text"
+            value={currentFreeText}
+            placeholder="输入你的回答"
+            disabled={busy || !proposed}
+            onChange={(event) => {
+              const value = event.target.value;
+              setFreeText((previous) => ({ ...previous, [current.id]: value }));
+              if (value) {
+                setAnswers((previous) => {
+                  if (previous[current.id] === undefined) return previous;
+                  const next = { ...previous };
+                  delete next[current.id];
+                  return next;
+                });
+              }
+            }}
+          />
+          {secretWarning && (
+            <div className="pending-error">{SECRET_CHAT_WARNING}</div>
+          )}
+        </div>
+      ) : (
+        <div className="pending-freetext-hint">
+          此问题仅支持上方结构化选项；账号密码请提交后在安全卡片中输入。
+        </div>
+      )}
 
       {error && <div className="pending-error">{error}</div>}
 

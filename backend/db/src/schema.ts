@@ -1,4 +1,5 @@
 import {
+  bigserial,
   boolean,
   check,
   index,
@@ -401,6 +402,28 @@ export const testCaseSteps = pgTable(
   (t) => [uniqueIndex("test_case_steps_case_index_uq").on(t.testCaseId, t.stepIndex)],
 );
 
+export const evalExperiments = pgTable(
+  "eval_experiments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    tag: text("tag").notNull(),
+    name: text("name").notNull(),
+    gitSha: text("git_sha").notNull().default("unknown"),
+    fixtureId: text("fixture_id").notNull().default("adhoc"),
+    fixtureVersion: integer("fixture_version").notNull().default(1),
+    modelConfig: jsonb("model_config")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("eval_experiments_workspace_tag_uq").on(t.workspaceId, t.tag)],
+);
+
 export const executions = pgTable(
   "executions",
   {
@@ -421,11 +444,22 @@ export const executions = pgTable(
     scheduleId: uuid("schedule_id"),
     scheduleRunId: uuid("schedule_run_id"),
     testListId: uuid("test_list_id"),
+    experimentId: uuid("experiment_id").references(() => evalExperiments.id, {
+      onDelete: "set null",
+    }),
+    planVersionId: uuid("plan_version_id").references(() => planVersions.id, {
+      onDelete: "set null",
+    }),
+    relationHash: text("relation_hash"),
+    sourcePath: text("source_path"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [
     index("executions_project_idx").on(t.projectId),
     index("executions_test_list_idx").on(t.testListId),
+    index("executions_experiment_idx").on(t.experimentId),
   ],
 );
 
@@ -445,9 +479,75 @@ export const executionCaseResults = pgTable(
     failureError: text("failure_error"),
     failureCause: text("failure_cause"),
     failureFixPrompt: text("failure_fix_prompt"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    durationMs: integer("duration_ms"),
+    retryCount: integer("retry_count").notNull().default(0),
     ...timestamps,
   },
   (t) => [uniqueIndex("execution_case_results_exec_case_uq").on(t.executionId, t.caseKey)],
+);
+
+export const evalCodegenRuns = pgTable(
+  "eval_codegen_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    executionId: uuid("execution_id")
+      .notNull()
+      .references(() => executions.id, { onDelete: "cascade" }),
+    caseKey: text("case_key").notNull(),
+    caseResultId: uuid("case_result_id").references(() => executionCaseResults.id, {
+      onDelete: "cascade",
+    }),
+    reused: boolean("reused").notNull().default(false),
+    semanticHash: text("semantic_hash"),
+    model: text("model"),
+    initialStaticOk: boolean("initial_static_ok"),
+    staticAttempts: integer("static_attempts").notNull().default(0),
+    firstVerifyOk: boolean("first_verify_ok"),
+    repairRounds: integer("repair_rounds").notNull().default(0),
+    finalOk: boolean("final_ok").notNull().default(false),
+    tokensInput: integer("tokens_input"),
+    tokensOutput: integer("tokens_output"),
+    tokensCacheRead: integer("tokens_cache_read"),
+    tokensReasoning: integer("tokens_reasoning"),
+    tokensTotal: integer("tokens_total"),
+    stages: jsonb("stages").$type<unknown[]>().notNull().default([]),
+    durationMs: integer("duration_ms"),
+    errorClass: text("error_class"),
+    error: text("error"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("eval_codegen_runs_execution_case_uq").on(t.executionId, t.caseKey),
+    index("eval_codegen_runs_execution_idx").on(t.executionId),
+  ],
+);
+
+export const evalEvents = pgTable(
+  "eval_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    experimentId: uuid("experiment_id").references(() => evalExperiments.id, {
+      onDelete: "set null",
+    }),
+    executionId: uuid("execution_id").references(() => executions.id, {
+      onDelete: "cascade",
+    }),
+    sessionId: uuid("session_id").references(() => agentSessions.id, {
+      onDelete: "set null",
+    }),
+    caseKey: text("case_key"),
+    type: text("type").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("eval_events_experiment_type_idx").on(t.experimentId, t.type, t.createdAt),
+    index("eval_events_execution_idx").on(t.executionId, t.createdAt),
+  ],
 );
 
 export const projectContext = pgTable(

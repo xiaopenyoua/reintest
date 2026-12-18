@@ -16,6 +16,7 @@ import {
   type ProjectContextSource,
 } from "@reintest/shared";
 import { db } from "./db.js";
+import { recordAgentEvalEvent } from "./eval.js";
 
 type ProjectContextRow = typeof projectContext.$inferSelect;
 
@@ -584,6 +585,19 @@ export async function writeProjectMemory(
     toolCallId: input.toolCallId ?? null,
     sourceRef,
   });
+  if (effectiveStatus === "proposed") {
+    void recordAgentEvalEvent({
+      sessionId: input.sessionId ?? null,
+      type: "memory.proposed",
+      payload: {
+        category: input.category,
+        title: input.title,
+        decision: guard.decision,
+        agentKey: input.agentKey ?? null,
+        sourceRef,
+      },
+    });
+  }
 
   return {
     ok: true,

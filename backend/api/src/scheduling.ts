@@ -54,7 +54,15 @@ function readMeta(item: SchedulableCase, index: number): CaseMeta {
   const text = [item.title, ...item.steps.map((step) => step.description)]
     .join(" ")
     .replace(/\$\{[^}]+\}/g, " ");
-  if (!explicitMutates && WRITE_VERB.test(text)) {
+  // 001 decision 5 (default A): relation metadata comes only from explicit
+  // dependsOn/mutates/isolationScope. The keyword fallback is opt-in legacy
+  // behavior (SCHEDULING_KEYWORD_FALLBACK=1), never enabled for missing
+  // runSettings by default.
+  if (
+    !explicitMutates &&
+    process.env.SCHEDULING_KEYWORD_FALLBACK === "1" &&
+    WRITE_VERB.test(text)
+  ) {
     mutates = RESOURCE_WORDS.filter(([pattern]) => pattern.test(text)).map(
       ([, resource]) => resource,
     );
@@ -69,6 +77,48 @@ function readMeta(item: SchedulableCase, index: number): CaseMeta {
       typeof raw.isolationScope === "string" ? raw.isolationScope : null,
     orderIndex,
   };
+}
+
+export function caseRelationMeta(
+  item: SchedulableCase,
+  index: number,
+): CaseMeta {
+  return readMeta(item, index);
+}
+
+export function isAuthPrerequisite(
+  key: string,
+  meta: CaseMeta | undefined,
+): boolean {
+  return Boolean(
+    meta?.isolationScope === "auth" ||
+      /(^|[-_])(auth|login|logout|session)([-_]|$)/i.test(key) ||
+      /登录|登出|会话/.test(key),
+  );
+}
+
+export function missingDependencyEdges<T extends SchedulableCase>(
+  items: T[],
+  selectedKeys: string[],
+): Array<{ from: string; to: string; authPrerequisite: boolean }> {
+  const metas = new Map(
+    items.map((item, index) => [item.caseKey, readMeta(item, index)]),
+  );
+  const selected = new Set(selectedKeys);
+  const edges: Array<{ from: string; to: string; authPrerequisite: boolean }> = [];
+  for (const key of selectedKeys) {
+    const meta = metas.get(key);
+    if (!meta) continue;
+    for (const dep of meta.dependsOn) {
+      if (dep === key || selected.has(dep)) continue;
+      edges.push({
+        from: dep,
+        to: key,
+        authPrerequisite: isAuthPrerequisite(dep, metas.get(dep)),
+      });
+    }
+  }
+  return edges;
 }
 
 export function buildExecutionChains<T extends SchedulableCase>(

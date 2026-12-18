@@ -87,6 +87,14 @@ export interface CodegenHooks {
   ) => Promise<void> | void;
 }
 
+export interface CodegenTokens {
+  input: number;
+  output: number;
+  cacheRead: number;
+  reasoning: number;
+  total: number;
+}
+
 export interface CodegenGroupResult {
   caseKey: string;
   ok: boolean;
@@ -98,6 +106,19 @@ export interface CodegenGroupResult {
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;
+  semanticHash?: string | null;
+  initialStaticOk?: boolean | null;
+  staticAttempts?: number;
+  firstVerifyOk?: boolean | null;
+  repairRounds?: number;
+  tokens?: CodegenTokens | null;
+  errorClass?: string | null;
+  memory?: {
+    entryKeys: string[];
+    chars: number;
+    usedFallback: boolean;
+    budgetChars: number;
+  };
 }
 
 async function loadCaseContext(
@@ -442,9 +463,42 @@ export async function generateScriptsForGroup(
         { fallbackDigest: fallbackMemoryDigest },
       );
       const caseMemory = memorySelection.text;
+      const memoryMeta = {
+        entryKeys: memorySelection.selected.map(
+          (entry) => `${entry.category}/${entry.title}`,
+        ),
+        chars: memorySelection.chars,
+        usedFallback: memorySelection.usedFallback,
+        budgetChars: 4000,
+      };
       const stages: CodegenStage[] = [];
       const maxAttempts = 2;
       let attemptUsed = 0;
+      let initialStaticOk: boolean | null = null;
+      let staticAttempts = 0;
+      let firstVerifyOk: boolean | null = null;
+      let repairRounds = 0;
+      const tokens: CodegenTokens = {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        reasoning: 0,
+        total: 0,
+      };
+      const addTokens = (usage?: {
+        input?: number;
+        output?: number;
+        cacheRead?: number;
+        reasoning?: number;
+        total?: number;
+      }) => {
+        if (!usage) return;
+        tokens.input += usage.input ?? 0;
+        tokens.output += usage.output ?? 0;
+        tokens.cacheRead += usage.cacheRead ?? 0;
+        tokens.reasoning += usage.reasoning ?? 0;
+        tokens.total += usage.total ?? (usage.input ?? 0) + (usage.output ?? 0);
+      };
       const snapshotStages = () => stages.map((stage) => ({ ...stage }));
       const report = async (update: CodegenProgressUpdate) => {
         await Promise.resolve(
@@ -577,6 +631,11 @@ export async function generateScriptsForGroup(
           grounding,
           projectMemory: caseMemory,
         });
+        addTokens(written.tokens);
+        staticAttempts += written.attempts ?? 1;
+        if (initialStaticOk === null) {
+          initialStaticOk = Boolean(written.ok && (written.attempts ?? 1) === 1);
+        }
         await finishStage(
           generateStage,
           {
@@ -641,6 +700,7 @@ export async function generateScriptsForGroup(
             "验证脚本",
           );
           let verdict = await check();
+          firstVerifyOk = verdict.ok;
           await finishStage(
             verifyStage,
             {
@@ -655,6 +715,7 @@ export async function generateScriptsForGroup(
           for (let attempt = 0; !verdict.ok && attempt < maxAttempts; attempt += 1) {
             const repairNumber = attempt + 1;
             attemptUsed = repairNumber;
+            repairRounds += 1;
             await report({
               status: "running",
               phase: "repairing",
@@ -715,6 +776,8 @@ export async function generateScriptsForGroup(
               projectMemory: caseMemory,
               repair: { code, failure: verdict.output },
             });
+            addTokens(repaired.tokens);
+            staticAttempts += repaired.attempts ?? 1;
             await finishStage(
               repairStage,
               {
@@ -797,6 +860,20 @@ export async function generateScriptsForGroup(
       result.startedAt = startedAtIso;
       result.finishedAt = new Date().toISOString();
       result.durationMs = Date.now() - caseStarted;
+      result.semanticHash = currentHash;
+      result.initialStaticOk = initialStaticOk;
+      result.staticAttempts = staticAttempts;
+      result.firstVerifyOk = firstVerifyOk;
+      result.repairRounds = repairRounds;
+      result.tokens = tokens;
+      result.memory = memoryMeta;
+      result.errorClass = result.ok
+        ? null
+        : result.error?.includes("live verification failed")
+          ? "verify_failed"
+          : result.error?.includes("did not pass validation")
+            ? "static_validation"
+            : "generation_error";
       results.push(result);
       await report({
         status: result.ok ? (result.reused ? "reused" : "done") : "error",

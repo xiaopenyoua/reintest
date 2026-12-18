@@ -10,6 +10,7 @@
   "dependencies": {
     "@reintest/db": "workspace:*",
     "@reintest/queue": "workspace:*",
+    "@reintest/shared": "workspace:*",
     "dotenv": "18.0.10",
     "drizzle-orm": "0.45.4",
     "playwright": "1.65.2"

@@ -166,9 +166,15 @@ def redact(text, secret):
         return text
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
-    if secret:
-        return str(text).replace(secret, "***")
-    return str(text)
+    values = secret if isinstance(secret, (list, tuple, set)) else [secret]
+    out = str(text)
+    for value in sorted(
+        {str(item) for item in values if item and len(str(item)) >= 4},
+        key=len,
+        reverse=True,
+    ):
+        out = out.replace(value, "***")
+    return out
 
 
 def failed_anchor_index(steps, stderr):
@@ -310,6 +316,26 @@ def _inject_video(code, enabled):
         'record_video_dir=_rt_os.environ.get("REINTEST_VIDEO_DIR"), '
         'record_video_size={"width": 1280, "height": 720}, '
     )
+    return code[: match.end()] + injection + code[match.end() :]
+
+
+def _inject_viewport(code, run_settings):
+    """Apply runSettings.device viewport to the first new_context() call."""
+    device = str((run_settings or {}).get("device") or "").lower()
+    viewports = {
+        "desktop": {"width": 1920, "height": 1080},
+        "laptop": {"width": 1440, "height": 900},
+        "mobile": {"width": 390, "height": 844},
+    }
+    viewport = viewports.get(device)
+    if not viewport or "viewport" in code:
+        return code
+    match = re.search(
+        r"(?:await\s+)?[A-Za-z_][A-Za-z0-9_.]*\.new_context\s*\(", code
+    )
+    if not match:
+        return code
+    injection = f"viewport={json.dumps(viewport)}, "
     return code[: match.end()] + injection + code[match.end() :]
 
 
@@ -464,7 +490,9 @@ def main():
             continue
         env[key] = "" if value is None else str(value)
     credentials = job.get("credentials") or {}
-    secret = str(credentials.get("password") or "")
+    secret = [
+        str(credentials.get("password") or "")
+    ] + [str(value) for value in (job.get("redactValues") or []) if value]
     if credentials.get("username"):
         env["TEST_USERNAME"] = str(credentials["username"])
     if credentials.get("password"):
@@ -474,7 +502,10 @@ def main():
 
     instrumented_path = code_path.with_name(code_path.stem + "-instrumented.py")
     try:
-        instrumented_path.write_text(instrument(code, True), encoding="utf-8")
+        instrumented_path.write_text(
+            _inject_viewport(instrument(code, True), job.get("runSettings") or {}),
+            encoding="utf-8",
+        )
     except Exception as exc:
         print("[runner] failed to instrument script: %s" % exc, file=sys.stderr, flush=True)
 

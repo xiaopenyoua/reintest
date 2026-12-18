@@ -363,7 +363,16 @@ async function chat(
   prompt: string,
   model: string,
   systemPrompt: string,
-): Promise<string> {
+): Promise<{
+  content: string;
+  usage?: {
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    reasoning?: number;
+    total?: number;
+  };
+}> {
   const apiKey = process.env.LLM_API_KEY ?? "";
   if (!apiKey) throw new Error("LLM_API_KEY is not configured");
   const controller = new AbortController();
@@ -395,10 +404,43 @@ async function chat(
     }
     const body = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        cache_read_input_tokens?: number;
+        prompt_cache_hit_tokens?: number;
+        reasoning_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+        completion_tokens_details?: { reasoning_tokens?: number };
+      };
     };
     const content = body.choices?.[0]?.message?.content ?? "";
     if (!content.trim()) throw new Error("LLM returned empty code");
-    return content;
+    const rawUsage = body.usage;
+    const usage = rawUsage
+      ? {
+          input: rawUsage.prompt_tokens ?? undefined,
+          output: rawUsage.completion_tokens ?? undefined,
+          cacheRead:
+            rawUsage.prompt_tokens_details?.cached_tokens ??
+            rawUsage.cache_read_input_tokens ??
+            rawUsage.prompt_cache_hit_tokens ??
+            undefined,
+          reasoning:
+            rawUsage.completion_tokens_details?.reasoning_tokens ??
+            rawUsage.reasoning_tokens ??
+            undefined,
+          total:
+            rawUsage.total_tokens ??
+            (rawUsage.prompt_tokens !== undefined ||
+            rawUsage.completion_tokens !== undefined
+              ? (rawUsage.prompt_tokens ?? 0) +
+                (rawUsage.completion_tokens ?? 0)
+              : undefined),
+        }
+      : undefined;
+    return { content, usage };
   } finally {
     clearTimeout(timer);
   }
@@ -423,6 +465,13 @@ export async function writeScript(input: WriterInput): Promise<{
   model?: string;
   attempts?: number;
   durationMs?: number;
+  tokens?: {
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    reasoning?: number;
+    total?: number;
+  };
 }> {
   const startedAt = Date.now();
   const model = input.model || process.env.LLM_MODEL || "DeepSeek-V4.1-Flash-1017";
@@ -431,11 +480,28 @@ export async function writeScript(input: WriterInput): Promise<{
     "You are a production Playwright Python test generator. Return a complete executable script only.";
   let previousError: string | undefined;
   let attempts = 0;
+  const tokens = { input: 0, output: 0, cacheRead: 0, reasoning: 0, total: 0 };
+  const addUsage = (usage?: {
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    reasoning?: number;
+    total?: number;
+  }) => {
+    if (!usage) return;
+    tokens.input += usage.input ?? 0;
+    tokens.output += usage.output ?? 0;
+    tokens.cacheRead += usage.cacheRead ?? 0;
+    tokens.reasoning += usage.reasoning ?? 0;
+    tokens.total += usage.total ?? (usage.input ?? 0) + (usage.output ?? 0);
+  };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     attempts += 1;
     let raw: string;
     try {
-      raw = await chat(buildPrompt(input, previousError), model, systemPrompt);
+      const response = await chat(buildPrompt(input, previousError), model, systemPrompt);
+      raw = response.content;
+      addUsage(response.usage);
     } catch (error) {
       return {
         ok: false,
@@ -443,6 +509,7 @@ export async function writeScript(input: WriterInput): Promise<{
         model,
         attempts,
         durationMs: Date.now() - startedAt,
+        tokens,
       };
     }
     const code = stripFence(raw);
@@ -459,6 +526,7 @@ export async function writeScript(input: WriterInput): Promise<{
         model,
         attempts,
         durationMs: Date.now() - startedAt,
+        tokens,
       };
     }
     previousError = structure.error;
@@ -469,5 +537,6 @@ export async function writeScript(input: WriterInput): Promise<{
     model,
     attempts,
     durationMs: Date.now() - startedAt,
+    tokens,
   };
 }

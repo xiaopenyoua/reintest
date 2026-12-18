@@ -13,6 +13,7 @@ import {
   sessionEvents,
 } from "@reintest/db";
 import {
+  guardQuestionFreeText,
   PENDING_RESULT_MARKER,
   type AnswerPendingRequest,
   type ConfirmPendingRequest,
@@ -1392,6 +1393,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
         | { kind: "forbidden" }
         | { kind: "invalid_kind" }
         | { kind: "invalid_answer"; message: string }
+        | { kind: "sensitive_free_text"; code: string; message: string }
         | { kind: "conflict"; status: string }
         | { kind: "done"; pending: PendingRow; session: SessionRow }
         | { kind: "already"; pending: PendingRow; session: SessionRow };
@@ -1460,10 +1462,42 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           const questions = Array.isArray(locked.pending.args.questions)
             ? (locked.pending.args.questions as Array<{
                 id?: string;
+                header?: string;
+                question?: string;
                 options?: Array<{ label?: string }>;
+                sensitive?: boolean;
+                allowFreeText?: boolean;
               }>)
             : [];
           const freeText = body.freeText ?? {};
+          for (const [questionId, value] of Object.entries(freeText)) {
+            if (typeof value !== "string" || !value.trim()) continue;
+            const question = questions.find((q) => q.id === questionId);
+            if (!question) {
+              return {
+                kind: "invalid_answer",
+                message: `unknown question ${questionId}`,
+              };
+            }
+            const guard = guardQuestionFreeText({
+              question: {
+                id: String(question.id ?? questionId),
+                header: String(question.header ?? ""),
+                question: String(question.question ?? ""),
+                sensitive: question.sensitive,
+                allowFreeText: question.allowFreeText,
+              },
+              fieldKey: questionId,
+              freeText: value,
+            });
+            if (!guard.allowed) {
+              return {
+                kind: "sensitive_free_text",
+                code: guard.code,
+                message: guard.reason,
+              };
+            }
+          }
           for (const [questionId, answer] of Object.entries(
             body.answers ?? {},
           )) {
@@ -1576,6 +1610,10 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           return reply
             .code(422)
             .send({ error: "invalid_answer", message: outcome.message });
+        case "sensitive_free_text":
+          return reply
+            .code(400)
+            .send({ error: outcome.code, message: outcome.message });
         case "conflict":
           return reply
             .code(409)

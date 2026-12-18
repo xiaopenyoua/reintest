@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { agentSessions, pendingActions, sessionEvents } from "@reintest/db";
 import { db } from "./db.js";
+import { recordAgentEvalEvent } from "./eval.js";
 
 export type PendingKind = "confirm" | "question" | "secret";
 
@@ -73,7 +74,7 @@ export async function insertPendingAction(
   input: InsertPendingActionInput,
 ): Promise<InsertPendingActionResult> {
   try {
-    return await db.transaction(async (tx) => {
+    const inserted = await db.transaction(async (tx) => {
       const existing = await tx
         .select()
         .from(pendingActions)
@@ -116,6 +117,18 @@ export async function insertPendingAction(
       if (!row) throw new Error("failed to insert pending action");
       return { row, created: true };
     });
+    if (inserted.created) {
+      void recordAgentEvalEvent({
+        sessionId: input.sessionId,
+        type: "pending.asked",
+        payload: {
+          pendingActionId: inserted.row.id,
+          kind: input.kind,
+          toolName: input.toolName,
+        },
+      });
+    }
+    return inserted;
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
     // Race with a concurrent insert: report the row that won.

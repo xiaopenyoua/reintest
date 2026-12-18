@@ -58,7 +58,7 @@ The plan structure is:
   - Low: cosmetic, rare empty states, non-critical copy.
 - `description`: include, in Chinese:
   - `目标：` what behavior/risk this case proves;
-  - `前置：` required state, account role, seed data, or “无”;
+  - `前置：` required state, the currently configured single test account (the platform supports one account per environment), seed data, or “无”;
   - `测试数据：` concrete values or placeholders;
   - `不覆盖：` what is deliberately out of scope, when it prevents false expectations.
   Keep it short; do not repeat all steps here.
@@ -79,7 +79,8 @@ Cases are executed concurrently by default. Declare ordering only when behavior 
 
 - `dependsOn`: case keys that must finish before this case. Use it for create → edit/delete of the *same entity*, or when the description says `前置：` and names another case's product. Do not add a dependency merely because two cases visit the same page.
 - `mutates`: resource families this case writes, for example `["clients"]`, `["invoices"]`, `["settings"]`. Cases that mutate the same resource are serialized in plan order by the platform.
-- `isolationScope`: use `auth` for cases that change the shared login/session state (login, logout, switch account). Leave it empty for ordinary authenticated pages.
+- `isolationScope`: use `auth` for cases that change the shared login/session state (login, logout, relogin with the same single account). Leave it empty for ordinary authenticated pages.
+- Single-account boundary: use only the configured account placeholders `${TEST_USERNAME}` / `${TEST_PASSWORD}`. Do not write cases that switch accounts, log in as another role/user, or create a temporary user and log in as it; checking role/permission configuration UI with the current account is fine. If a scenario needs a second role's login, mark it as blocked instead of proposing a weakened case.
 - Prefer self-contained cases with unique `${TIMESTAMP}` data. A declared dependency is an exception, not the default.
 - Never create dependency cycles; a case may only depend on an earlier case.
 

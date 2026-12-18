@@ -27,6 +27,7 @@ import {
 } from "./gap-gate.js";
 import { buildPartialSnapshot } from "./partial-snapshot.js";
 import { coverageDigestForSession } from "./planner-context.js";
+import { recordAgentEvalEvent } from "../eval.js";
 
 const FINALIZE_TIMEOUT_TAG = "__finalize_timeout__";
 const SUMMARY_TIMEOUT_TAG = "__summary_timeout__";
@@ -152,6 +153,11 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       config: safeResolveGapConfig(),
       emit: (type, payload) => {
         void safeAppend(input.sessionId, type, payload);
+        void recordAgentEvalEvent({
+          sessionId: input.sessionId,
+          type: "brief.gap_check",
+          payload: { event: type, ...payload },
+        });
       },
     });
     registerPlannerGapGate(runId, plannerGate);
@@ -159,6 +165,13 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
 
   let brief: SubagentBriefRef | undefined;
   const toolNames: string[] = [];
+  const tokenTotals = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    reasoning: 0,
+    total: 0,
+  };
 
   await safeAppend(input.sessionId, "agent_run_started", {
     runId,
@@ -232,6 +245,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       durationMs: Date.now() - startedAt,
       error: message,
       budget: budget.snapshot(),
+      tokens: tokenTotals,
     });
     return {
       runId,
@@ -250,6 +264,31 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
   let proposeError: string | null = null;
 
   const unsubscribe = session.subscribe((event) => {
+    if (event.type === "message_end") {
+      const message = (event as { message?: unknown }).message as
+        | { usage?: Record<string, unknown> }
+        | undefined;
+      const usage = message?.usage;
+      if (usage) {
+        const num = (key: string): number => {
+          const value = usage[key];
+          return typeof value === "number" && Number.isFinite(value)
+            ? value
+            : 0;
+        };
+        const input = num("input");
+        const output = num("output");
+        tokenTotals.input += input;
+        tokenTotals.output += output;
+        tokenTotals.cacheRead += num("cacheRead");
+        tokenTotals.reasoning += num("reasoning");
+        tokenTotals.total +=
+          num("totalTokens") ||
+          num("total") ||
+          input + output;
+      }
+      return;
+    }
     if (event.type === "tool_execution_start") {
       const payload = event as {
         toolCallId?: string;
@@ -431,6 +470,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         partial,
         budgetHit: budget.budgetHit,
         budget: budget.snapshot(),
+        tokens: tokenTotals,
         ...(brief ? { brief } : {}),
         ...(plannerGate ? { gap: plannerGate.snapshot() } : {}),
       });
@@ -491,6 +531,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         error,
         budgetHit: budget.budgetHit,
         budget: budget.snapshot(),
+        tokens: tokenTotals,
         ...(brief ? { brief } : {}),
         ...(plannerGate ? { gap: plannerGate.snapshot() } : {}),
       });
@@ -514,6 +555,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       summary: text.length > 1200 ? `${text.slice(0, 1200)}…` : text,
       budgetHit: budget.budgetHit,
       budget: budget.snapshot(),
+      tokens: tokenTotals,
       ...(brief ? { brief } : {}),
       ...(plannerGate ? { gap: plannerGate.snapshot() } : {}),
     });
@@ -571,6 +613,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       ...(partial ? { partial: true } : {}),
       budgetHit: budget.budgetHit,
       budget: budget.snapshot(),
+      tokens: tokenTotals,
       ...(brief ? { brief } : {}),
       ...(plannerGate ? { gap: plannerGate.snapshot() } : {}),
     });

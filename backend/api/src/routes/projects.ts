@@ -30,6 +30,7 @@ import type {
 } from "@reintest/shared";
 import {
   PROJECT_CONTEXT_CATEGORIES,
+  SECRET_KEY_RE,
   deriveSourceRef,
   deriveSummary,
 } from "@reintest/shared";
@@ -38,12 +39,16 @@ import { db } from "../db.js";
 import { logAudit } from "../audit.js";
 import { deleteProjectRows, finalizeDeletionCleanup } from "../deletion.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
-import { dispatchCasesWithCodegen } from "../run-dispatch.js";
+import type { DbLike } from "@reintest/queue";
+import {
+  dispatchExecution,
+  enqueuePreparedDispatch,
+  prepareDispatch,
+} from "../run-dispatch.js";
+import { ensureExperiment, recordEvalEvent } from "../eval-store.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { buildRepoSnapshot } from "../gitea.js";
 import { recordProjectSources } from "../project-sources.js";
-import { sendCodegenRun } from "../queue.js";
-import { classifyExecutionClasses } from "../scheduling.js";
 import {
   diffPlanCases,
   groupStepsByCase,
@@ -688,12 +693,18 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       : [];
     return rows.map((row) => {
       const account = accountRows.filter((item) => item.environmentId === row.id);
+      const rawVariables = (row.variables ?? {}) as Record<string, unknown>;
+      const safeVariables = Object.fromEntries(
+        Object.entries(rawVariables).filter(
+          ([key]) => !SECRET_KEY_RE.test(key),
+        ),
+      );
       return {
         id: row.id,
         name: row.name,
         baseUrl: row.baseUrl,
         authType: row.authType,
-        variables: row.variables,
+        variables: safeVariables,
         hasAccount: account.some((item) => item.kind === "username"),
         passwordLast4:
           account.find((item) => item.kind === "password")?.last4 ?? null,
@@ -1078,54 +1089,28 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         environmentId?: string;
         environmentName?: string;
       };
-      const dispatch = await dispatchCasesWithCodegen(
+      const dispatch = await dispatchExecution({
+        workspaceId: project.workspaceId,
         projectId,
-        [caseKey],
-        `case:${caseKey}`,
-        {
-          environmentId: body.environmentId,
-          environmentName: body.environmentName,
-        },
-      );
+        entry: "single",
+        caseKeys: [caseKey],
+        environmentId: body.environmentId ?? null,
+        environmentName: body.environmentName ?? null,
+        idempotencyPrefix: `case:${caseKey}`,
+      });
       if (!dispatch.ok) {
         return reply
-          .code(dispatch.error === "environment_required" ? 400 : 400)
+          .code(
+            dispatch.error === "environment_not_found" ||
+              dispatch.error === "plan_version_not_found"
+              ? 404
+              : 400,
+          )
           .send({ error: dispatch.error });
       }
-      const { result } = dispatch;
-      void Promise.allSettled(
-        result.groups.map((group, index) =>
-          sendCodegenRun({
-            workspaceId: project.workspaceId,
-            projectId,
-            executionId: result.executionId,
-            groupKey: group.groupKey,
-            chainId: `${result.executionId}:chain:${index}`,
-            baseUrl: result.baseUrl,
-            environmentId: result.environmentId,
-            classMeta: {
-              accessMode: group.class.accessMode,
-              resources: group.class.resources,
-              dependsOn: group.class.dependsOn,
-            },
-            cases: group.cases.map((item) => ({
-              caseKey: item.caseKey,
-              resultId: item.resultId,
-              testCaseId: item.testCaseId,
-              steps: item.steps,
-            })),
-          }),
-        ),
-      );
       return reply.code(202).send({
-        execution: {
-          projectId,
-          executionId: result.executionId,
-          cases: result.cases.length,
-          environmentId: result.environmentId,
-          environmentName: result.environmentName,
-        },
-        warning: null,
+        execution: dispatch.execution,
+        warning: dispatch.warning,
       });
     },
   );
@@ -1136,6 +1121,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const body = (request.body ?? {}) as {
       caseKeys?: string[];
       environmentId?: string;
+      environmentName?: string;
     };
     const project = await findProjectForUser(projectId, auth.user.id);
     if (!project) return reply.code(404).send({ error: "not_found" });
@@ -1147,49 +1133,27 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     if (!membership) return reply.code(403).send({ error: "forbidden" });
     const keys = (body.caseKeys ?? []).filter((key) => typeof key === "string");
     if (!keys.length) return reply.code(400).send({ error: "no_cases" });
-    const dispatch = await dispatchCasesWithCodegen(
+    const dispatch = await dispatchExecution({
+      workspaceId: project.workspaceId,
       projectId,
-      keys,
-      `selected:${randomUUID()}`,
-      {
-        environmentId: body.environmentId,
-      },
-    );
-    if (!dispatch.ok) return reply.code(400).send({ error: dispatch.error });
-    const { result } = dispatch;
-    void Promise.allSettled(
-      result.groups.map((group, index) =>
-        sendCodegenRun({
-          workspaceId: project.workspaceId,
-          projectId,
-          executionId: result.executionId,
-          groupKey: group.groupKey,
-          chainId: `${result.executionId}:chain:${index}`,
-          baseUrl: result.baseUrl,
-          environmentId: result.environmentId,
-          classMeta: {
-            accessMode: group.class.accessMode,
-            resources: group.class.resources,
-            dependsOn: group.class.dependsOn,
-          },
-          cases: group.cases.map((item) => ({
-            caseKey: item.caseKey,
-            resultId: item.resultId,
-            testCaseId: item.testCaseId,
-            steps: item.steps,
-          })),
-        }),
-      ),
-    );
+      entry: "selected",
+      caseKeys: keys,
+      environmentId: body.environmentId ?? null,
+      environmentName: body.environmentName ?? null,
+    });
+    if (!dispatch.ok) {
+      return reply
+        .code(
+          dispatch.error === "environment_not_found" ||
+            dispatch.error === "plan_version_not_found"
+            ? 404
+            : 400,
+        )
+        .send({ error: dispatch.error });
+    }
     return reply.code(202).send({
-      execution: {
-        projectId,
-        executionId: result.executionId,
-        cases: result.cases.length,
-        environmentId: result.environmentId,
-        environmentName: result.environmentName,
-      },
-      warning: null,
+      execution: dispatch.execution,
+      warning: dispatch.warning,
     });
   });
 
@@ -1786,6 +1750,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         caseKeys?: string[];
         run?: boolean;
         environmentId?: string;
+        experimentTag?: string;
       };
       const project = await findProjectForUser(projectId, auth.user.id);
       if (!project) return reply.code(404).send({ error: "not_found" });
@@ -1797,6 +1762,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       if (!membership) return reply.code(403).send({ error: "forbidden" });
 
       const shouldRun = body.run ?? Boolean(project.settings?.autoRunOnApply);
+      const experimentId = await ensureExperiment({
+        workspaceId: project.workspaceId,
+        tag: body.experimentTag ?? null,
+      }).catch(() => null);
       const result = await db.transaction(async (tx) => {
         const [version] = await tx
           .select({ version: planVersions, plan: plans })
@@ -1869,103 +1838,36 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           return {
             kind: "ok" as const,
             executionId: null,
+            prepared: null,
             environmentId: null,
             cases: selectedCases.map((item) => ({ caseKey: item.caseKey, resultId: null })),
           };
         }
 
-        const environmentRows = await tx
-          .select()
-          .from(environments)
-          .where(eq(environments.projectId, projectId));
-        let environment = body.environmentId
-          ? environmentRows.find((row) => row.id === body.environmentId)
-          : environmentRows.length === 1
-            ? environmentRows[0]
-            : undefined;
-        if (body.environmentId && !environment) {
-          return { kind: "environment_not_found" as const };
-        }
-        if (!environment) {
-          return { kind: "environment_required" as const };
-        }
-        const [execution] = await tx
-          .insert(executions)
-          .values({
+        const prepared = await prepareDispatch(
+          {
+            workspaceId: project.workspaceId,
             projectId,
-            environmentId: environment?.id ?? null,
-            status: "dispatching",
-            expectedCount: selectedCases.length,
-            idempotencyKey: `plan:${version.version.id}:${randomUUID()}`,
-          })
-          .returning();
-        if (!execution) throw new Error("failed to create execution");
-
-        const createdResults = [];
-        for (const testCase of selectedCases) {
-          const [caseResult] = await tx
-            .insert(executionCaseResults)
-            .values({
-              executionId: execution.id,
-              caseKey: testCase.caseKey,
-              status: "pending",
-            })
-            .returning();
-          if (!caseResult) throw new Error("failed to create case result");
-          createdResults.push({
-            caseKey: testCase.caseKey,
-            resultId: caseResult.id,
-            testCaseId: testCase.id,
-            categorySlug: testCase.categorySlug,
-          });
+            entry: "plan_apply",
+            planVersionId: version.version.id,
+            caseKeys: body.caseKeys?.length
+              ? selectedCases.map((item) => item.caseKey)
+              : undefined,
+            environmentId: body.environmentId ?? null,
+            experimentId,
+            experimentTag: body.experimentTag ?? null,
+          },
+          tx as unknown as DbLike,
+        );
+        if (!prepared.ok) {
+          if (prepared.error === "environment_required") {
+            return { kind: "environment_required" as const };
+          }
+          if (prepared.error === "environment_not_found") {
+            return { kind: "environment_not_found" as const };
+          }
+          return { kind: "not_found" as const };
         }
-        const stepsByCase = new Map(
-          await Promise.all(
-            selectedCases.map(async (testCase) => {
-              const steps = await tx
-                .select()
-                .from(testCaseSteps)
-                .where(eq(testCaseSteps.testCaseId, testCase.id))
-                .orderBy(testCaseSteps.stepIndex);
-              return [
-                testCase.id,
-                steps.map((step) => ({ type: step.type, description: step.description })),
-              ] as const;
-            }),
-          ),
-        );
-        const selectedById = new Map(
-          selectedCases.map((testCase) => [testCase.id, testCase]),
-        );
-        const { chains, classes } = classifyExecutionClasses(
-          createdResults.map((item) => {
-            const testCase = selectedById.get(item.testCaseId);
-            return {
-              caseKey: item.caseKey,
-              testCaseId: item.testCaseId,
-              resultId: item.resultId,
-              categorySlug: item.categorySlug,
-              title: testCase?.title ?? item.caseKey,
-              runSettings: testCase?.runSettings ?? null,
-              steps: stepsByCase.get(item.testCaseId) ?? [],
-            };
-          }),
-        );
-        await tx
-          .update(executions)
-          .set({
-            stats: {
-              classes: classes.map((item) => ({
-                groupKey: item.groupKey,
-                accessMode: item.accessMode,
-                resources: item.resources,
-                dependsOn: item.dependsOn,
-                caseKeys: item.caseKeys,
-                order: item.order,
-              })),
-            },
-          })
-          .where(eq(executions.id, execution.id));
         const awaitingHeals = await tx
           .select()
           .from(healRuns)
@@ -1977,13 +1879,15 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
             ),
           );
         for (const heal of awaitingHeals) {
-          const result = createdResults.find((item) => item.caseKey === heal.caseKey);
+          const result = prepared.cases.find(
+            (item) => item.caseKey === heal.caseKey,
+          );
           if (!result) continue;
           await tx
             .update(healRuns)
             .set({
               status: "verifying",
-              verifyExecutionId: execution.id,
+              verifyExecutionId: prepared.executionId,
               verifyCaseResultId: result.resultId,
               error: null,
               updatedAt: new Date(),
@@ -1992,29 +1896,12 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         }
         return {
           kind: "ok" as const,
-          executionId: execution.id,
-          cases: createdResults,
-          baseUrl: environment?.baseUrl ?? "",
-          environmentId: environment?.id ?? null,
-          groups: chains.map((chain) => {
-            const meta = classes.find((item) => item.groupKey === chain.groupKey);
-            return {
-              groupKey: chain.groupKey,
-              classMeta: meta
-                ? {
-                    accessMode: meta.accessMode,
-                    resources: meta.resources,
-                    dependsOn: meta.dependsOn,
-                  }
-                : null,
-              cases: chain.cases.map((item) => ({
-                caseKey: item.caseKey,
-                resultId: item.resultId,
-                testCaseId: item.testCaseId,
-                steps: item.steps,
-              })),
-            };
-          }),
+          executionId: prepared.executionId,
+          prepared,
+          cases: prepared.cases.map((item) => ({
+            caseKey: item.caseKey,
+            resultId: item.resultId,
+          })),
         };
       });
 
@@ -2037,34 +1924,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         resource: projectId,
         metadata: { cases: result.cases.length, ran: Boolean(result.executionId) },
       });
-      const enqueueWarning: string | null = null;
-      if (result.executionId && "groups" in result) {
-        // Queue in the background so the browser can open the run tab as soon
-        // as the execution row exists; the UI already shows pending cases.
-        void Promise.allSettled(
-          result.groups.map((group, groupIndex) =>
-            sendCodegenRun({
-              workspaceId: project.workspaceId,
-              projectId,
-              executionId: result.executionId,
-              groupKey: group.groupKey,
-              chainId: `${result.executionId}:chain:${groupIndex}`,
-              baseUrl: result.baseUrl,
-              environmentId: result.environmentId,
-              classMeta: group.classMeta ?? undefined,
-              cases: group.cases,
-            }),
-          ),
-        ).then((enqueued) => {
-          for (const [index, outcome] of enqueued.entries()) {
-            if (outcome.status === "rejected") {
-              request.log.error(
-                { err: outcome.reason, groupKey: result.groups[index]?.groupKey },
-                "failed to enqueue codegen",
-              );
-            }
-          }
-        });
+      let enqueueWarning: string | null = null;
+      if (result.prepared) {
+        const enqueued = await enqueuePreparedDispatch(result.prepared);
+        enqueueWarning = enqueued.warning;
       }
 
       return reply.code(202).send({
@@ -2426,6 +2289,15 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         resource: `project_context:${row.id}`,
         metadata: { category: row.category, title: row.title },
       });
+      void recordEvalEvent({
+        type: "memory.reviewed",
+        payload: {
+          category: row.category,
+          title: row.title,
+          decision: "accept",
+          actorId: auth.user.id,
+        },
+      });
       return toContextEntry(row);
     },
   );
@@ -2479,6 +2351,15 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         action: "project_context.reject",
         resource: `project_context:${row.id}`,
         metadata: { category: row.category, title: row.title },
+      });
+      void recordEvalEvent({
+        type: "memory.reviewed",
+        payload: {
+          category: row.category,
+          title: row.title,
+          decision: "reject",
+          actorId: auth.user.id,
+        },
       });
       return toContextEntry(row);
     },

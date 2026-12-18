@@ -62,6 +62,9 @@ export interface ExecutionRunJob {
   steps: Array<{ type: string; description: string }>;
   scriptMode?: boolean;
   code?: string;
+  entry?: string;
+  planVersionId?: string | null;
+  experimentId?: string | null;
 }
 
 export interface CodegenRunJob {
@@ -74,6 +77,11 @@ export interface CodegenRunJob {
   baseUrl: string;
   environmentId?: string | null;
   force?: boolean;
+  entry?: string;
+  planVersionId?: string | null;
+  experimentId?: string | null;
+  /** Whether this group should auto-run after scripts are ready (default true). */
+  execute?: boolean;
   /** Deterministic class metadata used for scheduling/observability. */
   classMeta?: {
     accessMode: "read" | "write" | "mixed";
@@ -85,6 +93,7 @@ export interface CodegenRunJob {
     resultId: string;
     testCaseId: string;
     steps: Array<{ type: string; description: string }>;
+    runSettings?: Record<string, unknown> | null;
   }>;
 }
 
@@ -92,11 +101,21 @@ export interface ExecutionChainJob {
   executionId: string;
   projectId: string;
   baseUrl: string;
+  chainId?: string;
+  entry?: string;
+  planVersionId?: string | null;
+  experimentId?: string | null;
+  classMeta?: {
+    accessMode: "read" | "write" | "mixed";
+    resources: string[];
+    dependsOn: string[];
+  };
   cases: Array<{
     caseResultId: string;
     caseKey: string;
     steps: Array<{ type: string; description: string }>;
     code: string | null;
+    runSettings?: Record<string, unknown> | null;
   }>;
 }
 

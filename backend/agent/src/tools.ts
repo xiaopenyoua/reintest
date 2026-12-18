@@ -4,6 +4,14 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
+  classifyMissingInfo,
+  defaultAccountContext,
+  isAccountOrAuthQuestion,
+  validateCaseAccountBoundary,
+  type BoundaryViolation,
+  type GateContext,
+} from "@reintest/shared";
+import {
   agentSessions,
   artifacts,
   environments,
@@ -12,6 +20,7 @@ import {
   executions,
   planVersions,
   plans,
+  projectContext,
   projects,
   repoSnapshots,
   resultSteps,
@@ -21,6 +30,7 @@ import {
 } from "@reintest/db";
 import { db } from "./db.js";
 import { appendAgentEvent, insertPendingAction } from "./pending.js";
+import { recordAgentEvalEvent } from "./eval.js";
 import { loadEnvironmentContext } from "./environment-context.js";
 import { encryptSecret } from "./crypto.js";
 import {
@@ -441,11 +451,71 @@ const question = Type.Object({
   question: Type.String(),
   options: Type.Array(questionOption),
   multiSelect: Type.Optional(Type.Boolean()),
+  sensitive: Type.Optional(
+    Type.Boolean({
+      description:
+        "true for credential/sensitive questions; forces structured options only (no free text).",
+    }),
+  ),
+  allowFreeText: Type.Optional(
+    Type.Boolean({
+      description:
+        "Set false (or sensitive true) to hide the free-text answer. Account/login questions always disallow free text.",
+    }),
+  ),
 });
 
 const askUserQuestionParams = Type.Object({
   questions: Type.Array(question),
 });
+
+async function sessionProjectId(sessionId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ projectId: agentSessions.projectId })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, sessionId))
+    .limit(1);
+  return row?.projectId ?? null;
+}
+
+async function loadQuestionGateContext(
+  sessionId: string,
+  projectId: string,
+): Promise<GateContext | null> {
+  const [session] = await db
+    .select({ environmentId: agentSessions.environmentId })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, sessionId))
+    .limit(1);
+  const context = await loadEnvironmentContext(
+    projectId,
+    session?.environmentId ?? null,
+  );
+  if (!context) return null;
+  const summary = defaultAccountContext({
+    authType: context.authType,
+    hasAccount: Boolean(context.account.username),
+    hasPassword: Boolean(context.account.passwordAvailable),
+    username: context.account.username,
+    loginUrl: context.account.loginUrl,
+    supportsSelectors: false,
+  });
+  const [memoryRow] = await db
+    .select({ id: projectContext.id })
+    .from(projectContext)
+    .where(eq(projectContext.projectId, projectId))
+    .limit(1)
+    .catch(() => []);
+  return {
+    environment: summary,
+    authEnvExists: context.authType !== "none",
+    hasAccount: summary.hasAccount,
+    hasPassword: summary.hasPassword,
+    envCount: 1 + context.others.length,
+    hasProjectMemory: Boolean(memoryRow),
+    loginUrl: summary.loginUrl,
+  };
+}
 
 export function createAskUserQuestionTool(
   sessionId: string,
@@ -454,16 +524,87 @@ export function createAskUserQuestionTool(
     name: "AskUserQuestion",
     label: "Ask user a question",
     description:
-      "Ask the user one or more structured questions. The user answers in the UI and the result is returned to you.",
+      "Ask the user one or more structured questions. The user answers in the UI and the result is returned to you. Account/login questions must use structured options and are rejected when the environment context or secret card already covers them.",
     parameters: askUserQuestionParams,
     async execute(toolCallId, params) {
+      const projectId = await sessionProjectId(sessionId);
+      if (projectId) {
+        const gateContext = await loadQuestionGateContext(
+          sessionId,
+          projectId,
+        ).catch(() => null);
+        if (gateContext) {
+          for (const item of params.questions) {
+            const gate = classifyMissingInfo(
+              {
+                id: item.id,
+                header: item.header,
+                question: item.question,
+                options: item.options,
+                sensitive: item.sensitive,
+                allowFreeText: item.allowFreeText,
+              },
+              gateContext,
+            );
+            if (
+              gate.disposition === "covered_by_context" ||
+              gate.disposition === "must_use_secret_card" ||
+              gate.disposition === "must_use_update_env" ||
+              gate.disposition === "blocked_by_account_boundary"
+            ) {
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: JSON.stringify({
+                      ok: false,
+                      error: "question_not_allowed",
+                      disposition: gate.disposition,
+                      reason: gate.reason,
+                      target: gate.target ?? null,
+                      questionId: item.id,
+                      hint:
+                        gate.disposition === "must_use_secret_card"
+                          ? "Call request_secret (secure card) instead of AskUserQuestion."
+                          : gate.disposition === "must_use_update_env"
+                            ? "Use update_environment directly."
+                            : gate.disposition === "blocked_by_account_boundary"
+                              ? "Explain the single-account boundary to the user; do not collect a second account."
+                              : "The environment context already covers this; continue without asking.",
+                    }),
+                  },
+                ],
+                details: {
+                  ok: false,
+                  error: "question_not_allowed",
+                  disposition: gate.disposition,
+                },
+                isError: true,
+              } as never;
+            }
+          }
+        }
+      }
+      const questions = params.questions.map((item) => {
+        const accountQuestion = isAccountOrAuthQuestion(
+          `${item.header} ${item.question}`,
+        );
+        const allowFreeText =
+          item.sensitive === true || accountQuestion
+            ? false
+            : item.allowFreeText;
+        return {
+          ...item,
+          ...(allowFreeText === undefined ? {} : { allowFreeText }),
+        };
+      });
       const result = await insertPendingAction({
         sessionId,
         toolCallId,
         toolName: "AskUserQuestion",
         kind: "question",
-        args: { questions: params.questions },
-        display: { questions: params.questions },
+        args: { questions },
+        display: { questions },
       });
       if (result.blockedBy) return blockedResult(result.blockedBy);
       return {
@@ -1404,6 +1545,33 @@ interface ProposedCaseItem {
   preservedCodeAt: Date | null;
 }
 
+async function loadAccountSummaryForSession(
+  sessionId: string,
+  projectId: string,
+) {
+  const [session] = await db
+    .select({ environmentId: agentSessions.environmentId })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, sessionId))
+    .limit(1);
+  const context = await loadEnvironmentContext(
+    projectId,
+    session?.environmentId ?? null,
+  );
+  if (!context) return defaultAccountContext();
+  const login = (context.variables.login ?? {}) as Record<string, unknown>;
+  return defaultAccountContext({
+    authType: context.authType,
+    hasAccount: Boolean(context.account.username),
+    hasPassword: Boolean(context.account.passwordAvailable),
+    username: context.account.username,
+    loginUrl: context.account.loginUrl,
+    supportsSelectors: Boolean(
+      login.usernameSelector || login.passwordSelector || login.submitSelector,
+    ),
+  });
+}
+
 async function submitCaseProposal(input: {
   sessionId: string;
   projectId: string;
@@ -1412,7 +1580,12 @@ async function submitCaseProposal(input: {
   createCases?: CreateCaseInput[];
   updateCases?: UpdateCaseInput[];
 }) {
+  const accountContext = await loadAccountSummaryForSession(
+    input.sessionId,
+    input.projectId,
+  );
   let overlapWarnings: OverlapWarning[] = [];
+  let boundaryWarnings: BoundaryViolation[] = [];
   const result = await db.transaction(async (tx) => {
     const [inserted] = await tx
       .insert(plans)
@@ -1705,6 +1878,35 @@ async function submitCaseProposal(input: {
       .sort((a, b) => b.score - a.score)
       .slice(0, 5);
 
+    const collectedBoundaryWarnings: BoundaryViolation[] = [];
+    for (const item of changedItems) {
+      const boundary = validateCaseAccountBoundary(
+        {
+          title: item.title,
+          description: item.description,
+          steps: item.steps,
+          runSettings: {
+            dependsOn: item.dependsOn,
+            mutates: item.mutates,
+            isolationScope: item.isolationScope,
+          },
+        },
+        accountContext,
+      );
+      if (!boundary.ok) {
+        throw new Error(
+          `用例 ${item.caseKey} 超出当前单账号环境能力边界：${boundary.violations
+            .map(
+              (violation) =>
+                `${violation.code}${violation.stepIndex !== undefined ? `(步骤${violation.stepIndex + 1})` : ""}: ${violation.hint}`,
+            )
+            .join("；")}`,
+        );
+      }
+      collectedBoundaryWarnings.push(...boundary.warnings);
+    }
+    boundaryWarnings = collectedBoundaryWarnings;
+
     const changedKeys = new Set(changedItems.map((item) => item.caseKey));
     const preservedCases = activeCases
       .filter((row) => !changedKeys.has(row.caseKey))
@@ -1932,13 +2134,43 @@ async function submitCaseProposal(input: {
     ...(overlapWarnings.length
       ? { coverageWarnings: overlapWarnings }
       : {}),
+    ...(boundaryWarnings.length
+      ? { accountBoundaryWarnings: boundaryWarnings }
+      : {}),
+  });
+  await recordAgentEvalEvent({
+    sessionId: input.sessionId,
+    type: "plan.proposed",
+    payload: {
+      planVersionId: result.planVersion.id,
+      version: result.planVersion.version,
+      total,
+      changes: result.changedCount,
+      preserved: result.preservedCount,
+      changedCaseKeys: result.changedCaseKeys,
+      overlapWarningCount: overlapWarnings.length,
+      duplicateBlocked: false,
+      accountBoundaryWarningCount: boundaryWarnings.length,
+      agentKey: input.agentKey,
+    },
   });
   const verb = input.mode === "create" ? "创建" : "修改";
-  const warningNote = overlapWarnings.length
-    ? `\n覆盖检查提示（未阻止，但请确认是否重复）：\n${overlapWarnings
+  const warningParts: string[] = [];
+  if (overlapWarnings.length) {
+    warningParts.push(
+      `覆盖检查提示（未阻止，但请确认是否重复）：\n${overlapWarnings
         .map((warning) => `- ${warning.message}`)
-        .join("\n")}`
-    : "";
+        .join("\n")}`,
+    );
+  }
+  if (boundaryWarnings.length) {
+    warningParts.push(
+      `账号边界提示（未阻止，请确认）：\n${boundaryWarnings
+        .map((warning) => `- ${warning.code}: ${warning.hint}`)
+        .join("\n")}`,
+    );
+  }
+  const warningNote = warningParts.length ? `\n${warningParts.join("\n")}` : "";
   return {
     content: [
       {
@@ -1956,6 +2188,9 @@ async function submitCaseProposal(input: {
       changedCaseKeys: result.changedCaseKeys,
       ...(overlapWarnings.length
         ? { overlapWarnings }
+        : {}),
+      ...(boundaryWarnings.length
+        ? { accountBoundaryWarnings: boundaryWarnings }
         : {}),
     },
   };

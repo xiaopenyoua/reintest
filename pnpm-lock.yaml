@@ -319,6 +319,9 @@ importers:
       '@reintest/queue':
         specifier: workspace:*
         version: link:../queue
+      '@reintest/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       dotenv:
         specifier: 18.0.10
         version: 18.0.10
@@ -371,6 +374,9 @@ importers:
       remark-gfm:
         specifier: ^4.0.1
         version: 4.0.1(supports-color@7.2.0)
+      three:
+        specifier: 0.170.0
+        version: 0.170.0
       yaml:
         specifier: 2.9.0
         version: 2.9.0
@@ -2729,6 +2735,9 @@ packages:
   thread-stream@4.2.1:
     resolution: {integrity: sha512-Stg6edJXC/6/xqGwSXwFokrUhChJ18amEjpKH89WrQQ0oVFDF+pUUcTpiwWhFUrE89Vf16FBOlwhaw+lescxMQ==}
     engines: {node: '>=20'}
+
+  three@0.170.0:
+    resolution: {integrity: sha512-FQK+LEpYc0fBD+J8g6oSEyyNzjp+Q7Ks1C568WWaoMRLW+TkNNWmenWeGgJjV105Gd+p/2ql1ZcjYvNiPZBhuQ==}
 
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
@@ -5424,6 +5433,8 @@ snapshots:
   thread-stream@4.2.1:
     dependencies:
       real-require: 1.0.0
+
+  three@0.170.0: {}
 
   tinyglobby@0.2.17:
     dependencies:

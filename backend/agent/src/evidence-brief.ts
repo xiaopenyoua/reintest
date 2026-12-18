@@ -12,6 +12,7 @@ import {
 } from "@reintest/shared";
 import { db } from "./db.js";
 import { appendAgentEvent } from "./pending.js";
+import { recordAgentEvalEvent } from "./eval.js";
 import { ensureSessionWorkspace, sessionWorkspaceDir } from "./workspace.js";
 
 export interface SaveEvidenceBriefInput {
@@ -89,6 +90,18 @@ export async function saveEvidenceBrief(
     stats: validation.stats,
     warnings: validation.warnings,
     brief,
+  });
+  await recordAgentEvalEvent({
+    sessionId: input.sessionId,
+    type: "brief.emitted",
+    payload: {
+      briefId,
+      agentRunId: input.agentRunId,
+      chars: compact.length,
+      sha256,
+      stats: validation.stats,
+      warnings: validation.warnings,
+    },
   });
 
   return {

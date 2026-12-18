@@ -23,9 +23,8 @@ import {
   testCases,
 } from "@reintest/db";
 import { db } from "../db.js";
-import { sendExecutionChain, sendHealRequest } from "../queue.js";
-import { buildExecutionChains } from "../scheduling.js";
-import { groupStepsByCase } from "../plan-cases.js";
+import { sendHealRequest } from "../queue.js";
+import { dispatchExecution } from "../run-dispatch.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { logAudit } from "../audit.js";
 function imageContentType(path: string): string {
@@ -425,136 +424,27 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       : previous;
     if (!selected.length) return reply.code(400).send({ error: "nothing_to_rerun" });
 
-    const [environment] = found.execution.environmentId
-      ? await db
-          .select()
-          .from(environments)
-          .where(eq(environments.id, found.execution.environmentId))
-          .limit(1)
-      : await db
-          .select()
-          .from(environments)
-          .where(eq(environments.projectId, found.project.id))
-          .limit(1);
-
-    const caseKeys = selected.map((item) => item.caseKey);
-    const planCases = await db
-      .select({
-        id: testCases.id,
-        caseKey: testCases.caseKey,
-        title: testCases.title,
-        categorySlug: testCases.categorySlug,
-        runSettings: testCases.runSettings,
-        generatedCode: testCases.generatedCode,
-      })
-      .from(testCases)
-      .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
-      .innerJoin(plans, eq(plans.id, planVersions.planId))
-      .where(
-        and(
-          eq(plans.projectId, found.project.id),
-          eq(planVersions.status, "applied"),
-          eq(planVersions.version, plans.activeVersion),
-          inArray(testCases.caseKey, caseKeys),
-        ),
-      );
-    const caseIdByKey = new Map(planCases.map((row) => [row.caseKey, row.id]));
-    const codeByKey = new Map(
-      planCases.map((row) => [row.caseKey, row.generatedCode ?? null]),
-    );
-
-    const [execution] = await db
-      .insert(executions)
-      .values({
-        projectId: found.project.id,
-        environmentId: environment?.id ?? null,
-        status: "dispatching",
-        expectedCount: selected.length,
-        idempotencyKey: `rerun:${executionId}:${randomUUID()}`,
-      })
-      .returning();
-    if (!execution) return reply.code(500).send({ error: "failed_to_create_execution" });
-
-    const insertedResults = await db
-      .insert(executionCaseResults)
-      .values(
-        selected.map((item) => ({
-          executionId: execution.id,
-          caseKey: item.caseKey,
-          status: "pending" as const,
-        })),
-      )
-      .returning({
-        id: executionCaseResults.id,
-        caseKey: executionCaseResults.caseKey,
-      });
-    const resultByKey = new Map(
-      insertedResults.map((row) => [row.caseKey, row.id]),
-    );
-    const created: Array<{ caseKey: string; resultId: string }> = [];
-    for (const item of selected) {
-      const resultId = resultByKey.get(item.caseKey);
-      if (resultId) created.push({ caseKey: item.caseKey, resultId });
+    const dispatch = await dispatchExecution({
+      projectId: found.project.id,
+      entry: "rerun",
+      caseKeys: selected.map((item) => item.caseKey),
+      planVersionId: found.execution.planVersionId ?? null,
+      environmentId: found.execution.environmentId ?? null,
+      experimentId: found.execution.experimentId ?? null,
+      idempotencyPrefix: `rerun:${executionId}`,
+    });
+    if (!dispatch.ok) {
+      const code =
+        dispatch.error === "no_matching_cases" ? 400 : dispatch.error === "environment_required" ? 400 : 404;
+      return reply.code(code).send({ error: dispatch.error });
     }
-
-    const caseByKey = new Map(planCases.map((row) => [row.caseKey, row]));
-    const plannedTestCaseIds = [...caseIdByKey.values()];
-    const stepRows = plannedTestCaseIds.length
-      ? await db
-          .select({
-            testCaseId: testCaseSteps.testCaseId,
-            type: testCaseSteps.type,
-            description: testCaseSteps.description,
-          })
-          .from(testCaseSteps)
-          .where(inArray(testCaseSteps.testCaseId, plannedTestCaseIds))
-          .orderBy(testCaseSteps.stepIndex)
-      : [];
-    const stepsByCase = groupStepsByCase(stepRows);
-    const stepsByKey = new Map(
-      created.map((item) => [
-        item.caseKey,
-        stepsByCase.get(caseIdByKey.get(item.caseKey) ?? "") ?? [],
-      ]),
-    );
-    const chains = buildExecutionChains(
-      created.map((item) => {
-        const testCase = caseByKey.get(item.caseKey);
-        return {
-          caseKey: item.caseKey,
-          resultId: item.resultId,
-          testCaseId: testCase?.id ?? "",
-          categorySlug: testCase?.categorySlug ?? null,
-          title: testCase?.title ?? item.caseKey,
-          runSettings: testCase?.runSettings ?? null,
-          steps: stepsByKey.get(item.caseKey) ?? [],
-        };
-      }),
-    );
-    let warning: string | null = null;
-    for (const chain of chains) {
-      try {
-        await sendExecutionChain({
-          executionId: execution.id,
-          projectId: found.project.id,
-          baseUrl: environment?.baseUrl ?? "",
-          cases: chain.cases.map((item) => ({
-            caseResultId: item.resultId,
-            caseKey: item.caseKey,
-            steps: item.steps,
-            code: codeByKey.get(item.caseKey) ?? null,
-          })),
-        });
-      } catch (error) {
-        warning = error instanceof Error ? error.message : String(error);
-        request.log.error({ err: error, groupKey: chain.groupKey }, "failed to enqueue rerun chain");
-      }
-    }
-
     return reply.code(202).send({
-      executionId: execution.id,
-      cases: created,
-      warning,
+      executionId: dispatch.execution.executionId,
+      cases: dispatch.prepared.cases.map((item) => ({
+        caseKey: item.caseKey,
+        resultId: item.resultId,
+      })),
+      warning: dispatch.warning,
     });
   });
 

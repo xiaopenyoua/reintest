@@ -34,6 +34,8 @@ export interface PendingQuestion {
   question: string;
   options: PendingQuestionOption[];
   multiSelect?: boolean;
+  sensitive?: boolean;
+  allowFreeText?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -82,6 +84,12 @@ export function readQuestionsFromArgs(argsInput: unknown, displayInput?: unknown
       question: asString(question.question) ?? "",
       options,
       multiSelect: question.multiSelect === true,
+      ...(question.sensitive === true ? { sensitive: true } : {}),
+      ...(question.allowFreeText === false
+        ? { allowFreeText: false }
+        : question.allowFreeText === true
+          ? { allowFreeText: true }
+          : {}),
     });
   });
 

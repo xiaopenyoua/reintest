@@ -355,8 +355,30 @@ function RunsPanel({
     }
   };
 
-  const sourceLabel = (source?: string) =>
-    source === "schedule" ? "排期" : source === "api" ? "API" : "手动";
+  const sourceLabel = (source?: string) => {
+    switch (source) {
+      case "single":
+        return "单条运行";
+      case "selected":
+        return "选中运行";
+      case "plan_apply":
+        return "应用计划";
+      case "schedule":
+        return "排期";
+      case "test_list":
+        return "测试列表";
+      case "rerun":
+        return "重跑";
+      case "heal":
+        return "修复验证";
+      case "code":
+        return "生成脚本";
+      case "api":
+        return "API";
+      default:
+        return "手动";
+    }
+  };
 
   const visible = useMemo(() => {
     const text = query.trim().toLowerCase();
@@ -367,7 +389,19 @@ function RunsPanel({
         if (statusFilter === "running" && row.status !== "running") return false;
         if (sourceFilter !== "all") {
           const source = row.runSource ?? "manual";
-          if (source !== sourceFilter) return false;
+          if (sourceFilter === "manual") {
+            if (
+              !["manual", "single", "selected", "plan_apply", "rerun", "code"].includes(
+                source,
+              )
+            ) {
+              return false;
+            }
+          } else if (sourceFilter === "api") {
+            if (!["api", "test_list", "heal"].includes(source)) return false;
+          } else if (source !== sourceFilter) {
+            return false;
+          }
         }
         if (!text) return true;
         return (

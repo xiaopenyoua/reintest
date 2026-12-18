@@ -58,6 +58,14 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
     /(?:api[_-]?key|secret|token|password|passwd|pwd)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{8,})/i,
     "SECRET_ASSIGNMENT",
   ],
+  [
+    /(?:password|passwd|pwd|密码|口令)[^.\n]{0,40}[:：=]\s*["']?([A-Za-z0-9._~+/=!@-]{6,})/i,
+    "SECRET_PASSWORD_HINT",
+  ],
+  [
+    /\b[A-Za-z0-9._~+/=!@#$%^&*-]{8,}\s+for\s+the\s+(?:password|passwd)\b/i,
+    "SECRET_PASSWORD_HINT",
+  ],
 ];
 
 const PLACEHOLDER_RE =

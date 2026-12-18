@@ -7,6 +7,7 @@ import { chromium, request, type BrowserContext } from "playwright";
 
 type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
 import { environments, executions, secrets } from "@reintest/db";
+import { filterScriptVariables } from "@reintest/shared";
 import { db } from "./db.js";
 import { env } from "./env.js";
 import { decryptSecret } from "./secret-crypto.js";
@@ -47,20 +48,10 @@ const PASSWORD_SELECTORS = ['input[type="password"]', 'input[name*="pass" i]'];
 export function stringifyEnvironmentVariables(
   value: Record<string, unknown> | null | undefined,
 ): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(value ?? {})) {
-    if (key === "login") continue;
-    if (
-      typeof entry === "string" ||
-      typeof entry === "number" ||
-      typeof entry === "boolean"
-    ) {
-      out[key] = String(entry);
-    } else if (entry !== null && entry !== undefined) {
-      out[key] = JSON.stringify(entry);
-    }
-  }
-  return out;
+  // 005: only allowlisted, non-secret scalar custom variables may enter the
+  // runner payload / script environment. `login` and `sources` are never
+  // exposed; legacy safe variables remain supported via the shared allowlist.
+  return filterScriptVariables(value ?? {}).accepted;
 }
 
 export interface ExecutionAuthContext {

@@ -211,6 +211,13 @@
       "when": 1797400303000,
       "tag": "0030_project_memory_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797400304000,
+      "tag": "0031_eval_observability",
+      "breakpoints": true
     }
   ]
 }

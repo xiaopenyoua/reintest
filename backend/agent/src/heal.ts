@@ -669,7 +669,11 @@ async function launchCaseVerification(
     .where(eq(testCaseSteps.testCaseId, testCase.id))
     .orderBy(testCaseSteps.stepIndex);
   const [original] = await db
-    .select({ environmentId: executions.environmentId })
+    .select({
+      environmentId: executions.environmentId,
+      experimentId: executions.experimentId,
+      planVersionId: executions.planVersionId,
+    })
     .from(executions)
     .where(eq(executions.id, row.executionId))
     .limit(1);
@@ -697,10 +701,51 @@ async function launchCaseVerification(
       status: "dispatching",
       expectedCount: 1,
       runSource: "heal",
+      sourcePath: "heal",
+      planVersionId: planVersionId ?? original?.planVersionId ?? null,
+      experimentId: original?.experimentId ?? null,
       idempotencyKey: `heal:${row.id}:${randomUUID()}`,
+      startedAt: new Date(),
     })
     .returning();
   if (!execution) return false;
+  await db
+    .update(executions)
+    .set({
+      stats: {
+        classes: [
+          {
+            groupKey: testCase.categorySlug ?? "heal",
+            accessMode: "read",
+            resources: [],
+            dependsOn: [],
+            caseKeys: [row.caseKey],
+            order: 0,
+          },
+        ],
+        dispatch: {
+          entry: "heal",
+          policy: {
+            codegen: "regenerate",
+            verifyOnReuse: true,
+            execute: true,
+            dependencies: "warn",
+            freshness: "strict",
+          },
+          planVersionId: planVersionId ?? original?.planVersionId ?? null,
+          healRunId: row.id,
+        },
+        eval: {
+          entry: "heal",
+          planVersionId: planVersionId ?? original?.planVersionId ?? null,
+          experimentId: original?.experimentId ?? null,
+          sourcePath: "heal",
+        },
+      },
+      updatedAt: new Date(),
+    })
+    .where(eq(executions.id, execution.id))
+    .catch(() => undefined);
   const [caseResult] = await db
     .insert(executionCaseResults)
     .values({
@@ -734,6 +779,15 @@ async function launchCaseVerification(
       baseUrl: environment?.baseUrl ?? "",
       environmentId: environment?.id ?? null,
       force: true,
+      entry: "heal",
+      planVersionId: planVersionId ?? original?.planVersionId ?? null,
+      experimentId: original?.experimentId ?? null,
+      execute: true,
+      classMeta: {
+        accessMode: "read",
+        resources: [],
+        dependsOn: [],
+      },
       cases: [
         {
           caseKey: row.caseKey,
@@ -743,6 +797,7 @@ async function launchCaseVerification(
             type: step.type,
             description: step.description,
           })),
+          runSettings: testCase.runSettings ?? null,
         },
       ],
     },

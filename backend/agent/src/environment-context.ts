@@ -58,6 +58,13 @@ async function pickEnvironment(
   return fromRun ?? rows[0];
 }
 
+export interface EnvironmentLoginSelectors {
+  url?: string;
+  usernameSelector?: string;
+  passwordSelector?: string;
+  submitSelector?: string;
+}
+
 export interface EnvironmentCredentials {
   id: string;
   name: string;
@@ -66,6 +73,7 @@ export interface EnvironmentCredentials {
   username: string | null;
   password: string | null;
   variables: Record<string, unknown>;
+  login?: EnvironmentLoginSelectors | null;
 }
 
 export async function loadEnvironmentCredentials(
@@ -93,15 +101,35 @@ export async function loadEnvironmentCredentials(
     }
   };
   const variables = (current.variables ?? {}) as Record<string, unknown>;
-  const login = variables.login as { url?: unknown } | undefined;
+  const loginRaw = variables.login as
+    | {
+        url?: unknown;
+        usernameSelector?: unknown;
+        passwordSelector?: unknown;
+        submitSelector?: unknown;
+      }
+    | undefined;
+  const login: EnvironmentLoginSelectors = {
+    ...(typeof loginRaw?.url === "string" ? { url: loginRaw.url } : {}),
+    ...(typeof loginRaw?.usernameSelector === "string"
+      ? { usernameSelector: loginRaw.usernameSelector }
+      : {}),
+    ...(typeof loginRaw?.passwordSelector === "string"
+      ? { passwordSelector: loginRaw.passwordSelector }
+      : {}),
+    ...(typeof loginRaw?.submitSelector === "string"
+      ? { submitSelector: loginRaw.submitSelector }
+      : {}),
+  };
   return {
     id: current.id,
     name: current.name,
     baseUrl: current.baseUrl,
-    loginUrl: typeof login?.url === "string" ? login.url : null,
+    loginUrl: typeof loginRaw?.url === "string" ? loginRaw.url : null,
     username: decrypt("username"),
     password: decrypt("password"),
     variables,
+    login: Object.keys(login).length ? login : null,
   };
 }
 

@@ -26,6 +26,12 @@ import {
   loginAndCaptureStorageState,
   readCachedStorageState,
 } from "./auth.js";
+import {
+  buildMinimalHostEnv,
+  buildRedactor,
+  collectSecretValues,
+} from "@reintest/shared";
+import { recordRunnerEvalEvent } from "./eval.js";
 
 interface ExecutionRunJob {
   executionId: string;
@@ -37,17 +43,30 @@ interface ExecutionRunJob {
   steps: Array<{ type: string; description: string }>;
   scriptMode?: boolean;
   code?: string;
+  entry?: string;
+  planVersionId?: string | null;
+  experimentId?: string | null;
 }
 
 interface ExecutionChainJob {
   executionId: string;
   projectId: string;
   baseUrl: string;
+  chainId?: string;
+  entry?: string;
+  planVersionId?: string | null;
+  experimentId?: string | null;
+  classMeta?: {
+    accessMode: "read" | "write" | "mixed";
+    resources: string[];
+    dependsOn: string[];
+  };
   cases: Array<{
     caseResultId: string;
     caseKey: string;
     steps: Array<{ type: string; description: string }>;
     code: string;
+    runSettings?: Record<string, unknown> | null;
   }>;
 }
 
@@ -157,7 +176,6 @@ async function writeExecutionReport(executionId: string): Promise<void> {
     .from(artifacts)
     .where(and(eq(artifacts.executionId, executionId), eq(artifacts.kind, "report")))
     .limit(1);
-  if (existing) return;
   const cases = await db
     .select({
       caseKey: executionCaseResults.caseKey,
@@ -173,18 +191,19 @@ async function writeExecutionReport(executionId: string): Promise<void> {
   const failed = cases.filter((item) => item.status === "failed").length;
   const total = cases.length;
   const rate = total ? Math.round((passed / total) * 100) : 0;
-  const rows = cases
-    .map((item) => {
-      const details =
-        item.status === "failed"
-          ? `<div class="error">${escapeHtml(
-              item.failureError ?? item.failureCause ?? item.failureFixPrompt ?? "",
-            )}</div>`
-          : "";
-      return `<tr><td>${escapeHtml(item.caseKey)}</td><td class="${item.status}">${escapeHtml(item.status)}</td><td>${escapeHtml(item.failureClass ?? "")}</td><td>${details}</td></tr>`;
-    })
-    .join("\n");
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Run report</title>
+  if (!existing) {
+    const rows = cases
+      .map((item) => {
+        const details =
+          item.status === "failed"
+            ? `<div class="error">${escapeHtml(
+                item.failureError ?? item.failureCause ?? item.failureFixPrompt ?? "",
+              )}</div>`
+            : "";
+        return `<tr><td>${escapeHtml(item.caseKey)}</td><td class="${item.status}">${escapeHtml(item.status)}</td><td>${escapeHtml(item.failureClass ?? "")}</td><td>${details}</td></tr>`;
+      })
+      .join("\n");
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Run report</title>
 <style>
 body{font-family:Inter,system-ui,sans-serif;margin:32px;color:#111827;background:#fafafa}
 h1{font-size:22px;margin:0 0 6px}.muted{color:#6b7280}.metrics{display:flex;gap:18px;margin:18px 0}
@@ -197,28 +216,31 @@ th,td{text-align:left;border-bottom:1px solid #e5e7eb;padding:10px;font-size:12p
 <div class="metrics"><div class="metric"><strong>${passed}</strong>Passed</div><div class="metric"><strong>${failed}</strong>Failed</div><div class="metric"><strong>${total}</strong>Total</div></div>
 <table><thead><tr><th>Test</th><th>Status</th><th>Class</th><th>Details</th></tr></thead><tbody>${rows}</tbody></table>
 </body></html>`;
-  const reportPath = resolve(resultRoot, executionId, "report.html");
-  await mkdir(dirname(reportPath), { recursive: true });
-  await writeFile(reportPath, html, "utf8");
-  await db.insert(artifacts).values({
-    kind: "report",
-    path: reportPath,
-    mime: "text/html; charset=utf-8",
-    executionId,
-  });
-  await db
-    .update(executions)
-    .set({
-      stats: {
-        passed,
-        failed,
-        blocked: cases.filter((item) => item.status === "skipped").length,
-        total,
-        passRate: rate,
-      },
-      updatedAt: new Date(),
-    })
-    .where(eq(executions.id, executionId));
+    const reportPath = resolve(resultRoot, executionId, "report.html");
+    await mkdir(dirname(reportPath), { recursive: true });
+    await writeFile(reportPath, html, "utf8");
+    await db.insert(artifacts).values({
+      kind: "report",
+      path: reportPath,
+      mime: "text/html; charset=utf-8",
+      executionId,
+    });
+  }
+  // 001 D2 / 002 A: merge summary into existing stats instead of replacing the
+  // whole JSON object (classes/codegen/agentDispatch/grounding/live survive).
+  const summary = {
+    passed,
+    failed,
+    blocked: cases.filter((item) => item.status === "skipped").length,
+    total,
+    passRate: rate,
+  };
+  await db.execute(sql`
+    update executions
+    set stats = coalesce(stats, '{}'::jsonb) || ${JSON.stringify(summary)}::jsonb,
+        updated_at = now()
+    where id = ${executionId}
+  `);
 }
 
 async function handleJob(
@@ -246,6 +268,8 @@ async function handleJob(
   let failureFixPrompt: string | null = null;
   let authFailure: string | null = null;
   let claimEpoch: number | null = null;
+  let caseStartedMs = Date.now();
+  let redact: (text: string) => string = (text) => text;
 
   try {
     const [current] = await db
@@ -274,6 +298,15 @@ async function handleJob(
         epoch: sql`${executionCaseResults.epoch} + 1`,
         failureSignature: null,
         failureClass: null,
+        failureError: null,
+        failureCause: null,
+        failureFixPrompt: null,
+        startedAt: new Date(),
+        finishedAt: null,
+        durationMs: null,
+        retryCount: options.force
+          ? sql`${executionCaseResults.retryCount} + 1`
+          : executionCaseResults.retryCount,
         updatedAt: new Date(),
       })
       .where(
@@ -288,6 +321,7 @@ async function handleJob(
       return;
     }
     claimEpoch = claimed.epoch;
+    caseStartedMs = Date.now();
 
     const caseStartedAt = new Date().toISOString();
     await writeLiveActivity(job.executionId, job.caseKey, {
@@ -321,6 +355,14 @@ async function handleJob(
       job.executionId,
       job.projectId,
     );
+    const redactValues = collectSecretValues({
+      baseUrl: job.baseUrl,
+      username: account?.username ?? null,
+      password: account?.password ?? null,
+      variables: environmentVariables,
+      hostEnv: process.env,
+    });
+    redact = buildRedactor(redactValues);
     const useStorageState = Boolean(account) && !needsLoggedOut;
     if (account && useStorageState) {
       // Each case gets its own login session. Sharing one session across a run
@@ -358,6 +400,7 @@ async function handleJob(
         projectId: job.projectId,
         caseKey: job.caseKey,
         baseUrl: job.baseUrl,
+        runSettings: job.runSettings ?? null,
         outputDir,
         codePath,
         storageStatePath: useStorageState ? storageStatePath : null,
@@ -365,6 +408,7 @@ async function handleJob(
           ? { username: account.username, password: account.password }
           : null,
         variables: environmentVariables,
+        redactValues,
       });
     } else {
       payload = JSON.stringify({
@@ -374,6 +418,7 @@ async function handleJob(
         caseKey: job.caseKey,
         caseName: job.caseKey,
         baseUrl: job.baseUrl,
+        runSettings: job.runSettings ?? null,
         steps: job.steps,
         outputDir,
         storageStatePath: useStorageState ? storageStatePath : null,
@@ -381,6 +426,7 @@ async function handleJob(
           ? { username: account.username, password: account.password }
           : null,
         variables: environmentVariables,
+        redactValues,
       });
     }
 
@@ -393,11 +439,20 @@ async function handleJob(
       phaseStartedAt: new Date().toISOString(),
     });
 
+    const childEnv: Record<string, string> = {
+      ...buildMinimalHostEnv(process.env),
+      PYTHONUNBUFFERED: "1",
+    };
+    // The natural-language execution engine needs LLM configuration; generated
+    // scripts must never see host provider keys.
+    if (!scriptMode) {
+      for (const key of ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"]) {
+        const value = process.env[key];
+        if (typeof value === "string" && value.length) childEnv[key] = value;
+      }
+    }
     const child = spawn("python3", [runEngine], {
-      env: {
-        ...process.env,
-        PYTHONUNBUFFERED: "1",
-      },
+      env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
     child.stdin.write(payload);
@@ -597,6 +652,17 @@ async function handleJob(
 
   if (claimEpoch === null) return;
 
+  const durationMs = Math.max(0, Date.now() - caseStartedMs);
+  const finishedAt = new Date();
+  const safeFailureSignature = failureSignature
+    ? redact(failureSignature)
+    : null;
+  const safeFailureError = failureError ? redact(failureError) : null;
+  const safeFailureCause = failureCause ? redact(failureCause) : null;
+  const safeFailureFixPrompt = failureFixPrompt
+    ? redact(failureFixPrompt)
+    : null;
+
   // Finalize the case, bump the counter and derive the terminal state in one
   // transaction: a crash between these writes must not strand the execution.
   const outcome = await db.transaction(async (tx) => {
@@ -605,11 +671,13 @@ async function handleJob(
       .set({
         status,
         failureClass: status === "failed" ? failureClass : null,
-        failureSignature: status === "failed" ? failureSignature : null,
-        failureError: status === "failed" ? failureError : null,
-        failureCause: status === "failed" ? failureCause : null,
-        failureFixPrompt: status === "failed" ? failureFixPrompt : null,
-        updatedAt: new Date(),
+        failureSignature: status === "failed" ? safeFailureSignature : null,
+        failureError: status === "failed" ? safeFailureError : null,
+        failureCause: status === "failed" ? safeFailureCause : null,
+        failureFixPrompt: status === "failed" ? safeFailureFixPrompt : null,
+        finishedAt,
+        durationMs,
+        updatedAt: finishedAt,
       })
       .where(
         and(
@@ -643,7 +711,14 @@ async function handleJob(
     }
     const [updated] = await tx
       .update(executions)
-      .set({ status: nextStatus, updatedAt: new Date() })
+      .set({
+        status: nextStatus,
+        ...(nextStatus === "running"
+          ? {}
+          : { finishedAt: new Date() }),
+        startedAt: execution.startedAt ?? new Date(caseStartedMs),
+        updatedAt: new Date(),
+      })
       .where(
         and(
           eq(executions.id, job.executionId),
@@ -709,6 +784,19 @@ async function handleJob(
       console.error("[runner] failed to write run report", error);
     });
   }
+  await recordRunnerEvalEvent({
+    executionId: job.executionId,
+    experimentId: job.experimentId ?? null,
+    caseKey: job.caseKey,
+    type: "runner.case_finished",
+    payload: {
+      status,
+      durationMs,
+      retryCount: options.force ? 1 : 0,
+      failureClass: status === "failed" ? failureClass : null,
+      entry: job.entry ?? null,
+    },
+  }).catch(() => undefined);
 
   console.log(
     `[runner] ${job.caseKey} -> ${status}; execution ${job.executionId} ${outcome.status}`,
@@ -785,9 +873,13 @@ async function handleChain(job: ExecutionChainJob): Promise<void> {
       projectId: job.projectId,
       caseKey: item.caseKey,
       baseUrl: job.baseUrl,
+      runSettings: item.runSettings ?? null,
       steps: item.steps,
       scriptMode: true,
       code: item.code,
+      entry: job.entry,
+      planVersionId: job.planVersionId ?? null,
+      experimentId: job.experimentId ?? null,
     });
   }
 }
