@@ -240,6 +240,11 @@ export function createDelegationTool(
             status: outcome.status,
             summary: outcome.summary,
             ...(outcome.error ? { error: outcome.error } : {}),
+            ...(outcome.brief ? { brief: outcome.brief } : {}),
+            ...(outcome.partial ? { partial: true } : {}),
+            ...(outcome.budgetHit && outcome.budgetHit !== "none"
+              ? { budgetHit: outcome.budgetHit }
+              : {}),
             runId: outcome.runId || undefined,
             durationMs: outcome.durationMs,
           };

@@ -148,6 +148,23 @@ assert(
     DEFAULT_SPECIALIST_TOOLS.planner!.includes("update_test_cases"),
   "planner must own create/update case proposal tools",
 );
+assert(
+  DEFAULT_SPECIALIST_TOOLS.discovery!.includes("save_evidence_brief"),
+  "discovery must be able to save an Evidence Brief",
+);
+assert(
+  DEFAULT_SPECIALIST_TOOLS.planner!.includes("get_evidence_brief") &&
+    DEFAULT_SPECIALIST_TOOLS.planner!.includes("get_coverage_snapshot") &&
+    DEFAULT_SPECIALIST_TOOLS.planner!.includes("declare_evidence_gap") &&
+    DEFAULT_SPECIALIST_TOOLS.planner!.includes("verify_page_facts"),
+  "planner must own brief/coverage/gap/verify tools",
+);
+assert(
+  !defaultOrchestrator.tools.includes("save_evidence_brief") &&
+    !defaultOrchestrator.tools.includes("declare_evidence_gap") &&
+    !defaultOrchestrator.tools.includes("get_coverage_snapshot"),
+  "orchestrator must not own brief/gap authoring tools",
+);
 const splitContextTools = [
   "get_project_info",
   "get_environment_info",

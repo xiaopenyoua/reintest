@@ -176,7 +176,12 @@ export async function createPiRuntimeSession(
     settingsManager,
     noExtensions: true,
     extensionFactories: [
-      createPolicyExtension(allowedNames, workspaceDir, skillPaths),
+      createPolicyExtension(
+        allowedNames,
+        workspaceDir,
+        skillPaths,
+        input.toolCallGate,
+      ),
     ],
     // Load only the skills explicitly bound to this agent as a lazy catalog;
     // the model reads SKILL.md through the read tool when the task matches.
@@ -208,6 +213,8 @@ export async function createPiRuntimeSession(
     subscribe: (listener: RuntimeListener) =>
       session.subscribe((event) => listener(event as RuntimeEvent)),
     abort: () => session.abort(),
+    steer: (text: string) =>
+      Promise.resolve(session.steer(text)).then(() => undefined),
     getLastAssistantText: () => session.getLastAssistantText() ?? "",
     getRuntimeSessionId: () => session.sessionManager.getSessionId() ?? null,
     getSessionFile: () => session.sessionManager.getSessionFile() ?? null,

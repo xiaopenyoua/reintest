@@ -140,6 +140,41 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
+    name: "save_evidence_brief",
+    label: "保存证据简报",
+    description:
+      "保存探索阶段的结构化 Evidence Brief（JSON 契约，服务端校验：目标/范围/覆盖清单/事实与引用/未验证项/建议关系与测试数据），写入会话工作区并记录事件，供用例编写阶段读取。",
+    category: "platform",
+  },
+  {
+    name: "get_evidence_brief",
+    label: "读取证据简报",
+    description:
+      "从会话事件日志读取 Evidence Brief（按 briefId 或最新一份）；当工作区文件不可读时作为兜底。",
+    category: "platform",
+  },
+  {
+    name: "get_coverage_snapshot",
+    label: "读取覆盖快照",
+    description:
+      "读取项目当前生效用例的覆盖快照（caseKey/标题/分类/步骤摘要，可选仓库历史测试资产只读清单），用于避免重复用例。",
+    category: "platform",
+  },
+  {
+    name: "declare_evidence_gap",
+    label: "声明证据缺口",
+    description:
+      "在用浏览器或文件工具补充探索前，先声明本次补验的证据缺口（原因、目标、用例意图）；返回剩余调用与时间预算。",
+    category: "platform",
+  },
+  {
+    name: "verify_page_facts",
+    label: "校验页面事实",
+    description:
+      "对 Evidence Brief 中的少量事实做同源只读校验（≤4 URL / ≤12 facts，约 30s）：返回 confirmed/conflict/unreachable/skipped；不证明可见性或可点击性。",
+    category: "platform",
+  },
+  {
     name: "list_test_runs",
     label: "列出测试运行",
     description:
@@ -322,6 +357,7 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
     ...MEMORY_READ_TOOLS,
     "write_project_memory",
     "delete_project_memory",
+    "save_evidence_brief",
     ...WORKSPACE_TOOL_NAMES,
   ],
   planner: [
@@ -331,6 +367,10 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
     ...MEMORY_READ_TOOLS,
     "create_test_cases",
     "update_test_cases",
+    "get_evidence_brief",
+    "get_coverage_snapshot",
+    "declare_evidence_gap",
+    "verify_page_facts",
     ...WORKSPACE_READ_TOOLS,
   ],
   generator: [

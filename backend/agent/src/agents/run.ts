@@ -7,8 +7,78 @@ import { appendAgentEvent } from "../pending.js";
 import { projectMemoryIndexForPrompt } from "../project-context.js";
 import { createRuntimeSession } from "./create-session.js";
 import { summarizeToolArgs, summarizeToolResult } from "./event-utils.js";
-import type { SubagentResult, SubagentStatus } from "./runtime.js";
+import type {
+  SubagentBriefRef,
+  SubagentResult,
+  SubagentStatus,
+} from "./runtime.js";
 import { createSkillReadTracker } from "./skills.js";
+import {
+  BudgetTracker,
+  resolveBudgetConfig,
+  type BudgetConfig,
+} from "./budget.js";
+import {
+  PlannerGapGate,
+  registerPlannerGapGate,
+  resolveGapConfig,
+  unregisterPlannerGapGate,
+  type PlannerGapConfig,
+} from "./gap-gate.js";
+import { buildPartialSnapshot } from "./partial-snapshot.js";
+import { coverageDigestForSession } from "./planner-context.js";
+
+const FINALIZE_TIMEOUT_TAG = "__finalize_timeout__";
+const SUMMARY_TIMEOUT_TAG = "__summary_timeout__";
+const FINALIZE_SUMMARY_PROMPT =
+  "时间预算已到收尾阶段。请停止调用探索类工具，立即用简洁中文总结：已验证事实与证据、未验证/阻塞项、以及已保存的 Evidence Brief 路径（如有）。不要再次调用工具。";
+
+function extractBriefFromResult(result: unknown): SubagentBriefRef | null {
+  if (!result || typeof result !== "object") return null;
+  const content = (result as { content?: unknown }).content;
+  if (!Array.isArray(content)) return null;
+  for (const part of content) {
+    if (!part || typeof part !== "object") continue;
+    const text = (part as { text?: unknown }).text;
+    if (typeof text !== "string") continue;
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (
+        parsed.ok === true &&
+        typeof parsed.briefId === "string" &&
+        typeof parsed.path === "string"
+      ) {
+        return {
+          briefId: parsed.briefId,
+          path: parsed.path,
+          digest: String(parsed.digest ?? ""),
+          chars: Number(parsed.chars ?? 0),
+        };
+      }
+    } catch {
+      // not a JSON result
+    }
+  }
+  return null;
+}
+
+function safeResolveBudgetConfig(agentKey: string): BudgetConfig {
+  try {
+    return resolveBudgetConfig(agentKey);
+  } catch (error) {
+    console.error("[agent] invalid budget env, falling back to defaults", error);
+    return resolveBudgetConfig(agentKey, {});
+  }
+}
+
+function safeResolveGapConfig(): PlannerGapConfig {
+  try {
+    return resolveGapConfig();
+  } catch (error) {
+    console.error("[agent] invalid planner gap env, falling back to defaults", error);
+    return resolveGapConfig({});
+  }
+}
 
 async function safeAppend(
   sessionId: string,
@@ -56,6 +126,40 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     ? `${input.task.slice(0, 1200)}…`
     : input.task;
 
+  const budgetConfig = safeResolveBudgetConfig(input.definition.key);
+  let steerToSession: ((text: string) => Promise<void> | void) | null = null;
+  const budget = new BudgetTracker(budgetConfig, {
+    steer: (text) => steerToSession?.(text),
+    emit: (type, payload) => {
+      void safeAppend(input.sessionId, type, {
+        agentKey: input.definition.key,
+        agentRunId: runId,
+        ...payload,
+      });
+    },
+  });
+  const stopSoftTimer = budget.startSoftTimer();
+
+  let plannerGate: PlannerGapGate | null = null;
+  if (
+    input.definition.key === "planner" &&
+    input.definition.system === "authoring"
+  ) {
+    plannerGate = new PlannerGapGate({
+      agentRunId: runId,
+      sessionId: input.sessionId,
+      agentKey: input.definition.key,
+      config: safeResolveGapConfig(),
+      emit: (type, payload) => {
+        void safeAppend(input.sessionId, type, payload);
+      },
+    });
+    registerPlannerGapGate(runId, plannerGate);
+  }
+
+  let brief: SubagentBriefRef | undefined;
+  const toolNames: string[] = [];
+
   await safeAppend(input.sessionId, "agent_run_started", {
     runId,
     agentKey: input.definition.key,
@@ -88,6 +192,19 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         .filter(Boolean)
         .join("\n\n");
     }
+    if (
+      input.definition.key === "planner" &&
+      input.definition.system === "authoring"
+    ) {
+      const digest = await coverageDigestForSession(input.sessionId).catch(
+        () => "",
+      );
+      if (digest) {
+        systemPromptSuffix = [systemPromptSuffix, digest]
+          .filter(Boolean)
+          .join("\n\n");
+      }
+    }
     session = await createRuntimeSession({
       definition: input.definition,
       agents: input.agents,
@@ -97,8 +214,16 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       inMemory: true,
       systemPromptSuffix,
       depth,
+      toolCallGate: (toolName, toolInput) => {
+        const gapDecision = plannerGate?.gate(toolName, toolInput);
+        if (gapDecision) return gapDecision;
+        return budget.gate(toolName, toolInput);
+      },
     });
+    steerToSession = (text) => session.steer?.(text) ?? undefined;
   } catch (error) {
+    stopSoftTimer();
+    if (plannerGate) unregisterPlannerGapGate(runId);
     const message = error instanceof Error ? error.message : String(error);
     await safeAppend(input.sessionId, "agent_run_finished", {
       runId,
@@ -106,6 +231,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       status: "error",
       durationMs: Date.now() - startedAt,
       error: message,
+      budget: budget.snapshot(),
     });
     return {
       runId,
@@ -133,6 +259,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       if (payload.toolName === "update_test_cases" && input.definition.key === "healer") {
         proposeCalled = true;
       }
+      if (payload.toolName) toolNames.push(payload.toolName);
       skillReadTracker.start(
         payload.toolCallId ?? "",
         payload.toolName ?? "",
@@ -161,6 +288,10 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         proposeError = payload.isError
           ? summarizeToolResult(payload.result).slice(0, 600)
           : null;
+      }
+      if (payload.toolName === "save_evidence_brief" && !payload.isError) {
+        const captured = extractBriefFromResult(payload.result);
+        if (captured) brief = captured;
       }
       const toolCallId = payload.toolCallId ?? randomUUID();
       void safeAppend(input.sessionId, "tool_end", {
@@ -191,14 +322,8 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     }
   });
 
-  const timeoutMs =
-    Number(
-      input.definition.key === "healer"
-        ? process.env.AGENT_HEALER_TIMEOUT_MS
-        : process.env.AGENT_SPECIALIST_TIMEOUT_MS,
-    ) ||
-    (input.definition.key === "healer" ? 120_000 : 300_000);
-  const deadline = startedAt + timeoutMs;
+  const overallDeadline = startedAt + budgetConfig.timeoutMs;
+  const finalizeDeadline = startedAt + budgetConfig.finalizeAtMs;
   let rejectOnAbort: ((error: Error) => void) | null = null;
   const abortPoll = setInterval(() => {
     void (async () => {
@@ -215,9 +340,17 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
   }, 1_500);
   abortPoll.unref?.();
 
-  const runPrompt = async (text: string): Promise<void> => {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error(`${input.definition.key}_timeout`);
+  const runPrompt = async (
+    text: string,
+    opts: { deadline?: number; timeoutTag?: string } = {},
+  ): Promise<void> => {
+    const limit = Math.min(
+      overallDeadline,
+      opts.deadline ?? finalizeDeadline,
+    );
+    const remaining = limit - Date.now();
+    const tag = opts.timeoutTag ?? FINALIZE_TIMEOUT_TAG;
+    if (remaining <= 0) throw new Error(tag);
     const prompt = session.prompt(text);
     prompt.catch(() => undefined);
     let timer: NodeJS.Timeout | undefined;
@@ -226,7 +359,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         rejectOnAbort = reject;
         timer = setTimeout(() => {
           void Promise.resolve(session.abort()).catch(() => undefined);
-          reject(new Error(`${input.definition.key}_timeout`));
+          reject(new Error(tag));
         }, remaining);
         prompt.then(
           () => resolve(),
@@ -240,7 +373,81 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
   };
 
   try {
-    await runPrompt(input.task);
+    let finalizeTimedOut = false;
+    try {
+      await runPrompt(input.task, {
+        deadline: finalizeDeadline,
+        timeoutTag: FINALIZE_TIMEOUT_TAG,
+      });
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      if (raw === FINALIZE_TIMEOUT_TAG) {
+        finalizeTimedOut = true;
+        budget.markTimeout();
+        console.warn(
+          `[agent] ${input.definition.key} reached soft deadline, entering wrap-up window`,
+          runId,
+        );
+        void safeAppend(input.sessionId, "agent_budget_wrap_up", {
+          agentKey: input.definition.key,
+          agentRunId: runId,
+          elapsedMs: Date.now() - startedAt,
+          graceMs: budgetConfig.summaryGraceMs,
+        });
+      } else {
+        throw error;
+      }
+    }
+
+    if (finalizeTimedOut) {
+      let wrapText = "";
+      if (budgetConfig.summaryGraceMs > 0) {
+        await runPrompt(FINALIZE_SUMMARY_PROMPT, {
+          deadline: overallDeadline,
+          timeoutTag: SUMMARY_TIMEOUT_TAG,
+        }).catch(() => undefined);
+        wrapText = (session.getLastAssistantText() ?? "").trim();
+      }
+      const durationMs = Date.now() - startedAt;
+      let summary = wrapText;
+      const partial = true;
+      if (!summary) {
+        summary = await buildPartialSnapshot({
+          agentKey: input.definition.key,
+          task: input.task,
+          sessionId: input.sessionId,
+          projectId: input.memorySuffixRefresh?.projectId ?? null,
+          toolNames,
+        });
+      }
+      const error = `${input.definition.key}_timeout`;
+      await safeAppend(input.sessionId, "agent_run_finished", {
+        runId,
+        agentKey: input.definition.key,
+        status: "timeout",
+        durationMs,
+        error,
+        summary: summary.length > 1200 ? `${summary.slice(0, 1200)}…` : summary,
+        partial,
+        budgetHit: budget.budgetHit,
+        budget: budget.snapshot(),
+        ...(brief ? { brief } : {}),
+        ...(plannerGate ? { gap: plannerGate.snapshot() } : {}),
+      });
+      return {
+        runId,
+        agentKey: input.definition.key,
+        ok: false,
+        status: "timeout",
+        summary,
+        error,
+        durationMs,
+        ...(brief ? { brief } : {}),
+        ...(partial ? { partial: true } : {}),
+        budgetHit: budget.budgetHit,
+      };
+    }
+
     // The model sometimes writes the revised cases in prose but forgets the
     // only tool that persists them. Enforce it deterministically instead of
     // silently finishing a repair that never enters the plan.
@@ -282,6 +489,10 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         status: "empty",
         durationMs,
         error,
+        budgetHit: budget.budgetHit,
+        budget: budget.snapshot(),
+        ...(brief ? { brief } : {}),
+        ...(plannerGate ? { gap: plannerGate.snapshot() } : {}),
       });
       return {
         runId,
@@ -291,6 +502,8 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
         summary: "",
         error,
         durationMs,
+        ...(brief ? { brief } : {}),
+        budgetHit: budget.budgetHit,
       };
     }
     await safeAppend(input.sessionId, "agent_run_finished", {
@@ -299,6 +512,10 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       status: "completed",
       durationMs,
       summary: text.length > 1200 ? `${text.slice(0, 1200)}…` : text,
+      budgetHit: budget.budgetHit,
+      budget: budget.snapshot(),
+      ...(brief ? { brief } : {}),
+      ...(plannerGate ? { gap: plannerGate.snapshot() } : {}),
     });
     return {
       runId,
@@ -307,34 +524,79 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       status: "completed",
       summary: text,
       durationMs,
+      ...(brief ? { brief } : {}),
+      budgetHit: budget.budgetHit,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    const isTimeout =
+      rawMessage === FINALIZE_TIMEOUT_TAG ||
+      rawMessage === SUMMARY_TIMEOUT_TAG ||
+      rawMessage.includes("_timeout");
+    const message = isTimeout
+      ? `${input.definition.key}_timeout`
+      : rawMessage;
     const status: SubagentStatus =
-      message === "aborted"
+      rawMessage === "aborted"
         ? "aborted"
-        : message.includes("_timeout")
+        : isTimeout
           ? "timeout"
           : "error";
+    if (status === "timeout") budget.markTimeout();
     const durationMs = Date.now() - startedAt;
+    let summary = "";
+    let partial = false;
+    if (status === "timeout") {
+      partial = true;
+      summary = await buildPartialSnapshot({
+        agentKey: input.definition.key,
+        task: input.task,
+        sessionId: input.sessionId,
+        projectId: input.memorySuffixRefresh?.projectId ?? null,
+        toolNames,
+      });
+    }
     await safeAppend(input.sessionId, "agent_run_finished", {
       runId,
       agentKey: input.definition.key,
       status,
       durationMs,
       error: message,
+      ...(summary
+        ? {
+            summary:
+              summary.length > 1200 ? `${summary.slice(0, 1200)}…` : summary,
+          }
+        : {}),
+      ...(partial ? { partial: true } : {}),
+      budgetHit: budget.budgetHit,
+      budget: budget.snapshot(),
+      ...(brief ? { brief } : {}),
+      ...(plannerGate ? { gap: plannerGate.snapshot() } : {}),
     });
     return {
       runId,
       agentKey: input.definition.key,
       ok: false,
       status,
-      summary: "",
+      summary,
       error: message,
       durationMs,
+      ...(brief ? { brief } : {}),
+      ...(partial ? { partial: true } : {}),
+      budgetHit: budget.budgetHit,
     };
   } finally {
+    stopSoftTimer();
     clearInterval(abortPoll);
+    if (plannerGate) {
+      try {
+        plannerGate.finish();
+      } catch (error) {
+        console.error("[agent] failed to finish planner gap gate", error);
+      }
+      unregisterPlannerGapGate(runId);
+    }
     unsubscribe();
     await session.dispose();
   }

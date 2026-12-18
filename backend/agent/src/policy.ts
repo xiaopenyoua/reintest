@@ -56,6 +56,10 @@ export function createPolicyExtension(
   allowedToolNames: Iterable<string>,
   workspaceDir?: string,
   extraReadableRoots: string[] = [],
+  toolCallGate?: (
+    toolName: string,
+    input: unknown,
+  ) => { block: true; reason: string; terminate?: boolean } | undefined,
 ): ExtensionFactory {
   const allowed = new Set(allowedToolNames);
   return (pi) => {
@@ -66,6 +70,16 @@ export function createPolicyExtension(
           reason: `Tool ${event.toolName} is not enabled for this agent`,
           terminate: true,
         };
+      }
+      if (toolCallGate) {
+        const gated = toolCallGate(event.toolName, event.input);
+        if (gated) {
+          return {
+            block: true,
+            reason: gated.reason,
+            terminate: gated.terminate ?? false,
+          };
+        }
       }
       if (PATH_TOOLS.has(event.toolName)) {
         const input = event.input as Record<string, unknown> | undefined;

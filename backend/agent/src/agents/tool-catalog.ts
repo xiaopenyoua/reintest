@@ -28,6 +28,15 @@ import {
   createReadProjectMemoryTool,
   createWriteProjectMemoryTool,
 } from "../context-tools.js";
+import {
+  createGetEvidenceBriefTool,
+  createSaveEvidenceBriefTool,
+} from "../brief-tools.js";
+import {
+  createDeclareEvidenceGapTool,
+  createGetCoverageSnapshotTool,
+  createVerifyPageFactsTool,
+} from "./planner-tools.js";
 
 /** All platform tools, keyed by the name an agent definition stores. */
 export function createPlatformTools(
@@ -57,6 +66,11 @@ export function createPlatformTools(
     createWriteProjectMemoryTool(sessionId, agentKey, agentRunId),
     createDeleteProjectMemoryTool(sessionId, agentKey),
     createProposeProjectMemoryTool(sessionId, agentKey, agentRunId),
+    createSaveEvidenceBriefTool(sessionId, agentRunId),
+    createGetEvidenceBriefTool(sessionId),
+    createGetCoverageSnapshotTool(sessionId),
+    createDeclareEvidenceGapTool(sessionId, agentRunId),
+    createVerifyPageFactsTool(sessionId),
     createSaveTestCodeTool(sessionId, agentKey),
     createUpdateEnvironmentTool(sessionId),
     createRequestSecretTool(sessionId),

@@ -64,6 +64,15 @@ The plan structure is:
   Keep it short; do not repeat all steps here.
 - `steps`: at least one step; each step has `type` = `action` or `assertion` and a natural-language `description`.
 
+## Evidence and coverage discipline
+
+- Start from existing evidence before re-exploring: read any supplied Evidence Brief / verified facts first, and treat covered facts as answered. Do not re-open pages or files whose facts are already verified.
+- When a case or assertion needs evidence the supplied Brief does not answer (missing, marked unverified, or conflicting), declare a specific evidence gap (the question, target URL/route/file, and why the existing evidence is insufficient) before re-exploring, then perform only the minimum checks for that gap. Prefer narrow fact checks over broad re-exploration.
+- Presence checks only prove text/ARIA presence, not visibility, clickability or behavior; use them to confirm labels/routes, not to assert interactions.
+- If evidence cannot be obtained, do not guess UI literals or behavior: keep the case out, or make the uncertainty explicit in the description and prefer an assertion that matches observed evidence.
+- Check existing coverage before proposing cases. Exact duplicates of active cases are rejected; likely overlaps or subset cases return warnings — review them and either merge into the existing case, revise the scenario to test a genuinely different behavior, or explain the overlap in the summary.
+- Historical test assets found in a linked repository are reference only, not current coverage; never skip or duplicate-block a case solely because an old repository file exists.
+
 ## Dependency and isolation metadata
 
 Cases are executed concurrently by default. Declare ordering only when behavior actually depends on prior state.
@@ -123,7 +132,8 @@ Every case must start with the state it needs:
   - error handling (invalid credentials, validation, 404, server rejection);
   - permission/auth (anonymous redirect, forbidden action);
   - state transitions (create → edit → delete, logout → protected route).
-- Avoid duplicate cases that assert the same behavior with different wording. When revising an existing plan, inspect the existing cases first.
+- Avoid duplicate cases that assert the same behavior with different wording. When revising an existing plan, inspect the existing cases and coverage snapshot first.
+- If the supplied evidence is partial or budget-limited, note unresolved gaps in the summary instead of inventing missing facts.
 - Do not invent seed data that the environment cannot provide. If a case needs data, either create it inside the case with unique values or state the prerequisite explicitly.
 
 ## Revision rules

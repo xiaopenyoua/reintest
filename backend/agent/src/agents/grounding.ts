@@ -71,6 +71,148 @@ asyncio.run(main())
 
 const cache = new Map<string, { at: number; value: string }>();
 const inFlight = new Map<string, Promise<string>>();
+const probeCache = new Map<string, { at: number; pages: PageProbe[] }>();
+const probeInFlight = new Map<string, Promise<PageProbe[]>>();
+
+export const PROBE_CACHE_TTL_MS = 120_000;
+
+const MINIMAL_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "TMPDIR",
+  "PLAYWRIGHT_BROWSERS_PATH",
+  "PYTHONPATH",
+  "DISPLAY",
+  "USER",
+  "SHELL",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+];
+
+function minimalProcessEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of MINIMAL_ENV_KEYS) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+const BLOCKED_PROBE_PATH =
+  /(^|\/)(delete|remove|logout|log-out|reset|revoke|destroy|purge|signout|sign-out|archive)(\/|$|\?)/i;
+
+/**
+ * Same-origin read-only URL policy for page probes and fact verification.
+ * Rejects cross-origin URLs, placeholders and destructive-looking paths.
+ */
+export function checkProbeUrlPolicy(
+  rawUrl: string,
+  credentials: Pick<EnvironmentCredentials, "baseUrl" | "loginUrl">,
+): { ok: true; url: string } | { ok: false; reason: string } {
+  const raw = rawUrl.trim();
+  if (!raw) return { ok: false, reason: "empty_url" };
+  if (/\$\{/.test(raw)) return { ok: false, reason: "placeholder_url" };
+  let base: URL;
+  try {
+    base = new URL(credentials.baseUrl);
+  } catch {
+    return { ok: false, reason: "invalid_base_url" };
+  }
+  let candidate: URL;
+  try {
+    candidate = new URL(raw, base);
+  } catch {
+    return { ok: false, reason: "invalid_url" };
+  }
+  if (candidate.protocol !== "http:" && candidate.protocol !== "https:") {
+    return { ok: false, reason: "unsupported_protocol" };
+  }
+  const origins = new Set([base.origin]);
+  if (credentials.loginUrl) {
+    try {
+      origins.add(new URL(credentials.loginUrl).origin);
+    } catch {
+      // ignore malformed loginUrl
+    }
+  }
+  if (!origins.has(candidate.origin)) {
+    return { ok: false, reason: "cross_origin" };
+  }
+  if (BLOCKED_PROBE_PATH.test(candidate.pathname)) {
+    return { ok: false, reason: "destructive_path" };
+  }
+  return { ok: true, url: candidate.toString() };
+}
+
+export interface PageProbe {
+  url: string;
+  finalUrl: string;
+  status: number | null;
+  title: string;
+  text: string;
+  aria: string;
+  error?: string;
+}
+
+/** Reusable Playwright probe for narrow page-fact verification. */
+export async function probePages(input: {
+  credentials: EnvironmentCredentials;
+  urls: string[];
+  fresh?: boolean;
+  timeoutMs?: number;
+  needsLoggedOut?: boolean;
+}): Promise<PageProbe[]> {
+  const urls = input.urls.map((url) => url.trim()).filter(Boolean).slice(0, 4);
+  if (!urls.length) return [];
+  const cacheKey = `${input.credentials.id}|${
+    input.needsLoggedOut ? "anon" : "auth"
+  }|${urls.join("|")}`;
+  if (!input.fresh) {
+    const cached = probeCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < PROBE_CACHE_TTL_MS) {
+      return cached.pages.map((page) => ({ ...page }));
+    }
+  }
+  const pending = probeInFlight.get(cacheKey);
+  if (pending) return pending;
+  const run = (async () => {
+    const env: Record<string, string> = { GROUND_URLS: JSON.stringify(urls) };
+    if (!input.needsLoggedOut) {
+      try {
+        env.STORAGE_STATE = await getStorageState(input.credentials);
+      } catch {
+        // fall back to an anonymous probe
+      }
+    }
+    const path = resolve(tmpdir(), `reintest-probe-${randomUUID()}.py`);
+    await writeFile(path, PROBE, "utf8");
+    const rawPages: ProbePage[] = [];
+    try {
+      await runGroundingProbe(path, env, input.timeoutMs ?? 45_000, (page) => {
+        rawPages.push(page);
+      });
+    } finally {
+      await unlink(path).catch(() => undefined);
+    }
+    const pages: PageProbe[] = rawPages.map((page) => ({
+      url: String(page.url ?? ""),
+      finalUrl: String(page.url ?? ""),
+      status: page.status ?? null,
+      title: String(page.title ?? ""),
+      text: String(page.text ?? ""),
+      aria: String(page.aria ?? ""),
+      ...(page.error ? { error: String(page.error) } : {}),
+    }));
+    if (pages.length) probeCache.set(cacheKey, { at: Date.now(), pages });
+    return pages;
+  })().finally(() => {
+    probeInFlight.delete(cacheKey);
+  });
+  probeInFlight.set(cacheKey, run);
+  return run;
+}
 
 export interface GroundingInput {
   credentials: EnvironmentCredentials;
@@ -166,7 +308,7 @@ function runGroundingProbe(
 ): Promise<{ code: number | null; stderr: string }> {
   return new Promise((done) => {
     const child = spawn("python3", [scriptPath], {
-      env: { ...process.env, ...env },
+      env: { ...minimalProcessEnv(), ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let buffer = "";
@@ -210,11 +352,15 @@ function runGroundingProbe(
  * the main source of locale and selector drift on any app.
  */
 export async function groundCasePages(input: GroundingInput): Promise<string> {
-  const urls = candidateUrls(input);
+  const rawUrls = candidateUrls(input);
+  const urls = rawUrls
+    .map((url) => checkProbeUrlPolicy(url, input.credentials))
+    .filter((result): result is { ok: true; url: string } => result.ok)
+    .map((result) => result.url);
   if (!urls.length) return "";
   const key = `${input.credentials.id}|${input.needsLoggedOut ? "anon" : "auth"}|${urls.join("|")}`;
   const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < 5 * 60_000) return cached.value;
+  if (cached && Date.now() - cached.at < PROBE_CACHE_TTL_MS) return cached.value;
   const pending = inFlight.get(key);
   if (pending) return pending;
   const run = (async () => {

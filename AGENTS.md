@@ -166,3 +166,7 @@ Execution Plane（独立 headless 执行体系，不经过对话）
 | 项目上下文 | `backend/agent/src/project-context.ts`、`packages/shared/src/project-context.ts` |
 | 失败分类/修复 | `packages/shared/src/heal.ts`、`backend/agent/src/heal.ts` |
 | 执行调度/语义哈希 | `backend/api/src/scheduling.ts`、`backend/api/src/run-dispatch.ts`、`packages/shared/src/test-case-hash.ts` |
+
+## 4. 测试目标项目数据集
+
+用于平台功能测试/回归的 Web 项目数据集位于 `docs/test-datasets/`：机器可读数据 `web-projects.json`，说明与选型见 `README.md`。

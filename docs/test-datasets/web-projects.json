@@ -1,0 +1,553 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-18",
+  "description": "Reintest 平台功能测试/回归使用的 Web 目标项目数据集。覆盖登录/免登录、有文档/无文档、内网/公网、不同业务类型；平台变化或排障时可从中挑选项目做探索、出用例、生成脚本与执行验证。",
+  "fieldGuide": {
+    "category": "业务类型",
+    "access": "internal = 内网或本机；public = 互联网",
+    "login.required": "完成核心测试路径是否需要登录；false 表示免登录可浏览/操作，个别写操作可能需要另行注册",
+    "login.loginUrl": "登录页 URL；无需登录时为 null",
+    "login.credentials": "测试账号列表（role/username/password）；密码仅用于测试环境，录入平台时走 request_secret 安全卡片",
+    "docs": "公开文档链接列表；空数组表示没有现成文档，可用来验证 Agent 纯探索能力",
+    "repo": "可关联的源码仓（Gitea 或 GitHub 地址）；null 表示无源码",
+    "tags": "检索标签（login/no-login、has-docs/no-docs、has-repo、signup-required 等）",
+    "testFocus": "适合验证的业务路径",
+    "verification": "user-provided = 用户提供；verified = 2026-12-18 实测可达/登录成功；documented = 来自官方文档或页面公示"
+  },
+  "projects": [
+    {
+      "id": "bookstack",
+      "name": "BookStack",
+      "category": "knowledge-base",
+      "access": "internal",
+      "url": "http://localhost:8080/",
+      "login": {
+        "required": true,
+        "loginUrl": "http://localhost:8080/login",
+        "credentials": [
+          {
+            "role": "admin",
+            "username": "admin@admin.com",
+            "password": "Def@u1tpwd"
+          }
+        ]
+      },
+      "docs": ["https://www.bookstackapp.com/docs/"],
+      "repo": "dtp-test/bookstack-source",
+      "tags": ["wiki", "crud", "login", "has-docs", "has-repo"],
+      "testFocus": ["登录", "书架/书籍/页面 CRUD", "搜索", "权限与角色", "Markdown 编辑器"],
+      "notes": "本地部署，需先启动 BookStack 服务；有对应源码仓可用于代码阅读结合探索。",
+      "verification": "user-provided"
+    },
+    {
+      "id": "invoicing-react-demo",
+      "name": "Invoice Ninja React Demo",
+      "category": "invoicing",
+      "access": "public",
+      "url": "https://react.invoicing.co/demo",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": ["https://docs.invoicing.co/"],
+      "repo": null,
+      "tags": ["billing", "invoice", "no-login", "has-docs"],
+      "testFocus": ["发票/报价单列表", "创建与编辑发票", "客户管理", "支付与账单状态", "报表"],
+      "notes": "官方演示站，无需登录直接进入。",
+      "verification": "user-provided"
+    },
+    {
+      "id": "reinplan",
+      "name": "Reinplan",
+      "category": "project-management",
+      "access": "internal",
+      "url": "http://172.30.2.108:35147/reinplan/",
+      "login": {
+        "required": true,
+        "loginUrl": "http://172.30.2.108:35147/reinplan/",
+        "credentials": [
+          {
+            "role": "admin",
+            "username": "admin",
+            "password": "Rdev2dev@tech"
+          }
+        ]
+      },
+      "docs": [],
+      "repo": null,
+      "tags": ["planning", "login", "no-docs"],
+      "testFocus": ["登录", "计划/任务管理", "表单与列表操作", "基础 CRUD"],
+      "notes": "内网服务；无公开文档，适合验证 Agent 纯页面探索能力。",
+      "verification": "user-provided"
+    },
+    {
+      "id": "saucedemo",
+      "name": "SauceDemo (Swag Labs)",
+      "category": "e-commerce",
+      "access": "public",
+      "url": "https://www.saucedemo.com/",
+      "login": {
+        "required": true,
+        "loginUrl": "https://www.saucedemo.com/",
+        "credentials": [
+          {
+            "role": "standard",
+            "username": "standard_user",
+            "password": "secret_sauce"
+          },
+          {
+            "role": "locked_out",
+            "username": "locked_out_user",
+            "password": "secret_sauce"
+          },
+          {
+            "role": "problem",
+            "username": "problem_user",
+            "password": "secret_sauce"
+          },
+          {
+            "role": "performance_glitch",
+            "username": "performance_glitch_user",
+            "password": "secret_sauce"
+          },
+          {
+            "role": "error",
+            "username": "error_user",
+            "password": "secret_sauce"
+          },
+          {
+            "role": "visual",
+            "username": "visual_user",
+            "password": "secret_sauce"
+          }
+        ]
+      },
+      "docs": [],
+      "repo": null,
+      "tags": ["login", "no-docs", "negative-cases"],
+      "testFocus": ["登录（含锁定/异常用户）", "商品排序与筛选", "购物车", "结算与订单确认", "失败态验证"],
+      "notes": "所有账号密码均为 secret_sauce；locked_out_user/problem_user/error_user/visual_user 等角色专门用于验证失败分类、异常 UI 与 Healer 行为。",
+      "verification": "documented"
+    },
+    {
+      "id": "practice-software-testing",
+      "name": "Practice Software Testing Toolshop",
+      "category": "e-commerce",
+      "access": "public",
+      "url": "https://practicesoftwaretesting.com/",
+      "login": {
+        "required": true,
+        "loginUrl": "https://practicesoftwaretesting.com/auth/login",
+        "credentials": [
+          {
+            "role": "admin",
+            "username": "admin@practicesoftwaretesting.com",
+            "password": "welcome01"
+          },
+          {
+            "role": "customer",
+            "username": "customer@practicesoftwaretesting.com",
+            "password": "welcome01"
+          },
+          {
+            "role": "customer2",
+            "username": "customer2@practicesoftwaretesting.com",
+            "password": "welcome01"
+          },
+          {
+            "role": "customer3",
+            "username": "customer3@practicesoftwaretesting.com",
+            "password": "pass123"
+          }
+        ]
+      },
+      "docs": [
+        "https://docs.practicesoftwaretesting.com/",
+        "https://api.practicesoftwaretesting.com/api/documentation"
+      ],
+      "repo": "https://github.com/testsmith-io/practice-software-testing",
+      "tags": ["login", "has-docs", "has-repo", "api-docs"],
+      "testFocus": ["登录/注册", "搜索与分类筛选", "购物车", "COD 结算与发票", "管理员后台", "API 对照验证"],
+      "notes": "账号来自项目 README；有前端文档、Swagger/API 文档与源码仓，适合验证“读文档写用例”链路。",
+      "verification": "documented"
+    },
+    {
+      "id": "orangehrm",
+      "name": "OrangeHRM Open Source Demo",
+      "category": "hr",
+      "access": "public",
+      "url": "https://opensource-demo.orangehrmlive.com/",
+      "login": {
+        "required": true,
+        "loginUrl": "https://opensource-demo.orangehrmlive.com/web/index.php/auth/login",
+        "credentials": [
+          {
+            "role": "admin",
+            "username": "Admin",
+            "password": "admin123"
+          }
+        ]
+      },
+      "docs": ["https://help.orangehrm.com/"],
+      "repo": "https://github.com/orangehrm/orangehrm",
+      "tags": ["login", "has-docs", "has-repo", "hr"],
+      "testFocus": ["登录", "PIM 员工管理", "请假与考勤", "招聘流程", "绩效与组织架构"],
+      "notes": "OrangeHRM 官方开源演示站，Admin/admin123 为公开演示账号。",
+      "verification": "documented"
+    },
+    {
+      "id": "openemr",
+      "name": "OpenEMR Demo",
+      "category": "healthcare",
+      "access": "public",
+      "url": "https://demo.openemr.io/a/openemr/",
+      "login": {
+        "required": true,
+        "loginUrl": "https://demo.openemr.io/a/openemr/interface/login/login.php?site=default",
+        "credentials": [
+          {
+            "role": "admin",
+            "username": "admin",
+            "password": "pass"
+          },
+          {
+            "role": "physician",
+            "username": "physician",
+            "password": "physician"
+          },
+          {
+            "role": "clinician",
+            "username": "clinician",
+            "password": "clinician"
+          },
+          {
+            "role": "accountant",
+            "username": "accountant",
+            "password": "accountant"
+          },
+          {
+            "role": "receptionist",
+            "username": "receptionist",
+            "password": "receptionist"
+          }
+        ]
+      },
+      "docs": [
+        "https://www.open-emr.org/wiki/index.php/OpenEMR_Demo",
+        "https://www.open-emr.org/wiki/"
+      ],
+      "repo": "https://github.com/openemr/openemr",
+      "tags": ["login", "has-docs", "has-repo", "healthcare", "role-based"],
+      "testFocus": ["登录与角色权限", "患者新增/搜索", "预约与日程", "处方/医疗记录", "账单模块"],
+      "notes": "账号来自 OpenEMR 官方 Wiki，admin/pass 已实测登录成功；共享 demo，数据可能被其他访客修改。",
+      "verification": "verified"
+    },
+    {
+      "id": "moodle-sandbox",
+      "name": "Moodle Sandbox Demo",
+      "category": "education",
+      "access": "public",
+      "url": "https://sandbox.moodledemo.net/",
+      "login": {
+        "required": true,
+        "loginUrl": "https://sandbox.moodledemo.net/login/index.php",
+        "credentials": [
+          {
+            "role": "admin",
+            "username": "admin",
+            "password": "sandbox24"
+          },
+          {
+            "role": "manager",
+            "username": "manager",
+            "password": "sandbox24"
+          },
+          {
+            "role": "teacher",
+            "username": "teacher",
+            "password": "sandbox24"
+          },
+          {
+            "role": "student",
+            "username": "student",
+            "password": "sandbox24"
+          }
+        ]
+      },
+      "docs": ["https://moodledev.io/docs"],
+      "repo": null,
+      "tags": ["login", "has-docs", "education", "role-based", "reset-hourly"],
+      "testFocus": ["登录与角色切换", "课程管理", "作业/测验", "成绩与评价", "论坛与消息"],
+      "notes": "官方 sandbox 页面公示四种角色账号，密码均为 sandbox24；站点每小时整点重置为空白状态，适合重复回归。",
+      "verification": "verified"
+    },
+    {
+      "id": "the-internet",
+      "name": "The Internet (Herokuapp)",
+      "category": "qa-playground",
+      "access": "public",
+      "url": "https://the-internet.herokuapp.com/",
+      "login": {
+        "required": true,
+        "loginUrl": "https://the-internet.herokuapp.com/login",
+        "credentials": [
+          {
+            "role": "demo",
+            "username": "tomsmith",
+            "password": "SuperSecretPassword!"
+          }
+        ]
+      },
+      "docs": [],
+      "repo": null,
+      "tags": ["login", "no-docs", "ui-widgets", "negative-cases"],
+      "testFocus": ["登录成功/失败提示", "下拉框与复选框", "弹窗/Alert", "文件上传下载", "iframe/拖拽/动态加载"],
+      "notes": "登录凭据直接公示在首页场景说明中（已实测）；场景自描述，无独立文档。",
+      "verification": "verified"
+    },
+    {
+      "id": "altoro-mutual",
+      "name": "Altoro Mutual Demo Bank",
+      "category": "banking",
+      "access": "public",
+      "url": "http://demo.testfire.net/",
+      "login": {
+        "required": true,
+        "loginUrl": "http://demo.testfire.net/login.jsp",
+        "credentials": [
+          {
+            "role": "customer",
+            "username": "jsmith",
+            "password": "demo1234"
+          }
+        ]
+      },
+      "docs": [],
+      "repo": null,
+      "tags": ["login", "no-docs", "banking", "http-only"],
+      "testFocus": ["登录", "账户总览", "转账", "账单支付", "搜索", "反馈表单"],
+      "notes": "jsmith/demo1234 已实测登录成功（302 跳转 /bank/main.jsp）；该站 HTTPS 证书当前过期，数据集使用 HTTP 地址。",
+      "verification": "verified"
+    },
+    {
+      "id": "grafana-play",
+      "name": "Grafana Play",
+      "category": "observability",
+      "access": "public",
+      "url": "https://play.grafana.org/",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": ["https://grafana.com/docs/grafana/latest/"],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "dashboard", "data-viz"],
+      "testFocus": ["仪表盘浏览与搜索", "Panel 查看", "Explore 查询", "时间范围切换", "Dashboard 变量"],
+      "notes": "公共 Play 实例，匿名可浏览大部分仪表盘；个别写操作或需要账号的功能可能受限。",
+      "verification": "verified"
+    },
+    {
+      "id": "blazedemo",
+      "name": "BlazeDemo",
+      "category": "travel",
+      "access": "public",
+      "url": "https://blazedemo.com/",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": [],
+      "repo": null,
+      "tags": ["no-login", "no-docs", "booking-flow"],
+      "testFocus": ["出发/到达城市选择", "航班列表", "预订表单填写", "确认页断言"],
+      "notes": "无登录、无文档的经典多步流程站点，适合验证发现→用例→脚本全链路。",
+      "verification": "verified"
+    },
+    {
+      "id": "try-discourse",
+      "name": "Discourse Demo (try.discourse.org)",
+      "category": "community",
+      "access": "public",
+      "url": "https://try.discourse.org/",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": ["https://meta.discourse.org/"],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "forum"],
+      "testFocus": ["主题列表与分类", "搜索", "主题/回复阅读", "用户资料页", "标签"],
+      "notes": "游客可浏览与搜索；发帖/回复需另行注册账号。",
+      "verification": "verified"
+    },
+    {
+      "id": "openlibrary",
+      "name": "Open Library",
+      "category": "library",
+      "access": "public",
+      "url": "https://openlibrary.org/",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": ["https://openlibrary.org/developers"],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "search", "catalog"],
+      "testFocus": ["图书搜索", "作品/作者详情", "分类浏览", "书架与阅读列表（只读）"],
+      "notes": "浏览与搜索无需登录；写操作（书架/编辑）需账号。",
+      "verification": "verified"
+    },
+    {
+      "id": "automation-exercise",
+      "name": "Automation Exercise",
+      "category": "e-commerce",
+      "access": "public",
+      "url": "https://automationexercise.com/",
+      "login": {
+        "required": false,
+        "loginUrl": "https://automationexercise.com/login",
+        "credentials": []
+      },
+      "docs": [
+        "https://automationexercise.com/test_cases",
+        "https://automationexercise.com/api_list"
+      ],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "signup-required", "api-docs"],
+      "testFocus": ["首页与商品列表", "搜索", "购物车（会话）", "注册/登录流程", "API 接口验证"],
+      "notes": "免登录可浏览和操作购物车；下单/登录需要现场注册账号，无预置固定账号。站点自带测试用例清单与 API 文档。",
+      "verification": "verified"
+    },
+    {
+      "id": "demoblaze",
+      "name": "DemoBlaze",
+      "category": "e-commerce",
+      "access": "public",
+      "url": "https://www.demoblaze.com/",
+      "login": {
+        "required": false,
+        "loginUrl": "https://www.demoblaze.com/",
+        "credentials": []
+      },
+      "docs": [],
+      "repo": null,
+      "tags": ["no-login", "no-docs", "signup-required"],
+      "testFocus": ["分类与商品列表", "商品详情", "购物车", "注册/下单流程（需注册）"],
+      "notes": "免登录可浏览、加购物车；下单需先注册账号，无预置固定账号。",
+      "verification": "verified"
+    },
+    {
+      "id": "prestashop-demo",
+      "name": "PrestaShop Demo",
+      "category": "e-commerce",
+      "access": "public",
+      "url": "https://demo.prestashop.com/",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": ["https://devdocs.prestashop-project.org/"],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "cms-ecommerce"],
+      "testFocus": ["商店首页与导航", "分类/商品筛选", "搜索", "商品详情", "购物车"],
+      "notes": "官方演示启动页/商店前台，无需登录；后台演示入口以页面实际展示为准。",
+      "verification": "verified"
+    },
+    {
+      "id": "saleor-demo",
+      "name": "Saleor Demo Store",
+      "category": "e-commerce",
+      "access": "public",
+      "url": "https://demo.saleor.io/",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": ["https://docs.saleor.io/"],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "headless-ecommerce"],
+      "testFocus": ["商品集合浏览", "搜索", "商品详情与变体选择", "购物车", "结账入口"],
+      "notes": "Headless 电商演示前台，浏览与加购无需登录；结账流程可能要求登录/注册。",
+      "verification": "verified"
+    },
+    {
+      "id": "ghost-demo",
+      "name": "Ghost Demo",
+      "category": "cms",
+      "access": "public",
+      "url": "https://demo.ghost.io/",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": ["https://ghost.org/docs/"],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "blog"],
+      "testFocus": ["文章列表与分页", "文章详情", "标签/作者页", "搜索", "订阅表单"],
+      "notes": "公开博客前台，无需登录；管理后台不在演示范围内。",
+      "verification": "verified"
+    },
+    {
+      "id": "dolibarr-demo",
+      "name": "Dolibarr ERP/CRM Demo",
+      "category": "erp-crm",
+      "access": "public",
+      "url": "https://demo.dolibarr.org/",
+      "login": {
+        "required": false,
+        "loginUrl": "https://demo.dolibarr.org/public/demo/index.php",
+        "credentials": []
+      },
+      "docs": ["https://wiki.dolibarr.org/"],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "erp-crm", "profile-based"],
+      "testFocus": ["客户/联系人", "产品与报价", "订单/发票", "库存", "报表"],
+      "notes": "在 demo 首页选择业务 profile 后点击 Start 进入（表单自动带 username=demo，无需输入密码）；共享 demo 功能受限。",
+      "verification": "verified"
+    },
+    {
+      "id": "swagger-petstore",
+      "name": "Swagger Petstore",
+      "category": "api-docs",
+      "access": "public",
+      "url": "https://petstore.swagger.io/",
+      "login": {
+        "required": false,
+        "loginUrl": null,
+        "credentials": []
+      },
+      "docs": ["https://petstore.swagger.io/v2/swagger.json"],
+      "repo": null,
+      "tags": ["no-login", "has-docs", "api"],
+      "testFocus": ["Swagger 文档浏览", "接口分组与参数表单", "Try it out 请求", "返回结果断言"],
+      "notes": "OpenAPI/Swagger 文档与在线调试页，不是业务 UI；适合验证基于文档的探索与 API 辅助验证。",
+      "verification": "verified"
+    },
+    {
+      "id": "globalsqa-banking",
+      "name": "GlobalSQA Banking Project",
+      "category": "banking",
+      "access": "public",
+      "url": "https://www.globalsqa.com/angularJs-protractor/BankingProject/",
+      "login": {
+        "required": false,
+        "loginUrl": "https://www.globalsqa.com/angularJs-protractor/BankingProject/",
+        "credentials": []
+      },
+      "docs": [],
+      "repo": null,
+      "tags": ["no-login", "no-docs", "banking"],
+      "testFocus": ["客户选择登录", "存款/取款/转账", "交易记录", "银行经理开户与客户管理"],
+      "notes": "AngularJS 银行演示；Customer Login 通过下拉选择客户，无需密码，Bank Manager Login 也无需凭据。",
+      "verification": "verified"
+    }
+  ]
+}

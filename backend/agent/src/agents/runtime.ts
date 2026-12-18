@@ -35,6 +35,8 @@ export interface RuntimeSession {
   prompt(text: string): Promise<void>;
   subscribe(listener: RuntimeListener): () => void;
   abort(): Promise<void> | void;
+  /** Queue a steering message while the agent is running (optional). */
+  steer?(text: string): Promise<void> | void;
   getLastAssistantText(): string;
   /** Runtime-native session id: Pi session id or Claude SDK session_id. */
   getRuntimeSessionId(): string | null;
@@ -45,6 +47,13 @@ export interface RuntimeSession {
 
 export type SubagentStatus = "completed" | "error" | "timeout" | "aborted" | "empty";
 
+export interface SubagentBriefRef {
+  briefId: string;
+  path: string;
+  digest: string;
+  chars: number;
+}
+
 export interface SubagentResult {
   runId: string;
   agentKey: string;
@@ -53,6 +62,11 @@ export interface SubagentResult {
   summary: string;
   error?: string;
   durationMs: number;
+  /** Evidence Brief saved by this run (discovery handoff to planning). */
+  brief?: SubagentBriefRef;
+  /** True when the summary/snapshot is a budget-limited partial result. */
+  partial?: boolean;
+  budgetHit?: string;
 }
 
 export interface DelegateHandler {
@@ -72,6 +86,11 @@ export interface CreateRuntimeInput {
   systemPromptSuffix?: string;
   /** 0 = orchestrator, 1 = specialist; specialists cannot delegate further. */
   depth?: number;
+  /** Deterministic gate consulted before every tool call (budget / gap rules). */
+  toolCallGate?: (
+    toolName: string,
+    input: unknown,
+  ) => { block: true; reason: string; terminate?: boolean } | undefined;
   onDelegate?: DelegateHandler;
 }
 

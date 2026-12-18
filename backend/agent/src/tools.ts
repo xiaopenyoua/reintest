@@ -23,6 +23,11 @@ import { db } from "./db.js";
 import { appendAgentEvent, insertPendingAction } from "./pending.js";
 import { loadEnvironmentContext } from "./environment-context.js";
 import { encryptSecret } from "./crypto.js";
+import {
+  checkCaseOverlap,
+  type OverlapCase,
+  type OverlapWarning,
+} from "./agents/test-case-overlap.js";
 
 const echoParams = Type.Object({
   text: Type.String(),
@@ -1407,6 +1412,7 @@ async function submitCaseProposal(input: {
   createCases?: CreateCaseInput[];
   updateCases?: UpdateCaseInput[];
 }) {
+  let overlapWarnings: OverlapWarning[] = [];
   const result = await db.transaction(async (tx) => {
     const [inserted] = await tx
       .insert(plans)
@@ -1664,6 +1670,41 @@ async function submitCaseProposal(input: {
       });
     }
 
+    const activeOverlapCases: OverlapCase[] = activeCases.map((row) => ({
+      caseKey: row.caseKey,
+      title: row.title,
+      description: row.description,
+      semanticHash: row.semanticHash,
+      steps: activeStepsByCase.get(row.id) ?? [],
+    }));
+    const proposedSoFar: OverlapCase[] = [];
+    const collectedWarnings: OverlapWarning[] = [];
+    for (const item of changedItems) {
+      const candidate: OverlapCase = {
+        caseKey: item.caseKey,
+        title: item.title,
+        description: item.description,
+        semanticHash: item.semanticHash,
+        steps: item.steps,
+      };
+      const check = checkCaseOverlap({
+        candidate,
+        existing:
+          input.mode === "create"
+            ? [...activeOverlapCases, ...proposedSoFar]
+            : activeOverlapCases,
+        mode: input.mode,
+      });
+      if (check.blocked) {
+        throw new Error(check.blocked.message);
+      }
+      collectedWarnings.push(...check.warnings);
+      if (input.mode === "create") proposedSoFar.push(candidate);
+    }
+    overlapWarnings = collectedWarnings
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5);
+
     const changedKeys = new Set(changedItems.map((item) => item.caseKey));
     const preservedCases = activeCases
       .filter((row) => !changedKeys.has(row.caseKey))
@@ -1888,13 +1929,21 @@ async function submitCaseProposal(input: {
     preserved: result.preservedCount,
     caseKeys: result.caseKeys,
     changedCaseKeys: result.changedCaseKeys,
+    ...(overlapWarnings.length
+      ? { coverageWarnings: overlapWarnings }
+      : {}),
   });
   const verb = input.mode === "create" ? "创建" : "修改";
+  const warningNote = overlapWarnings.length
+    ? `\n覆盖检查提示（未阻止，但请确认是否重复）：\n${overlapWarnings
+        .map((warning) => `- ${warning.message}`)
+        .join("\n")}`
+    : "";
   return {
     content: [
       {
         type: "text" as const,
-        text: `已提出${verb} ${result.changedCount} 条用例（${result.changedCaseKeys.join(", ")}），保留现有 ${result.preservedCount} 条，共 ${total} 条。修改/新增用例需用户确认：请在右侧“计划”面板审阅并应用；尚未生效或运行。`,
+        text: `已提出${verb} ${result.changedCount} 条用例（${result.changedCaseKeys.join(", ")}），保留现有 ${result.preservedCount} 条，共 ${total} 条。修改/新增用例需用户确认：请在右侧“计划”面板审阅并应用；尚未生效或运行。${warningNote}`,
       },
     ],
     details: {
@@ -1905,6 +1954,9 @@ async function submitCaseProposal(input: {
       changes: result.changedCount,
       preserved: result.preservedCount,
       changedCaseKeys: result.changedCaseKeys,
+      ...(overlapWarnings.length
+        ? { overlapWarnings }
+        : {}),
     },
   };
 }
@@ -1917,7 +1969,7 @@ export function createCreateTestCasesTool(
     name: "create_test_cases",
     label: "Create test cases",
     description:
-      "Create one or several test cases in a single pending proposal (cases array; one item is a single create). Existing cases are preserved; this does not apply or run anything — the user reviews and confirms the proposal.",
+      "Create one or several test cases in a single pending proposal (cases array; one item is a single create). Existing cases are preserved; this does not apply or run anything — the user reviews and confirms the proposal. Exact duplicates of existing active cases are blocked; likely overlaps are returned as warnings.",
     parameters: createCasesParams,
     async execute(_toolCallId, params) {
       const [session] = await db
@@ -1954,7 +2006,7 @@ export function createUpdateTestCasesTool(
     name: "update_test_cases",
     label: "Update test cases",
     description:
-      "Update one or several existing test cases in a single pending proposal (cases array keyed by caseKey; one item is a single update). Existing cases not listed are preserved; this does not apply or run anything — the user reviews and confirms the proposal.",
+      "Update one or several existing test cases in a single pending proposal (cases array keyed by caseKey; one item is a single update). Existing cases not listed are preserved; this does not apply or run anything — the user reviews and confirms the proposal. Updates that become exact duplicates of another active case are blocked; overlaps return warnings.",
     parameters: updateCasesParams,
     async execute(_toolCallId, params) {
       const [session] = await db
