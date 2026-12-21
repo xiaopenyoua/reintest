@@ -9,7 +9,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  FileText,
   Home,
   LayoutList,
   LogOut,
@@ -25,13 +24,13 @@ import {
   User,
 } from "lucide-react";
 import type { SessionRow } from "../data/mock";
-import { useNavigate } from "react-router-dom";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
 import { projectViewPath } from "../project-route";
+import { useAppNavigate } from "../useAppNavigate";
+import { CaseParticleSphere, type CaseSphereCase } from "./CaseParticleSphere";
 
 export type ProjectMenuAction =
-  | "sources"
   | "testCases"
   | "testRuns"
   | "insights"
@@ -42,6 +41,7 @@ export type ProjectMenuAction =
 
 interface SidebarProps {
   mode: "projects" | "project";
+  projectId?: string;
   projectName?: string;
   recentProjects?: Array<{ id: string; name: string; status: string; tone?: string }>;
   sessions?: SessionRow[];
@@ -68,7 +68,7 @@ interface SidebarProps {
   onActivity?: () => void;
   theme?: "light" | "dark";
   onThemeChange?: (theme: "light" | "dark") => void;
-  onNav?: (key: "sources" | "testCases" | "testRuns" | "insights" | "settings" | "share" | "activity") => void;
+  onNav?: (key: "testCases" | "testRuns" | "insights" | "settings" | "share" | "activity") => void;
   userName?: string;
   userWorkspace?: string;
   onLogout?: () => void;
@@ -122,6 +122,7 @@ const WORKSPACE_ROLE_LABELS: Record<string, string> = {
 
 export function Sidebar({
   mode,
+  projectId,
   projectName,
   recentProjects = [],
   sessions = [],
@@ -153,7 +154,8 @@ export function Sidebar({
   userEmail = "",
 }: SidebarProps) {
   const data = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
+  const [caseSpheres, setCaseSpheres] = useState<CaseSphereCase[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<
     Array<{
@@ -199,6 +201,38 @@ export function Sidebar({
     }
     setLastSeenAt(seen);
   };
+
+  useEffect(() => {
+    if (mode !== "project" || !projectId) {
+      setCaseSpheres([]);
+      return;
+    }
+    setCaseSpheres([]);
+    let cancelled = false;
+    const load = async () => {
+      const response = await authFetch(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/test-cases`,
+      );
+      if (!response.ok || cancelled) return;
+      const body = (await response.json()) as {
+        cases?: Array<{ caseKey: string; title?: string; priority: string | null }>;
+      };
+      if (!cancelled) setCaseSpheres(body.cases ?? []);
+    };
+    void load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 15_000);
+    const refresh = () => void load();
+    window.addEventListener("reintest:project-updated", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("reintest:project-updated", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [mode, projectId]);
 
   useEffect(() => {
     const load = () => {
@@ -361,7 +395,7 @@ export function Sidebar({
           </>
         ) : (
           <>
-            <NavItem icon={<FileText size={15} />} label="来源" active={isActive("sources")} onClick={() => onNav?.("sources")} />
+            <CaseParticleSphere cases={caseSpheres} />
             <NavItem
               icon={<ClipboardList size={15} />}
               label="测试用例"
@@ -426,9 +460,6 @@ export function Sidebar({
                 {projectMenuId === project.id && (
                   <div className="project-menu" role="menu">
                     <div className="project-menu-label">测试</div>
-                    <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "sources"); }}>
-                      <FileText size={14} /> 来源
-                    </button>
                     <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "testCases"); }}>
                       <ClipboardList size={14} /> 测试用例
                     </button>

@@ -1,15 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import type { MeResponse, PendingKind, ProjectSummary } from "@reintest/shared";
 import { authFetch } from "./keycloak";
 import { mockProjects, mockSessions, toProjectRow, type ProjectRow, type SessionRow } from "./data/mock";
-
-const WORKSPACE_KEY = "reintest:workspace";
+import { workspaceIdFromPath, workspacePrefixedPath } from "./workspace-url";
 
 export interface AppDataValue {
   me: MeResponse | null;
   workspaces: Array<{ workspaceId: string; name: string; role: string }>;
   activeWorkspaceId: string | null;
-  setActiveWorkspace: (workspaceId: string) => void;
   reloadMe: () => Promise<void>;
   projects: ProjectSummary[];
   projectRows: ProjectRow[];
@@ -43,6 +42,8 @@ export function AppDataProvider({
   children: ReactNode;
   initial?: { me: MeResponse; projects: ProjectSummary[] };
 }) {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [me, setMe] = useState<MeResponse | null>(initial?.me ?? null);
   const [projects, setProjects] = useState<ProjectSummary[]>(initial?.projects ?? []);
   const [projectSessions, setProjectSessions] = useState<SessionRow[]>([]);
@@ -50,13 +51,9 @@ export function AppDataProvider({
     Record<string, { projectId?: string; kind: PendingKind }>
   >({});
   const [loading, setLoading] = useState(!initial);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(WORKSPACE_KEY);
-    } catch {
-      return null;
-    }
-  });
+  const pathWorkspaceId = workspaceIdFromPath(location.pathname);
+  const queryWorkspaceId = new URLSearchParams(location.search).get("workspace");
+  const urlWorkspaceId = pathWorkspaceId ?? queryWorkspaceId;
   const [error, setError] = useState<string | null>(null);
 
   const setSessionPending = useCallback(
@@ -90,18 +87,28 @@ export function AppDataProvider({
   );
 
   const workspaceId = useMemo(() => {
-    const stored = workspaces.find((workspace) => workspace.workspaceId === activeWorkspaceId);
-    return stored?.workspaceId ?? workspaces[0]?.workspaceId;
-  }, [workspaces, activeWorkspaceId]);
+    const matched = workspaces.find((workspace) => workspace.workspaceId === urlWorkspaceId);
+    return matched?.workspaceId ?? workspaces[0]?.workspaceId;
+  }, [workspaces, urlWorkspaceId]);
 
-  const setActiveWorkspace = useCallback((next: string) => {
-    setActiveWorkspaceId(next);
-    try {
-      localStorage.setItem(WORKSPACE_KEY, next);
-    } catch {
-      // ignore storage failures
-    }
-  }, []);
+  // 工作区以路径前缀为准：缺失、无效或旧的 ?workspace= 链接重定向到 /{workspaceId}/...
+  useEffect(() => {
+    if (initial || loading || !workspaceId) return;
+    const prefixed = workspaceIdFromPath(location.pathname) === workspaceId;
+    const params = new URLSearchParams(location.search);
+    const hasLegacyQuery = params.has("workspace");
+    if (prefixed && !hasLegacyQuery) return;
+    params.delete("workspace");
+    const search = params.toString();
+    navigate(
+      workspacePrefixedPath(
+        workspaceId,
+        location.pathname,
+        search ? `?${search}` : "",
+      ),
+      { replace: true },
+    );
+  }, [initial, loading, workspaceId, location.pathname, location.search, navigate]);
 
   const reloadMe = useCallback(async () => {
     const response = await authFetch("/api/v1/me");
@@ -126,39 +133,8 @@ export function AppDataProvider({
         if (!response.ok) throw new Error(`加载用户失败: ${response.status}`);
         const data = (await response.json()) as MeResponse;
         setMe(data);
-
-        const stored = (() => {
-          try {
-            return localStorage.getItem(WORKSPACE_KEY);
-          } catch {
-            return null;
-          }
-        })();
-        const matched = data.workspaces.find(
-          (workspace) => workspace.workspaceId === stored,
-        );
-        if (stored && !matched) {
-          try {
-            localStorage.removeItem(WORKSPACE_KEY);
-          } catch {
-            // ignore storage failures
-          }
-        }
         if (!data.workspaces.length) {
-          setActiveWorkspaceId(null);
           setError("你还没有工作空间，请先创建工作区");
-          return;
-        }
-        const wsId = matched?.workspaceId ?? data.workspaces[0]?.workspaceId;
-        if (wsId) {
-          setActiveWorkspaceId(wsId);
-          const projectResponse = await authFetch(
-            `/api/v1/projects?workspaceId=${encodeURIComponent(wsId)}`,
-          );
-          if (!projectResponse.ok) {
-            throw new Error(`加载项目失败: ${projectResponse.status}`);
-          }
-          setProjects((await projectResponse.json()) as ProjectSummary[]);
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -187,7 +163,6 @@ export function AppDataProvider({
     me,
     workspaces,
     activeWorkspaceId: workspaceId ?? null,
-    setActiveWorkspace,
     reloadMe,
     projects,
     projectRows,

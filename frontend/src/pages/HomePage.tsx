@@ -6,7 +6,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   Activity,
   AlertTriangle,
@@ -24,6 +23,7 @@ import {
 } from "lucide-react";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
+import { useAppNavigate } from "../useAppNavigate";
 import { ProjectConstellation, type ThemeMode } from "../components/ProjectConstellation";
 import type {
   DashboardActivity,
@@ -1139,7 +1139,7 @@ function RunDrawerContent({
 
 export function HomePage() {
   const appData = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const workspaceId = appData.activeWorkspaceId;
   const workspaceName =
     appData.workspaces.find((workspace) => workspace.workspaceId === workspaceId)?.name ?? null;

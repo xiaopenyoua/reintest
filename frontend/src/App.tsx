@@ -7,7 +7,6 @@ import {
   Route,
   Routes,
   useLocation,
-  useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
@@ -36,10 +35,16 @@ import {
   projectViewPath,
   type ProjectView,
 } from "./project-route";
+import { useAppNavigate } from "./useAppNavigate";
+import {
+  stripWorkspacePrefix,
+  workspacePath,
+  workspacePrefixedPath,
+} from "./workspace-url";
 
 function Layout() {
   const data = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const location = useLocation();
 
   const parsedProject = useMemo(
@@ -58,7 +63,6 @@ function Layout() {
   const navKey = (() => {
     if (projectId) {
       const view = parsedProject?.view;
-      if (view?.kind === "sources") return "sources";
       if (view?.kind === "runs" || view?.kind === "run") return "testRuns";
       if (view?.kind === "testCases" || view?.kind === "testCase") return "testCases";
       if (view?.kind === "insights") return "insights";
@@ -66,12 +70,13 @@ function Layout() {
       if (view?.kind === "settings") return "settings";
       return undefined;
     }
-    if (location.pathname === "/projects/new") return undefined;
-    if (location.pathname === "/" || location.pathname.startsWith("/home")) return "home";
-    if (location.pathname.startsWith("/test-lists")) return "testLists";
-    if (location.pathname.startsWith("/test-schedules")) return "testSchedules";
-    if (location.pathname.startsWith("/settings")) return "settings";
-    if (location.pathname.startsWith("/activity")) return "activity";
+    const pathname = stripWorkspacePrefix(location.pathname);
+    if (pathname === "/projects/new") return undefined;
+    if (pathname === "/" || pathname.startsWith("/home")) return "home";
+    if (pathname.startsWith("/test-lists")) return "testLists";
+    if (pathname.startsWith("/test-schedules")) return "testSchedules";
+    if (pathname.startsWith("/settings")) return "settings";
+    if (pathname.startsWith("/activity")) return "activity";
     return "allProjects";
   })();
   const [toast, setToast] = useState<string | null>(null);
@@ -116,10 +121,9 @@ function Layout() {
       }
       const created = (await response.json()) as { workspaceId: string; name: string };
       await data.reloadMe();
-      data.setActiveWorkspace(created.workspaceId);
       setCreateWorkspaceOpen(false);
       setWorkspaceName("");
-      navigate("/");
+      navigate(workspacePath(created.workspaceId, "/"));
     } finally {
       setCreatingWorkspace(false);
     }
@@ -226,10 +230,6 @@ function Layout() {
       }
       return;
     }
-    if (action === "sources") {
-      navigate(projectViewPath(id, { kind: "sources" }));
-      return;
-    }
     if (action === "testCases") {
       navigate(projectViewPath(id, { kind: "testCases" }));
       return;
@@ -300,6 +300,7 @@ function Layout() {
     <div className="app-shell">
       <Sidebar
         mode={projectId ? "project" : "projects"}
+        projectId={projectId}
         projectName={project?.name ?? "项目"}
         recentProjects={data.projectRows.map((row) => {
           const pending = data.pendingByProject[row.id];
@@ -335,10 +336,6 @@ function Layout() {
           if (!projectId) return;
           const scoped = (view: ProjectView) =>
             navigate(projectViewPath(projectId, { ...view, sessionId }));
-          if (key === "sources") {
-            scoped({ kind: "sources" });
-            return;
-          }
           if (key === "testRuns") {
             scoped({ kind: "runs" });
             return;
@@ -361,7 +358,12 @@ function Layout() {
           }
           if (key === "share") {
             void navigator.clipboard
-              ?.writeText(`${window.location.origin}/projects/${projectId}`)
+              ?.writeText(
+                `${window.location.origin}${workspacePath(
+                  data.activeWorkspaceId,
+                  `/projects/${projectId}`,
+                )}`,
+              )
               .catch(() => undefined);
           }
         }}
@@ -381,8 +383,7 @@ function Layout() {
         workspaces={data.workspaces}
         activeWorkspaceId={data.activeWorkspaceId}
         onSwitchWorkspace={(workspaceId) => {
-          data.setActiveWorkspace(workspaceId);
-          navigate("/projects");
+          navigate(workspacePath(workspaceId, "/projects"));
         }}
         onCreateWorkspace={() => {
           setWorkspaceName("");
@@ -428,7 +429,12 @@ function Layout() {
                 className="secondary-button"
                 onClick={() => {
                   void navigator.clipboard
-                    ?.writeText(`${window.location.origin}/projects/${shareProject.id}`)
+                    ?.writeText(
+                      `${window.location.origin}${workspacePath(
+                        data.activeWorkspaceId,
+                        `/projects/${shareProject.id}`,
+                      )}`,
+                    )
                     .catch(() => undefined);
                   setCopiedLink(true);
                 }}
@@ -571,7 +577,7 @@ function Layout() {
 
 function ProjectsRoute() {
   const data = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   return (
     <ProjectsPage
       projects={data.projectRows}
@@ -579,12 +585,23 @@ function ProjectsRoute() {
       onOpen={(id) => navigate(`/projects/${id}`)}
       onAction={(id, action) => {
         if (action === "openNewTab") {
-          window.open(`${window.location.origin}/projects/${id}`, "_blank");
+          window.open(
+            `${window.location.origin}${workspacePath(
+              data.activeWorkspaceId,
+              `/projects/${id}`,
+            )}`,
+            "_blank",
+          );
           return;
         }
         if (action === "share") {
           void navigator.clipboard
-            ?.writeText(`${window.location.origin}/projects/${id}`)
+            ?.writeText(
+              `${window.location.origin}${workspacePath(
+                data.activeWorkspaceId,
+                `/projects/${id}`,
+              )}`,
+            )
             .catch(() => undefined);
           return;
         }
@@ -600,7 +617,7 @@ function ProjectsRoute() {
 
 function NewProjectRoute() {
   const data = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
 
   const create = async (input: NewProjectInput): Promise<boolean> => {
     if (data.isPreview) {
@@ -646,7 +663,7 @@ function NewProjectRoute() {
 
 function ProjectRoute() {
   const data = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const { projectId, sessionId } = useParams();
   const [searchParams] = useSearchParams();
   const project = data.projectRows.find((row) => row.id === projectId);
@@ -749,13 +766,37 @@ function ProjectRoute() {
   );
 }
 
+function LegacyWorkspaceRedirect() {
+  const data = useAppData();
+  const location = useLocation();
+  if (!data.activeWorkspaceId) return null;
+  const params = new URLSearchParams(location.search);
+  params.delete("workspace");
+  const search = params.toString();
+  return (
+    <Navigate
+      to={workspacePrefixedPath(
+        data.activeWorkspaceId,
+        location.pathname,
+        search ? `?${search}` : "",
+      )}
+      replace
+    />
+  );
+}
+
+function WorkspaceHomeRedirect() {
+  const { workspaceId } = useParams();
+  return <Navigate to={`/${encodeURIComponent(workspaceId ?? "")}`} replace />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
-      <Route element={<Layout />}>
+      <Route path=":workspaceId" element={<Layout />}>
         <Route index element={<HomePage />} />
         <Route path="projects" element={<ProjectsRoute />} />
-        <Route path="home" element={<Navigate to="/" replace />} />
+        <Route path="home" element={<WorkspaceHomeRedirect />} />
         <Route path="test-lists" element={<TestListsPage />} />
         <Route path="test-lists/:listId" element={<TestListDetailPage />} />
         <Route path="test-schedules" element={<TestSchedulesPage />} />
@@ -766,6 +807,22 @@ export function AppRoutes() {
         <Route path="projects/:projectId/sessions/:sessionId/*" element={<ProjectRoute />} />
         <Route path="projects/:projectId/*" element={<ProjectRoute />} />
       </Route>
+      <Route path="/" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/home" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/projects" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/projects/new" element={<LegacyWorkspaceRedirect />} />
+      <Route
+        path="/projects/:projectId/sessions/:sessionId/*"
+        element={<LegacyWorkspaceRedirect />}
+      />
+      <Route path="/projects/:projectId/*" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/test-lists" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/test-lists/:listId" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/test-schedules" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/settings/*" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/profile" element={<LegacyWorkspaceRedirect />} />
+      <Route path="/activity" element={<LegacyWorkspaceRedirect />} />
+      <Route path="*" element={<LegacyWorkspaceRedirect />} />
     </Routes>
   );
 }
@@ -782,7 +839,7 @@ export function App() {
 
 export function PreviewApp() {
   return (
-    <MemoryRouter initialEntries={["/"]}>
+    <MemoryRouter initialEntries={["/dev-workspace"]}>
       <AppDataProvider initial={{ me: mockMe as MeResponse, projects: [] }}>
         <AppRoutes />
       </AppDataProvider>

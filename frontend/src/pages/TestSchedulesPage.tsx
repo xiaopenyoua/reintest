@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarClock, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
-import { useNavigate } from "react-router-dom";
+import { useAppNavigate } from "../useAppNavigate";
 
 interface ScheduleRow {
   id: string;
@@ -51,7 +51,7 @@ function cadenceText(row: ScheduleRow): string {
 
 export function TestSchedulesPage() {
   const data = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const [rows, setRows] = useState<ScheduleRow[]>([]);
   const [lists, setLists] = useState<TestListRow[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);

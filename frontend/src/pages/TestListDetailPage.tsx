@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Play, Plus, Search, Trash2 } from "lucide-react";
 import { authFetch } from "../keycloak";
+import { useAppNavigate } from "../useAppNavigate";
 
 interface ListItem {
   id: string;
@@ -80,7 +81,7 @@ function statusBadge(status: string): string {
 
 export function TestListDetailPage() {
   const { listId } = useParams();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const [searchParams] = useSearchParams();
   const [detail, setDetail] = useState<ListDetail | null>(null);
   const [runs, setRuns] = useState<RunHistoryRow[]>([]);

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Copy, GitBranch, KeyRound, Plus, Users } from "lucide-react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
+import { useAppNavigate } from "../useAppNavigate";
+import { stripWorkspacePrefix } from "../workspace-url";
 import { AgentSettingsPanel } from "../components/AgentSettingsPanel";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 
@@ -64,11 +66,13 @@ const SETTINGS_TABS: SettingsTab[] = [
 
 export function SettingsPage() {
   const data = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const tab = useMemo<SettingsTab>(() => {
-    const match = location.pathname.match(/^\/settings(?:\/([^/]+))?\/?$/);
+    const match = stripWorkspacePrefix(location.pathname).match(
+      /^\/settings(?:\/([^/]+))?\/?$/,
+    );
     const requested = match?.[1] as SettingsTab | undefined;
     return requested && SETTINGS_TABS.includes(requested) ? requested : "general";
   }, [location.pathname]);

@@ -138,18 +138,41 @@ button:disabled { cursor: not-allowed; }
 .nav-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-meta { font-size: 11px; color: var(--sidebar-muted); }
 
+/* Project case particle sphere */
+.case-sphere-wrap {
+  position: relative;
+  width: 100%;
+  height: 132px;
+  margin: 2px 0 6px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.14), rgba(13, 13, 13, 0) 72%);
+}
+.case-sphere-wrap canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.case-sphere-legend {
+  position: absolute; left: 0; right: 0; bottom: 6px;
+  display: flex; justify-content: center; gap: 10px;
+  font-size: 10px; color: var(--sidebar-muted); pointer-events: none;
+}
+.case-sphere-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.case-sphere-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.case-sphere-dot--high { background: #fb7185; }
+.case-sphere-dot--medium { background: #fbbf24; }
+.case-sphere-dot--low { background: #38bdf8; }
+
 .sidebar-section-head {
   display: flex; align-items: center; justify-content: space-between;
   color: var(--sidebar-muted); font-size: 11.5px; margin: 14px 4px 6px;
 }
-.recent-list { display: grid; gap: 1px; }
+.recent-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .recent-item {
   display: flex; align-items: center; gap: 8px; border: 0; background: transparent;
   color: var(--sidebar-text); border-radius: 6px; padding: 6px 8px; font-size: 12.5px;
   text-align: left; width: 100%;
 }
 .recent-item:hover { background: var(--sidebar-hover); }
-.recent-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-status { color: var(--sidebar-muted); font-size: 11px; white-space: nowrap; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); flex: 0 0 6px; }
 .dot-red { background: var(--red); }
@@ -592,9 +615,6 @@ body.resizing-columns, body.resizing-columns * {
 .context-tab { flex: 1; border: 0; background: transparent; color: var(--muted); border-radius: 6px; padding: 6px 8px; font-size: 10.5px; }
 .context-tab.active { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
 .context-tab span { color: var(--text-faint); margin-left: 4px; }
-.context-card { padding: 2px 0; }
-.context-row { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-bottom: 1px solid var(--border-weak); }
-.context-row:last-child { border-bottom: 0; }
 .context-text { flex: 1; display: grid; gap: 2px; font-size: 11.5px; }
 .context-text span { color: var(--muted); font-size: 10.5px; }
 .empty-panel { color: var(--muted); font-size: 12px; }
@@ -1021,11 +1041,12 @@ body.resizing-columns, body.resizing-columns * {
 .run-back { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 8px; }
 
 /* Sidebar project actions */
-.recent-item { position: relative; padding: 0; }
+.recent-item { position: relative; padding: 0; width: 100%; min-width: 0; max-width: 100%; }
 .recent-main {
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
   border: 0; background: transparent; color: var(--sidebar-text);
   padding: 6px 8px; border-radius: 6px; font-size: 12.5px; text-align: left;
+  overflow: hidden;
 }
 .recent-more {
   display: flex; align-items: center; justify-content: center;
@@ -1253,15 +1274,6 @@ body.resizing-columns, body.resizing-columns * {
 .panel-page-tab { font-size: 12px; color: var(--text); background: var(--card); border-radius: 7px; padding: 5px 10px; box-shadow: var(--shadow); }
 .panel-page-nav { display: flex; gap: 2px; margin-left: 4px; }
 .panel-page-copy { margin-left: auto; font-size: 11.5px; }
-.sources-body { padding-top: 12px; }
-.sources-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
-.sources-search { flex: 1; max-width: none; }
-.sources-desc { margin: 0 0 10px; color: var(--muted); font-size: 11.5px; }
-.sources-empty {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  border: 1px dashed var(--border); border-radius: 10px; padding: 18px 16px;
-  color: var(--muted); font-size: 12px; background: var(--surface-2);
-}
 
 .run-case-list-view { display: grid; gap: 0; margin-bottom: 24px; }
 .run-case-group-head .muted { font-size: 11px; margin-left: 2px; }
@@ -2466,6 +2478,7 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
 .sidebar.collapsed .sidebar-section-head span,
 .sidebar.collapsed .notif-bell, .sidebar.collapsed .sidebar-search,
 .sidebar.collapsed .new-project-row,
+.sidebar.collapsed .case-sphere-wrap,
 .sidebar.collapsed .recent-list,
 .sidebar.collapsed .sessions-block,
 .sidebar.collapsed .user-menu-workspace,
@@ -2866,14 +2879,6 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
 .project-settings .settings-card-head-between { justify-content: space-between; }
 .settings-card-title { display: grid; gap: 2px; }
 .project-settings-context { display: grid; gap: 14px; }
-.context-source-list { display: grid; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-.context-source-row { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid var(--border-weak); }
-.context-source-row:last-child { border-bottom: 0; }
-.context-source-docs { display: grid; }
-.context-source-docs .context-source-row { border-bottom: 0; }
-.context-document-list { margin: 0; padding: 0 12px 10px 34px; list-style: none; display: grid; gap: 4px; }
-.context-document-list li { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-soft); }
-.context-document-list code { font-size: 10.5px; color: var(--text-faint); }
 .env-settings-list { display: grid; gap: 8px; }
 .env-settings-row {
   display: flex; align-items: center; gap: 10px; padding: 12px;
@@ -2989,6 +2994,7 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
   .sidebar .notif-bell,
   .sidebar .sidebar-search,
   .sidebar .new-project-row,
+  .sidebar .case-sphere-wrap,
   .sidebar .recent-list,
   .sidebar .sessions-block,
   .sidebar .user-menu-workspace,

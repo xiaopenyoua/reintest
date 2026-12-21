@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { ArrowDown, ArrowUp, Info, Play, Plus, Search, Trash2 } from "lucide-react";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
+import { useAppNavigate } from "../useAppNavigate";
 
 interface TestListRow {
   id: string;
@@ -33,7 +33,7 @@ function timeAgo(value: string | null): string {
 
 export function TestListsPage() {
   const data = useAppData();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const [rows, setRows] = useState<TestListRow[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);

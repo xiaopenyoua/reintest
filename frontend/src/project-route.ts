@@ -10,7 +10,6 @@ interface ProjectScope {
 
 export type ProjectView =
   | ({ kind: "panel"; panel: ProjectPanelTab } & ProjectScope)
-  | ({ kind: "sources" } & ProjectScope)
   | ({ kind: "testCases" } & ProjectScope)
   | ({ kind: "testCase"; caseKey: string; caseTab?: ProjectCaseTab } & ProjectScope)
   | ({ kind: "runs" } & ProjectScope)
@@ -34,20 +33,29 @@ const SETTINGS_TABS: ProjectSettingsTab[] = [
 ];
 
 export function parseProjectPath(pathname: string): ParsedProjectPath | null {
-  const match = pathname.match(
-    /^\/projects\/([^/]+)(?:\/sessions\/([^/]+))?(?:\/(.*))?$/,
-  );
-  if (!match) return null;
-  const projectId = decodeURIComponent(match[1]!);
-  if (projectId === "new") return null;
-  const sessionId = match[2] ? decodeURIComponent(match[2]) : undefined;
-  const segments = (match[3] ?? "").split("/").filter(Boolean).map(decodeURIComponent);
-
-  if (!segments.length) {
+  let segments = pathname
+    .split("/")
+    .filter(Boolean)
+    .map(decodeURIComponent);
+  // 支持 /{workspaceId}/projects/:projectId/... 以及旧的无前缀 /projects/:projectId/...
+  if (segments[0] !== "projects") {
+    if (segments[1] !== "projects") return null;
+    segments = segments.slice(1);
+  }
+  const projectId = segments[1];
+  if (!projectId || projectId === "new") return null;
+  const remaining = segments.slice(2);
+  let sessionId: string | undefined;
+  let viewSegments = remaining;
+  if (remaining[0] === "sessions" && remaining[1]) {
+    sessionId = remaining[1];
+    viewSegments = remaining.slice(2);
+  }
+  if (!viewSegments.length) {
     return { projectId, sessionId, view: { kind: "panel", panel: "setup", sessionId } };
   }
 
-  const [head, ...rest] = segments;
+  const [head, ...rest] = viewSegments;
 
   if (PANEL_TABS.includes(head as ProjectPanelTab)) {
     return {
@@ -55,9 +63,6 @@ export function parseProjectPath(pathname: string): ParsedProjectPath | null {
       sessionId,
       view: { kind: "panel", panel: head as ProjectPanelTab, sessionId },
     };
-  }
-  if (head === "sources" && !rest.length) {
-    return { projectId, sessionId, view: { kind: "sources", sessionId } };
   }
   if (head === "cases") {
     if (!rest.length) return { projectId, sessionId, view: { kind: "testCases", sessionId } };
@@ -100,8 +105,6 @@ export function projectViewPath(projectId: string, view: ProjectView): string {
   switch (view.kind) {
     case "panel":
       return view.panel === "setup" ? base : `${base}/${view.panel}`;
-    case "sources":
-      return `${base}/sources`;
     case "testCases":
       return `${base}/cases`;
     case "testCase": {
@@ -129,7 +132,6 @@ export function legacyViewFromQuery(
   tab: string | null,
   sessionId?: string,
 ): ProjectView | null {
-  if (page === "sources") return { kind: "sources", sessionId };
   if (page === "runs") return { kind: "runs", sessionId };
   if (page === "testCases") return { kind: "testCases", sessionId };
   if (page === "insights") return { kind: "insights", sessionId };
