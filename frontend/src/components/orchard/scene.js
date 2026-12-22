@@ -1,5 +1,4 @@
-// 星光果园 · Papercraft orchard scene for the dashboard project constellation.
-// Ported from docs/design-demos/papercraft-star-map/world-10-starfruit-orchard.js and driven by real DashboardProject data.
+// 星光果园 · Papercraft orchard scene for the dashboard project constellation, driven by real DashboardProject data.
 import * as THREE from "three";
 import * as P2 from "./papercraft/lib/paperkit-2d.js";
 import { createHarness, MOODS } from "./papercraft/harness.js";
