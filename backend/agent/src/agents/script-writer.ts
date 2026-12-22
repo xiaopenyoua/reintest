@@ -499,7 +499,7 @@ function buildPrompt(input: WriterInput, previousError?: string): string {
     "    return raw.rstrip(\"/\") + \"/\" + path.lstrip(\"/\")",
     "```",
     "- 浏览器 locale 与发现/校验一致（默认 zh-CN）；不要假设英文页面标签，所有断言/定位器以摸排中实际页面语言为准；如果页面明确显示英文则用英文，中文则用中文。",
-    "- 入口重定向与 404 规则（关键）：如果写前页面摸排报告包含 `EFFECTIVE_BASE_URL=...` 且与配置的 BASE_URL 不同（例如入口 `/demo` 重定向到 `/dashboard`），脚本中定义 `ENTRY_URL = os.getenv(\"BASE_URL\", \"\")` 与 `EFFECTIVE_BASE_URL = os.getenv(\"APP_BASE_URL\") or \"<报告中的 EFFECTIVE_BASE_URL>\"`，并让 `page_url(path)` 以 EFFECTIVE_BASE_URL 为根拼接（无重定向时仍用 BASE_URL）。报告中已经被访问并显示 404 / Nothing to see here / 空白页的路由禁止再使用；必须通过报告里真实观察到的导航链接或按钮进入目标页面，或使用报告中成功访问过的真实 URL。",
+    "- 入口重定向与 404 规则（关键）：如果写前页面摸排报告包含 `EFFECTIVE_BASE_URL=...` 且与配置的 BASE_URL 不同（例如入口 `/demo` 重定向到 `/dashboard`），脚本中定义 `ENTRY_URL = os.getenv(\"BASE_URL\", \"\")` 与 `EFFECTIVE_BASE_URL = os.getenv(\"APP_BASE_URL\") or \"<报告中的 EFFECTIVE_BASE_URL>\"`，并让 `page_url(path)` 以 EFFECTIVE_BASE_URL 为根拼接（无重定向时仍用 BASE_URL）。**首次导航（第一个动作的初始 page.goto）必须使用 ENTRY_URL（保留配置的原入口，例如 `/demo`，以完成自动登录/初始会话）；之后的应用内路由使用 page_url(path)（基于 EFFECTIVE_BASE_URL）。**报告中已经被访问并显示 404 / Nothing to see here / 空白页的路由禁止再使用；必须通过报告里真实观察到的导航链接或按钮进入目标页面，或使用报告中成功访问过的真实 URL。",
     "",
     playwrightSkill(),
     "",

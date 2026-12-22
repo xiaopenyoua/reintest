@@ -46,6 +46,7 @@ export interface ReconSnapshot {
   text?: string;
   aria?: string;
   elements?: ReconElement[];
+  elementCount?: number;
   viewport?: { width: number; height: number } | null;
   screenshotPath?: string;
   error?: string;
@@ -136,14 +137,14 @@ from playwright.async_api import async_playwright
 
 _ELEMENTS_JS = r"""
 () => {
-  const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[contenteditable="true"]';
+  const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="option"],[role="checkbox"],[role="radio"],[role="switch"],[role="combobox"],[role="searchbox"],[role="spinbutton"],[contenteditable="true"]';
   const nodes = Array.from(document.querySelectorAll(selector)).filter((el) => {
     const rect = el.getBoundingClientRect();
     const style = window.getComputedStyle(el);
     return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
   });
   const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-  return nodes.slice(0, 120).map((el) => {
+  return { total: nodes.length, items: nodes.slice(0, 200).map((el) => {
     const tag = (el.tagName || '').toLowerCase();
     const isInput = tag === 'input' || tag === 'textarea' || tag === 'select';
     let label = '';
@@ -195,7 +196,7 @@ _ELEMENTS_JS = r"""
         height: Math.round(rect.height),
       },
     };
-  });
+  }) };
 }
 """
 
@@ -364,9 +365,14 @@ async def _snapshot(page, out_dir, index, settle=False):
     except Exception:
         pass
     try:
-        elements = await page.evaluate(_ELEMENTS_JS)
-        if isinstance(elements, list):
-            snapshot["elements"] = elements[:120]
+        element_data = await page.evaluate(_ELEMENTS_JS)
+        if isinstance(element_data, dict):
+            items = element_data.get("items") or []
+            snapshot["elements"] = items[:200] if isinstance(items, list) else []
+            snapshot["elementCount"] = int(element_data.get("total") or len(snapshot["elements"]))
+        elif isinstance(element_data, list):
+            snapshot["elements"] = element_data[:200]
+            snapshot["elementCount"] = len(element_data)
     except Exception:
         pass
     if out_dir:
@@ -1001,8 +1007,8 @@ export async function reconCasePages(input: ReconInput): Promise<ReconResult | n
       screenshotPath: snapshot.screenshotPath,
       error: snapshot.error,
       at: new Date().toISOString(),
-      elementCount: snapshot.elements?.length ?? 0,
-      elements: (snapshot.elements ?? []).slice(0, 180),
+      elementCount: snapshot.elementCount ?? snapshot.elements?.length ?? 0,
+      elements: (snapshot.elements ?? []).slice(0, 200),
       viewport: snapshot.viewport ?? { width: 1440, height: 900 },
     });
     if (currentSnapshot) {

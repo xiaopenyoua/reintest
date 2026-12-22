@@ -424,7 +424,7 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
             : Array.isArray(page.elements)
               ? page.elements.length
               : 0,
-        elements: Array.isArray(page.elements) ? page.elements.slice(0, 180) : [],
+        elements: Array.isArray(page.elements) ? page.elements.slice(0, 200) : [],
         viewport: page.viewport ?? null,
       }));
     const mapReconActions = (
