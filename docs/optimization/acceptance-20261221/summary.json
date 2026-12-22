@@ -1,0 +1,319 @@
+{
+  "workspace": "验收-优化-全量22-20261221",
+  "generatedAt": "2026-12-21T13:11:56.281436",
+  "totals": {
+    "projects": 22,
+    "okProjects": 1,
+    "cases": 40,
+    "passed": 5,
+    "failed": 9,
+    "firstVerifyOk": 0,
+    "finalOk": 5,
+    "codegen": 13,
+    "briefs": 2,
+    "healRuns": 0,
+    "healed": 0
+  },
+  "results": [
+    {
+      "id": "bookstack",
+      "name": "BookStack",
+      "url": "http://localhost:8080/",
+      "ok": false,
+      "projectId": "26432ca4-a7cf-4cb2-8c12-02922a2d2883",
+      "environmentId": "6dc0c5fb-93bb-4089-8f1c-59d078ce6b04",
+      "sessionId": "831dbf2d-0e7f-4e51-b32e-e7db4b525324",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: select status from agent_sessions where id='831dbf2d-0e7f-4e51-b32e-e7db4b525324'",
+      "wallSeconds": 947.0
+    },
+    {
+      "id": "invoicing-react-demo",
+      "name": "Invoice Ninja React Demo",
+      "url": "https://react.invoicing.co/demo",
+      "ok": false,
+      "projectId": "f2afc5f5-2f6c-49c2-9481-560f12bef6d0",
+      "environmentId": "5372a6dc-ce26-4732-a6d2-8884b4b39168",
+      "sessionId": "81252378-978e-49f9-898e-961caadc64e0",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: select pv.id, pv.version, (select count(*) from test_cases tc where tc.plan_version_id=pv.id) from plan_versions pv join plans pl on pl.id=pv.plan_id where pl.project_id=(select project_id from agent_sessions where id='81252378-978e-49f9-898e-961caadc64e0') and pv.status='proposed' order by pv.version desc limit 1",
+      "wallSeconds": 933.7
+    },
+    {
+      "id": "reinplan",
+      "name": "Reinplan",
+      "url": "http://172.30.2.108:35147/reinplan/",
+      "ok": true,
+      "projectId": "178d210e-59d7-43af-937c-3c63e63b33fc",
+      "environmentId": "9a5a344d-0d8c-4baa-a0ae-76f2dcd8d062",
+      "sessionId": "f38aac6e-bb64-4e14-bb8c-eed76baf34ed",
+      "planningSeconds": 512.7,
+      "plan": {
+        "planVersionId": "866a2c67-1d93-4a8f-9cf2-234f5ba020d7",
+        "version": 1,
+        "cases": 14
+      },
+      "executionId": "295d93e6-714f-4798-8724-33e3022daac2",
+      "executionSeconds": 91.0,
+      "execution": {
+        "status": "failed",
+        "expected": 14,
+        "completed": 14
+      },
+      "metrics": {
+        "projectId": "178d210e-59d7-43af-937c-3c63e63b33fc",
+        "planning": {
+          "planVersionId": "866a2c67-1d93-4a8f-9cf2-234f5ba020d7",
+          "version": 1,
+          "cases": 14
+        },
+        "heal": {},
+        "activeCases": 14,
+        "planVersions": 1,
+        "briefs": 2,
+        "agentRuns": [
+          {
+            "agent": "discovery",
+            "status": "completed",
+            "count": 2
+          },
+          {
+            "agent": "orchestrator",
+            "status": "completed",
+            "count": 1
+          },
+          {
+            "agent": "planner",
+            "status": "completed",
+            "count": 1
+          }
+        ],
+        "caseResults": [
+          {
+            "status": "passed",
+            "failureClass": null,
+            "count": 5
+          },
+          {
+            "status": "failed",
+            "failureClass": "script_error",
+            "count": 9
+          }
+        ],
+        "codegen": {
+          "total": 14,
+          "reused": 0,
+          "generatedWithVerify": 13,
+          "firstVerifyOk": 0,
+          "finalOk": 5,
+          "tokensTotal": 267437,
+          "avgRepairRounds": 0.9285714285714286,
+          "finalFailed": 9
+        },
+        "casesWithCode": 13,
+        "scriptsValidated": 5,
+        "scriptFailureKinds": [
+          {
+            "kind": "none",
+            "count": 6
+          },
+          {
+            "kind": "assertion",
+            "count": 2
+          },
+          {
+            "kind": "script",
+            "count": 6
+          }
+        ]
+      },
+      "wallSeconds": 610.4
+    },
+    {
+      "id": "saucedemo",
+      "name": "SauceDemo (Swag Labs)",
+      "url": "https://www.saucedemo.com/",
+      "ok": false,
+      "projectId": "6125c22e-76b5-4a2c-852d-50965786a96c",
+      "environmentId": "52b307d0-6095-4fa7-9c19-43e87c558018",
+      "sessionId": "05920cda-f7ae-4f78-b7b9-b80593e94e47",
+      "planningSeconds": 871.0,
+      "plan": {
+        "planVersionId": "ec8e252c-e528-4cee-80c7-55d83f5e67cf",
+        "version": 1,
+        "cases": 26
+      },
+      "executionId": "6f7abcef-d811-434f-89d2-9e086b507c6f",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: select status, expected_count, completed_count, updated_at from executions where id='6f7abcef-d811-434f-89d2-9e086b507c6f'",
+      "wallSeconds": 950.8
+    },
+    {
+      "id": "practice-software-testing",
+      "name": "Practice Software Testing Toolshop",
+      "url": "https://practicesoftwaretesting.com/",
+      "ok": false,
+      "projectId": "ca0e16b5-5d9f-47a0-a24a-d64f1c633c12",
+      "environmentId": "c7df1b83-0b15-4e61-8a99-c34a1c4bdf9e",
+      "sessionId": "0d8c63d4-3bbb-43f6-b284-e4e17df8417e",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: select status from agent_sessions where id='0d8c63d4-3bbb-43f6-b284-e4e17df8417e'",
+      "wallSeconds": 329.3
+    },
+    {
+      "id": "orangehrm",
+      "name": "OrangeHRM Open Source Demo",
+      "url": "https://opensource-demo.orangehrmlive.com/",
+      "ok": false,
+      "projectId": "994e8c2c-2415-44e2-a6fb-b64bf84020af",
+      "environmentId": "93718f6b-abe0-4631-8960-6483b6c36dcf",
+      "sessionId": "a24fef66-6aa8-45f4-96fd-6b3a3325f977",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: select status from agent_sessions where id='a24fef66-6aa8-45f4-96fd-6b3a3325f977'",
+      "wallSeconds": 7.0
+    },
+    {
+      "id": "openemr",
+      "name": "OpenEMR Demo",
+      "url": "https://demo.openemr.io/a/openemr/",
+      "ok": false,
+      "projectId": "4b262078-486e-4458-9d9f-e61b0a2ce469",
+      "environmentId": "2b73b98d-d120-4c1c-b92d-3554d2eef709",
+      "sessionId": "42466ff6-8193-4d29-9c17-9954d2d5f2fc",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: select status from agent_sessions where id='42466ff6-8193-4d29-9c17-9954d2d5f2fc'",
+      "wallSeconds": 11.6
+    },
+    {
+      "id": "moodle-sandbox",
+      "name": "Moodle Sandbox Demo",
+      "url": "https://sandbox.moodledemo.net/",
+      "ok": false,
+      "projectId": "0799d924-5a19-4e9b-b0a7-16ac212a81a1",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='0799d924-5a19-4e9b-b0a7-16ac212a81a1'",
+      "wallSeconds": 1.8
+    },
+    {
+      "id": "the-internet",
+      "name": "The Internet (Herokuapp)",
+      "url": "https://the-internet.herokuapp.com/",
+      "ok": false,
+      "projectId": "06bf779f-e436-4623-b3fc-9b5913fac3f9",
+      "environmentId": "43aab7b5-3f39-48d8-b9c0-076f13ba773f",
+      "sessionId": "47c47763-f80c-4967-b91e-029e46a250bb",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: select status from agent_sessions where id='47c47763-f80c-4967-b91e-029e46a250bb'",
+      "wallSeconds": 9.5
+    },
+    {
+      "id": "altoro-mutual",
+      "name": "Altoro Mutual Demo Bank",
+      "url": "http://demo.testfire.net/",
+      "ok": false,
+      "projectId": "ca3f855a-8dbc-4087-848f-179b86ce1d58",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='ca3f855a-8dbc-4087-848f-179b86ce1d58'",
+      "wallSeconds": 0.3
+    },
+    {
+      "id": "grafana-play",
+      "name": "Grafana Play",
+      "url": "https://play.grafana.org/",
+      "ok": false,
+      "projectId": "2273bbb1-da8c-47f6-877d-e3d3229035ba",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='2273bbb1-da8c-47f6-877d-e3d3229035ba'",
+      "wallSeconds": 0.4
+    },
+    {
+      "id": "blazedemo",
+      "name": "BlazeDemo",
+      "url": "https://blazedemo.com/",
+      "ok": false,
+      "projectId": "5dcd76e9-b788-4a2a-acce-7d6ff1cbd8a2",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='5dcd76e9-b788-4a2a-acce-7d6ff1cbd8a2'",
+      "wallSeconds": 0.4
+    },
+    {
+      "id": "try-discourse",
+      "name": "Discourse Demo (try.discourse.org)",
+      "url": "https://try.discourse.org/",
+      "ok": false,
+      "projectId": "6e8331ae-0222-49ac-8af8-bf58fe2a4e46",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='6e8331ae-0222-49ac-8af8-bf58fe2a4e46'",
+      "wallSeconds": 0.3
+    },
+    {
+      "id": "openlibrary",
+      "name": "Open Library",
+      "url": "https://openlibrary.org/",
+      "ok": false,
+      "projectId": "65ad612a-6abb-4bca-86bb-385e116a8262",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='65ad612a-6abb-4bca-86bb-385e116a8262'",
+      "wallSeconds": 0.3
+    },
+    {
+      "id": "automation-exercise",
+      "name": "Automation Exercise",
+      "url": "https://automationexercise.com/",
+      "ok": false,
+      "projectId": "c94685d3-073a-4570-82e1-06b560f96cd1",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='c94685d3-073a-4570-82e1-06b560f96cd1'",
+      "wallSeconds": 0.4
+    },
+    {
+      "id": "demoblaze",
+      "name": "DemoBlaze",
+      "url": "https://www.demoblaze.com/",
+      "ok": false,
+      "projectId": "31559275-4aa1-44c9-8b02-a2021630fcf0",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='31559275-4aa1-44c9-8b02-a2021630fcf0'",
+      "wallSeconds": 0.4
+    },
+    {
+      "id": "prestashop-demo",
+      "name": "PrestaShop Demo",
+      "url": "https://demo.prestashop.com/",
+      "ok": false,
+      "projectId": "c6e9ee8a-2ba3-4237-b6ae-b52d490fd740",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='c6e9ee8a-2ba3-4237-b6ae-b52d490fd740'",
+      "wallSeconds": 0.4
+    },
+    {
+      "id": "saleor-demo",
+      "name": "Saleor Demo Store",
+      "url": "https://demo.saleor.io/",
+      "ok": false,
+      "projectId": "9ebb3592-3ed4-4055-a296-a9694ea39df1",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='9ebb3592-3ed4-4055-a296-a9694ea39df1'",
+      "wallSeconds": 0.3
+    },
+    {
+      "id": "ghost-demo",
+      "name": "Ghost Demo",
+      "url": "https://demo.ghost.io/",
+      "ok": false,
+      "projectId": "c81416a4-aca9-4f34-831d-6ba2de18a170",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='c81416a4-aca9-4f34-831d-6ba2de18a170'",
+      "wallSeconds": 0.4
+    },
+    {
+      "id": "dolibarr-demo",
+      "name": "Dolibarr ERP/CRM Demo",
+      "url": "https://demo.dolibarr.org/",
+      "ok": false,
+      "projectId": "de0133bc-7a59-4d43-8f39-2b2ca488a0fc",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='de0133bc-7a59-4d43-8f39-2b2ca488a0fc'",
+      "wallSeconds": 0.4
+    },
+    {
+      "id": "swagger-petstore",
+      "name": "Swagger Petstore",
+      "url": "https://petstore.swagger.io/",
+      "ok": false,
+      "projectId": "91d891ba-f0e6-4022-95de-02fab296df87",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='91d891ba-f0e6-4022-95de-02fab296df87'",
+      "wallSeconds": 0.4
+    },
+    {
+      "id": "globalsqa-banking",
+      "name": "GlobalSQA Banking Project",
+      "url": "https://www.globalsqa.com/angularJs-protractor/BankingProject/",
+      "ok": false,
+      "projectId": "e10f5f57-76a3-48af-ae4c-e4dff861363f",
+      "error": "psql failed: psql: error: connection to server at \"10.36.240.3\", port 30452 failed: FATAL:  sorry, too many clients already\nSQL: update projects set status='created', updated_at=now() where id='e10f5f57-76a3-48af-ae4c-e4dff861363f'",
+      "wallSeconds": 0.4
+    }
+  ]
+}

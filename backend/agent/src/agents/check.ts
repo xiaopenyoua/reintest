@@ -10,6 +10,12 @@ import {
   PLAYWRIGHT_PYTHON_TEST_SCRIPTS,
   WEB_APP_EXPLORATION,
   UI_REVIEW_CHECKLIST,
+  REQUIREMENTS_ANALYSIS,
+  COVERAGE_AUDIT,
+  TEST_FAILURE_DIAGNOSIS,
+  TEST_DATA_DESIGN,
+  AUTO_HEAL_SCRIPT_REPAIR,
+  LIVE_PAGE_RECONNAISSANCE,
   skillsForAgentKey,
   type AgentSummary,
 } from "@reintest/shared";
@@ -258,10 +264,12 @@ const executionChildren = resolveAvailableAgents({
   agents: summaries,
 });
 assert(
-  executionChildren.length === 1 &&
-    executionChildren[0]?.key === "generator" &&
-    executionChildren[0]?.system === "execution",
-  "execution orchestrator must discover only execution generator",
+  executionChildren.length === 3 &&
+    executionChildren.some((child) => child.key === "page-scout") &&
+    executionChildren.some((child) => child.key === "generator") &&
+    executionChildren.some((child) => child.key === "script-fixer") &&
+    executionChildren.every((child) => child.system === "execution"),
+  "execution orchestrator must discover execution page-scout + generator + script-fixer",
 );
 assert(
   executionOrchestrator.tools.every(
@@ -269,8 +277,52 @@ assert(
   ) &&
     DEFAULT_SPECIALIST_TOOLS.generator!.every(
       (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
+    ) &&
+    DEFAULT_SPECIALIST_TOOLS["page-scout"]!.every(
+      (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
+    ) &&
+    DEFAULT_SPECIALIST_TOOLS["script-fixer"]!.every(
+      (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
     ),
   "execution agents must not own project/environment/plan write tools",
+);
+// Authoring specialist roster completeness (TestSprite public responsibilities).
+const authoringKeys = defaultChildren.map((child) => child.key);
+for (const key of [
+  "discovery",
+  "planner",
+  "healer",
+  "requirements-analyst",
+  "coverage-reviewer",
+  "diagnostician",
+  "data-designer",
+]) {
+  assert(authoringKeys.includes(key), `authoring orchestrator missing specialist ${key}`);
+}
+assert(
+  !authoringKeys.includes("script-fixer"),
+  "script-fixer belongs to the execution system, not authoring",
+);
+// New specialists must not own forbidden execution write tools.
+for (const key of [
+  "requirements-analyst",
+  "coverage-reviewer",
+  "diagnostician",
+  "data-designer",
+]) {
+  const tools = DEFAULT_SPECIALIST_TOOLS[key] ?? [];
+  assert(tools.length > 0, `specialist ${key} has no tools`);
+  assert(
+    tools.some((name) => AGENT_TOOL_NAMES.includes(name)),
+    `specialist ${key} has no catalog tools`,
+  );
+}
+assert(
+  !DEFAULT_SPECIALIST_TOOLS.diagnostician!.includes("update_test_cases") &&
+    !DEFAULT_SPECIALIST_TOOLS.diagnostician!.includes("save_test_code") &&
+    !DEFAULT_SPECIALIST_TOOLS["coverage-reviewer"]!.includes("create_test_cases") &&
+    !DEFAULT_SPECIALIST_TOOLS["data-designer"]!.includes("create_test_cases"),
+  "new specialists must stay within their read-only / API-case boundaries",
 );
 
 assert(
@@ -289,11 +341,27 @@ assert(
   loadSkillText(UI_REVIEW_CHECKLIST),
   "ui-review-checklist skill failed to load",
 );
+for (const [key, label] of [
+  [REQUIREMENTS_ANALYSIS, "requirements-analysis"],
+  [COVERAGE_AUDIT, "coverage-audit"],
+  [TEST_FAILURE_DIAGNOSIS, "test-failure-diagnosis"],
+  [TEST_DATA_DESIGN, "test-data-design"],
+  [AUTO_HEAL_SCRIPT_REPAIR, "auto-heal-script-repair"],
+  [LIVE_PAGE_RECONNAISSANCE, "live-page-reconnaissance"],
+] as const) {
+  assert(loadSkillText(key), `${label} skill failed to load`);
+}
 const ALL_SKILL_KEYS = [
   NATURAL_LANGUAGE_TEST_CASES,
   PLAYWRIGHT_PYTHON_TEST_SCRIPTS,
   WEB_APP_EXPLORATION,
   UI_REVIEW_CHECKLIST,
+  REQUIREMENTS_ANALYSIS,
+  COVERAGE_AUDIT,
+  TEST_FAILURE_DIAGNOSIS,
+  TEST_DATA_DESIGN,
+  AUTO_HEAL_SCRIPT_REPAIR,
+  LIVE_PAGE_RECONNAISSANCE,
 ];
 for (const key of ALL_SKILL_KEYS) {
   const text = loadSkillText(key)!;
@@ -321,8 +389,24 @@ assert(
     skillPathsForAgentKey("generator").length === 1 &&
     skillPathsForAgentKey("healer").length === 2 &&
     skillPathsForAgentKey("orchestrator").length === 0 &&
-    skillPathsForAgentKey("executor").length === 1,
+    skillPathsForAgentKey("executor").length === 1 &&
+    skillPathsForAgentKey("script-fixer").length === 2 &&
+    skillPathsForAgentKey("page-scout").length === 1 &&
+    skillPathsForAgentKey("requirements-analyst").length === 1 &&
+    skillPathsForAgentKey("coverage-reviewer").length === 1 &&
+    skillPathsForAgentKey("diagnostician").length === 1 &&
+    skillPathsForAgentKey("data-designer").length === 1,
   "skill paths per agent drifted",
+);
+assert(
+  skillsForAgentKey("script-fixer").includes(PLAYWRIGHT_PYTHON_TEST_SCRIPTS) &&
+    skillsForAgentKey("script-fixer").includes(AUTO_HEAL_SCRIPT_REPAIR) &&
+    skillsForAgentKey("requirements-analyst").includes(REQUIREMENTS_ANALYSIS) &&
+    skillsForAgentKey("coverage-reviewer").includes(COVERAGE_AUDIT) &&
+    skillsForAgentKey("diagnostician").includes(TEST_FAILURE_DIAGNOSIS) &&
+    skillsForAgentKey("data-designer").includes(TEST_DATA_DESIGN) &&
+    skillsForAgentKey("page-scout").includes(LIVE_PAGE_RECONNAISSANCE),
+  "new specialist skill bindings drifted",
 );
 const skillLoader = new DefaultResourceLoader({
   cwd: process.cwd(),

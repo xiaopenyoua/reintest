@@ -442,6 +442,12 @@ async function handleJob(
     const childEnv: Record<string, string> = {
       ...buildMinimalHostEnv(process.env),
       PYTHONUNBUFFERED: "1",
+      PAGE_LOCALE: process.env.PAGE_LOCALE || "zh-CN",
+      TEST_TIMESTAMP: new Date()
+        .toISOString()
+        .replace(/[-:TZ.]/g, "")
+        .slice(0, 14),
+      TEST_RUN_ID: `${job.executionId.slice(0, 8)}-${job.caseResultId.slice(0, 8)}`,
     };
     // The natural-language execution engine needs LLM configuration; generated
     // scripts must never see host provider keys.

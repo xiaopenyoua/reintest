@@ -1747,7 +1747,7 @@ export function RunDispatchView({
             <span className="run-agent-overview-kicker">AGENT 调度</span>
             <span className="run-agent-overview-note">
               {hasChainData
-                ? "Execution Agent 调度 Generator 处理用例，脚本就绪后交给 Runner 执行"
+                ? "Execution Agent 先由 Page Scout 真实摸排页面，再调度 Generator 生成脚本并交给 Runner 执行"
                 : "按用例查看本次运行的处理进度"}
             </span>
           </div>

@@ -48,19 +48,28 @@ interface ResultStep {
   htmlPath?: string | null;
 }
 
-interface ExecutionTouch {
+export interface ExecutionTouch {
   id: string;
   seq: number;
   pageUrl: string | null;
   pageTitle: string | null;
   action: string | null;
   elementMeta?: {
-    label?: string;
+    label?: string | null;
     tag?: string;
     href?: string;
     index?: number;
-    box?: { x: number; y: number; width: number; height: number };
+    box?: { x: number; y: number; width: number; height: number } | null;
     candidates?: unknown;
+    stepIndex?: number | null;
+    stepDescription?: string | null;
+    stepType?: string | null;
+    actionType?: string | null;
+    status?: string | null;
+    locator?: string | null;
+    assertion?: string | null;
+    viewport?: { width?: number | null; height?: number | null } | null;
+    phase?: string | null;
   } | null;
   screenshotPath: string | null;
   createdAt: string;
@@ -1006,10 +1015,28 @@ function candidateTooltip(touch: ExecutionTouch | undefined): string | undefined
 
 function touchLabel(touch: ExecutionTouch): string {
   const meta = touch.elementMeta;
-  if (meta?.label) {
-    return `Click '${meta.label}'`;
+  const kind =
+    meta?.actionType === "click"
+      ? "点击"
+      : meta?.actionType === "fill" || meta?.actionType === "type"
+        ? "输入"
+        : meta?.actionType === "select"
+          ? "选择"
+          : meta?.actionType === "press"
+            ? "按键"
+            : meta?.actionType === "check" || meta?.actionType === "uncheck"
+              ? "勾选"
+              : meta?.actionType === "goto"
+                ? "打开"
+                : meta?.actionType === "assert"
+                  ? "断言"
+                  : "操作";
+  const target = meta?.label || meta?.locator;
+  if (target) {
+    return `${kind} '${String(target).slice(0, 80)}'`;
   }
-  return touch.action?.trim() || "Read page";
+  if (touch.action?.trim()) return touch.action.trim();
+  return "读取页面";
 }
 
 function casePath(cases: ExecutionDetail["cases"][number]): string[] {

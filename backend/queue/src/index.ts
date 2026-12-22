@@ -82,6 +82,11 @@ export interface CodegenRunJob {
   experimentId?: string | null;
   /** Whether this group should auto-run after scripts are ready (default true). */
   execute?: boolean;
+  /** Failure evidence carried over from a previous verification/heal round. */
+  priorFailures?: Record<
+    string,
+    { failure: string; diagnostics?: Record<string, unknown> }
+  >;
   /** Deterministic class metadata used for scheduling/observability. */
   classMeta?: {
     accessMode: "read" | "write" | "mixed";

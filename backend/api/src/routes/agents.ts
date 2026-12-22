@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { and, eq } from "drizzle-orm";
+import { and, eq, notInArray } from "drizzle-orm";
 import { agents } from "@reintest/db";
 import {
   AGENT_SKILL_CATALOG,
@@ -275,11 +275,26 @@ async function ensureWorkspaceAgents(
           subagents: agent.subagents,
           isOrchestrator: agent.isOrchestrator,
           isBuiltin: true,
+          version: DEFAULT_AGENTS_VERSION,
           createdBy: createdBy ?? null,
         })),
       )
       .onConflictDoNothing();
   }
+  await db
+    .delete(agents)
+    .where(
+      and(
+        eq(agents.workspaceId, workspaceId),
+        eq(agents.isBuiltin, true),
+        eq(agents.isCustomized, false),
+        notInArray(
+          agents.key,
+          DEFAULT_AGENTS.map((agent) => agent.key),
+        ),
+      ),
+    )
+    .catch(() => undefined);
   for (const row of existing) {
     const latest = defaultAgentByKey(row.key);
     if (!latest || !row.isBuiltin) continue;

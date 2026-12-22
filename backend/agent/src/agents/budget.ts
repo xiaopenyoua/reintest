@@ -2,8 +2,9 @@
  * Runtime exploration budget for specialist subagents (optimization #004/#15).
  *
  * Defaults (validated by the offline experiment):
- *   discovery / planner: 300s timeout, 240s soft deadline, 90 exploration calls
- *                        (warn at 60), 30s wrap-up window.
+ *   discovery: 300s timeout, 210s soft deadline, 90 exploration calls
+ *              (warn at 60), 30s wrap-up window after finalize deadline.
+ *   planner:   420s timeout, 360s soft deadline, 90 exploration calls.
  *   healer:               120s timeout, 96s soft deadline, 20 exploration calls
  *                        (warn at 15), 12s wrap-up window.
  * Custom agents get soft/grace behavior but no hard exploration call cap.
@@ -107,19 +108,42 @@ export function resolveBudgetConfig(
   env: Record<string, string | undefined> = process.env,
 ): BudgetConfig {
   const isHealer = agentKey === "healer";
+  const isPlanner = agentKey === "planner";
   const isBuiltinExplorer = agentKey === "discovery" || agentKey === "planner";
+  // Planner writes complete, evidence-backed coverage matrices; on rich apps a
+  // single proposal with 20–40 cases takes several minutes to generate, so it
+  // needs a larger generation budget than breadth-first discovery.
+  const isDiscovery = agentKey === "discovery";
+  const isQuickSpecialist =
+    agentKey === "requirements-analyst" ||
+    agentKey === "coverage-reviewer" ||
+    agentKey === "diagnostician" ||
+    agentKey === "data-designer";
   const timeoutMs = isHealer
     ? parseEnvInt("AGENT_HEALER_TIMEOUT_MS", env.AGENT_HEALER_TIMEOUT_MS, 120_000)
-    : parseEnvInt(
-        "AGENT_SPECIALIST_TIMEOUT_MS",
-        env.AGENT_SPECIALIST_TIMEOUT_MS,
-        300_000,
-      );
-  const defaultSoft = isBuiltinExplorer
-    ? Math.max(0, timeoutMs - 60_000)
-    : isHealer
-      ? Math.max(0, timeoutMs - 24_000)
-      : Math.max(0, Math.floor(timeoutMs * 0.8));
+    : isPlanner
+      ? parseEnvInt("AGENT_PLANNER_TIMEOUT_MS", env.AGENT_PLANNER_TIMEOUT_MS, 420_000)
+      : isQuickSpecialist
+        ? parseEnvInt(
+            "AGENT_SPECIALIST_TIMEOUT_MS",
+            env.AGENT_SPECIALIST_TIMEOUT_MS,
+            180_000,
+          )
+        : parseEnvInt(
+            "AGENT_SPECIALIST_TIMEOUT_MS",
+            env.AGENT_SPECIALIST_TIMEOUT_MS,
+            300_000,
+          );
+  // Discovery gets a longer wrap-up gap (90s) after its soft warning so it can
+  // save/update the Evidence Brief and finish normally instead of being cut
+  // off as a timeout (which makes the orchestrator delegate it again).
+  const defaultSoft = isDiscovery
+    ? Math.max(0, timeoutMs - 90_000)
+    : isBuiltinExplorer
+      ? Math.max(0, timeoutMs - 60_000)
+      : isHealer
+        ? Math.max(0, timeoutMs - 24_000)
+        : Math.max(0, Math.floor(timeoutMs * 0.8));
   const softDeadlineMs = Math.min(
     timeoutMs,
     parseEnvInt("AGENT_BUDGET_SOFT_MS", env.AGENT_BUDGET_SOFT_MS, defaultSoft, {

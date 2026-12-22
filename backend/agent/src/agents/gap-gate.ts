@@ -45,12 +45,15 @@ export interface PlannerGapConfig {
 export function resolveGapProtocolMode(
   env: Record<string, string | undefined> = process.env,
 ): GapProtocolMode {
-  const raw = (env.AGENT_PLANNER_GAP_PROTOCOL ?? "audit").trim().toLowerCase();
+  const raw = (env.AGENT_PLANNER_GAP_PROTOCOL ?? "enforce").trim().toLowerCase();
+  // Default enforce: the planner reads the Evidence Brief first and may only
+  // re-explore through declared, bounded evidence gaps (prevents browser
+  // probing loops that exhaust the planner budget before case authoring).
   if (raw === "off" || raw === "audit" || raw === "enforce") return raw;
   console.warn(
     `[agent] unknown AGENT_PLANNER_GAP_PROTOCOL="${raw}", falling back to audit`,
   );
-  return "audit";
+  return "enforce";
 }
 
 function parsePositiveInt(

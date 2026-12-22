@@ -425,6 +425,10 @@ validation_failed    验证失败（需要进一步区分失败原因）
 
 ---
 
+## 9.1 2026-12-21 落地记录
+
+按本文研究点落地了脚本状态模型、验证缓存/复用/增量/重生成决策矩阵、失败现场取证校验 harness、确定性失败族、诊断持久化、Healer 收敛与重复修复熔断；与竞品 TestSprite 的对比、多方案实验和验收结果见 `docs/optimization/competitor-testsprite-and-schemes.md` 与 `docs/optimization/acceptance-20261221.md`。
+
 ## 10. 相关文件速查
 
 | 主题 | 文件 |

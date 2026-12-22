@@ -53,9 +53,7 @@ class CaseSphereScene {
   private elapsed = 0;
   private disposed = false;
   private targetX = 0;
-  private targetY = 0;
   private pointerX = 0;
-  private pointerY = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -186,15 +184,10 @@ class CaseSphereScene {
       -1,
       Math.min(1, ((event.clientX - rect.left) / rect.width) * 2 - 1),
     );
-    this.targetY = Math.max(
-      -1,
-      Math.min(1, ((event.clientY - rect.top) / rect.height) * 2 - 1),
-    );
   };
 
   private readonly handlePointerLeave = (): void => {
     this.targetX = 0;
-    this.targetY = 0;
   };
 
   private readonly loop = (): void => {
@@ -204,8 +197,6 @@ class CaseSphereScene {
     this.root.rotation.y += delta * 0.34;
     this.root.rotation.x = 0.22 + Math.sin(this.elapsed * 0.55) * 0.1;
     this.pointerX += (this.targetX - this.pointerX) * 0.06;
-    this.pointerY += (this.targetY - this.pointerY) * 0.06;
-    this.root.position.y = this.pointerY * 0.12;
     this.camera.position.x = this.pointerX * 0.4;
     this.camera.lookAt(0, 0, 0);
     this.renderer.render(this.scene, this.camera);
@@ -271,11 +262,6 @@ export function CaseParticleSphere({ cases }: { cases: CaseSphereCase[] }) {
       title="用例粒子球：每个球代表一条测试用例，颜色表示优先级"
     >
       <canvas ref={canvasRef} />
-      <div className="case-sphere-legend" aria-hidden="true">
-        <span><i className="case-sphere-dot case-sphere-dot--high" />High</span>
-        <span><i className="case-sphere-dot case-sphere-dot--medium" />Medium</span>
-        <span><i className="case-sphere-dot case-sphere-dot--low" />Low</span>
-      </div>
     </div>
   );
 }

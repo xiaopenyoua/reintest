@@ -25,7 +25,8 @@ import {
   unregisterPlannerGapGate,
   type PlannerGapConfig,
 } from "./gap-gate.js";
-import { buildPartialSnapshot } from "./partial-snapshot.js";
+import { buildPartialSnapshot, buildPartialEvidenceBrief } from "./partial-snapshot.js";
+import { saveEvidenceBrief } from "../evidence-brief.js";
 import { coverageDigestForSession } from "./planner-context.js";
 import { recordAgentEvalEvent } from "../eval.js";
 
@@ -91,6 +92,45 @@ async function safeAppend(
   } catch (error) {
     console.error("[agent] failed to persist specialist event", type, error);
   }
+}
+
+/**
+ * When a discovery run hits its time budget without saving an Evidence Brief,
+ * deterministically build and save a partial Brief (from active project
+ * memory) so the planner still receives structured, honestly-marked evidence.
+ */
+async function saveFallbackBrief(input: {
+  definitionKey: string;
+  existing: SubagentBriefRef | undefined;
+  sessionId: string;
+  runId: string;
+  task: string;
+  projectId?: string | null;
+}): Promise<SubagentBriefRef | undefined> {
+  if (input.existing || input.definitionKey !== "discovery") return input.existing;
+  try {
+    const partialBrief = await buildPartialEvidenceBrief({
+      task: input.task,
+      projectId: input.projectId ?? null,
+    });
+    const saved = await saveEvidenceBrief({
+      sessionId: input.sessionId,
+      agentRunId: input.runId,
+      brief: partialBrief,
+    });
+    if (saved.ok) {
+      return {
+        briefId: saved.saved.briefId,
+        path: saved.saved.path,
+        digest: saved.saved.digest,
+        chars: saved.saved.chars,
+      };
+    }
+    console.warn("[agent] partial brief validation failed", saved.errors);
+  } catch (error) {
+    console.error("[agent] failed to save partial evidence brief", error);
+  }
+  return input.existing;
 }
 
 export interface RunSubagentInput {
@@ -450,6 +490,14 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
       const durationMs = Date.now() - startedAt;
       let summary = wrapText;
       const partial = true;
+      brief = await saveFallbackBrief({
+        definitionKey: input.definition.key,
+        existing: brief,
+        sessionId: input.sessionId,
+        runId,
+        task: input.task,
+        projectId: input.memorySuffixRefresh?.projectId ?? null,
+      });
       if (!summary) {
         summary = await buildPartialSnapshot({
           agentKey: input.definition.key,
@@ -590,6 +638,14 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     let partial = false;
     if (status === "timeout") {
       partial = true;
+      brief = await saveFallbackBrief({
+        definitionKey: input.definition.key,
+        existing: brief,
+        sessionId: input.sessionId,
+        runId,
+        task: input.task,
+        projectId: input.memorySuffixRefresh?.projectId ?? null,
+      });
       summary = await buildPartialSnapshot({
         agentKey: input.definition.key,
         task: input.task,

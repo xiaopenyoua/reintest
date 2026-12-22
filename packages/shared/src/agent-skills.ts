@@ -12,6 +12,12 @@ export const PLAYWRIGHT_PYTHON_TEST_SCRIPTS =
 export const NATURAL_LANGUAGE_TEST_CASES = "natural-language-test-cases";
 export const WEB_APP_EXPLORATION = "web-app-exploration";
 export const UI_REVIEW_CHECKLIST = "ui-review-checklist";
+export const REQUIREMENTS_ANALYSIS = "requirements-analysis";
+export const COVERAGE_AUDIT = "coverage-audit";
+export const TEST_FAILURE_DIAGNOSIS = "test-failure-diagnosis";
+export const TEST_DATA_DESIGN = "test-data-design";
+export const AUTO_HEAL_SCRIPT_REPAIR = "auto-heal-script-repair";
+export const LIVE_PAGE_RECONNAISSANCE = "live-page-reconnaissance";
 
 /**
  * Skill metadata shown in the Agent settings UI. The skill itself is a
@@ -46,6 +52,49 @@ export const AGENT_SKILL_CATALOG: AgentSkillInfo[] = [
       "只读的界面与可访问性审查清单：语义结构、视觉一致性、交互状态、本地化与可访问性风险，要求逐条给出证据与未验证项。",
     location: "backend/agent/skills/ui-review-checklist",
   },
+  {
+    key: REQUIREMENTS_ANALYSIS,
+    name: "需求分析（PRD / 文档规范化）",
+    description:
+      "读取 PRD、产品文档、接口文档与代码仓，把需求规范化为可验证的验收标准。",
+    location: "backend/agent/skills/requirements-analysis",
+  },
+  {
+    key: COVERAGE_AUDIT,
+    name: "覆盖审计",
+    description:
+      "对照 Evidence Brief 与现有用例审计覆盖缺口、重复用例与关系元数据，只读输出建议。",
+    location: "backend/agent/skills/coverage-audit",
+  },
+  {
+    key: TEST_FAILURE_DIAGNOSIS,
+    name: "测试失败诊断",
+    description:
+      "基于运行证据与页面现场判定失败根因（脚本/预期/产品缺陷/环境/数据/flaky），给出证据与建议。",
+    location: "backend/agent/skills/test-failure-diagnosis",
+  },
+  {
+    key: TEST_DATA_DESIGN,
+    name: "测试数据与夹具设计",
+    description:
+      "为用例设计确定性测试数据、唯一前缀、清理步骤、破坏性标记与依赖链隔离契约。",
+    location: "backend/agent/skills/test-data-design",
+  },
+
+  {
+    key: AUTO_HEAL_SCRIPT_REPAIR,
+    name: "Auto-Heal 脚本修复",
+    description:
+      "根据失败现场证据对 Playwright Python 脚本做最小修复，保持锚点与断言强度，重复签名时熔断。",
+    location: "backend/agent/skills/auto-heal-script-repair",
+  },
+  {
+    key: LIVE_PAGE_RECONNAISSANCE,
+    name: "写前真实页面摸排",
+    description:
+      "在写脚本前用真实浏览器按用例步骤逐步走查页面，记录每步页面、可交互元素、真实文案与定位器候选，禁止凭空猜测定位器。",
+    location: "backend/agent/skills/live-page-reconnaissance",
+  },
 ];
 
 /** Which skills the runtime currently injects for each built-in agent key. */
@@ -55,6 +104,12 @@ const SKILL_KEYS_BY_AGENT: Record<string, string[]> = {
   planner: [NATURAL_LANGUAGE_TEST_CASES],
   generator: [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
   healer: [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
+  "requirements-analyst": [REQUIREMENTS_ANALYSIS],
+  "coverage-reviewer": [COVERAGE_AUDIT],
+  diagnostician: [TEST_FAILURE_DIAGNOSIS],
+  "data-designer": [TEST_DATA_DESIGN],
+  "script-fixer": [PLAYWRIGHT_PYTHON_TEST_SCRIPTS, AUTO_HEAL_SCRIPT_REPAIR],
+  "page-scout": [LIVE_PAGE_RECONNAISSANCE],
 };
 
 export function skillsForAgentKey(key: string): string[] {

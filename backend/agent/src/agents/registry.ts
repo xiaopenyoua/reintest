@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, notInArray } from "drizzle-orm";
 import { agents } from "@reintest/db";
 import {
   DEFAULT_AGENTS,
@@ -140,6 +140,23 @@ export async function ensureWorkspaceAgents(workspaceId: string): Promise<void> 
         ),
       );
   }
+
+  // Drop built-in rows for agents removed from the default roster (e.g. an
+  // out-of-scope API specialist). User-created/customized rows stay untouched.
+  await db
+    .delete(agents)
+    .where(
+      and(
+        eq(agents.workspaceId, workspaceId),
+        eq(agents.isBuiltin, true),
+        eq(agents.isCustomized, false),
+        notInArray(
+          agents.key,
+          DEFAULT_AGENTS.map((agent) => agent.key),
+        ),
+      ),
+    )
+    .catch(() => undefined);
 
   // System assignment is a platform boundary, not a prompt customization: keep
   // built-in rows aligned even when the user customized their soul/tools.

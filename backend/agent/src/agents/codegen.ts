@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
@@ -16,8 +18,14 @@ import { db } from "../db.js";
 import { loadWorkspaceAgents } from "./registry.js";
 import { loadEnvironmentContext, loadEnvironmentCredentials } from "../environment-context.js";
 import { createSaveTestCodeTool } from "../tools.js";
-import { verifyGeneratedScript } from "../script-verify.js";
-import { writeScript } from "./script-writer.js";
+import {
+  verifyGeneratedScript,
+  type VerifyDiagnostics,
+} from "../script-verify.js";
+import {
+  writeScript,
+  type WriterDiagnostics,
+} from "./script-writer.js";
 import { groundCasePages } from "./grounding.js";
 import { loadProjectContext, projectMemoryIndexForPrompt } from "../project-context.js";
 import { selectProjectMemoryForCase } from "./memory-select.js";
@@ -101,6 +109,7 @@ export interface CodegenGroupResult {
   error?: string;
   chars?: number;
   reused?: boolean;
+  skippedVerify?: boolean;
   model?: string | null;
   stages?: CodegenStage[];
   startedAt?: string;
@@ -113,6 +122,8 @@ export interface CodegenGroupResult {
   repairRounds?: number;
   tokens?: CodegenTokens | null;
   errorClass?: string | null;
+  failureKind?: string | null;
+  diagnostics?: Partial<VerifyDiagnostics> | null;
   memory?: {
     entryKeys: string[];
     chars: number;
@@ -125,6 +136,7 @@ async function loadCaseContext(
   projectId: string,
   caseKeys: string[],
   environmentId?: string | null,
+  planVersionId?: string | null,
 ) {
   const [plan] = await db
     .select()
@@ -137,17 +149,29 @@ async function loadCaseContext(
     .from(projects)
     .where(eq(projects.id, projectId))
     .limit(1);
-  const [active] = await db
-    .select()
-    .from(planVersions)
-    .where(
-      and(
-        eq(planVersions.planId, plan.id),
-        eq(planVersions.version, plan.activeVersion),
-        eq(planVersions.status, "applied"),
-      ),
-    )
-    .limit(1);
+  const [active] = planVersionId
+    ? await db
+        .select()
+        .from(planVersions)
+        .where(
+          and(
+            eq(planVersions.planId, plan.id),
+            eq(planVersions.id, planVersionId),
+            inArray(planVersions.status, ["applied", "proposed"]),
+          ),
+        )
+        .limit(1)
+    : await db
+        .select()
+        .from(planVersions)
+        .where(
+          and(
+            eq(planVersions.planId, plan.id),
+            eq(planVersions.version, plan.activeVersion),
+            eq(planVersions.status, "applied"),
+          ),
+        )
+        .limit(1);
   if (!active) throw new Error("project has no applied plan version");
   const cases = await db
     .select()
@@ -230,6 +254,14 @@ async function loadCaseContext(
       semanticHash: testCase.semanticHash,
       hasCode: Boolean(testCase.generatedCode),
       codeGeneratedAt: testCase.codeGeneratedAt?.toISOString() ?? null,
+      scriptStatus: testCase.scriptStatus ?? null,
+      scriptFailureKind: testCase.scriptFailureKind ?? null,
+      scriptCodeHash: testCase.scriptCodeHash ?? null,
+      scriptValidationEnv: testCase.scriptValidationEnv ?? null,
+      scriptDiagnostics: (testCase.scriptDiagnostics ?? null) as Record<
+        string,
+        unknown
+      > | null,
       steps: (byCase.get(testCase.caseKey) ?? []).map((step) => ({
         type: step.type,
         description: step.description,
@@ -380,6 +412,98 @@ function caseNeedsLoggedOut(item: CaseContext): boolean {
   );
 }
 
+function hashText(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function scriptEnvFingerprint(credentials: {
+  id: string;
+  baseUrl: string;
+  loginUrl: string | null;
+  username: string | null;
+}): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        baseUrl: credentials.baseUrl,
+        loginUrl: credentials.loginUrl,
+        username: credentials.username,
+      }),
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
+
+async function persistScriptState(input: {
+  planVersionId: string;
+  caseKey: string;
+  status: "generated_unverified" | "validated" | "failed" | "environment_blocked";
+  failureKind?: string | null;
+  codeHash?: string | null;
+  envFingerprint?: string | null;
+  diagnostics?: Record<string, unknown> | null;
+}): Promise<void> {
+  await db
+    .update(testCases)
+    .set({
+      scriptStatus: input.status,
+      scriptFailureKind: input.failureKind ?? null,
+      scriptDiagnostics: input.diagnostics ?? null,
+      scriptCodeHash: input.codeHash ?? null,
+      scriptValidationEnv: input.envFingerprint ?? null,
+      scriptValidatedAt: input.status === "validated" ? new Date() : null,
+    })
+    .where(
+      and(
+        eq(testCases.planVersionId, input.planVersionId),
+        eq(testCases.caseKey, input.caseKey),
+      ),
+    )
+    .catch((error) => {
+      console.error("[codegen] failed to persist script state", input.caseKey, error);
+    });
+}
+
+function compactDiagnostics(
+  diagnostics: VerifyDiagnostics | undefined,
+): Partial<VerifyDiagnostics> | null {
+  if (!diagnostics) return null;
+  return {
+    kind: diagnostics.kind,
+    errorType: diagnostics.errorType,
+    errorMessage: diagnostics.errorMessage?.slice(0, 900) ?? null,
+    failedStepIndex: diagnostics.failedStepIndex,
+    failedStepType: diagnostics.failedStepType,
+    failedStepDesc: diagnostics.failedStepDesc,
+    pageUrl: diagnostics.pageUrl,
+    pageTitle: diagnostics.pageTitle,
+    pageText: diagnostics.pageText?.slice(0, 800) ?? null,
+    pageAria: diagnostics.pageAria?.slice(0, 3000) ?? null,
+    elements: diagnostics.elements?.slice(0, 25) ?? [],
+    consoleErrors: diagnostics.consoleErrors?.slice(0, 5) ?? [],
+    failedRequests: diagnostics.failedRequests?.slice(0, 5) ?? [],
+    screenshotPath: diagnostics.screenshotPath,
+    durationMs: diagnostics.durationMs,
+    attempts: diagnostics.attempts,
+    traceback: diagnostics.traceback?.slice(-1800) ?? null,
+  };
+}
+
+function failureSignature(
+  diagnostics: VerifyDiagnostics | undefined,
+  fallback: string,
+): string {
+  if (!diagnostics) return hashText(fallback.slice(0, 300)).slice(0, 16);
+  return hashText(
+    [
+      diagnostics.kind,
+      diagnostics.errorType ?? "",
+      (diagnostics.errorMessage ?? "").replace(/\s+/g, " ").slice(0, 220),
+      String(diagnostics.failedStepIndex ?? ""),
+    ].join("|"),
+  ).slice(0, 16);
+}
+
 export async function generateScriptsForGroup(
   input: {
     workspaceId: string;
@@ -388,6 +512,12 @@ export async function generateScriptsForGroup(
     force?: boolean;
     environmentId?: string | null;
     executionId?: string;
+    planVersionId?: string | null;
+    /** Failure evidence carried from a previous verification/heal round. */
+    priorFailures?: Record<
+      string,
+      { failure: string; diagnostics?: WriterDiagnostics }
+    >;
   },
   hooks?: CodegenHooks,
 ): Promise<CodegenGroupResult[]> {
@@ -405,10 +535,23 @@ export async function generateScriptsForGroup(
       agent.system === "execution" &&
       agent.enabled,
   );
+  const scriptFixer = agents.find(
+    (agent) =>
+      agent.key === "script-fixer" &&
+      agent.system === "execution" &&
+      agent.enabled,
+  );
+  const pageScout = agents.find(
+    (agent) =>
+      agent.key === "page-scout" &&
+      agent.system === "execution" &&
+      agent.enabled,
+  );
   const context = await loadCaseContext(
     input.projectId,
     input.caseKeys,
     input.environmentId,
+    input.planVersionId,
   );
   const contextByKey = new Map(context.cases.map((item) => [item.caseKey, item]));
   const credentials = await loadEnvironmentCredentials(
@@ -551,17 +694,73 @@ export async function generateScriptsForGroup(
         description: item.goal,
         steps: item.steps,
       });
+      const definitionUnchanged =
+        item.semanticHash !== null && item.semanticHash === currentHash;
+      const envFingerprint = credentials ? scriptEnvFingerprint(credentials) : null;
+      const priorFailureForCase =
+        input.priorFailures?.[caseKey] ??
+        (item.scriptDiagnostics
+          ? {
+              failure:
+                String((item.scriptDiagnostics as Record<string, unknown>).errorMessage ?? "") ||
+                "previous verification failed",
+              diagnostics: item.scriptDiagnostics as WriterDiagnostics,
+            }
+          : null);
+      // 002 decision matrix (reuse / validate-only / patch / regenerate):
+      // - same definition + validated script in the same environment -> reuse
+      //   without re-running the browser (validation cache);
+      // - same definition + unvalidated/failed script -> reuse the artifact as
+      //   the candidate and verify/repair it, never silently treat it as good;
+      // - definition changed + old script exists -> incremental patch;
+      // - no script -> regenerate, carrying forward earlier failure evidence.
       const reusable =
         item.hasCode &&
         !input.force &&
-        item.semanticHash !== null &&
-        item.semanticHash === currentHash;
+        definitionUnchanged &&
+        item.scriptStatus !== "failed" &&
+        item.scriptStatus !== "environment_blocked";
+      let cachedValidation = false;
+      if (
+        reusable &&
+        item.scriptStatus === "validated" &&
+        envFingerprint !== null &&
+        item.scriptValidationEnv === envFingerprint &&
+        Boolean(item.scriptCodeHash)
+      ) {
+        const cachedCode = await loadSavedCode(caseKey, context.activeVersionId);
+        cachedValidation = Boolean(
+          cachedCode && hashText(cachedCode) === item.scriptCodeHash,
+        );
+      }
       let result: CodegenGroupResult;
       const needsLoggedOut = caseNeedsLoggedOut(item);
       let grounding = "";
-      if (reusable) {
-        // Natural-language definition unchanged: reuse the compiled script.
-        // Do not open the app or call the model just to re-ground it.
+      let diagnosticsForCase: VerifyDiagnostics | undefined;
+      const repairDiagnosticsEnabled =
+        process.env.CODEGEN_REPAIR_DIAGNOSTICS !== "0";
+      if (reusable && cachedValidation) {
+        stages.push({
+          key: "reuse",
+          label: "复用已校验脚本",
+          status: "ok",
+          detail: "同定义同环境，命中验证缓存",
+        });
+        await report({
+          status: "running",
+          phase: "ready",
+          currentStage: "复用已校验脚本",
+        });
+        result = {
+          caseKey,
+          ok: true,
+          chars: 0,
+          reused: true,
+          skippedVerify: true,
+        };
+      } else if (reusable) {
+        // Natural-language definition unchanged: reuse the compiled script and
+        // re-verify it (validate-only path).
         stages.push({ key: "reuse", label: "复用已有脚本", status: "ok" });
         await report({
           status: "running",
@@ -577,7 +776,7 @@ export async function generateScriptsForGroup(
           ].filter((url): url is string => Boolean(url));
           const groundingStarted = Date.now();
           const groundingStage = await startStage(
-            { key: "grounding", label: "页面取证", status: "running" },
+            { key: "grounding", label: "写前页面摸排", status: "running" },
             "grounding",
           );
           grounding = await groundCasePages({
@@ -587,6 +786,10 @@ export async function generateScriptsForGroup(
             needsLoggedOut,
             executionId: input.executionId,
             caseKey,
+            title: item.title,
+            goal: item.goal,
+            soul: pageScout?.soul ?? generator.soul,
+            model: pageScout?.model ?? generator.model ?? executor?.model,
           }).catch(() => "");
           await finishStage(
             groundingStage,
@@ -620,16 +823,32 @@ export async function generateScriptsForGroup(
           "writing",
           "写代码",
         );
+        const existingCodeForPatch =
+          item.hasCode && !definitionUnchanged
+            ? await loadSavedCode(caseKey, context.activeVersionId)
+            : null;
         const written = await writeScript({
           item,
-          soul: generator.soul,
+          soul: existingCodeForPatch
+            ? scriptFixer?.soul ?? generator.soul
+            : generator.soul,
           environmentName: context.environment?.name ?? "default",
           baseUrl: context.environment?.baseUrl ?? "",
           environmentText: context.environment?.text,
           instructions: context.instructions,
-          model: generator.model ?? executor?.model,
+          model: existingCodeForPatch
+            ? scriptFixer?.model ?? generator.model ?? executor?.model
+            : generator.model ?? executor?.model,
           grounding,
           projectMemory: caseMemory,
+          priorFailure:
+            reusable || !repairDiagnosticsEnabled ? null : priorFailureForCase,
+          incremental: existingCodeForPatch
+            ? {
+                code: existingCodeForPatch,
+                note: "自然语言用例已被编辑。请按当前计划步骤更新旧脚本（保留可用的定位器/流程，并让新的步骤锚点对齐）。",
+              }
+            : undefined,
         });
         addTokens(written.tokens);
         staticAttempts += written.attempts ?? 1;
@@ -678,29 +897,52 @@ export async function generateScriptsForGroup(
           result = saved.ok
             ? { caseKey, ok: true, chars: written.code.length }
             : { caseKey, ok: false, error: saved.error };
+          if (saved.ok) {
+            await persistScriptState({
+              planVersionId: context.activeVersionId,
+              caseKey,
+              status: "generated_unverified",
+              codeHash: hashText(written.code),
+              envFingerprint,
+            });
+          }
         }
       }
-      if (result.ok && credentials) {
+      const runVerify = async (code: string) =>
+        verifyGeneratedScript({
+          caseKey,
+          code,
+          credentials: credentials!,
+          needsLoggedOut,
+          artifactDir:
+            input.executionId != null
+              ? resolve(
+                  process.env.ARTIFACT_DIR || "./data/artifacts",
+                  "verify",
+                  input.executionId,
+                  caseKey.replace(/[^a-zA-Z0-9._-]/g, "_"),
+                )
+              : undefined,
+        }).catch(
+          (error): { ok: false; output: string; failureKind: "unknown"; diagnostics: undefined } => ({
+            ok: false,
+            output: error instanceof Error ? error.message : String(error),
+            failureKind: "unknown",
+            diagnostics: undefined,
+          }),
+        );
+      if (result.ok && credentials && !result.skippedVerify) {
         let code = await loadSavedCode(caseKey, context.activeVersionId);
         if (code) {
-          const check = () =>
-            verifyGeneratedScript({
-              caseKey,
-              code: code!,
-              credentials,
-              needsLoggedOut,
-            }).catch((error) => ({
-              ok: false,
-              output: error instanceof Error ? error.message : String(error),
-            }));
           const verifyStarted = Date.now();
           const verifyStage = await startStage(
             { key: "verify", label: "实跑校验", status: "running" },
             "verifying",
             "验证脚本",
           );
-          let verdict = await check();
+          let verdict = await runVerify(code);
           firstVerifyOk = verdict.ok;
+          diagnosticsForCase = verdict.diagnostics;
           await finishStage(
             verifyStage,
             {
@@ -711,8 +953,31 @@ export async function generateScriptsForGroup(
             "verifying",
             verdict.ok ? "验证通过" : "验证失败",
           );
-          console.log(`[codegen] verify ${caseKey} ok=${verdict.ok}`);
-          for (let attempt = 0; !verdict.ok && attempt < maxAttempts; attempt += 1) {
+          console.log(
+            `[codegen] verify ${caseKey} ok=${verdict.ok} kind=${verdict.failureKind ?? "-"}`,
+          );
+          let failedSignature = verdict.ok
+            ? null
+            : failureSignature(verdict.diagnostics, verdict.output);
+          // Environment/network failures are not script defects: stop here and
+          // classify them so they are not rewritten or counted as agent errors.
+          if (
+            !verdict.ok &&
+            (verdict.failureKind === "environment" ||
+              verdict.diagnostics?.kind === "environment")
+          ) {
+            result = {
+              caseKey,
+              ok: false,
+              error: `环境或网络问题：${verdict.output.slice(-800)}`,
+            };
+          }
+          for (
+            let attempt = 0;
+            !verdict.ok && attempt < maxAttempts;
+            attempt += 1
+          ) {
+            if (verdict.failureKind === "environment") break;
             const repairNumber = attempt + 1;
             attemptUsed = repairNumber;
             repairRounds += 1;
@@ -744,6 +1009,10 @@ export async function generateScriptsForGroup(
                 needsLoggedOut,
                 executionId: input.executionId,
                 caseKey,
+                title: item.title,
+                goal: item.goal,
+                soul: pageScout?.soul ?? generator.soul,
+                model: pageScout?.model ?? generator.model ?? executor?.model,
               }).catch(() => "");
               await finishStage(
                 regroundStage,
@@ -766,15 +1035,21 @@ export async function generateScriptsForGroup(
             );
             const repaired = await writeScript({
               item,
-              soul: generator.soul,
+              soul: scriptFixer?.soul ?? generator.soul,
               environmentName: context.environment?.name ?? "default",
               baseUrl: context.environment?.baseUrl ?? "",
               environmentText: context.environment?.text,
               instructions: context.instructions,
-              model: generator.model ?? executor?.model,
+              model: scriptFixer?.model ?? generator.model ?? executor?.model,
               grounding,
               projectMemory: caseMemory,
-              repair: { code, failure: verdict.output },
+              repair: {
+                code,
+                failure: verdict.output,
+                diagnostics: repairDiagnosticsEnabled
+                  ? verdict.diagnostics
+                  : undefined,
+              },
             });
             addTokens(repaired.tokens);
             staticAttempts += repaired.attempts ?? 1;
@@ -829,7 +1104,8 @@ export async function generateScriptsForGroup(
               "reverifying",
               `再次验证 #${repairNumber}`,
             );
-            verdict = await check();
+            verdict = await runVerify(code);
+            diagnosticsForCase = verdict.diagnostics ?? diagnosticsForCase;
             await finishStage(
               reverifyStage,
               {
@@ -843,16 +1119,60 @@ export async function generateScriptsForGroup(
                 : `再次验证 #${repairNumber} 失败`,
             );
             console.log(
-              `[codegen] repair ${caseKey} attempt=${repairNumber} ok=${verdict.ok}`,
+              `[codegen] repair ${caseKey} attempt=${repairNumber} ok=${verdict.ok} kind=${verdict.failureKind ?? "-"}`,
             );
-            result = verdict.ok
-              ? { caseKey, ok: true, chars: code.length }
-              : {
-                  caseKey,
-                  ok: false,
-                  error: `live verification failed: ${verdict.output.slice(-600)}`,
-                };
+            if (verdict.ok) {
+              result = { caseKey, ok: true, chars: code.length };
+            } else {
+              const nextSignature = failureSignature(
+                verdict.diagnostics,
+                verdict.output,
+              );
+              const repeated = nextSignature === failedSignature;
+              result = {
+                caseKey,
+                ok: false,
+                error: repeated
+                  ? `live verification failed (same failure signature after repair, stopped): ${verdict.output.slice(-800)}`
+                  : `live verification failed: ${verdict.output.slice(-800)}`,
+              };
+              if (repeated || verdict.failureKind === "environment") break;
+              failedSignature = nextSignature;
+            }
           }
+        }
+      }
+      // Persist script artifact state (002): validated / failed / env-blocked.
+      if (credentials && !result.skippedVerify) {
+        const finalCode = await loadSavedCode(caseKey, context.activeVersionId);
+        const finalHash = finalCode ? hashText(finalCode) : null;
+        if (result.ok) {
+          if (finalHash) {
+            await persistScriptState({
+              planVersionId: context.activeVersionId,
+              caseKey,
+              status: "validated",
+              codeHash: finalHash,
+              envFingerprint,
+            });
+          }
+        } else {
+          const kind =
+            diagnosticsForCase?.kind ??
+            (/环境|环境或网络|environment/i.test(result.error ?? "")
+              ? "environment"
+              : null);
+          await persistScriptState({
+            planVersionId: context.activeVersionId,
+            caseKey,
+            status: kind === "environment" ? "environment_blocked" : "failed",
+            failureKind: kind,
+            codeHash: finalHash,
+            envFingerprint,
+            diagnostics: compactDiagnostics(diagnosticsForCase) ?? {
+              errorMessage: result.error?.slice(0, 900) ?? null,
+            },
+          });
         }
       }
       result.model = model;
@@ -867,13 +1187,20 @@ export async function generateScriptsForGroup(
       result.repairRounds = repairRounds;
       result.tokens = tokens;
       result.memory = memoryMeta;
+      result.failureKind = diagnosticsForCase?.kind ?? null;
+      result.diagnostics = compactDiagnostics(diagnosticsForCase);
       result.errorClass = result.ok
         ? null
-        : result.error?.includes("live verification failed")
-          ? "verify_failed"
-          : result.error?.includes("did not pass validation")
-            ? "static_validation"
-            : "generation_error";
+        : diagnosticsForCase?.kind === "environment"
+          ? "environment_issue"
+          : result.error?.includes("live verification failed") ||
+              result.error?.includes("same failure signature")
+            ? "verify_failed"
+            : result.error?.includes("did not pass validation")
+              ? "static_validation"
+              : /环境或网络问题/.test(result.error ?? "")
+                ? "environment_issue"
+                : "generation_error";
       results.push(result);
       await report({
         status: result.ok ? (result.reused ? "reused" : "done") : "error",

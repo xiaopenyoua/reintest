@@ -113,6 +113,7 @@ Planner 通过自然语言用例的 `runSettings` 表达关系：
 | 日期 | 优化点 | 结论/改动 | 验证方式 |
 |---|---|---|---|
 | 2026-12-17 | 建立专项记录 | 先固化当前实现事实与待研究问题 | 代码核对 + 现有调度说明 |
+| 2026-12-21 | 多提案合并 + 关系契约校验 + 全局 orderIndex + planVersionId 快照 | 见 `docs/optimization/competitor-testsprite-and-schemes.md` 第 3.1 节与第 4 节代码清单 | `pnpm check:agents`、typecheck、22 项目自动化验收（`docs/optimization/acceptance-20261221.md`） |
 
 ## 5. 相关文件速查
 

@@ -428,6 +428,22 @@
 }
 .dash-hint { color: var(--muted); }
 
+/* paper tags over the orchard scene: readable header/footer over printed paper */
+.dash-scene-card .dash-scene-head,
+.dash-scene-card .dash-scene-foot {
+  left: 12px;
+  right: 12px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--dh-panel-border);
+  background: color-mix(in srgb, var(--dh-panel) 84%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 14px rgba(24, 32, 52, 0.08);
+}
+.dash-scene-card .dash-scene-head { top: 12px; }
+.dash-scene-card .dash-scene-foot { bottom: 12px; }
+
 /* ---------- sections ---------- */
 .dash-section-head {
   display: flex;

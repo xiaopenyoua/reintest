@@ -1,0 +1,612 @@
+[
+  {
+    "id": "reinplan",
+    "name": "Reinplan",
+    "url": "http://172.30.2.108:35147/reinplan/",
+    "ok": true,
+    "projectId": "1d3ee2cb-d12d-431a-9d30-b9d6434ade97",
+    "environmentId": "d48b7952-ed60-4fd9-b868-b22ff7194813",
+    "sessionId": "d4ea9d86-e636-4e22-b2f7-bc0257f8c548",
+    "planningSeconds": 536.3,
+    "plan": {
+      "planVersionId": "411f4328-45e0-4374-9c82-4d88d890cd7d",
+      "version": 1,
+      "cases": 11
+    },
+    "executionId": "42a86565-6786-4756-a4b6-8975f8a7fed4",
+    "executionSeconds": 139.2,
+    "execution": {
+      "status": "failed",
+      "expected": 11,
+      "completed": 11
+    },
+    "metrics": {
+      "projectId": "1d3ee2cb-d12d-431a-9d30-b9d6434ade97",
+      "planning": {
+        "planVersionId": "411f4328-45e0-4374-9c82-4d88d890cd7d",
+        "version": 1,
+        "cases": 11
+      },
+      "heal": {},
+      "activeCases": 11,
+      "planVersions": 1,
+      "briefs": 2,
+      "agentRuns": [
+        {
+          "agent": "discovery",
+          "status": "timeout",
+          "count": 1
+        },
+        {
+          "agent": "orchestrator",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "planner",
+          "status": "completed",
+          "count": 1
+        }
+      ],
+      "caseResults": [
+        {
+          "status": "passed",
+          "failureClass": null,
+          "count": 2
+        },
+        {
+          "status": "failed",
+          "failureClass": "script_error",
+          "count": 9
+        }
+      ],
+      "codegen": {
+        "total": 11,
+        "reused": 0,
+        "generatedWithVerify": 11,
+        "firstVerifyOk": 1,
+        "finalOk": 2,
+        "tokensTotal": 234152,
+        "avgRepairRounds": 1.1818181818181819,
+        "finalFailed": 9
+      },
+      "casesWithCode": 11,
+      "scriptsValidated": 2,
+      "scriptFailureKinds": [
+        {
+          "kind": "none",
+          "count": 2
+        },
+        {
+          "kind": "assertion",
+          "count": 3
+        },
+        {
+          "kind": "script",
+          "count": 6
+        }
+      ]
+    },
+    "wallSeconds": 677.3
+  },
+  {
+    "id": "saucedemo",
+    "name": "SauceDemo (Swag Labs)",
+    "url": "https://www.saucedemo.com/",
+    "ok": true,
+    "projectId": "187a4adc-f128-4396-b42a-e35fe766a394",
+    "environmentId": "89aa7ca2-c688-49a5-a91c-0cd5f18f6bca",
+    "sessionId": "a4a7ea07-8292-455f-8bd0-17b7b4480811",
+    "planningSeconds": 762.7,
+    "plan": {
+      "planVersionId": "a50a93cf-53c2-4033-a0ca-d59ee4e15901",
+      "version": 1,
+      "cases": 28
+    },
+    "executionId": "71ff945d-e8c9-4f6d-af0b-9dae9605781b",
+    "executionSeconds": 978.2,
+    "execution": {
+      "status": "failed",
+      "expected": 28,
+      "completed": 28
+    },
+    "metrics": {
+      "projectId": "187a4adc-f128-4396-b42a-e35fe766a394",
+      "planning": {
+        "planVersionId": "a50a93cf-53c2-4033-a0ca-d59ee4e15901",
+        "version": 1,
+        "cases": 28
+      },
+      "heal": {},
+      "activeCases": 28,
+      "planVersions": 1,
+      "briefs": 2,
+      "agentRuns": [
+        {
+          "agent": "data-designer",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "discovery",
+          "status": "timeout",
+          "count": 1
+        },
+        {
+          "agent": "orchestrator",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "planner",
+          "status": "completed",
+          "count": 1
+        }
+      ],
+      "caseResults": [
+        {
+          "status": "passed",
+          "failureClass": null,
+          "count": 10
+        },
+        {
+          "status": "failed",
+          "failureClass": "script_error",
+          "count": 17
+        },
+        {
+          "status": "failed",
+          "failureClass": "test_fragility",
+          "count": 1
+        }
+      ],
+      "codegen": {
+        "total": 28,
+        "reused": 0,
+        "generatedWithVerify": 27,
+        "firstVerifyOk": 5,
+        "finalOk": 11,
+        "tokensTotal": 617857,
+        "avgRepairRounds": 1.2142857142857142,
+        "finalFailed": 17
+      },
+      "casesWithCode": 27,
+      "scriptsValidated": 11,
+      "scriptFailureKinds": [
+        {
+          "kind": "none",
+          "count": 12
+        },
+        {
+          "kind": "assertion",
+          "count": 2
+        },
+        {
+          "kind": "script",
+          "count": 14
+        }
+      ]
+    },
+    "wallSeconds": 1742.2
+  },
+  {
+    "id": "bookstack",
+    "name": "BookStack",
+    "url": "http://localhost:8080/",
+    "ok": false,
+    "projectId": "e988b8d0-479e-4647-815a-ff6f509d0c7d",
+    "environmentId": "e017e534-3ec6-4e0d-87ec-5b983dc8ee25",
+    "sessionId": "05c459fa-fb94-41f6-9de5-7f2bbe0585b9",
+    "error": "planning timed out",
+    "wallSeconds": 1804.4
+  },
+  {
+    "id": "invoicing-react-demo",
+    "name": "Invoice Ninja React Demo",
+    "url": "https://react.invoicing.co/demo",
+    "ok": true,
+    "projectId": "49894616-20d2-483b-9aa5-907e0105230b",
+    "environmentId": "798fb792-9611-4781-a1c3-571ae6e51955",
+    "sessionId": "e796e283-18bc-4fa4-b734-484adce9975c",
+    "planningSeconds": 1680.1,
+    "plan": {
+      "planVersionId": "a4f18140-4566-430d-aac4-a62a9e27d5f4",
+      "version": 9,
+      "cases": 40
+    },
+    "executionId": "19eb9426-6da6-4514-b3c6-1756005b5339",
+    "executionSeconds": 634.2,
+    "execution": {
+      "status": "failed",
+      "expected": 40,
+      "completed": 40
+    },
+    "metrics": {
+      "projectId": "49894616-20d2-483b-9aa5-907e0105230b",
+      "planning": {
+        "planVersionId": "a4f18140-4566-430d-aac4-a62a9e27d5f4",
+        "version": 9,
+        "cases": 40
+      },
+      "heal": {},
+      "activeCases": 40,
+      "planVersions": 9,
+      "briefs": 3,
+      "agentRuns": [
+        {
+          "agent": "coverage-reviewer",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "discovery",
+          "status": "timeout",
+          "count": 2
+        },
+        {
+          "agent": "orchestrator",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "planner",
+          "status": "completed",
+          "count": 2
+        },
+        {
+          "agent": "planner",
+          "status": "timeout",
+          "count": 1
+        }
+      ],
+      "caseResults": [
+        {
+          "status": "passed",
+          "failureClass": null,
+          "count": 10
+        },
+        {
+          "status": "failed",
+          "failureClass": "environment_issue",
+          "count": 1
+        },
+        {
+          "status": "failed",
+          "failureClass": "script_error",
+          "count": 29
+        }
+      ],
+      "codegen": {
+        "total": 40,
+        "reused": 0,
+        "generatedWithVerify": 37,
+        "firstVerifyOk": 3,
+        "finalOk": 10,
+        "tokensTotal": 1244296,
+        "avgRepairRounds": 1.475,
+        "finalFailed": 30
+      },
+      "casesWithCode": 37,
+      "scriptsValidated": 10,
+      "scriptFailureKinds": [
+        {
+          "kind": "none",
+          "count": 13
+        },
+        {
+          "kind": "environment",
+          "count": 1
+        },
+        {
+          "kind": "assertion",
+          "count": 3
+        },
+        {
+          "kind": "script",
+          "count": 23
+        }
+      ]
+    },
+    "wallSeconds": 2315.8
+  },
+  {
+    "id": "practice-software-testing",
+    "name": "Practice Software Testing Toolshop",
+    "url": "https://practicesoftwaretesting.com/",
+    "ok": false,
+    "projectId": "7adabf57-5643-45da-a109-e716757d1a65",
+    "environmentId": "84bbced7-d350-4461-b26c-8108c8eacfa6",
+    "sessionId": "10c7bf0e-bfcb-40d4-8e17-c0439406ccef",
+    "error": "planning timed out",
+    "wallSeconds": 1801.9
+  },
+  {
+    "id": "openemr",
+    "name": "OpenEMR Demo",
+    "url": "https://demo.openemr.io/a/openemr/",
+    "ok": true,
+    "projectId": "ba587191-9b3e-4f44-8531-f620ce9f0a85",
+    "environmentId": "de15eb02-09a7-42ef-a9a8-bb755a4337f8",
+    "sessionId": "5cb0aa52-5486-4517-b229-44730475c4cd",
+    "planningSeconds": 742.2,
+    "plan": {
+      "planVersionId": "dd7d2e53-a022-4c88-b00c-5731f5678de5",
+      "version": 7,
+      "cases": 28
+    },
+    "executionId": "95032b2f-105b-4577-8ddf-e3a2259bd944",
+    "executionSeconds": 258.0,
+    "execution": {
+      "status": "failed",
+      "expected": 28,
+      "completed": 28
+    },
+    "metrics": {
+      "projectId": "ba587191-9b3e-4f44-8531-f620ce9f0a85",
+      "planning": {
+        "planVersionId": "dd7d2e53-a022-4c88-b00c-5731f5678de5",
+        "version": 7,
+        "cases": 28
+      },
+      "heal": {},
+      "activeCases": 28,
+      "planVersions": 7,
+      "briefs": 1,
+      "agentRuns": [
+        {
+          "agent": "discovery",
+          "status": "timeout",
+          "count": 1
+        },
+        {
+          "agent": "orchestrator",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "planner",
+          "status": "completed",
+          "count": 1
+        }
+      ],
+      "caseResults": [
+        {
+          "status": "passed",
+          "failureClass": null,
+          "count": 3
+        },
+        {
+          "status": "failed",
+          "failureClass": "script_error",
+          "count": 25
+        }
+      ],
+      "codegen": {
+        "total": 28,
+        "reused": 0,
+        "generatedWithVerify": 28,
+        "firstVerifyOk": 1,
+        "finalOk": 3,
+        "tokensTotal": 618300,
+        "avgRepairRounds": 1.2142857142857142,
+        "finalFailed": 25
+      },
+      "casesWithCode": 28,
+      "scriptsValidated": 3,
+      "scriptFailureKinds": [
+        {
+          "kind": "none",
+          "count": 3
+        },
+        {
+          "kind": "assertion",
+          "count": 5
+        },
+        {
+          "kind": "script",
+          "count": 20
+        }
+      ]
+    },
+    "wallSeconds": 1001.2
+  },
+  {
+    "id": "moodle-sandbox",
+    "name": "Moodle Sandbox Demo",
+    "url": "https://sandbox.moodledemo.net/",
+    "ok": true,
+    "projectId": "c5afd6c7-cefe-4696-a06e-af6377ed6f1c",
+    "environmentId": "07ca3b70-32fc-466b-9f5d-8d4fe79d7cea",
+    "sessionId": "f5ceb848-4144-43c4-9313-61a0e2682e79",
+    "planningSeconds": 615.9,
+    "plan": {
+      "planVersionId": "8cc24768-39b1-4ac6-9f9b-c4758a3aeadd",
+      "version": 1,
+      "cases": 23
+    },
+    "executionId": "a8618d02-ae9d-4849-9f4d-e1048ca6d963",
+    "executionSeconds": 306.9,
+    "execution": {
+      "status": "failed",
+      "expected": 23,
+      "completed": 23
+    },
+    "metrics": {
+      "projectId": "c5afd6c7-cefe-4696-a06e-af6377ed6f1c",
+      "planning": {
+        "planVersionId": "8cc24768-39b1-4ac6-9f9b-c4758a3aeadd",
+        "version": 1,
+        "cases": 23
+      },
+      "heal": {},
+      "activeCases": 23,
+      "planVersions": 1,
+      "briefs": 2,
+      "agentRuns": [
+        {
+          "agent": "discovery",
+          "status": "timeout",
+          "count": 1
+        },
+        {
+          "agent": "orchestrator",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "planner",
+          "status": "completed",
+          "count": 1
+        }
+      ],
+      "caseResults": [
+        {
+          "status": "passed",
+          "failureClass": null,
+          "count": 10
+        },
+        {
+          "status": "failed",
+          "failureClass": "environment_issue",
+          "count": 2
+        },
+        {
+          "status": "failed",
+          "failureClass": "script_error",
+          "count": 11
+        }
+      ],
+      "codegen": {
+        "total": 23,
+        "reused": 0,
+        "generatedWithVerify": 23,
+        "firstVerifyOk": 6,
+        "finalOk": 10,
+        "tokensTotal": 595151,
+        "avgRepairRounds": 1.0434782608695652,
+        "finalFailed": 13
+      },
+      "casesWithCode": 23,
+      "scriptsValidated": 10,
+      "scriptFailureKinds": [
+        {
+          "kind": "none",
+          "count": 10
+        },
+        {
+          "kind": "environment",
+          "count": 2
+        },
+        {
+          "kind": "assertion",
+          "count": 2
+        },
+        {
+          "kind": "script",
+          "count": 9
+        }
+      ]
+    },
+    "wallSeconds": 923.9
+  },
+  {
+    "id": "orangehrm",
+    "name": "OrangeHRM Open Source Demo",
+    "url": "https://opensource-demo.orangehrmlive.com/",
+    "ok": true,
+    "projectId": "c7c8dbbc-be6d-41e3-af79-2bb678a4c730",
+    "environmentId": "456999e8-d03f-41e9-8e45-6dd018d10c15",
+    "sessionId": "a2ff026b-5a0b-4f26-ae37-3b530e60cc9d",
+    "planningSeconds": 1367.6,
+    "plan": {
+      "planVersionId": "dbbe3ba4-e830-46d1-9709-4a3b0e0240df",
+      "version": 9,
+      "cases": 67
+    },
+    "executionId": "57144172-77ac-4390-8bd8-71fc828bd209",
+    "executionSeconds": 413.5,
+    "execution": {
+      "status": "failed",
+      "expected": 67,
+      "completed": 67
+    },
+    "metrics": {
+      "projectId": "c7c8dbbc-be6d-41e3-af79-2bb678a4c730",
+      "planning": {
+        "planVersionId": "dbbe3ba4-e830-46d1-9709-4a3b0e0240df",
+        "version": 9,
+        "cases": 67
+      },
+      "heal": {},
+      "activeCases": 67,
+      "planVersions": 9,
+      "briefs": 2,
+      "agentRuns": [
+        {
+          "agent": "discovery",
+          "status": "timeout",
+          "count": 2
+        },
+        {
+          "agent": "orchestrator",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "planner",
+          "status": "completed",
+          "count": 1
+        },
+        {
+          "agent": "planner",
+          "status": "timeout",
+          "count": 1
+        }
+      ],
+      "caseResults": [
+        {
+          "status": "passed",
+          "failureClass": null,
+          "count": 11
+        },
+        {
+          "status": "failed",
+          "failureClass": "environment_issue",
+          "count": 51
+        },
+        {
+          "status": "failed",
+          "failureClass": "script_error",
+          "count": 5
+        }
+      ],
+      "codegen": {
+        "total": 67,
+        "reused": 0,
+        "generatedWithVerify": 63,
+        "firstVerifyOk": 2,
+        "finalOk": 11,
+        "tokensTotal": 695902,
+        "avgRepairRounds": 0.1791044776119403,
+        "finalFailed": 56
+      },
+      "casesWithCode": 63,
+      "scriptsValidated": 11,
+      "scriptFailureKinds": [
+        {
+          "kind": "none",
+          "count": 15
+        },
+        {
+          "kind": "environment",
+          "count": 51
+        },
+        {
+          "kind": "assertion",
+          "count": 1
+        }
+      ]
+    },
+    "wallSeconds": 1782.9
+  }
+]

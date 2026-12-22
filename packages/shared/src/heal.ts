@@ -74,7 +74,37 @@ export function classifyFailedCase(
     .filter(Boolean)
     .join("\n");
 
-  if (input.failureClass === "environment_issue" || ENVIRONMENT.some((re) => re.test(text))) {
+  // Verification diagnostics (script-verify harness) carry a deterministic
+  // failure family. Route assertion mismatches to the Healer (it can inspect
+  // the page and revise the case expectation/script), and environment failures
+  // to the environment owner, instead of blindly regenerating the script.
+  let diagnosticsKind: string | null = null;
+  if (input.failureCause) {
+    try {
+      const parsed = JSON.parse(input.failureCause) as { kind?: unknown };
+      if (typeof parsed?.kind === "string") diagnosticsKind = parsed.kind;
+    } catch {
+      diagnosticsKind = null;
+    }
+  }
+  if (diagnosticsKind === "environment") {
+    return {
+      classification: "environment_issue",
+      target: "environment",
+      reason: "实跑校验诊断为网络/环境瞬态失败，应先检查环境或重试，不进入脚本重写。",
+    };
+  }
+  if (diagnosticsKind === "assertion") {
+    return {
+      classification: "script_issue",
+      target: "healer",
+      reason:
+        "脚本已生成但实跑校验在断言步骤失败（预期与页面实际不一致）；交给 Healer 结合页面证据核对用例预期与脚本，而不是盲目重生成。",
+    };
+  }
+  if (
+    input.failureClass === "environment_issue" || ENVIRONMENT.some((re) => re.test(text))
+  ) {
     return {
       classification: "environment_issue",
       target: "environment",
@@ -91,6 +121,13 @@ export function classifyFailedCase(
       classification: "generation_error",
       target: "generator",
       reason: "脚本还没有成功生成或未通过生成期校验，应回 Generator 重新生成，不进入 Healer。",
+    };
+  }
+  if (input.failureClass === "script_error" && !/运行时|runtime/i.test(text)) {
+    return {
+      classification: "generation_error",
+      target: "generator",
+      reason: "脚本在生成/验证阶段被判定为脚本错误，回到 Generator 按失败证据重新生成。",
     };
   }
   if (input.scriptMode && SYNTAX.some((re) => re.test(text))) {

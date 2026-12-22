@@ -27,10 +27,10 @@ const refSchema = Type.Object({
   ]),
   value: Type.String({
     minLength: 1,
-    maxLength: 300,
+    maxLength: 1200,
     description: "URL、文件路径、元素角色/名称或 API 路径",
   }),
-  page: Type.Optional(Type.String({ maxLength: 120 })),
+  page: Type.Optional(Type.String({ maxLength: 400 })),
 });
 
 const factSchema = Type.Object({
@@ -38,8 +38,8 @@ const factSchema = Type.Object({
   grade: gradeSchema,
   claim: Type.String({
     minLength: 1,
-    maxLength: 400,
-    description: "精确事实（路由、按钮/字段精确文案、校验提示、业务规则）",
+    maxLength: 2000,
+    description: "精确事实（路由、按钮/字段精确文案、校验提示、业务规则，<=400 字符最佳）",
   }),
   refs: Type.Array(refSchema, {
     maxItems: 3,
@@ -65,8 +65,8 @@ const coverageSchema = Type.Object({
 
 const unverifiedSchema = Type.Object({
   id: Type.String({ description: "U1, U2, ..." }),
-  question: Type.String({ minLength: 1, maxLength: 300 }),
-  why: Type.String({ minLength: 1, maxLength: 200 }),
+  question: Type.String({ minLength: 1, maxLength: 1200 }),
+  why: Type.String({ minLength: 1, maxLength: 800 }),
   neededFrom: Type.Union([
     Type.Literal("user"),
     Type.Literal("planner_probe"),
@@ -90,7 +90,7 @@ const relationSchema = Type.Object({
 });
 
 const suggestedDataSchema = Type.Object({
-  prefix: Type.String({ minLength: 1, maxLength: 60 }),
+  prefix: Type.String({ minLength: 1, maxLength: 240 }),
   create: Type.Array(Type.String()),
   cleanup: Type.Array(Type.String()),
   destructive: Type.Array(Type.String()),
@@ -100,8 +100,8 @@ const saveBriefParams = Type.Object({
   v: Type.Optional(Type.Literal(1)),
   goal: Type.String({
     minLength: 1,
-    maxLength: 300,
-    description: "用户目标与本次探索范围（<=300 字符）",
+    maxLength: 1200,
+    description: "用户目标与本次探索范围（<=300 字符最佳）",
   }),
   scope: Type.Object({
     in: Type.Array(Type.String()),
@@ -124,8 +124,8 @@ export function createSaveEvidenceBriefTool(
     name: "save_evidence_brief",
     label: "Save Evidence Brief",
     description: [
-      "Save the structured Evidence Brief for this exploration round. Call it ONCE before your final summary.",
-      "The brief is a small JSON contract validated server-side (limit 6,000 chars, max 30 facts). On error, fix the listed fields and call it again.",
+      "Save the structured Evidence Brief for this exploration round. Call it after the main-area sweep, and optionally again before your final summary (later saves supersede earlier ones).",
+      "The brief is a small JSON contract validated server-side (limit 12,000 chars, max 30 facts). On error, fix the listed fields and call it again.",
       "Required: v=1, goal, scope{in,out}, coverage[{area,status:covered|partial|missing,refs}], facts[{id:F1,grade:verified|code_inferred|unverified,claim,refs[{kind,value,page?}]}].",
       "Use verified for facts observed this round, code_inferred for repository-only inferences (no UI literal claims), unverified for guesses. verified/code_inferred facts need ≥1 ref. Coverage 'covered' needs ≥1 fact id.",
       "Optional: unverified[{id:U1,question,why,neededFrom:user|planner_probe|env}], suggestedRelations[{resource,mutates?,dependsOn?,isolationScope?,orderIndex?,reason}], suggestedData{prefix,create,cleanup,destructive}.",
@@ -165,7 +165,7 @@ export function createSaveEvidenceBriefTool(
               errors: result.errors,
               warnings: result.warnings,
               stats: result.stats,
-              hint: "Fix only the listed fields and call save_evidence_brief again. Keep claims <=400 chars and the whole JSON <=6000 chars; reduce facts if over budget.",
+              hint: "Fix only the listed fields and call save_evidence_brief again. Keep claims <=400 chars and the whole JSON <=12000 chars; reduce facts if over budget.",
             }),
             { errors: result.errors },
           );

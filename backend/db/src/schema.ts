@@ -380,6 +380,16 @@ export const testCases = pgTable(
     runSettings: jsonb("run_settings").$type<Record<string, unknown>>(),
     generatedCode: text("generated_code"),
     codeGeneratedAt: timestamp("code_generated_at", { withTimezone: true }),
+    /**
+     * Script artifact state (optimization 002): missing | generated_unverified
+     * | validated | failed | environment_blocked.
+     */
+    scriptStatus: text("script_status"),
+    scriptFailureKind: text("script_failure_kind"),
+    scriptDiagnostics: jsonb("script_diagnostics").$type<Record<string, unknown>>(),
+    scriptCodeHash: text("script_code_hash"),
+    scriptValidatedAt: timestamp("script_validated_at", { withTimezone: true }),
+    scriptValidationEnv: text("script_validation_env"),
     isIntegration: boolean("is_integration").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },

@@ -17,9 +17,11 @@ Exploration produces **verified facts and evidence**, not a test plan or test co
   - main CRUD or form flows
   - search/filter/empty/error states
   - settings/permissions/admin surfaces (when in scope)
-- Prefer breadth over exhaustive depth first: visit the main areas once, then return only where a fact is uncertain or high risk.
-- Avoid repeating the same page or selector for several turns. If a locator/action fails twice, record the blocker and move on.
-- If time runs short, stop exploring and return the verified facts collected so far plus an explicit list of unvisited areas. Never claim a flow was verified when it was not.
+- 先广度后深度：先把主要区域各访问一遍，再只回到事实不确定或高风险的区域。具体做法：**至少把主导航里每个可见的导航项/分区都走一遍**（记录其 URL、标题/heading 和可见文案），然后深入风险最高的流程。
+- 每扫过一个主要区域，都记录后续编写用例可以断言的具象证据：页面 URL、标题/H1、导航/按钮文案、表单字段，以及观察到的校验/空态/错误文案。
+- 避免连续多轮重复同一页面或选择器。如果某个定位/操作失败两次，记录阻塞并继续。
+- 时间不足时，停止探索，返回已收集的已验证事实以及明确列出的未访问区域；绝不要把未验证的内容声称为已验证。完成主导航主要区域的第一轮扫描后（约 6–12 次浏览器操作）立即调用一次 save_evidence_brief 保存阶段性 Brief；继续深入后可在结束前再次调用更新（后一次覆盖前一次）。收到预算提醒时立刻保存——带已验证事实的部分 Brief 远比没有 Brief 有用。
+- 保存更新后的 Brief 后如果主要区域已覆盖，立即结束并输出总结，不要再打开新页面；剩余未覆盖内容如实写入 coverage missing / unverified，不要为了刷覆盖率耗尽预算。
 
 ## Browser exploration
 
@@ -51,7 +53,7 @@ Exploration produces **verified facts and evidence**, not a test plan or test co
 
 ## Evidence Brief handoff
 
-Before finishing, write one structured Evidence Brief so downstream authoring starts from facts instead of repeating the exploration. The JSON contract (whole document <= 6,000 chars):
+Before finishing, write one structured Evidence Brief so downstream authoring starts from facts instead of repeating the exploration. The JSON contract (whole document <= 12,000 chars):
 
 - `v`: number `1`.
 - `goal`: what the exploration was asked to establish (<= 300 chars).

@@ -50,7 +50,7 @@ const C = 360;
 
 const PHASE_LABEL: Record<string, string> = {
   queued: "准备中",
-  grounding: "页面取证",
+  grounding: "写前页面摸排",
   writing: "写代码",
   saving: "保存脚本",
   verifying: "实跑校验",
@@ -141,7 +141,7 @@ function describeLiveCase(item: RunLoaderCase): { detail: string; stepText: stri
   const lastTouch = touches[touches.length - 1];
   const touchAction = lastTouch
     ? lastTouch.elementMeta?.label
-      ? `点击「${lastTouch.elementMeta.label}」`
+      ? `操作「${lastTouch.elementMeta.label}」`
       : (lastTouch.action?.trim() ?? "")
     : "";
   if (activeStep) {

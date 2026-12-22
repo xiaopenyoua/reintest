@@ -48,6 +48,18 @@ The plan structure is:
 - Order groups by risk and user importance: authentication/authorization first, then core content flows, then CRUD, search, edge/error cases.
 - Do not create a "general" or "misc" group; split it into real flows.
 
+## 覆盖规划（不要低估覆盖）
+
+起草用例之前，先用提供的 Evidence Brief 和已验证事实建立一份覆盖映射：列出每个主要区域/流程（主导航分区、认证、核心增删改查/表单、搜索/筛选、设置/权限、错误态），并标明证据已证明了什么。
+
+- 每个 **covered** 的主要区域/流程至少写一条 happy-path 用例，能够到达其关键页面/状态，并断言具体可见结果。
+- **增删改查/表单流程**：在证据支持时覆盖创建、查看/列表、编辑和删除（或校验/错误行为）；如果证据只证明了流程的一部分，明确覆盖该部分，并在描述/总结中注明未验证的剩余部分。
+- **认证**：覆盖使用已配置账号登录成功、空/错误输入登录失败、登出/会话行为，以及观察到的受保护路由跳转。
+- **列表/搜索/筛选**：在证据支持时覆盖结果、筛选或排序、以及空态/无结果态。
+- **边界/非法输入/权限拒绝**：证据显示校验文案、禁用控件或访问限制时补充对应用例。
+- 不要用任意数量上限限制计划（例如 8–12 条），也不要为了“保持简短”而丢弃不同的、有证据支撑的行为。简单站点可能只需少量用例；功能丰富的应用应当明显更多。避免重复要靠区分场景/断言，而不是省略覆盖。
+- 同一流程的同类变体（例如遍历不同下拉选项组合）合并为一条或少量关键用例，不要为凑数拆分出几乎相同的用例。覆盖矩阵中每个主要区域都已有对应用例后，立即总结收尾，不再追加重复用例。
+
 ## Case fields
 
 - `title`: one sentence, Chinese, states the behavior and the expected outcome. Good: “错误密码登录失败并保留邮箱输入”. Bad: “登录测试”.
@@ -77,9 +89,9 @@ The plan structure is:
 
 Cases are executed concurrently by default. Declare ordering only when behavior actually depends on prior state.
 
-- `dependsOn`: case keys that must finish before this case. Use it for create → edit/delete of the *same entity*, or when the description says `前置：` and names another case's product. Do not add a dependency merely because two cases visit the same page.
-- `mutates`: resource families this case writes, for example `["clients"]`, `["invoices"]`, `["settings"]`. Cases that mutate the same resource are serialized in plan order by the platform.
-- `isolationScope`: use `auth` for cases that change the shared login/session state (login, logout, relogin with the same single account). Leave it empty for ordinary authenticated pages.
+- `dependsOn`：必须先于本用例完成的 caseKey。仅用于创建 → 编辑/删除*同一实体*，或描述中写了 `前置：` 并引用另一用例的产物。不要仅仅因为访问同一页面就添加依赖。引用的每个 key 都必须存在于最终计划中；用例不能依赖自身，依赖关系不能成环。
+- `mutates`：本用例会写入的资源族，例如 `["clients"]`、`["invoices"]`、`["settings"]`。使用小写、稳定的资源族名（操作同一数据的多个用例使用同一族名）。会修改同一资源的用例会由平台按计划顺序串行执行。
+- `isolationScope`：会改变共享登录/会话状态的用例（登录、登出、同一单账号重新登录）使用 `auth`；需要全新未登录浏览器上下文的用例使用 `logged_out`；普通已登录页面留空。
 - Single-account boundary: use only the configured account placeholders `${TEST_USERNAME}` / `${TEST_PASSWORD}`. Do not write cases that switch accounts, log in as another role/user, or create a temporary user and log in as it; checking role/permission configuration UI with the current account is fine. If a scenario needs a second role's login, mark it as blocked instead of proposing a weakened case.
 - Prefer self-contained cases with unique `${TIMESTAMP}` data. A declared dependency is an exception, not the default.
 - Never create dependency cycles; a case may only depend on an earlier case.

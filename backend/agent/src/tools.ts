@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, ne } from "drizzle-orm";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
   classifyMissingInfo,
@@ -1212,16 +1212,18 @@ async function loadActiveCases(projectId: string) {
   if (!plan.activeVersion) {
     return { plan, version: null, cases: [] as Array<typeof testCases.$inferSelect> };
   }
+  // Prefer the latest non-archived version (applied or pending proposal) so
+  // planners/healers see cases already proposed in this session.
   const [version] = await db
     .select()
     .from(planVersions)
     .where(
       and(
         eq(planVersions.planId, plan.id),
-        eq(planVersions.version, plan.activeVersion),
-        eq(planVersions.status, "applied"),
+        inArray(planVersions.status, ["applied", "proposed"]),
       ),
     )
+    .orderBy(desc(planVersions.version))
     .limit(1);
   if (!version) return { plan, version: null, cases: [] as Array<typeof testCases.$inferSelect> };
   const cases = await db
@@ -1611,19 +1613,20 @@ async function submitCaseProposal(input: {
       .limit(1);
     const version = (latest?.version ?? 0) + 1;
 
-    const [active] = plan.activeVersion
-      ? await tx
-          .select()
-          .from(planVersions)
-          .where(
-            and(
-              eq(planVersions.planId, plan.id),
-              eq(planVersions.version, plan.activeVersion),
-              eq(planVersions.status, "applied"),
-            ),
-          )
-          .limit(1)
-      : [];
+    // Merge with the latest pending proposal (001): a Planner may submit
+    // several create_test_cases calls in one session; later calls must build
+    // on the earlier proposal instead of silently replacing its cases.
+    const [active] = await tx
+      .select()
+      .from(planVersions)
+      .where(
+        and(
+          eq(planVersions.planId, plan.id),
+          inArray(planVersions.status, ["applied", "proposed"]),
+        ),
+      )
+      .orderBy(desc(planVersions.version))
+      .limit(1);
     const activeCases = active
       ? await tx
           .select()
@@ -1696,6 +1699,13 @@ async function submitCaseProposal(input: {
     };
 
     let changedItems: ProposedCaseItem[];
+    const nextOrderBase =
+      activeCases.reduce((max, row) => {
+        const value = Number(
+          ((row.runSettings ?? {}) as Record<string, unknown>).orderIndex,
+        );
+        return Number.isFinite(value) ? Math.max(max, value) : max;
+      }, -1) + 1;
     if (input.mode === "create") {
       const usedKeys = new Set(activeCases.map((row) => row.caseKey));
       changedItems = (input.createCases ?? []).map((item, index) => {
@@ -1737,7 +1747,7 @@ async function submitCaseProposal(input: {
           dependsOn: item.dependsOn ?? [],
           mutates: item.mutates ?? [],
           isolationScope: item.isolationScope ?? null,
-          orderIndex: activeCases.length + index,
+          orderIndex: nextOrderBase + index,
           preserveCode: false,
           preservedCode: null,
           preservedCodeAt: null,
@@ -1907,6 +1917,98 @@ async function submitCaseProposal(input: {
     }
     boundaryWarnings = collectedBoundaryWarnings;
 
+    // 001 relation contract: normalize and validate relation metadata before a
+    // proposal is created (no self-dependency, no dangling refs, no cycles,
+    // normalized resource names / isolation scopes).
+    const normalizedScope = (value: string | null): string | null => {
+      const raw = (value ?? "").trim().toLowerCase();
+      if (!raw || raw === "none" || raw === "null") return null;
+      if (["auth", "session", "authentication", "login"].includes(raw)) return "auth";
+      if (["fresh", "logged_out", "logged-out", "anonymous", "loggedout"].includes(raw)) {
+        return "logged_out";
+      }
+      if (["shared-data", "shared_data", "shared"].includes(raw)) return "shared-data";
+      return raw;
+    };
+    const normalizedResources = (values: string[]): string[] =>
+      [...new Set(values.map((value) => value.trim().toLowerCase()).filter(Boolean))];
+    for (const item of changedItems) {
+      item.mutates = normalizedResources(item.mutates ?? []);
+      item.isolationScope = normalizedScope(item.isolationScope ?? null);
+      item.dependsOn = [...new Set((item.dependsOn ?? []).map((key) => key.trim()).filter(Boolean))];
+      if (item.dependsOn.includes(item.caseKey)) {
+        throw new Error(
+          `用例 ${item.caseKey} 的 dependsOn 不能引用自身。请修正关系字段后重试。`,
+        );
+      }
+      for (const dep of item.dependsOn) {
+        if (!existingByKey.has(dep) && !changedItems.some((other) => other.caseKey === dep)) {
+          throw new Error(
+            `用例 ${item.caseKey} 的 dependsOn 引用了不存在的用例 ${dep}。请只引用当前计划内的 caseKey。`,
+          );
+        }
+      }
+    }
+    const relationByKey = new Map<
+      string,
+      { caseKey: string; dependsOn: string[] }
+    >();
+    for (const item of changedItems) {
+      relationByKey.set(item.caseKey, {
+        caseKey: item.caseKey,
+        dependsOn: item.dependsOn,
+      });
+    }
+    for (const row of activeCases) {
+      if (changedItems.some((item) => item.caseKey === row.caseKey)) continue;
+      const settings = (row.runSettings ?? {}) as Record<string, unknown>;
+      relationByKey.set(row.caseKey, {
+        caseKey: row.caseKey,
+        dependsOn: Array.isArray(settings.dependsOn)
+          ? settings.dependsOn.map(String)
+          : [],
+      });
+    }
+    for (const entry of relationByKey.values()) {
+      for (const dep of entry.dependsOn) {
+        if (!relationByKey.has(dep)) {
+          throw new Error(
+            `用例 ${entry.caseKey} 的 dependsOn 引用了不存在的用例 ${dep}。`,
+          );
+        }
+      }
+    }
+    // Cycle check (Kahn): every plan must be a DAG.
+    {
+      const indegree = new Map<string, number>();
+      const edges = new Map<string, string[]>();
+      for (const entry of relationByKey.values()) indegree.set(entry.caseKey, 0);
+      for (const entry of relationByKey.values()) {
+        for (const dep of entry.dependsOn) {
+          edges.set(dep, [...(edges.get(dep) ?? []), entry.caseKey]);
+          indegree.set(entry.caseKey, (indegree.get(entry.caseKey) ?? 0) + 1);
+        }
+      }
+      const queue = [...indegree.entries()]
+        .filter(([, count]) => count === 0)
+        .map(([key]) => key);
+      let visited = 0;
+      while (queue.length) {
+        const key = queue.shift()!;
+        visited += 1;
+        for (const target of edges.get(key) ?? []) {
+          const next = (indegree.get(target) ?? 1) - 1;
+          indegree.set(target, next);
+          if (next === 0) queue.push(target);
+        }
+      }
+      if (visited !== relationByKey.size) {
+        throw new Error(
+          "dependsOn 关系形成了循环依赖；请移除构成环的依赖（用例只能依赖更早的用例）。",
+        );
+      }
+    }
+
     const changedKeys = new Set(changedItems.map((item) => item.caseKey));
     const preservedCases = activeCases
       .filter((row) => !changedKeys.has(row.caseKey))
@@ -1970,6 +2072,18 @@ async function submitCaseProposal(input: {
       })
       .returning();
     if (!created) throw new Error("failed to create plan version");
+    // A new proposal supersedes earlier pending proposals (their cases were
+    // merged into this version above), keeping one review card per session.
+    await tx
+      .update(planVersions)
+      .set({ status: "archived" })
+      .where(
+        and(
+          eq(planVersions.planId, plan.id),
+          eq(planVersions.status, "proposed"),
+          ne(planVersions.id, created.id),
+        ),
+      );
 
     const priorVersions = await tx
       .select({ id: planVersions.id })

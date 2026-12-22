@@ -35,6 +35,13 @@ TEST_PASSWORD = os.getenv("TEST_PASSWORD")
 STORAGE_STATE = os.getenv("STORAGE_STATE")
 
 
+def page_url(path: str = "") -> str:
+    raw = BASE_URL or ""
+    if not path:
+        return raw if raw.endswith("/") else raw + "/"
+    return raw.rstrip("/") + "/" + path.lstrip("/")
+
+
 async def run_test() -> None:
     pw = None
     browser = None
@@ -95,7 +102,7 @@ Before each step:
 
 Do not skip, merge, or reorder plan steps. If a step cannot be implemented, raise a clear error in the script or keep the step failing; do not silently drop it.
 
-The initial `page.goto(BASE_URL, ...)` must live inside the first action step's anchor segment. Do not add an unanchored navigation before step `0`; if the first plan step assumes the page is already open, put the navigation immediately after that step's anchor.
+The initial `page.goto(page_url(), ...)` must live inside the first action step's anchor segment. Do not add an unanchored navigation before step `0`; if the first plan step assumes the page is already open, put the navigation immediately after that step's anchor.
 
 ## Action pattern
 
@@ -120,29 +127,31 @@ await elem.fill("QA Client 20261210")
 For navigation:
 
 ```python
-await page.goto(BASE_URL, wait_until="domcontentloaded")
+await page.goto(page_url(), wait_until="domcontentloaded")
 try:
     await page.wait_for_load_state("domcontentloaded", timeout=5_000)
 except Exception:
     pass
 ```
 
-For a login step when the runner may supply `STORAGE_STATE`, keep one anchor and branch on the environment:
+For a login step when the runner may supply `STORAGE_STATE`, keep one anchor and branch on the environment. Use `LOGIN_URL` or `page_url("/login")` with stable CSS field selectors (do not use bilingual alternation regexes):
 
 ```python
 # -> Log in with the test account (skip when the runner already supplied a session).
 # @@ts-step {"i":0,"type":"action","action":"navigate","selector":"get_by_label('Email') / get_by_label('Password')","desc":"Log in","input":null}
 if STORAGE_STATE:
-    await page.goto(BASE_URL, wait_until="domcontentloaded")
+    await page.goto(page_url(), wait_until="domcontentloaded")
 else:
-    await page.goto(f"{BASE_URL}/login", wait_until="domcontentloaded")
-    email = page.get_by_label("Email")
+    await page.goto(os.getenv("LOGIN_URL") or page_url("/login"), wait_until="domcontentloaded")
+    email = page.locator(
+        'input[type="email"], input[name="email"], input[name="username"], #email, #username'
+    ).first
     await email.wait_for(state="visible", timeout=10_000)
     await email.fill(TEST_USERNAME)
-    password = page.get_by_label("Password")
+    password = page.locator('input[type="password"]').first
     await password.wait_for(state="visible", timeout=10_000)
     await password.fill(TEST_PASSWORD)
-    await page.get_by_role("button", name="Login", exact=True).click(timeout=10_000)
+    await page.locator('button[type="submit"], input[type="submit"]').first.click(timeout=10_000)
 ```
 
 If the same target is used more than once and a semantic locator is ambiguous, use `.first` / `.nth(n)` only when the page evidence proves the order. Prefer `get_by_role(..., exact=True)` or a narrower accessible name over positional locators.
@@ -163,8 +172,8 @@ Use `.first` / `.last` / `.nth(n)` only when the page evidence proves that multi
 
 Additional rules:
 
-- **Use the page's actual language.** If the page is English, write `Log In`, `Email`, `Password`; do not translate selectors into Chinese because the plan is Chinese. If both languages are possible, use `re.compile(r"Log ?In|登录", re.I)`.
-- **Copy observed labels exactly.** If evidence shows `Email`, use `Email`; never expand it to `Email Address`. If a label was not observed, use a short root-word regex such as `re.compile(r"Email", re.I)`.
+- **Use the page's actual language.** Copy the exact observed literal from live reconnaissance with `exact=True` (English page → `Log In`, `Email`, `Password`; Chinese page → `登录`, `邮箱`, `密码`). Do not translate and do not use bilingual alternation regexes like `re.compile(r"Log ?In|登录", re.I)` — they trigger strict-mode duplicates and are rejected by static validation.
+- **Copy observed labels exactly.** If evidence shows `Email`, use `Email`; never expand it to `Email Address`. If a label was not observed, do not invent one; use another observed locator or fail loudly.
 - Dynamic text (dates, ids, counts) must use `re.compile(...)` or a placeholder, not an exact literal.
 - Do not assert implementation details (CSS classes, internal ids, DOM depth) instead of visible behavior.
 - Never use absolute DOM paths as the primary locator.
@@ -180,7 +189,7 @@ Put assertions inline at the plan step position, not all at the end:
 # -> A success message says the client was archived and the client shows an archived status.
 # @@ts-step {"i":2,"type":"assertion","action":"expect_visible","selector":"get_by_text('Successfully archived')","desc":"A success message says the client was archived","input":null}
 await expect(
-    page.get_by_text(re.compile(r"Successfully archived|归档成功", re.I))
+    page.get_by_text("Successfully archived", exact=True)
 ).to_be_visible(timeout=15_000)
 
 await expect(
@@ -197,9 +206,23 @@ Rules:
 - Do **not** use `page.wait_for_timeout(...)`, `networkidle`, `time.sleep(...)`, or a trailing `asyncio.sleep(...)` as a substitute for an assertion.
 - Do not weaken an assertion to make a broken product pass. If the expected behavior is genuinely absent, keep the failing assertion.
 
+## 写前真实页面证据（必读，中文规则）
+
+1. **先摸底再写脚本**：每个定位器与断言必须能在写前页面摸排报告的 `ELEMENTS` / `ARIA` / `ASSERTIONS` 中找到真实观察依据。禁止凭用例的自然语言文案翻译或猜测标签、角色、占位符；报告里没有的元素不能凭空写定位器。
+2. **BASE_URL 必须原样保留**：`BASE_URL` 来自环境配置，可能包含子路径或尾斜杠（如 `http://host/reinplan/`、`https://sandbox.moodledemo.net/`）。统一使用 `page_url()`（无参数返回保留配置尾斜杠的根地址；有参数时用 `BASE_URL.rstrip("/") + "/" + path.lstrip("/")`）。禁止使用 `BASE_URL + "path"` / `f"{BASE_URL}path"` 等假设没有尾斜杠的写法；初始化根入口直接用 `page.goto(page_url())` 或在已登录会话下进入 `page_url()`。
+3. **页面语言一致**：浏览器 locale 统一为环境配置（默认 `zh-CN`）；页面实际显示英文就用英文标签，显示中文就用中文标签，不确定时使用从观察到的变体组成的短正则，不要自行翻译。
+4. **元素冲突处理**：摸排报告显示同一 role/name 匹配多个元素时，按报告中的作用域/容器/行限定定位器，禁止用 `.first` 掩盖严格模式冲突。存在包含关系的字段（如 `Password` 与 `Confirm Password`）必须使用精确匹配 `exact=True`，不要用 `Password|密码` 之类的子串正则同时命中两个字段。
+5. **输入值断言**：检查预填值/输入结果用 `to_have_value(...)`；`to_have_attribute(...)` 只用于 placeholder/name/type/href 等 HTML 属性，不要把 value 当属性断言。
+6. **找不到目标元素**：不要静默跳过或用弱化断言掩饰；按报告中的 blocked 原因明确失败并给出可读错误，保留原计划的测试目标与断言强度。
+7. **带斜杠的名称**：页面文案含 `/`（如 `11 /2018`）时，`name=re.compile(...)` 中的未转义 `/` 会破坏 Playwright 选择器；改用观察到的精确字符串 + `exact=True`，或先定位行/单元格再检查文本。禁止 `locator('row[name=/.../]')` 这类 CSS 正则属性选择器。
+8. **禁止多语言/多候选 alternation 正则定位**：`get_by_role/get_by_label/get_by_text/get_by_placeholder` 的 name 不要使用 `Name|名称`、`Description|描述`、`Log ?Out|登出` 这类 `a|b` 正则——按摸排报告当前页面的实际语言使用精确字符串 + `exact=True`，否则严格模式容易命中多个元素。
+9. **重复标题/实体名消歧**：实体名可能同时出现在侧栏、列表、面包屑和主内容时，将定位器限定到 `main`/主内容容器或行内作用域，避免全页 `heading`/`text` 命中多元素；按 ARIA 真实角色定位（如 `img "Admin"` 不是 link）。
+10. **页面标题**：`to_have_title` 的期望应覆盖页面真实完整标题（常见 `实体名 | 站点名`），不要只写实体名片段。
+11. **证据缺失不编造控件**：步骤提到的控件未出现在摸排报告中时，使用报告里真实存在的替代控件完成同一行为，或抛出清晰的 RuntimeError 说明证据缺失，禁止凭步骤文字编造不存在的按钮/链接名称。
+
 ## Credentials and test data
 
-- `BASE_URL` — target environment URL. Default to the environment URL supplied with the plan, but read `os.getenv("BASE_URL", ...)`.
+- `BASE_URL` — target environment URL. Default to the environment URL supplied with the plan, but read `os.getenv("BASE_URL", ...)`; use `page_url(path)` for joins and `page_url()` for the root entry so a configured trailing slash/sub-path is preserved.
 - `TEST_USERNAME` / `TEST_PASSWORD` — only when the plan requires login. Never hard-code real credentials.
 - If the plan requires login but the credentials are absent, fail with a clear `RuntimeError` before interacting with the page. Never wrap the whole login flow in `if TEST_USERNAME and TEST_PASSWORD:` and silently continue unauthenticated.
 - **If `STORAGE_STATE` is set, the browser context is already authenticated.** Do not log in again. Implement login plan steps conditionally: when `STORAGE_STATE` is unset, open the login page and fill the credentials; when it is set, navigate straight to the authenticated entry page. A `/login` visit in an authenticated context usually redirects, so an unconditional login step will fail even though the app is healthy.

@@ -150,16 +150,6 @@ button:disabled { cursor: not-allowed; }
   background: radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.14), rgba(13, 13, 13, 0) 72%);
 }
 .case-sphere-wrap canvas { display: block; width: 100%; height: 100%; cursor: grab; }
-.case-sphere-legend {
-  position: absolute; left: 0; right: 0; bottom: 6px;
-  display: flex; justify-content: center; gap: 10px;
-  font-size: 10px; color: var(--sidebar-muted); pointer-events: none;
-}
-.case-sphere-legend span { display: inline-flex; align-items: center; gap: 4px; }
-.case-sphere-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-.case-sphere-dot--high { background: #fb7185; }
-.case-sphere-dot--medium { background: #fbbf24; }
-.case-sphere-dot--low { background: #38bdf8; }
 
 .sidebar-section-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -2593,6 +2583,19 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .test-case-player-host { margin-left: auto; flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.test-case-player-camera {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.12);
+  color: #15803d;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .test-case-player-stage {
   position: relative; display: flex; align-items: center; justify-content: center;
   background: var(--surface-2); min-height: 240px; max-height: 52vh; overflow: hidden;
@@ -2603,6 +2606,100 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
 }
 .test-case-player:fullscreen .test-case-player-image,
 .test-case-player:fullscreen .test-case-player-video { max-height: calc(100vh - 120px); }
+.test-case-player-media {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  max-height: 52vh;
+  line-height: 0;
+}
+.test-case-player:fullscreen .test-case-player-media { max-height: calc(100vh - 120px); }
+.test-case-player-media .test-case-player-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 52vh;
+  object-fit: contain;
+}
+.test-case-player:fullscreen .test-case-player-media .test-case-player-image {
+  max-height: calc(100vh - 120px);
+}
+.test-case-action-box {
+  position: absolute;
+  border: 2.5px solid #22c55e;
+  border-radius: 4px;
+  background: rgba(34, 197, 94, 0.16);
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22), 0 0 18px rgba(34, 197, 94, 0.5);
+  pointer-events: none;
+  z-index: 2;
+  animation: test-case-box-in 0.32s ease-out;
+}
+.test-case-action-box i {
+  position: absolute;
+  inset: -5px;
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  border-radius: 6px;
+}
+@keyframes test-case-box-in {
+  from { opacity: 0; transform: scale(1.12); }
+  to { opacity: 1; transform: scale(1); }
+}
+.test-case-action-box-label {
+  position: absolute;
+  transform: translateY(-118%);
+  max-width: 340px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #bbf7d0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 3;
+}
+.test-case-caption-action { color: #93c5fd; }
+.test-case-action-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border-weak);
+  background: var(--surface-2);
+}
+.test-case-action-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text-soft);
+  font-size: 10.5px;
+  padding: 2px 7px;
+}
+.test-case-action-chip.active {
+  border-color: var(--blue, #0062aa);
+  background: rgba(0, 98, 170, 0.08);
+  color: var(--text);
+}
+.test-case-action-chip.failed {
+  border-color: var(--red);
+  color: var(--red);
+}
+.test-case-action-chip-index { color: var(--muted); font-size: 9.5px; }
+.test-case-action-chip-op { color: var(--blue, #0062aa); font-weight: 600; }
+.test-case-action-chip-label {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.test-case-runlog-actual {
+  display: block; font-style: normal; font-size: 10px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .test-case-player-blank { padding: 60px 20px; color: var(--muted); font-size: 12px; }
 .test-case-player-wash { position: absolute; inset: 0; background: rgba(190, 18, 60, 0.16); pointer-events: none; }
 .test-case-player-caption {

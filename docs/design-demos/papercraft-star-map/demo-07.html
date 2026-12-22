@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Demo 07 · 星港灯塔 — Reintest 项目星图（纸艺）</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="./demo.css" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "./papercraft/three.module.js",
+    "papercraft/": "./papercraft/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="paper-ui">
+  <div class="tag tag-title">
+    <span class="star-mark"></span>
+    <div>
+      <div class="tag-h">项目星图</div>
+      <div class="tag-sub">PROJECT CONSTELLATION · STAR HARBOR LIGHTHOUSE</div>
+    </div>
+  </div>
+  <div class="tag tag-legend" id="legend"></div>
+  <div class="tag tag-foot"><span id="summary"></span></div>
+  <div class="tag tag-hint">拖拽环视 · 点击折起 · 纸船随波轻晃</div>
+</div>
+<script type="module" src="./world-07-star-harbor.js"></script>
+</body>
+</html>

@@ -59,6 +59,23 @@ export interface WriterCase {
   observed: WriterObserved | null;
 }
 
+export interface WriterDiagnostics {
+  kind?: string;
+  errorType?: string | null;
+  errorMessage?: string | null;
+  traceback?: string | null;
+  failedStepIndex?: number | null;
+  failedStepType?: string | null;
+  failedStepDesc?: string | null;
+  pageUrl?: string | null;
+  pageTitle?: string | null;
+  pageText?: string | null;
+  pageAria?: string | null;
+  elements?: unknown[];
+  consoleErrors?: string[];
+  failedRequests?: string[];
+}
+
 export interface WriterInput {
   item: WriterCase;
   /** Execution-plane generator agent soul (read-only context/environment). */
@@ -68,7 +85,11 @@ export interface WriterInput {
   environmentText?: string | null;
   /** Read-only project instructions (optional, capped in the prompt). */
   instructions?: string | null;
-  repair?: { code: string; failure: string };
+  repair?: { code: string; failure: string; diagnostics?: WriterDiagnostics };
+  /** Failure evidence carried over from a previous heal/verification round. */
+  priorFailure?: { failure: string; diagnostics?: WriterDiagnostics } | null;
+  /** Set when an old script exists but the case definition changed. */
+  incremental?: { code: string; note: string };
   model?: string | null;
   grounding?: string;
   /** Active project-context memory for this project. */
@@ -88,6 +109,7 @@ function validPython(code: string): { ok: boolean; error?: string } {
 function validateStructure(
   code: string,
   steps: WriterStep[],
+  grounding?: string,
 ): { ok: boolean; error?: string } {
   const forbidden: Array<[RegExp, string]> = [
     [/\bwait_for_timeout\s*\(/, "wait_for_timeout is forbidden"],
@@ -170,6 +192,50 @@ function validateStructure(
   // a stable selector. Raw XPath is rejected because it drifts.
   if (/xpath=|locator\(\s*["'`]\s*\/\//.test(code)) {
     return { ok: false, error: "raw XPath locator is forbidden" };
+  }
+  if (/\bget_by_test_id\s*\(/.test(code) && grounding && !/\btestid=/.test(grounding)) {
+    return {
+      ok: false,
+      error:
+        "get_by_test_id used but no data-testid/data-test-id (testid=...) was observed in live reconnaissance; use locator('[data-test=\"...\"]') for data-test attributes or use an observed role/name locator",
+    };
+  }
+  if (/locator\s*\(\s*["'`][^"'`]*\bname\s*=\s*\//.test(code)) {
+    return {
+      ok: false,
+      error:
+        "CSS locator name=/regex/ is invalid; use get_by_role(role, name=<observed exact text>, exact=True)",
+    };
+  }
+  if (/get_by_role\s*\(\s*re\.compile/.test(code)) {
+    return {
+      ok: false,
+      error:
+        "get_by_role first argument must be a role string such as 'search' or 'button', not re.compile(...)",
+    };
+  }
+  if (
+    /(?:get_by_label|get_by_text|get_by_placeholder)\s*\([^)\n]*re\.compile\([^)\n]*\/[^)\n]*\)/.test(
+      code,
+    )
+  ) {
+    return {
+      ok: false,
+      error:
+        "slash regex in get_by_label/get_by_text/get_by_placeholder breaks Playwright's selector engine; use the exact observed literal string with exact=True instead",
+    };
+  }
+  for (const match of code.matchAll(
+    /name\s*=\s*re\.compile\(\s*[rRuUbBfF]{0,2}(["'`])([\s\S]*?)\1/g,
+  )) {
+    const body = match[2] ?? "";
+    if (/(^|[^\\])\//.test(body)) {
+      return {
+        ok: false,
+        error:
+          "role/label name regex containing '/' breaks Playwright's selector engine; use the exact observed literal string with exact=True instead",
+      };
+    }
   }
   const semanticLocator =
     /(get_by_role|get_by_label|get_by_test_id|get_by_text|get_by_placeholder|locator\s*\()/;
@@ -264,6 +330,58 @@ function evidenceJsonWithin(
   });
 }
 
+function renderDiagnostics(diagnostics?: WriterDiagnostics): string {
+  if (!diagnostics) return "";
+  const lines: string[] = [];
+  if (diagnostics.errorType || diagnostics.errorMessage) {
+    lines.push(
+      `错误：${diagnostics.errorType ?? "Error"}: ${(diagnostics.errorMessage ?? "").slice(0, 900)}`,
+    );
+  }
+  if (diagnostics.failedStepIndex !== null && diagnostics.failedStepIndex !== undefined) {
+    lines.push(
+      `失败步骤：#${diagnostics.failedStepIndex}（${diagnostics.failedStepType ?? "step"}）${(diagnostics.failedStepDesc ?? "").slice(0, 300)}`,
+    );
+  }
+  if (diagnostics.pageUrl) {
+    lines.push(
+      `失败时页面：${diagnostics.pageUrl}${diagnostics.pageTitle ? ` · 标题=${diagnostics.pageTitle}` : ""}`,
+    );
+  }
+  if (diagnostics.pageText) {
+    lines.push(`失败时可见文本（节选）：\n${diagnostics.pageText.slice(0, 900)}`);
+  }
+  if (Array.isArray(diagnostics.elements) && diagnostics.elements.length) {
+    const elements = diagnostics.elements.slice(0, 30).map((entry) => {
+      const item = (entry ?? {}) as Record<string, unknown>;
+      const role = String(item.role || item.tag || "element");
+      const name = String(item.name || "").slice(0, 60);
+      const extra = [
+        item.type ? `type=${item.type}` : "",
+        item.placeholder ? `placeholder=${String(item.placeholder).slice(0, 40)}` : "",
+        item.testId ? `testid=${String(item.testId).slice(0, 40)}` : "",
+        item.href ? `href=${String(item.href).slice(0, 60)}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return `- ${role} "${name}"${extra ? ` (${extra})` : ""}`;
+    });
+    lines.push(`失败页面观察到的可交互元素：\n${elements.join("\n")}`);
+  }
+  if (diagnostics.pageAria) {
+    lines.push(
+      `失败时的 ARIA 快照（节选；标签/角色以此为准）：\n${diagnostics.pageAria.slice(0, 3500)}`,
+    );
+  }
+  if (diagnostics.consoleErrors?.length) {
+    lines.push(`控制台错误：\n${diagnostics.consoleErrors.slice(0, 6).join("\n")}`);
+  }
+  if (diagnostics.failedRequests?.length) {
+    lines.push(`失败请求：\n${diagnostics.failedRequests.slice(0, 6).join("\n")}`);
+  }
+  return lines.join("\n");
+}
+
 function buildPrompt(input: WriterInput, previousError?: string): string {
   const evidence = {
     caseKey: input.item.caseKey,
@@ -277,23 +395,64 @@ function buildPrompt(input: WriterInput, previousError?: string): string {
     },
   };
   const evidenceJson = evidenceJsonWithin(evidence);
-  const grounding = clipBlock(input.grounding, 12_000);
+  const grounding = clipBlock(input.grounding, 18_000);
   const environmentText = clipBlock(input.environmentText, 1_500);
   const instructions = clipBlock(input.instructions, 1_500);
   const projectMemory = clipBlock(input.projectMemory, 4_000);
+  const renderedDiagnostics = input.repair?.diagnostics
+    ? renderDiagnostics(input.repair.diagnostics)
+    : "";
   const repair = input.repair
     ? [
-        "## Repair pass",
-        "The previous script failed live verification against the real environment.",
-        "Failure output (trimmed):",
-        "```",
-        input.repair.failure.slice(-4000),
-        "```",
-        "Previous script:",
+        "## 修复轮次",
+        "上一版脚本已生成，但在真实环境实跑验证失败。",
+        renderedDiagnostics
+          ? [
+              "以下是从真实页面捕获的失败证据（权威依据——请据此修复定位器/断言，不要凭猜测）：",
+              "```",
+              renderedDiagnostics.slice(-6500),
+              "```",
+            ].join("\n")
+          : `失败输出（截断）：\n\`\`\`\n${input.repair.failure.slice(-4000)}\n\`\`\``,
+        "上一版脚本：",
         "```python",
         input.repair.code,
         "```",
-        "Fix the script so it passes verification without weakening the planned coverage. Prefer the observed element metadata and role/label locators with bilingual regex alternatives. Do not delete an assertion just to go green; replace an unobserved micro-label with the closest stable observable (URL, heading, role, or visible text) that proves the same behavior.",
+        [
+          "请修复脚本使其通过验证，且不得削弱原计划的覆盖。",
+          "本次修复规则：",
+          "- 只改导致本次失败的最小部分；保持所有 @@ts-step 锚点和步骤顺序不变。",
+          "- 如果错误是 strict mode violation（定位器匹配到 N 个元素），把定位器限定到观察到的容器/行/区域，或使用更精确的可访问名称；除非页面证据证明目标元素排第一，不要盲目加 .first。同一冲突定位器可能在脚本多处出现（fill、expect 等），必须全部替换为精确 role/name/label；如果失败信息里已经给出 `aka get_by_role(...)` 等精确建议，直接采用。",
+          "- 如果是输入框值/属性断言失败，核对是否误用 `to_have_attribute`：检查预填值或输入后 value 应使用 `to_have_value`；`to_have_attribute` 只检查 placeholder/name/type/href 等 HTML 属性。",
+          "- 如果是等待元素超时，从上面的失败页面 ARIA/元素列表中选择确实存在的定位器（正确角色、标签、占位符或 href），并确认流程能到达该页面。",
+          "- 如果断言失败是因为页面实际文本/URL 不同，改为断言观察到的、仍能证明同一行为的用户可见结果；绝不要为了变绿而删除断言。",
+          "- 如果失败页面是登录页而用例需要已登录页面，正确根据 STORAGE_STATE 分支（设置了 STORAGE_STATE 时不要再次登录）。",
+          "- 不要引入 wait_for_timeout/networkidle/sleep；使用可重试的 expect() 与定位器等待。",
+        ].join("\n"),
+        "",
+      ].join("\n")
+    : "";
+  const priorFailureBlock = input.priorFailure
+    ? [
+        "## 该用例此前的失败证据",
+        "这条用例之前失败过，请复用下面的证据并避免重复同样的错误：",
+        "```",
+        (
+          renderDiagnostics(input.priorFailure.diagnostics) ||
+          input.priorFailure.failure
+        ).slice(-5000),
+        "```",
+        "",
+      ].join("\n")
+    : "";
+  const incrementalBlock = input.incremental
+    ? [
+        "## 基于旧脚本增量更新",
+        input.incremental.note,
+        "旧脚本（请按当前计划步骤更新；保留可用的部分并对齐锚点）：",
+        "```python",
+        input.incremental.code.slice(0, 12_000),
+        "```",
         "",
       ].join("\n")
     : "";
@@ -304,27 +463,51 @@ function buildPrompt(input: WriterInput, previousError?: string): string {
     "Use playwright.async_api with `async def run_test() -> None:` and `asyncio.run(run_test())` at the end.",
     "Include the full browser lifecycle shell with try/finally closing context, browser and playwright.",
     "Put the initial page.goto inside the first action step anchor; do not navigate before step 0.",
-    "If login is required, use TEST_USERNAME/TEST_PASSWORD and BASE_URL from env. If STORAGE_STATE is set the context is already logged in: branch so credentials are only filled when STORAGE_STATE is unset.",
+    "If login is required, use TEST_USERNAME/TEST_PASSWORD and page_url() from env. If STORAGE_STATE is set the context is already logged in: branch so credentials are only filled when STORAGE_STATE is unset.",
     "Every plan step gets exactly one `# @@ts-step {json}` anchor with {i,type,action,selector,desc,input}. Indices are zero-based and contiguous. Credential values in metadata must be the literal names TEST_USERNAME/TEST_PASSWORD, never real secrets.",
     "",
     "## Reliability rules (critical)",
-    "- Observed elementMeta is authoritative: prefer get_by_role(role, name=...) with a short regex, then get_by_label, then get_by_test_id, then a stable CSS selector from evidence.",
-    "- Use the page's actual language. If evidence shows Chinese labels, write Chinese or a bilingual regex like re.compile(r'Log ?In|登录', re.I). Never invent a translated label.",
-    "- If evidence lacks a label, use a short root-word regex, never a long guessed phrase.",
+    "- 写任何定位器之前，必须先在上面的“写前页面摸排报告（LIVE PAGE RECONNAISSANCE）”中确认目标元素真实存在；只允许使用报告中观察到的 role/name/label/placeholder/testid/href 与真实文案。禁止凭用例文字猜测或翻译标签；如果报告里找不到目标元素，宁可让脚本明确失败并说明缺失，也不要编造定位器。",
+    "- Observed elementMeta and live reconnaissance are authoritative: prefer get_by_role(role, name=...) with a short regex, then get_by_label, then get_by_test_id, then a stable CSS selector from evidence.",
+    "- Use the page's actual language. Copy the exact observed literal from live reconnaissance (e.g. Chinese `登录` or English `Log In`) with exact=True. Never translate and never use bilingual alternation regexes like `Log ?In|登录`; they cause strict-mode duplicates and are rejected by static validation. Login branch labels follow the same rule using the login page's observed language.",
+    "- 登录分支（ST未登录时）不要用未观察到的双语正则猜标签：使用环境变量 LOGIN_URL（或 page_url('/login')）打开登录页，并用稳定的 CSS 选择器定位登录字段：`page.locator('input[type=\"email\"], input[name=\"email\"], input[name=\"username\"], #email, #username').first`、`page.locator('input[type=\"password\"]').first`、`page.locator('button[type=\"submit\"], input[type=\"submit\"]').first`；如果摸排报告明确观察到了登录页的精确 label 文案，也可以用精确文案 + exact=True，但禁止 `Email|邮箱`、`Password|密码` 这类 alternation 正则。",
+    "- If evidence lacks a label, do not guess a long phrase; prefer an exact observed element or fail with a clear error.",
     "- Never assert that a hidden native checkbox is visible. Use to_be_attached/toBeChecked or check(force=True).",
     "- For account/user menus, click the visible trigger by role, then click the menu link by role/href; wait for the menu item before clicking.",
     "- Assert the core user-visible outcome (URL, title, heading, primary text, row state), not every decorative control named in the plan step. If a step lists several labels and evidence only proves some, assert the observed ones and the behavioral outcome.",
     "- Do not use wait_for_timeout, networkidle, time.sleep, asyncio.sleep, sync_api, pytest, TODO, or .or_(). Use retrying expect() with 15s timeouts.",
     "- Use exactly one semantic locator per action; alternation is allowed only for genuine language variants or dynamic text.",
+    "- 如果页面证据显示同一 role/name 出现多次（例如页头和侧边栏都有 Search 按钮），把定位器限定到容器/区域，或使用更精确的可访问名称，不要用会匹配多个元素的裸 role+name。",
+    "- 表单字段必须精确：如果页面同时存在 `Password` 与 `Confirm Password`、`Name` 与 `Company Name` 这类包含关系的字段，必须使用 `exact=True` 的精确名称（优先 `get_by_role('textbox', name='Password', exact=True)` 或 `get_by_label('Password', exact=True)`），禁止使用 `Password|密码`、`Name|名称`、`Description|描述` 这类子串/多语言 alternation 正则（会被静态校验拒绝），否则严格模式会同时命中多个字段；页面摸排报告显示当前页面固定为单一语言，直接使用观察到的精确字符串。",
+    "- 同名元素消歧：当实体名称/标题可能同时出现在侧栏最近草稿、列表项、面包屑和主内容 heading 中时，必须把定位器限定到主内容区域（例如 `page.locator('main').get_by_role('heading', name=..., exact=True)` 或包含唯一结构的容器），或先定位行再断言行内文本；不要裸用全页 `get_by_role('heading', name=实体名)` / `get_by_text(...)`，否则 strict mode 会命中 2+ 个元素。",
+    "- 以 ARIA 中的真实角色为准：ARIA 显示 `img \"Admin\"` + `text: Admin` 时，Admin 不是 link/button，不能写 `get_by_role('link', name='Admin')`；菜单项在下拉菜单里时要先点击菜单触发按钮再定位菜单项。",
+    "- 页面标题断言：`to_have_title` 需匹配页面真实完整标题（常见为 `实体名 | 站点名`）；不要只写实体名部分。如果摸排报告中页面标题只是通用应用名（例如始终为 `Invoice Ninja`），不要按计划臆测 `New Client` / `New Invoice` 标题，改为断言证据中观察到的 URL 路由、heading、表单字段或按钮；计划中的断言与摸排证据冲突时，只能用证据中真实观察到的结果证明同一测试目标，无法证明时抛出清晰的 RuntimeError 说明冲突，禁止编造未观察的标题/数量/URL。",
+    "- 如果用例步骤点名的控件（如 \"Source code\"、\"Inherit defaults\"、某角色链接）在写前页面摸排报告的 ELEMENTS/ARIA 中不存在：禁止凭步骤文字编造该控件定位器；应使用报告中真实存在且能完成同一目标的控件，或在脚本对应步骤抛出清晰的 `RuntimeError(\"页面未观察到控件：<名称>\")` 说明证据缺失。",
+    "- 检查输入框预填值/输入结果使用 `to_have_value(...)`（或 `input_value()`）；`to_have_attribute(...)` 检查的是 HTML 属性（如 placeholder/name/type/href），不要把输入框的 value 当成属性去断言。",
+    "- 如果页面观察到的名称/文案包含斜杠 `/`（例如日期 `11 /2018`、URL 文案、面包屑），不要在 `get_by_role/get_by_label/get_by_text` 的 `name=re.compile(...)` 里包含未转义的 `/`（Playwright 内部选择器会解析失败并抛 InvalidSelectorError）；直接使用观察到的精确字符串，例如 `get_by_role('row', name='Expiration 11 /2018', exact=True)` 或先定位行/单元格再断言其文本。",
+    "- 禁止写 `locator('row[name=/regex/]')` 这类 CSS 正则属性选择器；按行/单元格/按钮的可访问名称匹配使用 `get_by_role('row', name=..., exact=True)`。",
+    "- 测试 ID 规则：只有摸排报告明确显示 `testid=...`（即 data-testid/data-test-id）时才能用 `get_by_test_id(...)`；如果报告显示的是 `data-test=...`，必须使用 `page.locator('[data-test=\"...\"]')` 或先 `page.selectors.set_test_id_attribute('data-test')`（不要凭空假设 data-test 可被 get_by_test_id 识别）。",
     "- A failing required assertion must stay failing; never weaken it to hide a product defect.",
+    "- URL 规则（关键）：BASE_URL 是环境配置的原始入口地址，可能带子路径或尾斜杠（例如 http://.../reinplan/ 或 https://sandbox.moodledemo.net/）。绝不能假设它没有尾斜杠；访问子路径时用 `page_url('/clients')`（实现为 BASE_URL.rstrip('/') + '/clients'），访问根入口时用 `page_url()`（保留配置的尾斜杠，无尾斜杠时补 '/'）。禁止直接写 `BASE_URL + 'path'` 或 `f'{BASE_URL}path'` 这种依赖尾斜杠的拼接。示例：",
+    "```python",
+    "BASE_URL = os.getenv(\"BASE_URL\", \"\")",
+    "def page_url(path: str = \"\") -> str:",
+    "    raw = BASE_URL or \"\"",
+    "    if not path:",
+    "        return raw if raw.endswith(\"/\") else raw + \"/\"",
+    "    return raw.rstrip(\"/\") + \"/\" + path.lstrip(\"/\")",
+    "```",
+    "- 浏览器 locale 与发现/校验一致（默认 zh-CN）；不要假设英文页面标签，所有断言/定位器以摸排中实际页面语言为准；如果页面明确显示英文则用英文，中文则用中文。",
     "",
     playwrightSkill(),
     "",
+    priorFailureBlock,
+    incrementalBlock,
     repair,
     grounding
       ? [
-          "## Live grounding (authoritative; captured from the real page just now)",
-          "Use only roles, labels, headings and hrefs that appear here when writing locators and assertions. If a control named in the plan is absent, assert the closest observed behavior or outcome instead. Never invent a label that is not present here.",
+          "## Live page reconnaissance (authoritative; captured by a real stepwise browser walkthrough just now)",
+          "Use ONLY roles, labels, headings, placeholders, testids and hrefs that appear here when writing locators and assertions. Every locator must be traceable to an observed INTERACTIVE ELEMENTS line or ARIA node in this report. If a control named in the plan is absent from the observed pages, do not invent a label or selector: implement the closest observed behavior/outcome or fail loudly. Never invent a label that is not present here.",
           grounding,
           "",
         ].join("\n")
@@ -354,17 +537,20 @@ function buildPrompt(input: WriterInput, previousError?: string): string {
     "Test case evidence (observed run data is authoritative for selectors and labels):",
     evidenceJson,
     previousError
-      ? `\nThe previous attempt failed validation: ${previousError}\nReturn corrected Python only.`
+      ? `\n上一次输出未通过静态校验：${previousError}\n请只返回修正后的 Python 源码。`
       : "",
   ].join("\n");
 }
 
-async function chat(
+export async function chat(
   prompt: string,
   model: string,
   systemPrompt: string,
+  maxTokens = 8192,
+  timeoutMs = 210_000,
 ): Promise<{
   content: string;
+  finishReason?: string | null;
   usage?: {
     input?: number;
     output?: number;
@@ -375,75 +561,101 @@ async function chat(
 }> {
   const apiKey = process.env.LLM_API_KEY ?? "";
   if (!apiKey) throw new Error("LLM_API_KEY is not configured");
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 210_000);
-  try {
-    const response = await fetch(`${providerBaseUrl()}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        max_tokens: 8192,
-        reasoning_effort: "none",
-        messages: [
-          {
-            role: "system",
-            content: systemPrompt,
-          },
-          { role: "user", content: prompt },
-        ],
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`LLM request failed: ${response.status}`);
-    }
-    const body = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      usage?: {
-        prompt_tokens?: number;
-        completion_tokens?: number;
-        total_tokens?: number;
-        cache_read_input_tokens?: number;
-        prompt_cache_hit_tokens?: number;
-        reasoning_tokens?: number;
-        prompt_tokens_details?: { cached_tokens?: number };
-        completion_tokens_details?: { reasoning_tokens?: number };
-      };
-    };
-    const content = body.choices?.[0]?.message?.content ?? "";
-    if (!content.trim()) throw new Error("LLM returned empty code");
-    const rawUsage = body.usage;
-    const usage = rawUsage
-      ? {
-          input: rawUsage.prompt_tokens ?? undefined,
-          output: rawUsage.completion_tokens ?? undefined,
-          cacheRead:
-            rawUsage.prompt_tokens_details?.cached_tokens ??
-            rawUsage.cache_read_input_tokens ??
-            rawUsage.prompt_cache_hit_tokens ??
-            undefined,
-          reasoning:
-            rawUsage.completion_tokens_details?.reasoning_tokens ??
-            rawUsage.reasoning_tokens ??
-            undefined,
-          total:
-            rawUsage.total_tokens ??
-            (rawUsage.prompt_tokens !== undefined ||
-            rawUsage.completion_tokens !== undefined
-              ? (rawUsage.prompt_tokens ?? 0) +
-                (rawUsage.completion_tokens ?? 0)
-              : undefined),
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(`${providerBaseUrl()}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: maxTokens,
+          reasoning_effort: "none",
+          messages: [
+            {
+              role: "system",
+              content: systemPrompt,
+            },
+            { role: "user", content: prompt },
+          ],
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const retryable = response.status >= 500 || response.status === 429;
+        const error = new Error(`LLM request failed: ${response.status}`);
+        if (retryable && attempt === 0) {
+          lastError = error;
+          continue;
         }
-      : undefined;
-    return { content, usage };
-  } finally {
-    clearTimeout(timer);
+        throw error;
+      }
+      const body = (await response.json()) as {
+        choices?: Array<{
+          message?: { content?: string };
+          finish_reason?: string | null;
+        }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+          cache_read_input_tokens?: number;
+          prompt_cache_hit_tokens?: number;
+          reasoning_tokens?: number;
+          prompt_tokens_details?: { cached_tokens?: number };
+          completion_tokens_details?: { reasoning_tokens?: number };
+        };
+      };
+      const choice = body.choices?.[0];
+      const content = choice?.message?.content ?? "";
+      if (!content.trim()) throw new Error("LLM returned empty code");
+      const rawUsage = body.usage;
+      const usage = rawUsage
+        ? {
+            input: rawUsage.prompt_tokens ?? undefined,
+            output: rawUsage.completion_tokens ?? undefined,
+            cacheRead:
+              rawUsage.prompt_tokens_details?.cached_tokens ??
+              rawUsage.cache_read_input_tokens ??
+              rawUsage.prompt_cache_hit_tokens ??
+              undefined,
+            reasoning:
+              rawUsage.completion_tokens_details?.reasoning_tokens ??
+              rawUsage.reasoning_tokens ??
+              undefined,
+            total:
+              rawUsage.total_tokens ??
+              (rawUsage.prompt_tokens !== undefined ||
+              rawUsage.completion_tokens !== undefined
+                ? (rawUsage.prompt_tokens ?? 0) +
+                  (rawUsage.completion_tokens ?? 0)
+                : undefined),
+          }
+        : undefined;
+      return { content, finishReason: choice?.finish_reason ?? null, usage };
+    } catch (error) {
+      lastError = error;
+      const transient =
+        error instanceof Error &&
+        /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|aborted|socket hang up|terminated/i.test(
+          error.message,
+        );
+      if (attempt === 0 && transient) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 1_500));
+        continue;
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 function stripFence(text: string): string {
@@ -502,6 +714,11 @@ export async function writeScript(input: WriterInput): Promise<{
       const response = await chat(buildPrompt(input, previousError), model, systemPrompt);
       raw = response.content;
       addUsage(response.usage);
+      if (response.finishReason === "length") {
+        previousError =
+          "上一次响应被截断（finish_reason=length）。请返回完整、可执行、包含全部步骤锚点的脚本。";
+        continue;
+      }
     } catch (error) {
       return {
         ok: false,
@@ -515,10 +732,10 @@ export async function writeScript(input: WriterInput): Promise<{
     const code = stripFence(raw);
     const syntax = validPython(code);
     if (!syntax.ok) {
-      previousError = `Python syntax error: ${syntax.error}`;
+      previousError = `Python 语法错误：${syntax.error}`;
       continue;
     }
-    const structure = validateStructure(code, input.item.steps);
+    const structure = validateStructure(code, input.item.steps, input.grounding);
     if (structure.ok) {
       return {
         ok: true,

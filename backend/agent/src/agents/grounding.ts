@@ -9,6 +9,7 @@ import { executions } from "@reintest/db";
 import type { EnvironmentCredentials } from "../environment-context.js";
 import { db } from "../db.js";
 import { getStorageState } from "../script-verify.js";
+import { reconCasePages } from "./page-recon.js";
 
 const RUNNER_MIDSCENE_ROOT = fileURLToPath(
   new URL("../../../runner/midscene_run", import.meta.url),
@@ -32,7 +33,8 @@ async def main() -> None:
         context = await browser.new_context(
             viewport={"width": 1440, "height": 900},
             storage_state=state,
-            locale=os.environ.get("PAGE_LOCALE") or None,
+            locale=os.environ.get("PAGE_LOCALE") or "zh-CN",
+            ignore_https_errors=True,
         )
         for index, target in enumerate(urls):
             page = await context.new_page()
@@ -178,8 +180,15 @@ export async function probePages(input: {
   const pending = probeInFlight.get(cacheKey);
   if (pending) return pending;
   const run = (async () => {
-    const env: Record<string, string> = { GROUND_URLS: JSON.stringify(urls) };
-    if (!input.needsLoggedOut) {
+    const env: Record<string, string> = {
+      GROUND_URLS: JSON.stringify(urls),
+      PAGE_LOCALE: process.env.PAGE_LOCALE || "zh-CN",
+    };
+    if (
+      !input.needsLoggedOut &&
+      input.credentials.username &&
+      input.credentials.password
+    ) {
       try {
         env.STORAGE_STATE = await getStorageState(input.credentials);
       } catch {
@@ -216,11 +225,16 @@ export async function probePages(input: {
 
 export interface GroundingInput {
   credentials: EnvironmentCredentials;
-  steps: Array<{ description: string }>;
+  steps: Array<{ description: string; type?: string }>;
   observedUrls: string[];
   needsLoggedOut: boolean;
   executionId?: string;
   caseKey?: string;
+  title?: string;
+  goal?: string;
+  /** page-scout execution agent soul/model used for interactive reconnaissance. */
+  soul?: string | null;
+  model?: string | null;
 }
 
 interface GroundingStatsPage {
@@ -245,7 +259,8 @@ interface ProbePage {
 }
 
 function candidateUrls(input: GroundingInput): string[] {
-  const base = input.credentials.baseUrl.replace(/\/+$/, "");
+  const rawBase = input.credentials.baseUrl.trim();
+  const base = rawBase.replace(/\/+$/, "");
   const urls: string[] = [];
   const add = (path: string) => {
     const clean = path.trim();
@@ -261,14 +276,16 @@ function candidateUrls(input: GroundingInput): string[] {
     for (const match of step.description.matchAll(
       /\$\{BASE_URL\}([^\s"'，。；、)】]*)/g,
     )) {
-      add(match[1] ?? "");
+      const suffix = match[1] ?? "";
+      if (suffix) add(suffix);
+      else if (rawBase) urls.push(rawBase);
     }
   }
   for (const observed of input.observedUrls) {
     if (/^https?:\/\//i.test(observed)) urls.push(observed);
   }
-  add("/");
-  return [...new Set(urls.map((url) => url.replace(/\/+$/, "") || url))].slice(0, 4);
+  if (rawBase) urls.push(rawBase);
+  return [...new Set(urls)].slice(0, 4);
 }
 
 async function writeGroundingStats(
@@ -358,7 +375,10 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
     .filter((result): result is { ok: true; url: string } => result.ok)
     .map((result) => result.url);
   if (!urls.length) return "";
-  const key = `${input.credentials.id}|${input.needsLoggedOut ? "anon" : "auth"}|${urls.join("|")}`;
+  const stepSignature = input.steps.map((step) => step.description).join("\n");
+  const key = `${input.credentials.id}|${input.needsLoggedOut ? "anon" : "auth"}|${
+    input.caseKey ?? ""
+  }|${stepSignature}|${urls.join("|")}`;
   const cached = cache.get(key);
   if (cached && Date.now() - cached.at < PROBE_CACHE_TTL_MS) return cached.value;
   const pending = inFlight.get(key);
@@ -372,11 +392,129 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
         ? resolve(RUNNER_MIDSCENE_ROOT, "executions", executionId, "grounding", safeKey)
         : "";
     if (outDir) await mkdir(outDir, { recursive: true }).catch(() => undefined);
+    const startedAt = new Date().toISOString();
+    // Primary path: page-scout style stepwise live reconnaissance in a real
+    // browser (actually opens pages, clicks/fills safely, and records the
+    // observed elements per natural-language step). Static URL probing is the
+    // fallback only when the interactive engine cannot start.
+    const mapReconPages = (pages: Array<{
+      url: string;
+      title?: string;
+      status?: number | null;
+      screenshotPath?: string;
+      error?: string;
+      at: string;
+    }>): GroundingStatsPage[] =>
+      pages.map((page) => ({
+        url: page.url,
+        title: page.title,
+        status: page.status ?? null,
+        screenshotPath: page.screenshotPath,
+        error: page.error,
+        at: page.at,
+      }));
+    const mapReconActions = (
+      actions: Array<{
+        step: number;
+        op: string;
+        description: string;
+        ok: boolean;
+        skipped?: boolean;
+        error?: string;
+        note?: string;
+        before?: { url: string; title?: string; screenshotPath?: string };
+        after?: { url: string; title?: string; screenshotPath?: string };
+        target?: { locator?: string; box?: { x: number; y: number; width: number; height: number } };
+      }>,
+    ) =>
+      actions.map((action) => ({
+        step: action.step,
+        stepDescription: input.steps[action.step]?.description ?? null,
+        op: action.op,
+        description: action.description,
+        ok: action.ok,
+        skipped: action.skipped ?? false,
+        error: action.error ?? null,
+        note: action.note ?? null,
+        beforeUrl: action.before?.url ?? null,
+        beforeTitle: action.before?.title ?? null,
+        afterUrl: action.after?.url ?? null,
+        afterTitle: action.after?.title ?? null,
+        beforeScreenshotPath: action.before?.screenshotPath ?? null,
+        afterScreenshotPath: action.after?.screenshotPath ?? null,
+        locator: action.target?.locator ?? null,
+        box: action.target?.box ?? null,
+      }));
+    const baseReconStats = {
+      mode: "stepwise",
+      title: input.title ?? null,
+      steps: input.steps.map((step, index) => ({
+        index,
+        type: step.type ?? "action",
+        description: step.description,
+      })),
+      startedAt,
+    };
+    try {
+      const recon = await reconCasePages({
+        credentials: input.credentials,
+        caseKey: input.caseKey ?? "case",
+        title: input.title ?? input.caseKey ?? "test case",
+        goal: input.goal ?? "",
+        steps: input.steps,
+        needsLoggedOut: input.needsLoggedOut,
+        executionId,
+        outDir: outDir || undefined,
+        soul: input.soul,
+        model: input.model,
+        timeoutMs: Math.max(
+          45_000,
+          Number(process.env.RECON_TIMEOUT_MS) || 90_000,
+        ),
+        onProgress: async (state) => {
+          if (!executionId || !caseKey) return;
+          await writeGroundingStats(executionId, caseKey, {
+            ...baseReconStats,
+            status: state.status,
+            pages: mapReconPages(state.pages),
+            actions: mapReconActions(state.actions),
+            activeIndex: state.activeIndex,
+            finishedAt: state.status === "running" ? null : new Date().toISOString(),
+            error: state.error ?? null,
+          });
+        },
+      });
+      if (recon?.evidence) {
+        if (executionId && caseKey) {
+          await writeGroundingStats(executionId, caseKey, {
+            ...baseReconStats,
+            status: "done",
+            pages: mapReconPages(recon.pages),
+            actions: mapReconActions(recon.actions),
+            activeIndex: recon.pages.length ? recon.pages.length - 1 : -1,
+            finishedAt: new Date().toISOString(),
+            error: recon.blocked ? "部分步骤被阻塞" : null,
+          });
+        }
+        cache.set(key, { at: Date.now(), value: recon.evidence });
+        return recon.evidence;
+      }
+    } catch (error) {
+      console.error(
+        "[grounding] stepwise recon failed, falling back to static probe:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
     const env: Record<string, string> = {
       GROUND_URLS: JSON.stringify(urls),
+      PAGE_LOCALE: process.env.PAGE_LOCALE || "zh-CN",
     };
     if (outDir) env.GROUND_OUT_DIR = outDir;
-    if (!input.needsLoggedOut) {
+    if (
+      !input.needsLoggedOut &&
+      input.credentials.username &&
+      input.credentials.password
+    ) {
       try {
         env.STORAGE_STATE = await getStorageState(input.credentials);
       } catch {
@@ -385,7 +523,6 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
     }
     const path = resolve(tmpdir(), `reintest-ground-${randomUUID()}.py`);
     await writeFile(path, PROBE, "utf8");
-    const startedAt = new Date().toISOString();
     if (executionId && caseKey) {
       await writeGroundingStats(executionId, caseKey, {
         status: "running",

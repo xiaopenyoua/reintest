@@ -86,7 +86,7 @@ export interface EvidenceBriefValidation {
 }
 
 export const BRIEF_LIMITS = {
-  briefChars: 6_000,
+  briefChars: 12_000,
   digestChars: 1_200,
   goalChars: 300,
   claimChars: 400,

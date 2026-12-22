@@ -1500,7 +1500,7 @@ export function HomePage() {
           </div>
           <div className="dash-scene-foot">
             <span>{sceneSummary}</span>
-            <span className="dash-hint">点击节点查看项目</span>
+            <span className="dash-hint">果树越大用例越多 · 拖拽旋转 · 点击查看</span>
           </div>
         </div>
       </section>

@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   agentSessions,
   planVersions,
@@ -39,16 +39,19 @@ export async function loadActivePlanCoverage(
   if (!plan) {
     return { planVersionId: "", version: 0, total: 0, cases: [] };
   }
+  // Coverage includes the latest pending proposal as well as the applied
+  // version so a second planner/update pass sees cases already proposed in the
+  // same session and does not duplicate them.
   const [active] = await db
     .select()
     .from(planVersions)
     .where(
       and(
         eq(planVersions.planId, plan.id),
-        eq(planVersions.version, plan.activeVersion),
-        eq(planVersions.status, "applied"),
+        inArray(planVersions.status, ["applied", "proposed"]),
       ),
     )
+    .orderBy(desc(planVersions.version))
     .limit(1);
   if (!active) {
     return { planVersionId: "", version: 0, total: 0, cases: [] };

@@ -188,6 +188,116 @@ export async function buildHealEvidence(
   };
 }
 
+function normalizeFailureFingerprint(text: string | null | undefined): string {
+  return (text ?? "")
+    .toLowerCase()
+    .replace(/https?:\/\/[^\s"']+/g, "url")
+    .replace(/\d+/g, "#")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 600);
+}
+
+/**
+ * Detect a repeated heal attempt: the previous heal verification on this case
+ * failed with the same normalized failure signature, so regenerating with the
+ * same inputs would only loop. One extra attempt is allowed when the failure
+ * text changed (new evidence), not when it is identical.
+ */
+async function hasRepeatedHealFailure(input: {
+  projectId: string;
+  caseKey: string;
+  caseResultId?: string | null;
+  excludeHealRunId: string | null;
+  failureSignature: string | null;
+  failureError: string | null;
+}): Promise<boolean> {
+  // Any earlier automatic regeneration for THIS failed case result that also
+  // failed means clicking "让 Agent 看看" again would repeat the same attempt.
+  if (input.caseResultId) {
+    const priorAttempts = await db
+      .select({
+        id: healRuns.id,
+        status: healRuns.status,
+        verifyExecutionId: healRuns.verifyExecutionId,
+      })
+      .from(healRuns)
+      .where(
+        and(
+          eq(healRuns.caseResultId, input.caseResultId),
+          eq(healRuns.classification, "generation_error"),
+        ),
+      )
+      .limit(5);
+    if (
+      priorAttempts.some(
+        (row) =>
+          row.id !== input.excludeHealRunId &&
+          row.verifyExecutionId &&
+          ["failed", "escalated"].includes(row.status),
+      )
+    ) {
+      return true;
+    }
+  }
+  const current = normalizeFailureFingerprint(
+    `${input.failureSignature ?? ""} ${input.failureError ?? ""}`,
+  );
+  if (!current) return false;
+  const rows = await db
+    .select({
+      id: healRuns.id,
+      verifyExecutionId: healRuns.verifyExecutionId,
+      status: healRuns.status,
+    })
+    .from(healRuns)
+    .where(
+      and(
+        eq(healRuns.projectId, input.projectId),
+        eq(healRuns.caseKey, input.caseKey),
+        eq(healRuns.classification, "generation_error"),
+      ),
+    )
+    .orderBy(desc(healRuns.createdAt))
+    .limit(6);
+  const verifyIds = rows
+    .map((row) => row.verifyExecutionId)
+    .filter((value): value is string => Boolean(value));
+  if (!verifyIds.length) return false;
+  const previous = await db
+    .select({
+      id: executionCaseResults.id,
+      executionId: executionCaseResults.executionId,
+      status: executionCaseResults.status,
+      failureSignature: executionCaseResults.failureSignature,
+      failureError: executionCaseResults.failureError,
+    })
+    .from(executionCaseResults)
+    .where(
+      and(
+        inArray(executionCaseResults.executionId, verifyIds),
+        eq(executionCaseResults.caseKey, input.caseKey),
+      ),
+    )
+    .orderBy(desc(executionCaseResults.updatedAt))
+    .limit(6);
+  for (const row of previous) {
+    if (row.status !== "failed") continue;
+    const previousRun = rows.find((item) => item.verifyExecutionId === row.executionId);
+    if (previousRun && previousRun.id === input.excludeHealRunId) continue;
+    const normalized = normalizeFailureFingerprint(
+      `${row.failureSignature ?? ""} ${row.failureError ?? ""}`,
+    );
+    if (!normalized) continue;
+    if (normalized === current) return true;
+    // Same root error tail after stripping dynamic values.
+    const currentTail = current.slice(-200);
+    const previousTail = normalized.slice(-200);
+    if (currentTail.length > 60 && previousTail === currentTail) return true;
+  }
+  return false;
+}
+
 export interface HealPreparedItem {
   healRunId: string;
   caseKey: string;
@@ -451,6 +561,40 @@ export async function prepareHeal(
     // Script generation/compile failures are fixed by regenerating the script
     // from the unchanged natural-language case. Start that verification run
     // right away so the "让 Agent 看看" button actually repairs the case.
+    // If an earlier heal attempt on this case already failed with the same
+    // normalized failure signature, stop rather than looping.
+    const repeated = await hasRepeatedHealFailure({
+      projectId: input.projectId,
+      caseKey: input.caseKey,
+      caseResultId: caseResult.id,
+      excludeHealRunId: input.healRunId ?? null,
+      failureSignature: evidence.failureSignature,
+      failureError: evidence.failureError,
+    }).catch(() => false);
+    if (repeated) {
+      const reason =
+        "上一次自动修复后的验证仍以相同错误签名失败，重复生成不会收敛；已停止自动重试，请查看失败证据（页面状态/截图）或人工介入。";
+      if (input.healRow) {
+        await db
+          .update(healRuns)
+          .set({
+            status: "escalated",
+            reason,
+            classification: classification.classification,
+            budgetKey,
+            updatedAt: new Date(),
+          })
+          .where(eq(healRuns.id, input.healRow.id));
+      }
+      return {
+        kind: "skipped",
+        healRunId: input.healRow?.id ?? null,
+        classification: classification.classification,
+        reason,
+        target: "user",
+        round: attempted + 1,
+      };
+    }
     const [active] = await db
       .select({ testCase: testCases, versionId: planVersions.id })
       .from(testCases)
@@ -466,7 +610,27 @@ export async function prepareHeal(
       )
       .limit(1);
     if (active) {
-      const started = await launchCaseVerification(row, active.testCase, active.versionId);
+      let priorDiagnostics: Record<string, unknown> | undefined;
+      if (evidence.failureCause) {
+        try {
+          const parsed = JSON.parse(evidence.failureCause) as Record<string, unknown>;
+          if (parsed && typeof parsed === "object") priorDiagnostics = parsed;
+        } catch {
+          // failureCause may be plain text from older runs
+        }
+      }
+      const started = await launchCaseVerification(row, active.testCase, active.versionId, {
+        [input.caseKey]: {
+          failure: [
+            evidence.failureError ?? "",
+            evidence.failureSignature ?? "",
+          ]
+            .filter(Boolean)
+            .join("\n")
+            .slice(0, 6000),
+          ...(priorDiagnostics ? { diagnostics: priorDiagnostics } : {}),
+        },
+      });
       if (started) {
         await appendAgentEvent(
           input.sessionId,
@@ -662,6 +826,10 @@ async function launchCaseVerification(
   row: HealRow,
   testCase: typeof testCases.$inferSelect,
   planVersionId: string | null,
+  priorFailures?: Record<
+    string,
+    { failure: string; diagnostics?: Record<string, unknown> }
+  >,
 ): Promise<boolean> {
   const steps = await db
     .select()
@@ -783,6 +951,7 @@ async function launchCaseVerification(
       planVersionId: planVersionId ?? original?.planVersionId ?? null,
       experimentId: original?.experimentId ?? null,
       execute: true,
+      priorFailures: priorFailures ?? undefined,
       classMeta: {
         accessMode: "read",
         resources: [],

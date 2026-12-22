@@ -41,6 +41,17 @@ export async function createReintestSession(
 ): Promise<RuntimeSession> {
   const agents = options.agents ?? fallbackAgents("");
   const definition = options.definition ?? pickOrchestrator(agents);
+  // Authoring orchestration efficiency guard: repeated discovery loops can
+  // exhaust a whole turn while coverage is already sufficient. Allow one
+  // initial exploration plus at most one focused supplement; quick specialist
+  // reviews run at most once per orchestrator session.
+  const delegationCounts = new Map<string, number>();
+  const delegationLimits: Record<string, number> = {
+    discovery: 2,
+    "requirements-analyst": 1,
+    "coverage-reviewer": 1,
+    "data-designer": 1,
+  };
 
   return createRuntimeSession({
     definition,
@@ -53,8 +64,22 @@ export async function createReintestSession(
     inMemory: options.inMemory,
     systemPromptSuffix: options.systemPromptSuffix,
     depth: 0,
-    onDelegate: (child, task) =>
-      runSubagent({
+    onDelegate: (child, task) => {
+      const count = delegationCounts.get(child.key) ?? 0;
+      const limit = delegationLimits[child.key];
+      if (limit !== undefined && count >= limit) {
+        return Promise.resolve({
+          runId: "",
+          agentKey: child.key,
+          ok: false,
+          status: "error" as const,
+          summary: "",
+          error: `本会话 ${child.key} 调用次数已达上限 ${limit} 次。请基于已有证据继续下一阶段（例如直接调用 planner 提交用例提案），不要重复委派同一专项 Agent。`,
+          durationMs: 0,
+        });
+      }
+      delegationCounts.set(child.key, count + 1);
+      return runSubagent({
         sessionId: options.sessionId ?? "",
         workspaceId: definition.workspaceId,
         agents,
@@ -64,7 +89,8 @@ export async function createReintestSession(
         memorySuffixRefresh: options.memorySuffixRefresh,
         parentRunId: options.agentRunId ?? null,
         depth: 1,
-      }),
+      });
+    },
   });
 }
 

@@ -20,11 +20,31 @@ interface GroundingPage {
   screenshotPath?: string;
   error?: string;
   at?: string;
+  box?: { x: number; y: number; width: number; height: number } | null;
+  actionLabel?: string | null;
+  stepDescription?: string | null;
+}
+
+interface GroundingActionRecord {
+  step?: number;
+  stepDescription?: string | null;
+  op?: string;
+  description?: string;
+  ok?: boolean;
+  skipped?: boolean;
+  note?: string | null;
+  beforeScreenshotPath?: string | null;
+  afterScreenshotPath?: string | null;
+  locator?: string | null;
+  box?: { x: number; y: number; width: number; height: number } | null;
 }
 
 interface GroundingEntry {
   status?: string;
+  mode?: string;
+  title?: string | null;
   pages?: GroundingPage[];
+  actions?: GroundingActionRecord[];
   activeIndex?: number;
   updatedAt?: string;
   startedAt?: string;
@@ -41,6 +61,42 @@ export interface GroundingView {
   }>;
   focusId: string | null;
   running: boolean;
+}
+
+const GROUND_VIEWPORT = { width: 1440, height: 900 };
+
+function boxStyle(box?: { x: number; y: number; width: number; height: number } | null) {
+  if (!box) return null;
+  const left = Math.max(0, Math.min(100, (box.x / GROUND_VIEWPORT.width) * 100));
+  const top = Math.max(0, Math.min(100, (box.y / GROUND_VIEWPORT.height) * 100));
+  const width = Math.max(
+    0,
+    Math.min(100 - left, (box.width / GROUND_VIEWPORT.width) * 100),
+  );
+  const height = Math.max(
+    0,
+    Math.min(100 - top, (box.height / GROUND_VIEWPORT.height) * 100),
+  );
+  return { left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` };
+}
+
+function opLabel(op?: string): string {
+  switch (op) {
+    case "goto":
+      return "打开页面";
+    case "click":
+      return "点击";
+    case "fill":
+      return "输入";
+    case "select":
+      return "选择";
+    case "press":
+      return "按键";
+    case "back":
+      return "返回";
+    default:
+      return op || "操作";
+  }
 }
 
 const NODE_W = 268;
@@ -88,11 +144,26 @@ export function getGroundingEntries(
   entries.forEach(([caseKey, entry], row) => {
     rowByCase.set(caseKey, row);
     const list = entry.pages ?? [];
+    const actions = entry.actions ?? [];
     list.forEach((page, pageIndex) => {
+      const matchedAction = [...actions]
+        .reverse()
+        .find(
+          (action) =>
+            action.beforeScreenshotPath &&
+            action.beforeScreenshotPath === page.screenshotPath,
+        );
       pages.push({
         caseKey,
         pageIndex,
-        page,
+        page: {
+          ...page,
+          box: matchedAction?.box ?? null,
+          actionLabel: matchedAction
+            ? `${opLabel(matchedAction.op)}${matchedAction.locator ? ` · ${matchedAction.locator}` : ""}`
+            : null,
+          stepDescription: matchedAction?.stepDescription ?? null,
+        },
         active:
           caseKey === focusCase &&
           pageIndex === focusIndex &&
@@ -168,9 +239,18 @@ function GroundingThumb({
       </div>
     );
   }
+  const box = boxStyle(page.box);
   return (
     <div className="run-grounding-thumb">
       <img src={url} alt={page.title ?? "页面取证截图"} />
+      {box ? (
+        <span className="run-grounding-box" style={box}>
+          <i />
+        </span>
+      ) : null}
+      {box && page.actionLabel ? (
+        <span className="run-grounding-box-label">{page.actionLabel}</span>
+      ) : null}
     </div>
   );
 }
@@ -192,7 +272,9 @@ function GroundPageNode({ data }: NodeProps<GroundNode>) {
         </span>
         <strong title={pathLabel(data.page.url)}>{pathLabel(data.page.url)}</strong>
         <span className="run-grounding-sub">
-          {data.page.title || data.page.url}
+          {data.active && data.page.stepDescription
+            ? data.page.stepDescription
+            : data.page.title || data.page.url}
         </span>
       </div>
       <Handle type="source" position={Position.Right} className="run-grounding-handle" />

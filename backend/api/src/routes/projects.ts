@@ -87,6 +87,7 @@ const ApplyPlanBody = Type.Object({
   caseKeys: Type.Optional(Type.Array(Type.String())),
   run: Type.Optional(Type.Boolean()),
   environmentId: Type.Optional(Type.String({ format: "uuid" })),
+  experimentTag: Type.Optional(Type.String({ maxLength: 120 })),
 });
 
 const RejectPlanBody = Type.Object({

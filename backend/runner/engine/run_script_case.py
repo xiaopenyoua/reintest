@@ -142,6 +142,281 @@ async def __reintest_capture(page, index, desc):
         }, ensure_ascii=False), flush=True)
     except Exception:
         return
+
+
+# --- action-level cinematic evidence (click/fill/select/assert coordinates) ---
+_RT_CURRENT_STEP = {"index": None, "desc": "", "type": ""}
+_RT_ACTION_SHOTS = 0
+_RT_ACTION_SHOT_LIMIT = int(_rt_os.environ.get("REINTEST_MAX_ACTION_SHOTS", "80") or "80")
+
+
+def __reintest_set_step(index, desc="", step_type="action"):
+    _RT_CURRENT_STEP["index"] = int(index) if isinstance(index, (int, float)) else None
+    _RT_CURRENT_STEP["desc"] = str(desc or "")
+    _RT_CURRENT_STEP["type"] = str(step_type or "action")
+
+
+def _rt_clean_text(value, limit=90):
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _rt_selector_label(selector):
+    text = str(selector or "")
+    try:
+        # Make Playwright internal selectors readable for the UI caption.
+        text = text.replace("internal:role=", "role=").replace("internal:text=", "text=")
+        text = text.replace("internal:label=", "label=").replace("internal:testid=", "testid=")
+        text = text.replace(" >> internal:has-text=", " has-text=")
+    except Exception:
+        pass
+    return text[:220]
+
+
+async def _rt_capture_action(impl_locator, action_type, status="running", extra=None, page_override=None):
+    global _RT_ACTION_SHOTS
+    try:
+        out_dir = _rt_os.environ.get("REINTEST_OUTPUT_DIR")
+        page = page_override
+        if page is None and impl_locator is not None:
+            page = getattr(impl_locator, "page", None)
+        if page is None:
+            return
+        seq = _REINTEST_SEQ + 1
+        globals()["_REINTEST_SEQ"] = seq
+        box = None
+        label = ""
+        selector = ""
+        if impl_locator is not None:
+            selector = _rt_selector_label(getattr(impl_locator, "_selector", ""))
+            try:
+                await impl_locator.wait_for(state="visible", timeout=5000)
+            except Exception:
+                pass
+            try:
+                raw_box = await impl_locator.bounding_box(timeout=1500)
+                if raw_box:
+                    box = {
+                        "x": round(float(raw_box.get("x", 0)), 1),
+                        "y": round(float(raw_box.get("y", 0)), 1),
+                        "width": round(float(raw_box.get("width", 0)), 1),
+                        "height": round(float(raw_box.get("height", 0)), 1),
+                    }
+            except Exception:
+                box = None
+            try:
+                aria = await impl_locator.get_attribute("aria-label", timeout=600)
+                if aria:
+                    label = _rt_clean_text(aria)
+            except Exception:
+                pass
+            if not label:
+                try:
+                    text = await impl_locator.inner_text(timeout=600)
+                    label = _rt_clean_text(text)
+                except Exception:
+                    pass
+            if not label:
+                try:
+                    ph = await impl_locator.get_attribute("placeholder", timeout=600)
+                    if ph:
+                        label = _rt_clean_text(ph)
+                except Exception:
+                    pass
+        shot_path = None
+        if out_dir and _RT_ACTION_SHOTS < _RT_ACTION_SHOT_LIMIT:
+            try:
+                base = _rt_Path(out_dir)
+                base.mkdir(parents=True, exist_ok=True)
+                shot = base / ("action-%03d.jpg" % seq)
+                await page.screenshot(path=str(shot), type="jpeg", quality=68)
+                shot_path = str(shot)
+                _RT_ACTION_SHOTS += 1
+            except Exception:
+                shot_path = None
+        page_url = None
+        page_title = None
+        viewport = None
+        try:
+            page_url = page.url
+        except Exception:
+            pass
+        try:
+            page_title = await page.title()
+        except Exception:
+            pass
+        try:
+            size = page.viewport_size
+            if size:
+                viewport = {"width": size.get("width"), "height": size.get("height")}
+        except Exception:
+            viewport = None
+        if not viewport:
+            try:
+                viewport = await page.evaluate(
+                    "() => ({width: window.innerWidth, height: window.innerHeight})"
+                )
+            except Exception:
+                viewport = None
+        display = action_type
+        if label:
+            display = "%s '%s'" % (action_type, label)
+        elif selector:
+            display = "%s %s" % (action_type, selector[:80])
+        meta = {
+            "stepIndex": _RT_CURRENT_STEP.get("index"),
+            "stepDescription": _RT_CURRENT_STEP.get("desc"),
+            "stepType": _RT_CURRENT_STEP.get("type"),
+            "actionType": action_type,
+            "status": status,
+            "locator": selector,
+            "label": label or None,
+            "box": box,
+            "viewport": viewport,
+            "phase": "run",
+        }
+        if isinstance(extra, dict):
+            meta.update(extra)
+        print(_rt_json.dumps({
+            "type": "touch",
+            "seq": seq,
+            "pageUrl": page_url,
+            "pageTitle": page_title,
+            "action": display,
+            "screenshotPath": shot_path,
+            "elementMeta": meta,
+        }, ensure_ascii=False), flush=True)
+    except Exception:
+        return
+
+
+def _rt_install_action_hooks():
+    try:
+        import playwright.async_api as _rt_api
+    except Exception:
+        return
+    try:
+        locator_cls = getattr(_rt_api, "Locator", None)
+        if locator_cls is not None:
+            for method_name, action_name in (
+                ("click", "click"),
+                ("dblclick", "double_click"),
+                ("fill", "fill"),
+                ("type", "type"),
+                ("press", "press"),
+                ("select_option", "select"),
+                ("check", "check"),
+                ("uncheck", "uncheck"),
+                ("set_input_files", "upload"),
+            ):
+                original = getattr(locator_cls, method_name, None)
+                if original is None:
+                    continue
+
+                def make_locator_hook(orig, action):
+                    async def hook(self, *args, **kwargs):
+                        try:
+                            await _rt_capture_action(
+                                getattr(self, "_impl_obj", None), action
+                            )
+                        except Exception:
+                            pass
+                        return await orig(self, *args, **kwargs)
+
+                    return hook
+
+                try:
+                    setattr(locator_cls, method_name, make_locator_hook(original, action_name))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    try:
+        page_cls = getattr(_rt_api, "Page", None)
+        if page_cls is not None:
+            original_goto = getattr(page_cls, "goto", None)
+            if original_goto is not None:
+                async def patched_goto(self, *args, **kwargs):
+                    result = await original_goto(self, *args, **kwargs)
+                    try:
+                        await _rt_capture_action(
+                            None,
+                            "goto",
+                            page_override=getattr(self, "_impl_obj", None),
+                        )
+                    except Exception:
+                        pass
+                    return result
+
+                try:
+                    page_cls.goto = patched_goto
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    try:
+        assertions_cls = getattr(_rt_api, "LocatorAssertions", None)
+        if assertions_cls is not None:
+            for method_name in (
+                "to_be_visible",
+                "to_be_attached",
+                "to_be_enabled",
+                "to_be_disabled",
+                "to_be_checked",
+                "to_be_hidden",
+                "to_have_text",
+                "to_contain_text",
+                "to_have_value",
+                "to_have_attribute",
+                "to_have_class",
+                "to_have_count",
+                "to_have_css",
+                "to_have_id",
+                "to_have_role",
+                "to_be_empty",
+                "to_be_editable",
+                "to_be_focused",
+                "to_be_in_viewport",
+                "to_have_accessible_name",
+                "to_have_accessible_description",
+                "to_have_js_property",
+                "to_have_values",
+                "to_match_aria_snapshot",
+            ):
+                original = getattr(assertions_cls, method_name, None)
+                if original is None:
+                    continue
+
+                def make_assert_hook(orig, name):
+                    async def hook(self, *args, **kwargs):
+                        status = "passed"
+                        try:
+                            result = await orig(self, *args, **kwargs)
+                        except Exception:
+                            status = "failed"
+                            try:
+                                impl = getattr(getattr(self, "_impl_obj", None), "_actual_locator", None)
+                                await _rt_capture_action(impl, "assert", status=status)
+                            except Exception:
+                                pass
+                            raise
+                        try:
+                            impl = getattr(getattr(self, "_impl_obj", None), "_actual_locator", None)
+                            await _rt_capture_action(impl, "assert", status=status, extra={"assertion": name})
+                        except Exception:
+                            pass
+                        return result
+
+                    return hook
+
+                try:
+                    setattr(assertions_cls, method_name, make_assert_hook(original, method_name))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+_rt_install_action_hooks()
 # --- end reintest instrumentation ---
 '''
 
@@ -256,8 +531,12 @@ def classify_failure(status, signature, stderr):
             r"[一-鿿]", stderr or ""
         ):
             return "test_fragility"
+        # A value mismatch can be a product bug, a stale expectation, or a
+        # wrong assertion target. The deterministic runner cannot tell these
+        # apart, so route it to test_fragility (healer + page evidence) instead
+        # of confidently marking a product defect and skipping repair.
         if "actual value" in text or "expected to" in text:
-            return "product_defect"
+            return "test_fragility"
     fragile_tokens = (
         "timeout",
         "waiting for",
@@ -273,7 +552,7 @@ def classify_failure(status, signature, stderr):
     if any(token in text for token in fragile_tokens):
         return "test_fragility"
     if "assertionerror" in text or "to_have_" in text or "expected" in text:
-        return "product_defect"
+        return "test_fragility"
     return "test_fragility"
 
 
@@ -336,6 +615,19 @@ def _inject_viewport(code, run_settings):
     if not match:
         return code
     injection = f"viewport={json.dumps(viewport)}, "
+    return code[: match.end()] + injection + code[match.end() :]
+
+
+def _inject_locale(code):
+    """Use the same browser locale as discovery/verification unless the script chose one."""
+    if "locale=" in code:
+        return code
+    match = re.search(
+        r"(?:await\s+)?[A-Za-z_][A-Za-z0-9_.]*\.new_context\s*\(", code
+    )
+    if not match:
+        return code
+    injection = 'locale=_rt_os.environ.get("PAGE_LOCALE") or "zh-CN", '
     return code[: match.end()] + injection + code[match.end() :]
 
 
@@ -416,6 +708,27 @@ def instrument(code, video_enabled):
             )
     for position, block in sorted(insertions, key=lambda item: item[0], reverse=True):
         lines.insert(position, block)
+    # Mark the active natural-language step so action-level instrumentation can
+    # attach every click/fill/select/assertion to its plan step.
+    step_markers = []
+    for entry in _anchor_entries(lines):
+        data = entry["data"]
+        index = data.get("i")
+        if not isinstance(index, int):
+            continue
+        line = lines[entry["position"]]
+        indent_match = re.match(r"^(\s*)", line)
+        indent = indent_match.group(1) if indent_match else ""
+        desc = json.dumps(data.get("desc") or "", ensure_ascii=False)
+        step_type = json.dumps(data.get("type") or "action", ensure_ascii=False)
+        step_markers.append(
+            (
+                entry["position"] + 1,
+                "%s__reintest_set_step(%d, %s, %s)\n" % (indent, index, desc, step_type),
+            )
+        )
+    for position, marker in sorted(step_markers, key=lambda item: item[0], reverse=True):
+        lines.insert(position, marker)
     instrumented = "".join(lines)
     instrumented = _inject_video(instrumented, video_enabled)
     instrumented = _insert_prelude(instrumented)
@@ -473,7 +786,8 @@ def main():
     env = {
         **os.environ,
         "PYTHONUNBUFFERED": "1",
-        "BASE_URL": str(job.get("baseUrl") or "").rstrip("/"),
+        "BASE_URL": str(job.get("baseUrl") or "").strip(),
+        "PAGE_LOCALE": str(os.environ.get("PAGE_LOCALE") or "zh-CN"),
         "REINTEST_OUTPUT_DIR": str(output_dir),
         "REINTEST_VIDEO_DIR": str(video_dir),
     }
@@ -503,7 +817,9 @@ def main():
     instrumented_path = code_path.with_name(code_path.stem + "-instrumented.py")
     try:
         instrumented_path.write_text(
-            _inject_viewport(instrument(code, True), job.get("runSettings") or {}),
+            _inject_locale(
+                _inject_viewport(instrument(code, True), job.get("runSettings") or {})
+            ),
             encoding="utf-8",
         )
     except Exception as exc:

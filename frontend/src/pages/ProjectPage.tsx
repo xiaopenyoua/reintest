@@ -65,6 +65,7 @@ import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
 import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
 import { RunDispatchView } from "../components/RunDispatchView";
+import RunGroundingTrace from "../components/RunGroundingTrace";
 import { ProjectContextPanel } from "../components/ProjectContextPanel";
 import { EnvironmentDialog } from "../components/EnvironmentDialog";
 import {
@@ -79,6 +80,7 @@ import {
   RunPageInspector,
   RunElementInspector,
   type ExecutionDetail,
+  type ExecutionTouch,
 } from "./RunsPage";
 import {
   readQuestions,
@@ -132,7 +134,7 @@ const RUN_STATUS_FILTERS = ["all", "completed", "failed", "running"] as const;
 const RUN_SOURCE_FILTERS = ["all", "manual", "schedule", "api"] as const;
 const RUN_SORT_DIRS = ["desc", "asc"] as const;
 const INSIGHT_TABS = ["all", "covered", "planned", "gap"] as const;
-const RUN_VIEWS = ["map", "list", "dispatch"] as const;
+const RUN_VIEWS = ["map", "list", "dispatch", "explore"] as const;
 const CASE_RESULT_TABS = ["analysis", "runlog", "console"] as const;
 const CASE_VIEWS = ["replay", "recording"] as const;
 
@@ -1069,11 +1071,25 @@ function RunPanel({
         >
           运行调度
         </button>
+        <button
+          role="tab"
+          aria-selected={view === "explore"}
+          className={`run-view-tab ${view === "explore" ? "active" : ""}`}
+          onClick={() => setView("explore")}
+        >
+          探索过程
+        </button>
       </div>
 
       {detail ? (
         view === "dispatch" ? (
           <RunDispatchView detail={detail} now={now} />
+        ) : view === "explore" ? (
+          <RunGroundingTrace
+            runId={runId}
+            stats={detail.execution.stats}
+            running={running}
+          />
         ) : view === "map" ? (
           <div className="run-live-layout">
             <RunMap
@@ -2290,11 +2306,13 @@ function TestCasePanel({
       pageTitle?: string | null;
       screenshotPath?: string | null;
     }>;
+    touches?: ExecutionTouch[];
     artifacts: Array<{ id: string; kind: string; resultId?: string | null }>;
   } | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoError, setVideoError] = useState(false);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
+  const [activeTouchId, setActiveTouchId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [replayImage, setReplayImage] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -2395,6 +2413,7 @@ function TestCasePanel({
                   pageTitle?: string | null;
                   screenshotPath?: string | null;
                 }>;
+                touches?: ExecutionTouch[];
               }>;
               artifacts?: Array<{
                 id: string;
@@ -2454,6 +2473,7 @@ function TestCasePanel({
               failureCause: matched.failureCause ?? null,
               failureFixPrompt: matched.failureFixPrompt ?? null,
               steps: matched.steps,
+              touches: matched.touches ?? [],
               artifacts: latestDetail?.artifacts ?? [],
             }
           : null,
@@ -2673,14 +2693,83 @@ function TestCasePanel({
   const actionSteps = latest?.steps ?? [];
   const actionCount = actionSteps.length;
   const currentAction = actionSteps[Math.min(activeStepIndex, Math.max(actionCount - 1, 0))];
+  const stepTouches = (latest?.touches ?? []).filter(
+    (touch) =>
+      touch.elementMeta?.stepIndex === activeStepIndex &&
+      Boolean(touch.elementMeta?.actionType),
+  );
+  const activeTouch =
+    stepTouches.find((touch) => touch.id === activeTouchId) ??
+    [...stepTouches].reverse().find((touch) => touch.screenshotPath) ??
+    stepTouches[stepTouches.length - 1] ??
+    null;
+  const currentStepDescription =
+    steps[activeStepIndex]?.description ??
+    activeTouch?.elementMeta?.stepDescription ??
+    currentAction?.actualAction ??
+    "";
+  const actionTypeLabel = (value?: string | null) => {
+    switch (value) {
+      case "click":
+        return "点击";
+      case "double_click":
+        return "双击";
+      case "fill":
+        return "输入";
+      case "type":
+        return "输入";
+      case "select":
+        return "选择";
+      case "press":
+        return "按键";
+      case "check":
+        return "勾选";
+      case "uncheck":
+        return "取消勾选";
+      case "upload":
+        return "上传";
+      case "goto":
+        return "打开页面";
+      case "assert":
+        return "断言";
+      default:
+        return value || "操作";
+    }
+  };
+  const touchBoxStyle = (touch: ExecutionTouch | null) => {
+    const box = touch?.elementMeta?.box;
+    if (!box) return null;
+    const viewport = touch?.elementMeta?.viewport;
+    const vw = Number(viewport?.width) > 0 ? Number(viewport?.width) : 1280;
+    const vh = Number(viewport?.height) > 0 ? Number(viewport?.height) : 800;
+    const left = Math.max(0, Math.min(100, (box.x / vw) * 100));
+    const top = Math.max(0, Math.min(100, (box.y / vh) * 100));
+    const width = Math.max(0, Math.min(100 - left, (box.width / vw) * 100));
+    const height = Math.max(0, Math.min(100 - top, (box.height / vh) * 100));
+    return {
+      left: `${left}%`,
+      top: `${top}%`,
+      width: `${width}%`,
+      height: `${height}%`,
+    };
+  };
+  const activeTouchBox = touchBoxStyle(activeTouch);
+  const activeTouchCaption = (() => {
+    if (!activeTouch) return "";
+    const meta = activeTouch.elementMeta;
+    const label = meta?.label || meta?.locator || "";
+    return `${actionTypeLabel(meta?.actionType)}${label ? ` · ${String(label).slice(0, 100)}` : ""}`;
+  })();
   const actionTypeAt = (index: number) =>
     actionSteps[index]?.plannedType ??
     (actionCount === steps.length ? (steps[index]?.type ?? null) : null);
   const failedActionIndex = actionSteps.findIndex((step) => step.status === "failed");
   const hasRecording = Boolean(videoUrl);
   const projectTitle = data.projectRows.find((row) => row.id === projectId)?.name;
-  const currentPageTitle = currentAction?.pageTitle ?? null;
+  const currentPageTitle =
+    activeTouch?.pageTitle ?? currentAction?.pageTitle ?? null;
   const currentHost =
+    (activeTouch?.pageUrl ? hostOf(activeTouch.pageUrl) : "") ||
     (currentAction?.pageUrl ? hostOf(currentAction.pageUrl) : "") ||
     hostOf(environments.find((environment) => environment.id === envId)?.baseUrl ?? "");
   const deviceLabel =
@@ -2785,6 +2874,48 @@ function TestCasePanel({
 
   useEffect(() => {
     if (tab !== "preview" || view !== "replay" || !latest) return;
+    const stepActs = (latest.touches ?? []).filter(
+      (touch) =>
+        touch.elementMeta?.stepIndex === activeStepIndex &&
+        Boolean(touch.elementMeta?.actionType),
+    );
+    const preferred =
+      [...stepActs].reverse().find((touch) => touch.screenshotPath) ??
+      stepActs[stepActs.length - 1] ??
+      null;
+    setActiveTouchId(preferred?.id ?? null);
+  }, [latest?.resultId, latest?.runId, latest?.touches?.length, activeStepIndex]);
+
+  useEffect(() => {
+    if (tab !== "preview" || view !== "replay" || !latest) return;
+    // 1) Prefer the action-time screenshot with its target element box. This
+    //    keeps the camera frame aligned with the exact click/fill/select.
+    if (activeTouch?.id && activeTouch.screenshotPath) {
+      const key = `${latest.runId}:touch:${activeTouch.id}`;
+      const cached = replayImageCache.current.get(key);
+      if (cached) {
+        setReplayImage(cached);
+        return;
+      }
+      let cancelled = false;
+      void (async () => {
+        const response = await authFetch(
+          `/api/v1/executions/${latest.runId}/touches/${activeTouch.id}/asset`,
+        );
+        if (!response.ok || cancelled) return;
+        const url = URL.createObjectURL(await response.blob());
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        replayImageCache.current.set(key, url);
+        setReplayImage(url);
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+    // 2) Fall back to the latest step screenshot.
     let source: (typeof actionSteps)[number] | null = null;
     for (let index = Math.min(activeStepIndex, actionCount - 1); index >= 0; index -= 1) {
       const step = actionSteps[index];
@@ -2817,7 +2948,15 @@ function TestCasePanel({
     return () => {
       cancelled = true;
     };
-  }, [tab, view, latest, activeStepIndex, actionSteps]);
+  }, [
+    tab,
+    view,
+    latest,
+    activeStepIndex,
+    actionSteps,
+    activeTouch?.id,
+    activeTouch?.screenshotPath,
+  ]);
 
   useEffect(() => {
     const cache = replayImageCache.current;
@@ -3160,6 +3299,9 @@ function TestCasePanel({
                     {projectTitle ?? "用例"}
                     {currentPageTitle ? `: ${currentPageTitle}` : ""}
                   </span>
+                  {view === "replay" && stepTouches.length > 0 && (
+                    <span className="test-case-player-camera">运镜 · 元素框选</span>
+                  )}
                   {currentHost && <span className="test-case-player-host">{currentHost}</span>}
                 </div>
                 <div className="test-case-player-stage">
@@ -3171,7 +3313,31 @@ function TestCasePanel({
                       controls
                     />
                   ) : replayImage ? (
-                    <img src={replayImage} alt="" className="test-case-player-image" />
+                    <span className="test-case-player-media">
+                      <img src={replayImage} alt="" className="test-case-player-image" />
+                      {view === "replay" && activeTouchBox ? (
+                        <>
+                          <span
+                            className="test-case-action-box"
+                            style={activeTouchBox}
+                          >
+                            <i />
+                          </span>
+                          <span
+                            className="test-case-action-box-label"
+                            style={{
+                              left: activeTouchBox.left,
+                              top: activeTouchBox.top,
+                            }}
+                          >
+                            {actionTypeLabel(activeTouch?.elementMeta?.actionType)}
+                            {activeTouch?.elementMeta?.label
+                              ? `「${String(activeTouch.elementMeta.label).slice(0, 40)}」`
+                              : ""}
+                          </span>
+                        </>
+                      ) : null}
+                    </span>
                   ) : (
                     <div className="test-case-player-blank">
                       {videoError ? "运行录像加载失败。" : "这一步没有页面截图。"}
@@ -3197,7 +3363,13 @@ function TestCasePanel({
                           </span>
                           <span className="test-case-caption-step">#{activeStepIndex + 1}</span>
                           <span className="test-case-caption-text">
-                            {currentAction.actualAction ?? "（没有记录实际动作）"}
+                            {currentStepDescription || "（没有记录实际动作）"}
+                            {activeTouch && activeTouchCaption ? (
+                              <span className="test-case-caption-action">
+                                {" "}
+                                · Agent 操作：{activeTouchCaption}
+                              </span>
+                            ) : null}
                           </span>
                           {currentAction.status === "failed" && latest.failureError && (
                             <span className="test-case-caption-error">{latest.failureError}</span>
@@ -3230,6 +3402,36 @@ function TestCasePanel({
                     </>
                   )}
                 </div>
+                {view === "replay" && stepTouches.length > 0 && (
+                  <div className="test-case-action-strip" aria-label="本步骤的 Agent 操作">
+                    {stepTouches.map((touch, index) => {
+                      const meta = touch.elementMeta;
+                      const selected = touch.id === activeTouch?.id;
+                      return (
+                        <button
+                          key={touch.id}
+                          type="button"
+                          className={`test-case-action-chip ${selected ? "active" : ""} ${
+                            meta?.status === "failed" ? "failed" : ""
+                          }`}
+                          onClick={() => {
+                            setActiveTouchId(touch.id);
+                            setPlaying(false);
+                          }}
+                          title={meta?.locator ?? touch.action ?? undefined}
+                        >
+                          <span className="test-case-action-chip-index">{index + 1}</span>
+                          <span className="test-case-action-chip-op">
+                            {actionTypeLabel(meta?.actionType)}
+                          </span>
+                          <span className="test-case-action-chip-label">
+                            {meta?.label || meta?.locator || touch.action || "页面操作"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="test-case-player-controls">
                   <div className="test-case-controls-left">
                     <button
@@ -3324,8 +3526,8 @@ function TestCasePanel({
                         type="button"
                         role="option"
                         aria-selected={index === activeStepIndex}
-                        aria-label={`#${index + 1} ${step.actualAction ?? ""}`}
-                        data-tip={`#${index + 1} ${step.actualAction ?? ""}`}
+                        aria-label={`#${index + 1} ${steps[index]?.description ?? step.actualAction ?? ""}`}
+                        data-tip={`#${index + 1} ${steps[index]?.description ?? step.actualAction ?? ""}`}
                         className={`test-case-timeline-segment ${state} ${
                           index === activeStepIndex ? "current" : ""
                         }`}
@@ -3495,7 +3697,14 @@ function TestCasePanel({
                             </span>
                             <span className="test-case-runlog-index">#{index + 1}</span>
                             <span className="test-case-runlog-text">
-                              {step.actualAction ?? "（没有记录实际动作）"}
+                              {steps[index]?.description ?? step.actualAction ?? "（没有记录实际动作）"}
+                              {steps[index]?.description &&
+                              step.actualAction &&
+                              steps[index].description !== step.actualAction ? (
+                                <em className="test-case-runlog-actual">
+                                  {step.actualAction}
+                                </em>
+                              ) : null}
                             </span>
                             {type && (
                               <span className="test-case-runlog-type">

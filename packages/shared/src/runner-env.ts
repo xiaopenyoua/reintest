@@ -25,6 +25,7 @@ export const CANONICAL_RUNNER_ENV_KEYS = new Set([
   "TEST_PASSWORD",
   "STORAGE_STATE",
   "TEST_TIMESTAMP",
+  "PAGE_LOCALE",
   "REINTEST_OUTPUT_DIR",
   "REINTEST_VIDEO_DIR",
   "PYTHONUNBUFFERED",
@@ -116,8 +117,14 @@ export function scriptVariableAllowlist(
 /** Build the complete child env for Python verification/runner processes. */
 export function buildRunnerEnv(input: RunnerEnvInput): RunnerEnvOutput {
   const env: Record<string, string> = buildMinimalHostEnv(input.hostEnv ?? {});
-  env.BASE_URL = input.baseUrl.replace(/\/+$/, "");
+  // Keep the configured base URL verbatim (including a trailing slash and
+  // sub-path). Some apps only work with the slash (e.g. /reinplan/) and
+  // generated scripts assume the configured entry URL is exact.
+  env.BASE_URL = input.baseUrl.trim();
   env.PYTHONUNBUFFERED = "1";
+  env.PAGE_LOCALE =
+    (input.hostEnv?.PAGE_LOCALE || process.env.PAGE_LOCALE || "zh-CN").trim() ||
+    "zh-CN";
   if (input.loginUrl) env.LOGIN_URL = input.loginUrl;
   if (input.username) env.TEST_USERNAME = input.username;
   if (input.password) env.TEST_PASSWORD = input.password;

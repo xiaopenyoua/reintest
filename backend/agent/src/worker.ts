@@ -529,6 +529,10 @@ interface CodegenJob {
   planVersionId?: string | null;
   experimentId?: string | null;
   execute?: boolean;
+  priorFailures?: Record<
+    string,
+    { failure: string; diagnostics?: Record<string, unknown> }
+  >;
   classMeta?: {
     accessMode: "read" | "write" | "mixed";
     resources: string[];
@@ -547,15 +551,18 @@ async function failCodegenCase(
   executionId: string,
   resultId: string,
   message: string,
+  failureClass = "agent_error",
+  failureCause: string | null = null,
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const [failedCase] = await tx
       .update(executionCaseResults)
       .set({
         status: "failed",
-        failureClass: "agent_error",
+        failureClass,
         failureSignature: message,
         failureError: message,
+        failureCause,
         updatedAt: new Date(),
       })
       .where(
@@ -566,6 +573,22 @@ async function failCodegenCase(
       )
       .returning({ id: executionCaseResults.id });
     if (!failedCase) return;
+    // A heal verification execution that failed during codegen must settle
+    // its heal row instead of leaving it in "verifying" forever.
+    await tx
+      .update(healRuns)
+      .set({
+        status: "failed",
+        error: message.slice(0, 2000),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(healRuns.verifyExecutionId, executionId),
+          inArray(healRuns.status, ["queued", "running", "verifying"]),
+        ),
+      )
+      .catch(() => undefined);
     const [updated] = await tx
       .update(executions)
       .set({
@@ -708,6 +731,8 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
       force: Boolean(job.force),
       environmentId: job.environmentId,
       executionId: job.executionId,
+      planVersionId: job.planVersionId ?? null,
+      priorFailures: job.priorFailures,
     },
     {
       onAgentMeta: (meta) =>
@@ -834,10 +859,22 @@ async function handleCodegen(job: CodegenJob): Promise<void> {
   );
   for (const item of failed) {
     const result = results.find((entry) => entry.caseKey === item.caseKey);
+    const failureClass =
+      result?.errorClass === "environment_issue"
+        ? "environment_issue"
+        : result?.errorClass === "verify_failed" ||
+            result?.errorClass === "static_validation" ||
+            result?.errorClass === "generation_error"
+          ? "script_error"
+          : "agent_error";
     await failCodegenCase(
       job.executionId,
       item.resultId,
       `脚本生成失败：${result?.error ?? "unknown error"}`,
+      failureClass,
+      result?.diagnostics
+        ? JSON.stringify(result.diagnostics).slice(0, 8000)
+        : null,
     );
   }
 
