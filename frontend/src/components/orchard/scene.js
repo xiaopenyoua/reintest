@@ -134,7 +134,7 @@ export function orchardLayout(items) {
       const xn = Math.min(1, Math.abs(x) / row.xmax);
       const z = row.baseZ + row.bow * (1 - xn * xn) + (row.n > 1 ? (rnd() - 0.5) * 0.38 : 0);
       const ratio = Math.pow(item.cases / maxCases, 0.86);
-      const boost = items.length <= 2 ? 1.36 : items.length <= 5 ? 1.18 : items.length <= 9 ? 1.08 : 1;
+      const boost = items.length <= 2 ? 1.5 : items.length <= 5 ? 1.22 : items.length <= 9 ? 1.1 : 1;
       placed.push({
         ...item,
         x,
@@ -601,7 +601,7 @@ function createWorld(H, C, layout) {
     });
     handles.set(it.id, { hinge: h, item: it });
     if (isActiveState(it.state)) H.glowing(h.group);
-    if (immediate) h.reset(1);
+    if (immediate) h.reset(this.folded ? 0 : 1);
     return h;
   };
 
@@ -792,43 +792,7 @@ function createWorld(H, C, layout) {
   H.lamp(-3.3, 2.0, -3.5, 0.8, 10);
   H.lamp(3.0, 4.2, -3.6, 0.9, 11);
 
-  // ---- dressing
-  const buildFruitTree = (x, z, r, o = {}) => {
-    const scale = o.scale ?? 1;
-    const w = 2.5 + r() * 0.8;
-    const h = 3.6 + r() * 0.9;
-    const fruitCols = [C.fruitCyan, C.fruitViolet, C.fruitBlue, C.fruitCream];
-    const fcol = o.col || fruitCols[Math.floor(r() * fruitCols.length)];
-    const leafCols = [C.leaf, C.leafBlue, C.leafDark];
-    const lcol = leafCols[Math.floor(r() * leafCols.length)];
-    const pts = P2.roughen(P2.fromDrawing((g) => {
-      D.rect(g, -0.18, 0, 0.36, h * 0.56, 0.06);
-      D.ell(g, -w * 0.22, h * 0.68, w * 0.28, h * 0.2);
-      D.ell(g, w * 0.22, h * 0.7, w * 0.28, h * 0.2);
-      D.ell(g, 0, h * 0.86, w * 0.32, h * 0.17);
-      D.ell(g, 0, h * 0.63, w * 0.34, h * 0.21);
-    }, { w: w + 0.6, h: h * 1.14, res: 54, name: "orchard fruit tree" }), r, { amp: 0.01, step: 0.06 }).map(([px, py]) => [px, py < 0.03 ? 0 : py]);
-    const paint = (P) => {
-      P.gradient(P2.mix(lcol, C.core, 0.12), P2.shade(lcol, -0.16), 0.45);
-      P.felt(0.65);
-      P.layer(roundRectPts(-0.16, 0.04, 0.32, h * 0.58, 0.06), C.wood, { depth: 0.85, rim: 0.3, shadow: 0.75, lip: 0.7 });
-      P.marks("hatch", { color: P2.rgba(C.woodDark, 0.5), alpha: 0.45, size: 0.08, density: 0.8, region: { x0: -0.14, x1: 0.14, y0: 0.08, y1: h * 0.5 }, angle: 1.45 });
-      P.layer((g) => { g.beginPath(); g.ellipse(-w * 0.2, h * 0.67, w * 0.27, h * 0.19, 0, 0, Math.PI * 2); g.fill(); g.beginPath(); g.ellipse(w * 0.2, h * 0.68, w * 0.27, h * 0.19, 0, 0, Math.PI * 2); g.fill(); g.beginPath(); g.ellipse(0, h * 0.83, w * 0.3, h * 0.16, 0, 0, Math.PI * 2); g.fill(); }, P2.mix(lcol, C.core, 0.22), { depth: 0.9, rim: 0.38, shadow: 0.8, lip: 0.84 });
-      P.marks("leaf", { color: P2.shade(lcol, -0.32), alpha: 0.52, size: 0.11, density: 0.7 });
-      P.marks("leaf", { color: P2.rgba(C.core, 0.45), alpha: 0.42, size: 0.085, density: 0.5, angle: 0.7 });
-      for (let k = 0; k < 5; k += 1) {
-        const fx = (r() - 0.5) * w * 0.56;
-        const fy = h * (0.55 + r() * 0.3);
-        const fr = 0.17 + r() * 0.06;
-        const col = k === 0 ? fcol : [C.fruitCyan, C.fruitViolet, C.fruitBlue, C.fruitCream][Math.floor(r() * 4)];
-        P.layer(starPts(fx, fy, fr, 5, 0.52), col, { depth: 0.65, rim: 0.4, shadow: 0.58, lip: 0.82 });
-        P.draw((g) => { g.fillStyle = P2.rgba(C.core, 0.85); g.beginPath(); g.arc(fx, fy, fr * 0.16, 0, Math.PI * 2); g.fill(); });
-      }
-      P.innerShade(P2.shade(lcol, -0.55), { alpha: 0.24, blurPx: 7 });
-    };
-    return H.popup(pts, paint, { x, z, cross: true, scale, sway: 0.3, res: o.res ?? 1, solid: 0.45 * scale });
-  };
-
+  // ---- dressing (no decorative trees: every tree on the map is a project)
   const buildFence = (x, z, r, o = {}) => {
     const scale = o.scale ?? 1;
     const w = 3.5;
@@ -933,7 +897,6 @@ function createWorld(H, C, layout) {
     Math.hypot(x + 3.3, z + 4.5) < 3.3 + m ||
     Math.hypot(x - 3.0, z + 4.3) < 3.0 + m;
   const kinds = [
-    { name: "tree", build: (x, z, r, o) => buildFruitTree(x, z, r, o) },
     { name: "fence", build: (x, z, r, o) => buildFence(x, z, r, o) },
     { name: "basket", build: (x, z, r, o) => buildBasket(x, z, r, o) },
     { name: "scarecrow", build: (x, z, r, o) => buildScarecrow(x, z, r, o) },
@@ -943,19 +906,11 @@ function createWorld(H, C, layout) {
   ];
   const rng = P2.rng(3100);
   scatterDressing(H, { rng, avoid, kinds, spacing: 3.5, groupMin: 2, groupMax: 4 });
-  buildFruitTree(-9.8, -2.5, rng, { scale: 1.05, col: C.fruitCyan });
-  buildFruitTree(9.8, -2.6, rng, { scale: 1.05, col: C.fruitViolet });
   buildScarecrow(-6.4, -2.4, rng, { scale: 1.05, hat: C.roof });
   buildBasket(6.4, -2.2, rng, { scale: 1.15 });
   buildFence(-12.8, -1.9, rng, { scale: 0.95 });
   buildScarecrow(12.6, -1.9, rng, { scale: 0.95, hat: C.session });
   const fr = P2.rng(3200);
-  if (layout.items.length > 2) {
-    for (const sx of [-1.08, 1.08]) {
-      const p = H.groundAt(sx, -1.03);
-      if (p) buildFruitTree(p.x, p.z + 2.5, fr, { scale: 1.15, col: C.fruitCream, res: 0.75 });
-    }
-  }
   for (const [sx, dz] of [[-0.64, 5.2], [-0.1, 4.8], [0.42, 5.1], [0.76, 5.3]]) {
     const p = H.groundAt(sx, -1.03);
     if (p) buildBush(H, C, p.x + (fr() - 0.5), p.z + dz, fr, { scale: 0.85, col: C.leaf, accent: C.paperGold, res: 0.75 });
@@ -976,68 +931,17 @@ function createWorld(H, C, layout) {
 }
 
 // ---------------------------------------------------------------- camera framing for the dashboard card
+// Keep the demo's wide, top-down orchard overview: the same stage (barn, windmill, chart plate, three rows and
+// foreground) stays framed whatever the project count, instead of zooming into the landmark when there are few projects.
 function computeView(layout, aspect) {
   const pitch = 46;
   const fov = 26;
-  const pitchRad = THREE.MathUtils.degToRad(pitch);
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(fov / 2));
-  const aspectSafe = Math.max(0.85, aspect);
-  const pts = [];
-  const add = (x, y, z) => pts.push([x, y, z]);
-  // landmark bounds (barn + windmill)
-  for (const x of [-5.5, 5.5]) {
-    for (const y of [0, 4.6]) {
-      for (const z of [-4.9, -4.0]) add(x, y, z);
-    }
-  }
-  for (const it of layout.items) {
-    const s = it.scale * 0.86;
-    const hw = 1.9 * s;
-    const h = 3.6 * s;
-    add(it.x - hw, 0, it.z + 0.5);
-    add(it.x + hw, 0, it.z + 0.5);
-    add(it.x - hw, h, it.z + 0.3);
-    add(it.x + hw, h, it.z + 0.3);
-    add(it.x, h, it.z - 0.3);
-  }
-  if (!pts.length) add(0, 1, 0);
-  const marginX = 0.87;
-  const top = 0.72;
-  const bottom = -0.78;
-  let best = null;
-  for (let D = 16; D <= 60; D += 0.5) {
-    for (let ty = 0.5; ty <= 2.8; ty += 0.15) {
-      for (let tz = -1.2; tz <= 2.2; tz += 0.15) {
-        let minX = 9;
-        let maxX = -9;
-        let minY = 9;
-        let maxY = -9;
-        let ok = true;
-        for (const [x, y, z] of pts) {
-          const dy = y - ty;
-          const dz = z - tz;
-          const up = dy * Math.cos(pitchRad) - dz * Math.sin(pitchRad);
-          const forward = D - dy * Math.sin(pitchRad) - dz * Math.cos(pitchRad);
-          if (forward < 4) {
-            ok = false;
-            break;
-          }
-          const ny = up / (forward * tanHalf);
-          const nx = x / (forward * tanHalf * aspectSafe);
-          if (ny > maxY) maxY = ny;
-          if (ny < minY) minY = ny;
-          if (nx > maxX) maxX = nx;
-          if (nx < minX) minX = nx;
-        }
-        if (!ok || maxX > marginX || minX < -marginX || maxY > top || minY < bottom) continue;
-        const score = D * 100 + Math.abs((maxY + minY) / 2 - (top + bottom) / 2) * 120 + Math.abs((maxX + minX) / 2) * 40;
-        if (!best || score < best.score) best = { score, D, ty, tz };
-      }
-    }
-    if (best) break;
-  }
-  if (!best) best = { D: 56, ty: 1.55, tz: 1.45 };
-  return { pitch, dist: best.D, target: [0, best.ty, best.tz], fov, targetZ: best.tz };
+  const aspectSafe = Math.max(0.9, aspect);
+  const halfWidth = 21.5;
+  const dist = THREE.MathUtils.clamp(Math.max(44, halfWidth / (tanHalf * aspectSafe)), 44, 70);
+  const target = [0, 1.8, 1.2];
+  return { pitch, dist, target, fov, targetZ: target[2] };
 }
 
 const DARK_MOODS = {
@@ -1076,6 +980,7 @@ export class OrchardScene {
     this.hoverId = null;
     this.ring = null;
     this.glowLevel = 0.35;
+    this.folded = false;
     this.build(this.rawProjects, { immediate: false, preserveCamera: false });
   }
 
@@ -1117,7 +1022,7 @@ export class OrchardScene {
       stock: night ? "#eef0f3" : "#f3f0e6",
       bounds: { x0: -34, x1: 34, z0: -28, z1: 22 },
       view,
-      focus: viewCfg.target,
+      focus: [0, 1.9, 1.45],
       autoOpen: !immediate,
       clickFold: false,
       soundOn: false,
@@ -1130,7 +1035,7 @@ export class OrchardScene {
           mood: "night",
           moods: DARK_MOODS,
           lens: {
-            focusBand: 0.5, ramp: 0.45, maxBlur: 7, nearGain: 1.2, farGain: 0.8, aoTint: "#1a2158", edgeLineColor: "#9aa6c8",
+            focusBand: 0.32, ramp: 0.34, maxBlur: 15, nearGain: 1.18, farGain: 1.0, aoTint: "#1a2158", edgeLineColor: "#9aa6c8",
             exposure: 0.98, contrast: 1.14, saturation: 1.03, greenDesat: 0.12, haze: "#141a3e", hazeStart: 30, hazeEnd: 90,
             hazeAmount: 0.32, shadowTint: "#15183e", shadowLift: 0.035, vignette: 0.1, vignetteColor: "#070a20",
           },
@@ -1139,7 +1044,7 @@ export class OrchardScene {
           ...common,
           light: { key: "#ffe0b8", keyIntensity: 2.95, keyDir: [-0.8, 0.95, 0.55], fill: "#dfe4e6", fillIntensity: 0.82, sky: "#fff0da", ground: "#a8ada8", skyIntensity: 0.42, leak: "#a0703e", softness: 0.26, maxPenumbra: 1.4 },
           lens: {
-            focusBand: 0.5, ramp: 0.45, maxBlur: 7, nearGain: 1.2, farGain: 0.8, exposure: 0.85, tint: [1.01, 0.995, 0.985], contrast: 1.13, saturation: 0.99,
+            focusBand: 0.32, ramp: 0.34, maxBlur: 16, nearGain: 1.18, farGain: 1.0, exposure: 0.85, tint: [1.01, 0.995, 0.985], contrast: 1.13, saturation: 0.99,
             greenDesat: 0.12, aoTint: "#3a4238", edgeLineColor: "#b0b4ae", haze: "#d5d6cd", hazeStart: 34, hazeEnd: 95, hazeAmount: 0.22,
             vignette: 0.035, vignetteColor: "#242a26", shadowTint: "#333c36", shadowLift: 0.025,
           },
@@ -1153,7 +1058,10 @@ export class OrchardScene {
     this.placeProject = world.placeProject;
     H.start();
     if (immediate) {
-      for (const hinge of H.hinges) hinge.reset(1);
+      const open = this.folded ? 0 : 1;
+      for (const hinge of H.hinges) hinge.reset(open);
+    } else if (this.folded) {
+      H.setOpen(false);
     }
     if (night) {
       for (const { hinge } of this.handles.values()) {
@@ -1239,8 +1147,14 @@ export class OrchardScene {
       this.down = null;
       if (moved >= 6) return;
       const id = this.pickAt(event.clientX, event.clientY);
-      if (id) this.onSelect(id);
-      this.setHover(id, event.clientX, event.clientY);
+      if (id) {
+        this.onSelect(id);
+        this.setHover(id, event.clientX, event.clientY);
+      } else {
+        // papercraft demo behaviour: a click on the open ground folds the whole orchard flat / pops it back up
+        this.toggleFold();
+        this.setHover(null);
+      }
     };
     this.onPointerLeave = () => {
       this.down = null;
@@ -1262,6 +1176,12 @@ export class OrchardScene {
     el.removeEventListener("pointercancel", this.onPointerUp);
     el.removeEventListener("pointerleave", this.onPointerLeave);
     this.onPointerDown = null;
+  }
+
+  toggleFold() {
+    if (!this.H) return;
+    this.folded = !this.folded;
+    this.H.setOpen(!this.folded);
   }
 
   setHover(id, clientX, clientY) {

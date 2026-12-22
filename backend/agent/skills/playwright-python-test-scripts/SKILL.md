@@ -209,7 +209,7 @@ Rules:
 ## 写前真实页面证据（必读，中文规则）
 
 1. **先摸底再写脚本**：每个定位器与断言必须能在写前页面摸排报告的 `ELEMENTS` / `ARIA` / `ASSERTIONS` 中找到真实观察依据。禁止凭用例的自然语言文案翻译或猜测标签、角色、占位符；报告里没有的元素不能凭空写定位器。
-2. **BASE_URL 必须原样保留**：`BASE_URL` 来自环境配置，可能包含子路径或尾斜杠（如 `http://host/reinplan/`、`https://sandbox.moodledemo.net/`）。统一使用 `page_url()`（无参数返回保留配置尾斜杠的根地址；有参数时用 `BASE_URL.rstrip("/") + "/" + path.lstrip("/")`）。禁止使用 `BASE_URL + "path"` / `f"{BASE_URL}path"` 等假设没有尾斜杠的写法；初始化根入口直接用 `page.goto(page_url())` 或在已登录会话下进入 `page_url()`。
+2. **BASE_URL 必须原样保留**：`BASE_URL` 来自环境配置，可能包含子路径或尾斜杠（如 `http://host/reinplan/`、`https://sandbox.moodledemo.net/`）。统一使用 `page_url()`（无参数返回保留配置尾斜杠的根地址；有参数时用 `BASE_URL.rstrip("/") + "/" + path.lstrip("/")`）。禁止使用 `BASE_URL + "path"` / `f"{BASE_URL}path"` 等假设没有尾斜杠的写法；初始化根入口直接用 `page.goto(page_url())` 或在已登录会话下进入 `page_url()`。若写前摸排报告给出 `EFFECTIVE_BASE_URL`（入口重定向到不同路径前缀），让 `page_url` 使用 `os.getenv("APP_BASE_URL") or "<EFFECTIVE_BASE_URL>"` 作为根，且不要访问报告中已显示 404 的路由。
 3. **页面语言一致**：浏览器 locale 统一为环境配置（默认 `zh-CN`）；页面实际显示英文就用英文标签，显示中文就用中文标签，不确定时使用从观察到的变体组成的短正则，不要自行翻译。
 4. **元素冲突处理**：摸排报告显示同一 role/name 匹配多个元素时，按报告中的作用域/容器/行限定定位器，禁止用 `.first` 掩盖严格模式冲突。存在包含关系的字段（如 `Password` 与 `Confirm Password`）必须使用精确匹配 `exact=True`，不要用 `Password|密码` 之类的子串正则同时命中两个字段。
 5. **输入值断言**：检查预填值/输入结果用 `to_have_value(...)`；`to_have_attribute(...)` 只用于 placeholder/name/type/href 等 HTML 属性，不要把 value 当属性断言。

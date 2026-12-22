@@ -10,11 +10,29 @@ import {
 import { authFetch } from "../keycloak";
 import "./run-grounding-trace.css";
 
+interface TraceElement {
+  tag?: string;
+  role?: string;
+  name?: string;
+  label?: string;
+  placeholder?: string;
+  testId?: string;
+  dataTest?: string;
+  type?: string;
+  href?: string;
+  disabled?: boolean;
+  checked?: boolean | null;
+  box?: { x: number; y: number; width: number; height: number } | null;
+}
+
 interface TracePage {
   url: string;
   title?: string;
   screenshotPath?: string;
   error?: string;
+  elementCount?: number;
+  elements?: TraceElement[];
+  viewport?: { width: number; height: number } | null;
 }
 
 interface TraceAction {
@@ -54,6 +72,8 @@ interface TraceEntry {
   finishedAt?: string | null;
   error?: string | null;
   updatedAt?: string;
+  effectiveBaseUrl?: string | null;
+  entryUrl?: string | null;
 }
 
 interface Frame {
@@ -102,13 +122,39 @@ function pathLabel(url?: string | null): string {
   }
 }
 
-function boxStyle(box?: { x: number; y: number; width: number; height: number } | null) {
+function boxStyle(
+  box?: { x: number; y: number; width: number; height: number } | null,
+  viewport?: { width?: number; height?: number } | null,
+) {
   if (!box) return null;
-  const left = Math.max(0, Math.min(100, (box.x / RECON_VIEWPORT.width) * 100));
-  const top = Math.max(0, Math.min(100, (box.y / RECON_VIEWPORT.height) * 100));
-  const width = Math.max(0, Math.min(100 - left, (box.width / RECON_VIEWPORT.width) * 100));
-  const height = Math.max(0, Math.min(100 - top, (box.height / RECON_VIEWPORT.height) * 100));
+  const vw = Number(viewport?.width) > 0 ? Number(viewport?.width) : RECON_VIEWPORT.width;
+  const vh = Number(viewport?.height) > 0 ? Number(viewport?.height) : RECON_VIEWPORT.height;
+  const left = Math.max(0, Math.min(100, (box.x / vw) * 100));
+  const top = Math.max(0, Math.min(100, (box.y / vh) * 100));
+  const width = Math.max(0, Math.min(100 - left, (box.width / vw) * 100));
+  const height = Math.max(0, Math.min(100 - top, (box.height / vh) * 100));
   return { left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` };
+}
+
+function elementKey(element: TraceElement, index: number): string {
+  return `${element.role || element.tag || "el"}|${element.name || element.label || element.placeholder || element.testId || ""}|${element.box?.x ?? ""},${element.box?.y ?? ""}|${index}`;
+}
+
+function elementLabel(element: TraceElement): string {
+  return (
+    element.name ||
+    element.label ||
+    element.placeholder ||
+    element.testId ||
+    element.dataTest ||
+    element.href ||
+    element.tag ||
+    "element"
+  );
+}
+
+function elementRole(element: TraceElement): string {
+  return element.role || element.tag || "element";
 }
 
 export default function RunGroundingTrace({
@@ -193,6 +239,8 @@ export default function RunGroundingTrace({
   const [frameIndex, setFrameIndex] = useState(0);
   const [phase, setPhase] = useState<"before" | "after">("before");
   const [playing, setPlaying] = useState(false);
+  const [showElements, setShowElements] = useState(true);
+  const [selectedElementKey, setSelectedElementKey] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const cacheRef = useRef(new Map<string, string>());
   const current = frames[Math.min(frameIndex, Math.max(frames.length - 1, 0))] ?? null;
@@ -237,6 +285,10 @@ export default function RunGroundingTrace({
       : current?.beforePageIndex ?? current?.afterPageIndex ?? null;
   const page =
     pageIndex !== null && entry?.pages ? entry.pages[pageIndex] : current?.page ?? null;
+
+  useEffect(() => {
+    setSelectedElementKey(null);
+  }, [activeKey, pageIndex]);
 
   useEffect(() => {
     if (!activeKey || pageIndex === null) {
@@ -305,7 +357,15 @@ export default function RunGroundingTrace({
   const hasAfter =
     Boolean(action?.afterScreenshotPath) && current.afterPageIndex !== null;
   const hasBefore = Boolean(action?.beforeScreenshotPath) && current.beforePageIndex !== null;
-  const box = phase === "before" ? boxStyle(action?.box) : null;
+  const pageViewport = page?.viewport ?? RECON_VIEWPORT;
+  const pageElements = (page?.elements ?? []).filter(
+    (element) =>
+      element &&
+      element.box &&
+      Number(element.box.width) > 0 &&
+      Number(element.box.height) > 0,
+  );
+  const box = phase === "before" ? boxStyle(action?.box, pageViewport) : null;
   const actionStatus = action
     ? action.skipped
       ? "skipped"
@@ -313,6 +373,30 @@ export default function RunGroundingTrace({
         ? "ok"
         : "failed"
     : "ok";
+  const uniquePages = new Set((entry.pages ?? []).map((item) => item.url));
+  const uniqueElements = new Set<string>();
+  for (const item of entry.pages ?? []) {
+    for (const element of item.elements ?? []) {
+      uniqueElements.add(
+        [
+          element.role || element.tag || "",
+          element.name || "",
+          element.label || "",
+          element.placeholder || "",
+          element.testId || element.dataTest || "",
+          element.href || "",
+        ].join("|"),
+      );
+    }
+  }
+  const exploredPageCount = uniquePages.size || (entry.pages?.length ?? 0);
+  const interactiveCount = uniqueElements.size || pageElements.length;
+  const redirectNote =
+    entry.effectiveBaseUrl &&
+    entry.entryUrl &&
+    entry.effectiveBaseUrl !== entry.entryUrl
+      ? `入口 ${entry.entryUrl} 重定向为应用根 ${entry.effectiveBaseUrl}`
+      : null;
 
   return (
     <div className="rg-trace" data-testid="run-grounding-trace">
@@ -322,6 +406,30 @@ export default function RunGroundingTrace({
           <strong>
             Agent 按自然语言用例在真实浏览器中逐步探索待测页面，找到每一步要操作的元素
           </strong>
+          <div className="rg-trace-stats">
+            <span className="rg-trace-stat">
+              <b>{exploredPageCount}</b> 个页面已探索
+            </span>
+            <span className="rg-trace-stat els">
+              <b>{interactiveCount}</b> 个可交互元素
+            </span>
+            <span className="rg-trace-stat">
+              <b>{frames.length}</b> 个摸排动作
+            </span>
+            <span className="rg-trace-stat">
+              当前页 <b>{pageElements.length}</b> 个元素
+            </span>
+            {entry.status === "running" || running ? (
+              <span className="rg-trace-stat live">
+                <i className="rg-trace-live" /> 正在摸排
+              </span>
+            ) : null}
+            {redirectNote ? (
+              <span className="rg-trace-stat redirect" title={redirectNote}>
+                {redirectNote}
+              </span>
+            ) : null}
+          </div>
         </div>
         <div className="rg-trace-casebar">
           {entries.map(([key, item]) => (
@@ -440,6 +548,15 @@ export default function RunGroundingTrace({
               ) : null}
               <button
                 type="button"
+                className={`rg-trace-el-toggle ${showElements ? "active" : ""}`}
+                aria-pressed={showElements}
+                onClick={() => setShowElements((value) => !value)}
+                title="在截图上框选本页所有已摸排的可交互元素"
+              >
+                元素框选 {showElements ? "开" : "关"}
+              </button>
+              <button
+                type="button"
                 className="rg-trace-play"
                 onClick={() => {
                   setFrameIndex(0);
@@ -485,6 +602,25 @@ export default function RunGroundingTrace({
                   alt={page?.title ?? "页面摸排截图"}
                   draggable={false}
                 />
+                {showElements
+                  ? pageElements.map((element, index) => {
+                      const style = boxStyle(element.box, pageViewport);
+                      if (!style) return null;
+                      const key = elementKey(element, index);
+                      const selected = selectedElementKey === key;
+                      return (
+                        <span
+                          key={key}
+                          className={`rg-trace-el-box ${selected ? "selected" : ""}`}
+                          style={style}
+                          title={`${elementRole(element)} · ${elementLabel(element)}`}
+                          onClick={() => setSelectedElementKey(key)}
+                        >
+                          <i>{index + 1}</i>
+                        </span>
+                      );
+                    })
+                  : null}
                 {box ? (
                   <>
                     <span className="rg-trace-box" style={box}>
@@ -523,7 +659,55 @@ export default function RunGroundingTrace({
                   {Math.round(action.box.width)}×{Math.round(action.box.height)}
                 </span>
               ) : null}
+              <span className="rg-trace-page-elements">
+                本页可交互元素：{pageElements.length}
+                {typeof page?.elementCount === "number" && page.elementCount > pageElements.length
+                  ? `（记录 ${page.elementCount}）`
+                  : ""}
+              </span>
             </div>
+
+            <section className="rg-trace-element-panel">
+              <div className="rg-trace-element-head">
+                <strong>本页可交互元素摸排结果</strong>
+                <span className="muted">
+                  {pageElements.length
+                    ? `共 ${pageElements.length} 个可见可交互元素 · 点击列表项可在截图上定位`
+                    : "当前页面未记录到可交互元素"}
+                </span>
+              </div>
+              {pageElements.length ? (
+                <div className="rg-trace-element-list">
+                  {pageElements.slice(0, 80).map((element, index) => {
+                    const key = elementKey(element, index);
+                    const selected = selectedElementKey === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`rg-trace-element-item ${selected ? "active" : ""}`}
+                        onClick={() => {
+                          setShowElements(true);
+                          setSelectedElementKey(key);
+                        }}
+                        title={elementRole(element)}
+                      >
+                        <span className="rg-trace-element-index">{index + 1}</span>
+                        <span className="rg-trace-element-role">
+                          {elementRole(element)}
+                        </span>
+                        <span className="rg-trace-element-name">
+                          {elementLabel(element)}
+                        </span>
+                        {element.type ? (
+                          <em>{element.type}</em>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </section>
           </div>
         </section>
       </div>

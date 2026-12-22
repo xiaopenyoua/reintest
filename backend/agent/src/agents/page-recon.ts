@@ -46,6 +46,7 @@ export interface ReconSnapshot {
   text?: string;
   aria?: string;
   elements?: ReconElement[];
+  viewport?: { width: number; height: number } | null;
   screenshotPath?: string;
   error?: string;
 }
@@ -90,7 +91,12 @@ export interface ReconResult {
     screenshotPath?: string;
     error?: string;
     at: string;
+    elementCount?: number;
+    elements?: ReconElement[];
+    viewport?: { width: number; height: number } | null;
   }>;
+  effectiveBaseUrl?: string;
+  entryUrl?: string;
   blocked: boolean;
   engine: "stepwise" | "static-fallback";
 }
@@ -328,6 +334,14 @@ async def _snapshot(page, out_dir, index, settle=False):
     except Exception:
         pass
     try:
+        toplevel = await page.evaluate(
+            "() => ({width: window.innerWidth, height: window.innerHeight})"
+        )
+        if isinstance(toplevel, dict):
+            snapshot["viewport"] = toplevel
+    except Exception:
+        pass
+    try:
         snapshot["title"] = await page.title()
     except Exception:
         pass
@@ -502,6 +516,27 @@ interface WorkerResponse {
   before?: ReconSnapshot;
   after?: ReconSnapshot;
   target?: ReconActionResult["target"];
+}
+
+function computeEffectiveBaseUrl(configured: string, finalUrl?: string): string {
+  const raw = configured.trim();
+  if (!finalUrl) return raw;
+  try {
+    const configuredUrl = new URL(raw);
+    const final = new URL(finalUrl);
+    if (configuredUrl.origin !== final.origin) return raw;
+    const basePath = configuredUrl.pathname.replace(/\/+$/, "");
+    if (!basePath || basePath === "/") return raw;
+    const finalPath = final.pathname.replace(/\/+$/, "");
+    if (finalPath === basePath || final.pathname.startsWith(`${basePath}/`)) {
+      return raw;
+    }
+    // The entry URL redirected outside its configured path prefix (e.g.
+    // /demo -> /dashboard). Treat the origin root as the effective app root.
+    return `${final.origin}/`;
+  } catch {
+    return raw;
+  }
 }
 
 class ReconWorker {
@@ -846,6 +881,8 @@ async function askReconActions(input: {
     "只输出一个 JSON 对象，不要 Markdown 代码块、不要解释：",
     '{"actions":[{"step":0,"op":"goto|click|fill|select|press|back","url":"${BASE_URL}/path","locator":{"role":"link","name":"实际观察到的名称","exact":true},"value":"${TEST_TIMESTAMP}-QA","option":"选项","key":"Enter","note":"依据"}],"done":true,"summary":"..."}',
     "- actions 最多 12 个；按用例步骤顺序执行；每个动作的 step 必须是它准备/执行的步骤下标。",
+    "- 不要凭计划猜想不存在的路径：如果快照/页面历史显示某个 URL 是 404、空白页或“Nothing to see here”，禁止继续访问该路径，改用当前页面真实观察到的导航/按钮/链接进入目标页面；如果入口地址发生重定向（当前 URL 不在配置入口路径下），后续 goto 使用实际观察到的应用路由（基于当前页面 URL 或页面中的真实链接），不要继续拼接旧入口前缀（如 /demo/...）。",
+    "- 最多执行 12 个动作；优先使用页面真实可交互元素点击进入流程；如果步骤需要打开弹窗/菜单，先点击观察到的触发按钮再继续。",
     "- locator 只能使用当前/已观察快照中真实存在的 role/name/label/placeholder/test_id/css；名称必须逐字复制页面显示语言，禁止翻译、禁止猜测、禁止 XPath/自动生成 id。",
     "- 对于快照中没有 name/label/placeholder 的 select/input（例如只有 tag=select、name_attr=fromPort、options=[...]），不要用附近 heading 文案充当 name：使用 `{\"css\":\"select[name=fromPort]\"}` 或 `{\"role\":\"combobox\",\"nth\":0}`（仅当页面证据表明顺序稳定时允许 nth）。",
     "- select 的 option 使用快照 options 中观察到的 label 原文。",
@@ -950,14 +987,26 @@ export async function reconCasePages(input: ReconInput): Promise<ReconResult | n
     worker = new ReconWorker(scriptPath, env, timeoutMs);
     const ready = await worker.ready();
     let currentSnapshot = ready.snapshot;
+    const effectiveBaseUrl = computeEffectiveBaseUrl(
+      input.credentials.baseUrl,
+      currentSnapshot?.url,
+    );
+    const pageEntry = (
+      snapshot: ReconSnapshot,
+      status?: number | null,
+    ): ReconResult["pages"][number] => ({
+      url: snapshot.url,
+      title: snapshot.title,
+      status: status ?? null,
+      screenshotPath: snapshot.screenshotPath,
+      error: snapshot.error,
+      at: new Date().toISOString(),
+      elementCount: snapshot.elements?.length ?? 0,
+      elements: (snapshot.elements ?? []).slice(0, 180),
+      viewport: snapshot.viewport ?? { width: 1440, height: 900 },
+    });
     if (currentSnapshot) {
-      pages.push({
-        url: currentSnapshot.url,
-        title: currentSnapshot.title,
-        status: ready.status ?? null,
-        screenshotPath: currentSnapshot.screenshotPath,
-        at: new Date().toISOString(),
-      });
+      pages.push(pageEntry(currentSnapshot, ready.status ?? null));
       await emitProgress("running");
     }
     let lastFailure: string | undefined;
@@ -1040,13 +1089,7 @@ export async function reconCasePages(input: ReconInput): Promise<ReconResult | n
         actionsResult.push(record);
         if (after) {
           currentSnapshot = after;
-          pages.push({
-            url: after.url,
-            title: after.title,
-            status: response.status ?? null,
-            screenshotPath: after.screenshotPath,
-            at: new Date().toISOString(),
-          });
+          pages.push(pageEntry(after, response.status ?? null));
         }
         await emitProgress("running");
         if (!response.ok) {
@@ -1079,11 +1122,22 @@ export async function reconCasePages(input: ReconInput): Promise<ReconResult | n
       addSnapshot(Math.max(0, input.steps.length - 1), currentSnapshot, "摸排结束时页面");
     }
     const sections: string[] = [];
+    const redirectInfo =
+      effectiveBaseUrl !== input.credentials.baseUrl.trim()
+        ? `；入口重定向: configured=${input.credentials.baseUrl} -> final=${
+            initial?.url ?? currentSnapshot?.url ?? ""
+          }；EFFECTIVE_BASE_URL=${effectiveBaseUrl}`
+        : "";
     sections.push(
       `# 写前页面摸排报告（真实浏览器逐步走查，engine=stepwise，locale=${
         env.PAGE_LOCALE
-      }，auth=${input.needsLoggedOut ? "anonymous" : env.RECON_STORAGE_STATE ? "logged-in-storage" : "anonymous-fallback"}）`,
+      }，auth=${input.needsLoggedOut ? "anonymous" : env.RECON_STORAGE_STATE ? "logged-in-storage" : "anonymous-fallback"}${redirectInfo}）`,
     );
+    if (effectiveBaseUrl !== input.credentials.baseUrl.trim()) {
+      sections.push(
+        `注意：环境配置入口 ${input.credentials.baseUrl} 实际重定向到 ${initial?.url ?? currentSnapshot?.url ?? ""}。后续应用路由请以观察到的真实地址/页面链接为准，拼接根路径使用 EFFECTIVE_BASE_URL=${effectiveBaseUrl}，不要继续把路径拼在旧入口前缀后面。`,
+      );
+    }
     if (blocked) sections.push("注意：部分步骤被阻塞或跳过，见各步骤说明；脚本不得猜测未观察到的定位器。");
     const renderedKeys = new Set<string>();
     for (let index = 0; index < input.steps.length; index += 1) {
@@ -1149,17 +1203,34 @@ export async function reconCasePages(input: ReconInput): Promise<ReconResult | n
             })}`,
       );
     }
-    const summaryLine = `\n## 摸排摘要\n- 执行动作数：${actionsResult.length}\n- 访问页面快照数：${pages.length}\n- blocked：${blocked ? "是" : "否"}`;
+    const uniqueElementKeys = new Set<string>();
+    for (const page of pages) {
+      for (const element of page.elements ?? []) {
+        uniqueElementKeys.add(
+          [
+            element.role || element.tag || "",
+            element.name || "",
+            element.label || "",
+            element.placeholder || "",
+            element.testId || element.dataTest || "",
+            element.href || "",
+          ].join("|"),
+        );
+      }
+    }
+    const summaryLine = `\n## 摸排摘要\n- 执行动作数：${actionsResult.length}\n- 访问页面快照数：${pages.length}\n- 摸排到的可交互元素（去重）：${uniqueElementKeys.size}\n- blocked：${blocked ? "是" : "否"}`;
     let evidence = redact(`${sections.join("\n\n")}${summaryLine}`);
-    if (evidence.length > 18_000) {
-      const tail = evidence.slice(-4_500);
-      evidence = `${evidence.slice(0, 13_000)}\n\n[...中间证据已截断...]\n\n${tail}`;
+    if (evidence.length > 22_000) {
+      const tail = evidence.slice(-5_500);
+      evidence = `${evidence.slice(0, 16_000)}\n\n[...中间证据已截断...]\n\n${tail}`;
     }
     await emitProgress("done", pages.length ? pages.length - 1 : -1, blocked ? "部分步骤被阻塞" : null);
     return {
       evidence,
       actions: actionsResult,
       pages,
+      effectiveBaseUrl,
+      entryUrl: input.credentials.baseUrl,
       blocked,
       engine: "stepwise",
     };

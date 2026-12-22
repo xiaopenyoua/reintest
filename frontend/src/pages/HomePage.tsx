@@ -1355,7 +1355,7 @@ export function HomePage() {
 
   const sceneSummary = selectedProject
     ? `${selectedProject.name} · ${selectedProject.active ? "活跃" : "空闲"}`
-    : `${activeProjects.length} 个活跃 · ${projects.length} 个项目星体`;
+    : `${activeProjects.length} 个活跃 · ${projects.length} 棵项目树`;
 
   const recentProject = [...projects]
     .filter((project) => project.lastActivityAt)
@@ -1478,7 +1478,6 @@ export function HomePage() {
             onSelect={openProject}
           />
           <div className="dash-scene-head">
-            <span>项目星图</span>
             <div className="dash-legend">
               <span>
                 <i className="is-exec" />
@@ -1500,7 +1499,7 @@ export function HomePage() {
           </div>
           <div className="dash-scene-foot">
             <span>{sceneSummary}</span>
-            <span className="dash-hint">果树越大用例越多 · 拖拽旋转 · 点击查看</span>
+            <span className="dash-hint">果树越大用例越多 · 拖拽旋转 · 点击果树查看 · 点击空白折叠/立起</span>
           </div>
         </div>
       </section>

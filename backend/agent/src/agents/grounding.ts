@@ -244,6 +244,9 @@ interface GroundingStatsPage {
   screenshotPath?: string;
   error?: string;
   at: string;
+  elementCount?: number;
+  elements?: unknown[];
+  viewport?: { width: number; height: number } | null;
 }
 
 interface ProbePage {
@@ -404,6 +407,9 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
       screenshotPath?: string;
       error?: string;
       at: string;
+      elementCount?: number;
+      elements?: unknown[];
+      viewport?: { width: number; height: number } | null;
     }>): GroundingStatsPage[] =>
       pages.map((page) => ({
         url: page.url,
@@ -412,6 +418,14 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
         screenshotPath: page.screenshotPath,
         error: page.error,
         at: page.at,
+        elementCount:
+          typeof page.elementCount === "number"
+            ? page.elementCount
+            : Array.isArray(page.elements)
+              ? page.elements.length
+              : 0,
+        elements: Array.isArray(page.elements) ? page.elements.slice(0, 180) : [],
+        viewport: page.viewport ?? null,
       }));
     const mapReconActions = (
       actions: Array<{
@@ -492,6 +506,9 @@ export async function groundCasePages(input: GroundingInput): Promise<string> {
             pages: mapReconPages(recon.pages),
             actions: mapReconActions(recon.actions),
             activeIndex: recon.pages.length ? recon.pages.length - 1 : -1,
+            effectiveBaseUrl: recon.effectiveBaseUrl ?? null,
+            entryUrl: recon.entryUrl ?? null,
+            startedAt,
             finishedAt: new Date().toISOString(),
             error: recon.blocked ? "部分步骤被阻塞" : null,
           });
