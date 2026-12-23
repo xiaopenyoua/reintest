@@ -3108,3 +3108,245 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
   .sidebar .user-area { justify-content: center; }
   .sidebar .user-block { justify-content: center; padding: 7px 0; }
 }
+
+/* Map element overlays (TestSprite-style exploration boxes) */
+.run-thumb-box {
+  position: relative; display: block; width: 100%; height: 100%; overflow: hidden;
+}
+.run-thumb-box .run-case-thumb {
+  width: 100%; height: 100%; object-fit: cover; object-position: top center;
+  border: 0; border-radius: 0;
+}
+.run-thumb-box-outline {
+  position: absolute; border: 2px solid #0d9488; border-radius: 3px;
+  background: rgba(13, 148, 136, 0.12); pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.85);
+  min-width: 4px; min-height: 4px;
+}
+.run-thumb-box-outline.action-fill,
+.run-thumb-box-outline.action-type,
+.run-thumb-box-outline.action-select,
+.run-thumb-box-outline.action-press {
+  border-color: #8b5cf6; background: rgba(139, 92, 246, 0.12);
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.85);
+}
+.run-thumb-box-outline.action-scroll { border-color: #0ea5e9; background: rgba(14, 165, 233, 0.1); }
+.run-thumb-box-outline.selected {
+  border-color: #2563eb; background: rgba(37, 99, 235, 0.14);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.9);
+  z-index: 2;
+}
+.run-thumb-box-outline.failed { border-color: var(--red); background: rgba(220, 38, 38, 0.12); }
+.run-page-shot .run-thumb-box { height: auto; max-height: 220px; }
+.run-page-shot .run-thumb-box .run-case-thumb { height: auto; max-height: 220px; }
+
+/* Tests panel footer + collapsible group headers */
+.run-tests-group {
+  display: flex; align-items: center; gap: 4px; width: 100%; border: 0;
+  background: transparent; cursor: pointer; text-align: left;
+  font-size: 10.5px; color: var(--muted); padding: 8px 8px 4px;
+}
+.run-tests-group:hover { color: var(--text-body); }
+.run-tests-group-chevron { display: inline-block; width: 9px; font-size: 9px; color: var(--text-faint); }
+.run-tests-foot {
+  padding: 8px 10px; border-top: 1px solid var(--border);
+  font-size: 10.5px; line-height: 1.45; color: var(--muted); background: var(--card);
+}
+
+/* Map node chrome closer to TestSprite: label above screenshot, counts below */
+.run-flow-card {
+  border: 0; background: transparent; box-shadow: none; overflow: visible;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.run-flow-card.active { border-color: transparent; box-shadow: none; }
+.run-flow-path {
+  font-size: 11px; font-weight: 600; color: var(--text-strong);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 2px;
+}
+.run-flow-card .run-flow-thumb {
+  height: 136px; flex: 0 0 136px; border-radius: 8px; border: 1px solid var(--border);
+  box-shadow: 0 6px 18px rgba(15, 18, 25, 0.1); background: var(--card);
+  overflow: hidden; transition: border-color 0.15s, box-shadow 0.15s;
+}
+.run-flow-card.active .run-flow-thumb,
+.run-flow-card.highlighted .run-flow-thumb {
+  border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2), 0 10px 26px rgba(37, 99, 235, 0.16);
+}
+.run-flow-card.failed .run-flow-thumb { border-color: var(--red); }
+.run-flow-card .run-flow-text { padding: 0 2px; }
+.run-flow-card .run-flow-text span { font-size: 10px; color: var(--muted); }
+
+/* Explicit replay / recording switch labels */
+.test-case-view-toggle button {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px;
+  font-size: 11px; line-height: 1.2;
+}
+
+.run-test-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-page-viewall { color: var(--blue); font-weight: 500; }
+
+/* Run List View (TestSprite-style grouped table) */
+.run-list-view { display: flex; flex-direction: column; gap: 0; padding-bottom: 14px; }
+.run-list-toolbar { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.run-list-search {
+  display: flex; align-items: center; gap: 6px; flex: 0 1 220px;
+  border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px;
+  background: var(--card); color: var(--muted); font-size: 12px;
+}
+.run-list-search input { border: 0; outline: 0; background: transparent; color: var(--text); width: 100%; font-size: 12px; }
+.run-list-filter {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--card); color: var(--muted); cursor: pointer;
+}
+.run-list-filter:hover { color: var(--text); background: var(--surface-2); }
+.run-list-head {
+  display: grid; grid-template-columns: 130px minmax(0, 1fr) 110px;
+  gap: 8px; padding: 7px 8px; font-size: 10.5px; color: var(--muted);
+}
+.run-list-head span:last-child { text-align: right; }
+.run-list-group { margin-bottom: 2px; }
+.run-list-group-head {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  border: 0; border-radius: 7px; padding: 7px 10px; cursor: pointer;
+  text-align: left; font-size: 11.5px; color: var(--text-body);
+}
+.run-list-group-head.all-passed { background: rgba(22, 163, 74, 0.09); }
+.run-list-group-head.has-failed { background: rgba(220, 38, 38, 0.075); }
+.run-list-group-head svg { color: var(--muted); transition: transform 0.15s; }
+.run-list-group-head svg.collapsed { transform: rotate(-90deg); }
+.run-list-group-head strong { font-size: 11.5px; color: var(--text-strong); font-weight: 600; }
+.run-list-group-count { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+.run-list-progress {
+  width: 54px; height: 4px; border-radius: 999px; background: var(--skeleton);
+  overflow: hidden; display: inline-block;
+}
+.run-list-progress i { display: block; height: 100%; border-radius: 999px; background: var(--green); }
+.run-list-group-head.has-failed .run-list-progress i { background: var(--red); }
+.run-list-row {
+  display: grid; grid-template-columns: 130px minmax(0, 1fr) 110px;
+  gap: 8px; align-items: center; width: 100%; border: 0;
+  border-top: 1px solid var(--border-weak); background: var(--card);
+  padding: 9px 10px; text-align: left; cursor: pointer; color: var(--text-body);
+  font-size: 12px;
+}
+.run-list-row:hover { background: var(--surface-2); }
+.run-list-status {
+  display: inline-flex; align-items: center; gap: 4px; justify-self: start;
+  border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 500;
+}
+.run-list-status.passed { background: rgba(22, 163, 74, 0.12); color: #15803d; }
+.run-list-status.failed { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
+.run-list-status.running { background: rgba(37, 99, 235, 0.1); color: #1d4ed8; }
+.run-list-status.pending, .run-list-status.skipped { background: var(--seg); color: var(--muted); }
+.run-list-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-list-priority { justify-self: end; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.run-list-priority .priority { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.run-list-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 4px 0; border-top: 1px solid var(--border-weak);
+  color: var(--muted); font-size: 11px;
+}
+
+.test-case-view-toggle { width: auto; }
+.test-case-view-toggle button {
+  width: auto; height: 24px; padding: 0 8px; white-space: nowrap;
+  border-radius: 999px;
+}
+
+.run-flow-handle { width: 1px; height: 1px; opacity: 0; border: 0; background: transparent; }
+
+/* Thinner exploration element boxes that do not obscure page content */
+.run-thumb-box-outline {
+  border: 1px solid #0d9488; border-radius: 2px;
+  background: rgba(13, 148, 136, 0.04); box-shadow: none;
+  min-width: 2px; min-height: 2px;
+}
+.run-thumb-box-outline.action-fill,
+.run-thumb-box-outline.action-type,
+.run-thumb-box-outline.action-select,
+.run-thumb-box-outline.action-press {
+  border-color: #8b5cf6; background: rgba(139, 92, 246, 0.04); box-shadow: none;
+}
+.run-thumb-box-outline.action-scroll { border-color: #0ea5e9; background: transparent; box-shadow: none; }
+.run-thumb-box-outline.selected {
+  border: 1.5px solid #2563eb; background: rgba(37, 99, 235, 0.06);
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.18); z-index: 2;
+}
+.run-thumb-box-outline.failed { border-color: var(--red); background: rgba(220, 38, 38, 0.05); box-shadow: none; }
+
+/* Interactive element exploration boxes (all operable elements on a page) */
+.run-thumb-box-outline.action-interactive {
+  border: 1px solid rgba(56, 189, 248, 0.9); border-radius: 2px;
+  background: transparent; box-shadow: none;
+}
+.run-flow-start {
+  position: absolute; left: -68px; top: 54px;
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10px; color: var(--blue); white-space: nowrap;
+}
+.run-flow-start i {
+  width: 7px; height: 7px; border-radius: 50%;
+  border: 1px solid var(--blue); background: var(--card);
+}
+
+/* SVG element-box overlays (single lightweight overlay per screenshot) */
+.run-thumb-box { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; }
+.run-thumb-boxes {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; overflow: visible;
+}
+.run-box {
+  fill: transparent;
+  stroke: #0d9488;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.run-box.action-interactive {
+  stroke: rgba(56, 189, 248, 0.92);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.run-box.action-fill,
+.run-box.action-type,
+.run-box.action-select,
+.run-box.action-press {
+  stroke: #8b5cf6;
+  stroke-width: 1.1;
+}
+.run-box.action-scroll { stroke: #0ea5e9; stroke-width: 1; }
+.run-box.selected {
+  stroke: #2563eb;
+  stroke-width: 1.8;
+}
+.run-box.failed { stroke: var(--red); }
+
+/* Smooth node entrance and non-white snapshot placeholder */
+.run-flow-card { animation: map-node-in 0.28s ease both; }
+.run-flow-card .run-flow-thumb:has(.run-case-thumb.placeholder),
+.run-flow-card .run-flow-thumb:has(.run-map-thumb-skeleton) {
+  background: linear-gradient(100deg, #f4f5f7 20%, #e9ecef 40%, #f4f5f7 60%);
+  background-size: 220% 100%;
+  animation: map-shimmer 1.5s linear infinite;
+}
+.run-flow-thumb .run-case-thumb.placeholder {
+  background: transparent;
+  animation: none;
+}
+
+/* Keep a stable dot-grid canvas behind loading/map transitions (no white flash) */
+.run-tab-panel .run-map,
+.run-map-live,
+.run-map-flow,
+.run-map-flow .react-flow {
+  background-color: var(--surface-2);
+}
+.run-map-flow .react-flow__pane {
+  background-color: transparent;
+}
+.run-map-live {
+  min-height: 100%;
+  background-image: radial-gradient(var(--border-weak) 1px, transparent 1px);
+  background-size: 18px 18px;
+}

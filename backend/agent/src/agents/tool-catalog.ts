@@ -74,7 +74,7 @@ export function createPlatformTools(
     createSaveTestCodeTool(sessionId, agentKey),
     createUpdateEnvironmentTool(sessionId),
     createRequestSecretTool(sessionId),
-    createBrowserTool(sessionId, browserKey),
+    createBrowserTool(sessionId, browserKey, agentKey),
     createWorkspaceSyncTool(sessionId),
   ];
   return new Map(tools.map((tool) => [tool.name, tool]));

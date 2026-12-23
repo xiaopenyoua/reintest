@@ -1,0 +1,196 @@
+# TestSprite「运行测试」页面交互细节记录
+
+记录时间：2026-12-22（基于 Invoice Ninja Demo 历史运行 `cece3a06-04e9-4db5-99c0-82356f5f029d` 的实际页面交互与截图，不执行新的运行）。
+
+## 1. 页面骨架
+
+右侧面板是一个可滚动的运行详情页：
+
+1. 顶部工具栏：`Back` / `Forward` 按钮、面包屑式运行描述 `Manual · on default · 1w ago`。
+2. 运行摘要卡片（滚动后可见）：
+   - 一句话摘要：`TestSprite ran 11 tests on Dec 11, 12:33 PM. 7 passed and 4 need you.`
+   - 指标行：通过率 `64% Pass Rate`、`7 Passed`、`4 Failed`、`0 Blocked`、`11 Total`。
+   - 失败提示区：标题 `4 tests failed` + 失败原因摘要 + 操作按钮 `Re-Run`（带下拉）、`Have the Agent Look`、`Connect GitHub CI/CD`、`View Report`。
+   - 提示条：`The list below shows results from this run, not each test's latest.` + `Edit tests →`。
+3. 视图切换 Tab：`List View` / `Map View`（当前选中 Tab 有浅灰胶囊背景）。
+4. 主内容区：
+   - Map View：全屏点阵画布 + 顶部左侧缩放控件 + 右侧悬浮的 `Tests` 面板（或页面详情面板）。
+   - List View：按用例分组的结果列表（与右侧 Tests 面板同一套分组/状态/失败摘要语义）。
+
+## 2. Map View 画布与控制
+
+- 画布背景是浅色点阵网格（dot grid），铺满右侧主内容区。
+- 左上方垂直排列 3 个方形按钮：
+  - `−` Zoom out
+  - `+` Zoom in
+  - `⤢` Fit the map（自动适配全部节点）
+- 画布支持拖拽平移、滚轮缩放；缩放后节点截图、路径标题、计数文本一起放大。
+- 画布上按页面节点排布（类似分层/网格自动布局）：
+  - 每个节点上方显示页面路径或弹层标题（如 `/clients`、`/clients/create`、`Invoice Ninja Demo: Clients`、`/settings/tax_settings`）。
+  - 节点主体是页面截图缩略图；截图上叠加元素框选（青色/紫色/蓝色细线框，表示该页面被操作过的元素）。
+  - 节点下方显示统计：`1 test · 4 touches`、`11 tests · 56 touches`；有失败时额外显示红色 `3 failed here · 7 tests · 7 touches`。
+  - 起始节点左侧标注 `start · 4` / `start · 7`。
+  - 节点之间用平滑曲线连接（默认浅绿/灰色，失败路径为红色；曲线沿节点左右两侧连接）。
+- 节点交互：
+  - 悬停/点击节点：对应节点高亮（蓝色边框），相连的路径突出显示。
+  - 点击节点会打开页面检查面板（见第 4 节），替换右侧 `Tests` 列表；面板左上角有 `< Tests` 返回入口。
+- 画布上方可能出现加载提示：`Reading page snapshots · 0/11`（截图异步加载进度）。
+
+## 3. 右侧 Tests 面板
+
+- 面板悬浮在画布右侧，白底圆角 + 细边框，高度撑满内容区。
+- 顶部标题 `Tests`，右上角筛选图标按钮。
+- 按用例所属分组折叠展示：`Payments`、`Invoices`、`Clients`、`Products`、`Quotes`、`Expenses`，分组标题前有展开箭头。
+- 每条测试行包含：
+  - 左侧页面缩略图；
+  - 状态图标/徽标（通过为绿色对勾，失败为红色叉号）；
+  - 测试标题（超长截断）；
+  - 副标题：通过项显示 `14 pages`；失败项显示 `6 pages · The test assumes ...`（页面数 + 失败原因摘要截断）。
+- 交互：
+  - **悬停测试行**：画布按该用例经过的页面路径高亮（路径节点/曲线突出，非该用例的路径变淡），同时相机自动定位/缩放到该路径，方便追踪该用例怎么走。
+  - **点击测试行**：在右侧新开一个测试详情 Tab（顶部出现第二个 Tab，如 `Create a client with ...`），原运行 Tab 保留；测试详情显示该用例的计划与结果。
+  - 底部固定提示：`Hover a test to trace its path. Click to open its result.`
+
+## 4. 页面检查面板（点击节点后）
+
+点击 Map View 中的页面节点后，右侧 `Tests` 列表被页面面板替换：
+
+- 顶部返回：`< Tests`。
+- 标题区：小标签 `Page`，大标题 `/clients`，副标题 `11 tests reached it`、`19 elements touched`。
+- 截图区：页面截图上方叠加该页面所有被触碰元素的框选（不同动作/元素框颜色不同，框内可带编号/高亮）。
+- `Touched here` 区块：数字编号列表，逐项展示：
+  - 操作/元素名称，如 `Filter field`、`"New Client" link`、`"Lifecycle: Active"`、`Click an element`、`"Products" link`；
+  - 右侧出现次数，如 `×8`、`×11`、`×1`；
+  - 超过折叠数量时显示 `View All 19 ∨`。
+- `Arrived from` 区块：展示进入该页面的来源：
+  - 来源页面路径（如 `/dashboard`、`/invoices`、`/payments`、`/clients/kQBeXWdyK8`）；
+  - 右侧触发的操作/链接文案（如 `Click 'Clients' link`）；
+  - 多来源时支持展开/滚动。
+- 该面板让“探索过程”直接落到地图节点上，不再需要单独的探索过程 Tab。
+
+## 5. 测试详情 Tab（点击右侧测试行后）
+
+点击测试行会在右侧新开测试详情 Tab，顶部有测试名（如 `Create a client with contact and address`），布局：
+
+- 顶部状态条：当前查看历史版本提示 `Viewing a past version. Editing is off while you look at history.`，右侧 `Latest run` + `Passed` + `Back To Latest`。
+- 标题行：状态徽标（`✕ Failed` 或 `✓ Passed`）+ 用例标题。
+- 左栏 `测试计划`：
+  - 步骤数（`13 steps`）、Priority（High/Medium/Low）、Goal（可展开 `Show more`）、按编号展示的步骤列表。
+- 右栏：
+  - Tab：`Preview`、`Code`、`History N`。
+  - `Preview`：视频/回放区域（实际运行记录后显示录像/回放与步骤时间线；历史版本无录像时显示 `No runs yet. Run the test to watch it here, step by step.`）。
+  - 下方 Tab：`Analysis`、`Run log`；失败详情会展示 `Expected` / `Actual` / `Observations`、`Run Details`（Desktop 1920 × 1080）及操作按钮 `Find the Cause` / `Find a Fix` / `Create Bug Ticket`。
+  - `Analysis`：运行后显示分析结果；`Run log`：逐步运行日志。
+- Tab 可关闭；打开测试详情不会替换运行 Tab，而是作为并列 Tab 保留。
+
+## 6. Reintest 对照检查清单（查漏补缺用）
+
+- [x] 运行页 Header：摘要句、通过率、Passed/Failed/Blocked/Total、失败摘要、操作按钮、提示条。
+- [x] `List View` / `Map View` 双 Tab，默认 Map View。
+- [x] 地图左侧 `− / + / Fit` 控件、点阵背景、曲线连线。
+- [x] 地图节点：页面路径、页面截图、元素框选、`tests · touches`、`failed here`、`start · N`。
+- [x] 地图节点悬停/点击高亮与路径追踪（右侧列表 hover 联动）。
+- [x] 点击地图节点打开页面检查面板：`< Tests`、页面统计、截图框选、`Touched here` 编号/次数/View All、`Arrived from` 来源/动作。
+- [x] 右侧 Tests 面板：分组折叠、状态图标、pages/失败摘要、筛选、hover 联动、点击打开并列测试详情 Tab。
+- [x] 测试详情 Tab：历史提示栏、Preview 录屏/回放、Code、History、Analysis、Run log、失败 Expected/Actual/Observations。
+- [x] 移除 Reintest 运行页的「探索过程」独立 Tab（探索信息并入地图节点/页面检查面板）。
+- [x] 地图节点截图层叠加页面**全量可交互元素**细线框（grounding `pages[].elements`，过滤 `inViewport`），并合并被操作元素框；运行中活动页面节点高亮，底部深色活动胶囊显示当前测试/动作/耗时。
+
+## 7. List View 细节（补充实测）
+
+- Tab 下方工具行：左侧 `Search Tests` 搜索框（带放大镜图标），右侧漏斗筛选按钮。
+- 表格列头：`Run Status`（运行状态徽标列）、`Test`（测试名）、`Priority`（右对齐优先级）。
+- 按用例分类分组，每个分组头是一整行可折叠条：
+  - 全部通过时浅绿底色，有失败时浅红底色；
+  - 左侧展开箭头 + 分组名，如 `Clients`；
+  - 右侧统计 `2 tests · 1 passed` / `2 tests · all passed`；
+  - 最右侧一条细进度条（全部通过为绿色，有失败为红色）。
+- 数据行：
+  - 状态徽标：`✓ Passed`（浅绿）或 `✕ Failed`（浅红）；
+  - 测试标题；
+  - 优先级：圆点 + `High` / `Medium` / `Low`，右对齐。
+- 底部：左侧 `25 Rows ∨`，右侧分页 `‹ Previous 1 Next ›`。
+- 运行中/待运行在 Reintest 中保留状态文案（通过/失败/运行中/待运行），结构与上述一致。
+
+## 8. 地图卡片点击 / 缩放补充
+
+- 点击地图中的页面卡片：画布只把该节点平滑居中，保持当前缩放比例（不会放大）；同时右侧 `Tests` 面板切换为页面检查面板（`< Tests` 返回）。
+- 地图只通过左上角 `+` / `−` / `Fit the map` 或滚轮/双指手势改变缩放；节点点击本身不改变 zoom。
+- 右侧测试行悬停仅追踪/高亮路径，不改变页面卡片内容；点击测试行才新开测试详情 Tab。
+
+## 9. 选中卡片聚焦效果（补充实测）
+
+- 点击地图中的页面卡片后：被选中的卡片保持彩色高亮（蓝色边框），画布上**其他卡片整体置灰/半透明**，形成聚焦；与选中卡片相连的曲线保持可见，其余曲线变淡。
+- 画布仅把选中的卡片居中，不改变当前缩放比例。
+- 右侧页面检查面板打开；点击面板顶部返回后取消聚焦，所有卡片恢复正常颜色。
+
+## 10. 竞品完整录屏逐帧分析（2026-12-22）
+
+源文件：`/Volumes/ssd/projects-work/reintest/录屏2026-12-11 12.33.53.mov`（343.4s，1306×1246，60fps）；用 ffmpeg 按 1fps 抽取 `/tmp/ts_video_frames/f_001.jpg … f_343.jpg` 并逐阶段查看。
+
+| 时间 | 画面/交互 | 结论 |
+|---|---|---|
+| 0–15s | 用例列表页，点击 `Run All` 启动本次运行 | 运行入口来自用例列表，不是预先生成脚本 |
+| 16s | 进入 Map View：点阵画布、动态点状 TestSprite logo、黑色圆角胶囊 `Opening the browsers...`；顶部 `Run: Dec 11, 12:33 PM`；进度 `Running 11 in progress · 0/11 · 08s`；右侧 Tests 面板全部为 running 缩略图 shimmer + 蓝色方块状态 | 启动阶段用品牌加载动画 + 底部活动胶囊 + 右侧实时测试列表占位，画布始终保持基础底色，不出现空白页 |
+| 23s | 首个 `/demo` 节点出现，带 `start · N` 徽标；节点截图先显示加载占位，随后填充；节点上叠加当前测试标题 + 秒数的活动胶囊；底部黑色胶囊显示当前测试/动作（如 `... Open /demo`）；右侧出现真实缩略图和 `2 pages · Click 'Clients' link` 副标题 | 节点一出现就有加载占位、活动胶囊与列表行，不等待全部截图加载完成 |
+| 26–32s | 相机平滑推进并放大到当前活动页面节点 `/clients/...`；节点高亮描边，截图叠加所有可交互元素的细线框；曲线连接节点；底部胶囊随动作更新；随后相机平滑拉回全览，节点展示 `/demo`、`/dashboard`、`/products`、`/clients` | 相机跟随当前活动页面在“聚焦当前页 ↔ 全览”之间连续滑动；不是每次刷新硬切视口 |
+| 32–170s | 活动页面不断变化，相机持续平滑聚焦/平移；已访问节点逐步增多，`tests · touches` 计数与活动胶囊更新；底部活动胶囊持续显示当前测试与动作 | 运行期是持续流式更新，节点/连线/计数按证据增量长出来 |
+| 170–290s | 全览节点继续增加，右侧 Tests 面板状态从 running 逐步变为通过/失败；最终相机停在总览 | 结束后保留完整探索地图与逐用例状态 |
+| 290–343s | 顶部最终摘要（`64% Pass Rate`、`7 Passed`、`4 Failed`、`11 Total`）与最终全览地图（该录屏为 11 条用例版本；本目标项目为 10 条用例版本，期望 8 passed / 2 failed） | 地图最终视图与摘要、List/Map 切换保持同一运行数据源 |
+
+### 对 Reintest 地图流畅度/白屏的针对性优化
+
+1. **活动页跟随相机（AutoCamera）**
+   - 从运行中的最新 touch 推导 `activePage`，以约 800ms 节流 + 900ms `setCenter` 过渡平滑聚焦当前页面节点（约 1.4–1.6x），不再每次刷新全局重算视口；
+   - 运行结束平滑回到全览；
+   - 节点尚未被 React Flow 测量、容器尺寸为 0 或首帧尚未就绪时自动重试（最多 12 次），避免停留在空/越界视口造成“白屏”；
+   - 点击节点卡片仍只居中保持当前 zoom（与竞品一致）。
+
+2. **缩略图缓存，消除刷新闪烁**
+   - 复用的 `TouchThumb`/`StepThumb` 改为按 touch/step id 全局缓存 blob URL；新截图加载完成前继续显示上一张已加载图，不再先撤销旧 URL 再等待新图，避免地图节点反复变白/闪烁；
+   - 占位使用非纯白 shimmer 动画。
+
+3. **元素框选轻量化**
+   - 所有可交互元素框（来自 grounding `pages[].elements`，过滤 `inViewport`）+ 被操作元素框合并渲染为单个 SVG overlay 的 `<rect>`，使用 `vector-effect: non-scaling-stroke` 保持 1px 细线（交互蓝、输入/选择紫、失败红、选中蓝），替代之前每框一个 DOM span，显著降低节点重绘开销且不遮挡页面。
+
+4. **活动胶囊与加载态**
+   - 运行中地图底部恢复 `RunActivityBar`，调整为深色圆角胶囊（旋转加载指示 + 当前测试/动作 + 计数/耗时），与竞品录屏一致；
+   - 加载/运行切换过程中，地图容器、React Flow pane 和 loader 均保留点阵底色，不出现白底闪屏。
+
+## 11. 运行页右侧测试行 → 并列运行结果详情 Tab
+
+- 点击右侧 Tests 面板/List View 中的测试行，现在会在保留原「运行」Tab 的同时新开一个用例结果 Tab（URL 形如 `/cases/<caseKey>/runs/<executionId>`），直接加载**该次运行**的证据（步骤、touches、失败分析、视频 artifact），而不是只按项目最新 3 次运行猜测。
+- 详情 Tab 布局对齐竞品：左栏测试计划步骤，右栏 `预览 / 代码 / 历史 N`，预览区支持 `步骤回放` 与 `录屏回放` 切换，下方 `分析 / 运行日志 / 控制台`；运行时视频 artifact 可直接播放。
+- 地图节点点击仍打开右侧页面检查面板（`< 测试`、全量元素框选、`Touched here`、`Arrived from`）。
+
+## 12. 竞品元素框选颜色分类分析（Image #15）
+
+对截图做颜色聚类，并按元素类型抽样核对，颜色不是随机的，而是**按元素角色/交互类型分组**并叠加半透明填充：
+
+| 颜色 | 截图像素簇（近似） | 标记对象示例 | 含义归纳 |
+|---|---|---|---|
+| 蓝色 | `rgb(40,88,128)` 附近，约 `#2b6791` | 左侧 Dashboard/Clients/Products/Invoices… 导航项、Create/Settings/Documents/Locations 页签、页面内链接 | **导航/链接元素**（`a`、`role=link`、tab 链接） |
+| 洋红/粉紫 | `rgb(136,56,112)` 附近，约 `#883870` | Name、Number、Group、Assigned User、Tags、ID/VAT/Website/Phone、Billing/Shipping 输入框、Add to Invoices/CC Only/Valid VAT/Tax Exempt 开关 | **表单输入类控件**（text input / textarea / select / switch / checkbox） |
+| 靛紫/蓝紫 | `rgb(88,64,144)` 附近，约 `#584090` | `+ Add contact`、`Billing Address` / `Shipping Address` 按钮、下拉箭头/选择器触发按钮 | **按钮/动作触发器/复合控件触发器**（button / action trigger） |
+| 青/蓝绿 | `rgb(8,120,136)` 附近，约 `#087888` | Name 下方高亮线/文本区内部框、First/Last/Email 输入框内框、侧栏 Clients 行附近焦点环 | **聚焦/编辑态或输入框内部高亮**（focus/active-edit 指示；不是独立随机色） |
+
+结论：颜色用于区分“链接导航 / 表单控件 / 动作按钮 / 当前聚焦或输入内部”几类，视觉上统一使用细描边 + 低透明度同色填充，让页面仍可读；具体色值会受暗色遮罩/截图压缩影响。
+
+## 13. 竞品失败判定与运行日志特征（Image #17 + 抓取日志）
+
+抓取的竞品用例详情（QUOTES-001 失败 27 条运行日志、QUOTES-002 失败 29 条运行日志，对应自然语言计划只有 7 / 13 步）与截图表明：
+
+1. **运行日志按实际执行动作/断言记录，不按自然语言步骤数记录**：
+   - 一次自然语言步骤会被 Agent 拆成多个浏览器动作（打开页面、点击、输入、滚动、断言…），日志条目数明显大于计划步骤数；预览步骤回放也使用同一套运行轨迹。
+   - 与本项目当前实现对齐：左侧测试计划保留自然语言步骤，右侧 Preview/Run log 使用运行时 touches 列表（步骤回放编号 = 动作/断言数）。
+2. **中间动作失败不是最终失败**：
+   - Agent 在单个动作失败后会重新观察/重试/换定位方式；这些重试不应把用例提前判定失败，也不应显示成最终失败行。
+   - 最终状态只在用例执行完所有步骤（或环境/死循环等不可继续）后确定；只有失败步骤的最终断言/动作失败才进入失败原因。
+3. **断言失败后仍继续执行后续步骤（含清理）**：
+   - QUOTES-001/002 的 Actual 描述中可见：断言发现拼写错误/描述为空后，测试客户仍被成功删除且不再出现在列表；最终失败原因保留最早失败的 Expected/Actual/Observations，而不是被后续清理覆盖或提前终止。
+   - 本项目已调整为：断言失败和普通动作步骤失败后继续执行剩余步骤（环境/网络类错误才提前中止），保留首个失败原因，并继续产出后续证据/录屏。
+4. **失败展示结构**：
+   - `Analysis` 面板按 `Expected` / `Actual` / `Observations` 组织，并可跳转到失败步骤（Show Step N）；`Run Details` 记录视口/环境；状态为 `Test failed` 时才显示失败横幅。
+   - 运行中的用例显示运行中/步骤日志，不能因为某次重试失败或步骤尚未完成就显示“测试失败”。
+5. **失败用例也必须有录屏回放**：
+   - 录屏来自浏览器上下文整段录制，与断言/动作是否失败无关；即使异常中止也要在关闭浏览器前/后提取视频文件并写入 artifact，保证失败用例可回放；前端切换到录屏视图时要保持视频 URL 与当前 runId/caseResultId 对应，不能残留上一个用例的视频。

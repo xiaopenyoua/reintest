@@ -43,13 +43,14 @@ export async function createReintestSession(
   const definition = options.definition ?? pickOrchestrator(agents);
   // Authoring orchestration efficiency guard: repeated discovery loops can
   // exhaust a whole turn while coverage is already sufficient. Allow one
-  // initial exploration plus at most one focused supplement; quick specialist
-  // reviews run at most once per orchestrator session.
+  // initial exploration plus focused supplements for remaining core behaviors;
+  // the coverage reviewer gets one audit plus one post-gap-fill re-check;
+  // other quick specialist reviews run at most once per orchestrator session.
   const delegationCounts = new Map<string, number>();
   const delegationLimits: Record<string, number> = {
-    discovery: 2,
+    discovery: 3,
     "requirements-analyst": 1,
-    "coverage-reviewer": 1,
+    "coverage-reviewer": 2,
     "data-designer": 1,
   };
 

@@ -55,19 +55,45 @@ interface BrowserSession {
   counter: number;
   timer: NodeJS.Timeout;
   authenticated: boolean;
+  /** Agent key that opened this browser context (used for safety guards). */
+  agentKey?: string;
+  /**
+   * Unique test-data values typed into the UI during this run. Destructive
+   * actions are only allowed on a page that displays one of these markers, so
+   * discovery can clean up its own prefixed records but never delete or
+   * archive pre-existing site data.
+   */
+  ownedMarkers: Set<string>;
+  /** Record URLs reached by saving/creating a new record in this run. */
+  createdUrls: Set<string>;
+  /** Page URL whose create/save click navigated asynchronously. */
+  pendingCreateFrom?: string;
+  /** Inner HTML of the row whose Actions menu was just opened (for owned-row delete checks). */
+  lastRowHtml?: string;
 }
 
 const sessions = new Map<string, BrowserSession>();
+
+/**
+ * Ownership markers are scoped to the whole chat session, not to one agent
+ * run: a later focused exploration/cleanup pass in the same session must be
+ * able to remove records created by an earlier pass, while still being
+ * blocked from touching pre-existing site data.
+ */
+const sessionOwnership = new Map<
+  string,
+  { ownedMarkers: Set<string>; createdUrls: Set<string> }
+>();
 
 const SNAPSHOT_SCRIPT = `(() => {
   const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
   document.querySelectorAll("[data-brp-ref]").forEach((el) => el.removeAttribute("data-brp-ref"));
   const interactive = Array.from(document.querySelectorAll(
-    "a, button, input, select, textarea, label, [role='button'], [role='link'], [role='checkbox'], [role='tab']"
+    "a, button, input, select, textarea, label, [role='button'], [role='link'], [role='checkbox'], [role='tab'], [role='combobox'], [role='option'], [role='menuitem'], [role='radio'], [role='switch'], [role='listbox']"
   )).filter((el) => {
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
-  }).slice(0, 160);
+  }).slice(0, 220);
   interactive.forEach((el, index) => el.setAttribute("data-brp-ref", String(index)));
   const elements = interactive.map((el, index) => ({
     ref: index,
@@ -272,9 +298,11 @@ async function authenticateContext(
 async function getSession(
   sessionId: string,
   key = sessionId,
+  agentKey?: string,
 ): Promise<BrowserSession> {
   const existing = sessions.get(key);
   if (existing) {
+    if (agentKey && !existing.agentKey) existing.agentKey = agentKey;
     scheduleIdleClose(sessionId, key);
     return existing;
   }
@@ -287,6 +315,11 @@ async function getSession(
   ).catch(() => false);
   const timer = setTimeout(() => undefined, IDLE_MS);
   timer.unref();
+  let ownership = sessionOwnership.get(sessionId);
+  if (!ownership) {
+    ownership = { ownedMarkers: new Set<string>(), createdUrls: new Set<string>() };
+    sessionOwnership.set(sessionId, ownership);
+  }
   const created: BrowserSession = {
     sessionId,
     key,
@@ -295,6 +328,9 @@ async function getSession(
     counter: 0,
     timer,
     authenticated,
+    agentKey,
+    ownedMarkers: ownership.ownedMarkers,
+    createdUrls: ownership.createdUrls,
   };
   sessions.set(key, created);
   scheduleIdleClose(sessionId, key);
@@ -322,6 +358,28 @@ async function snapshot(session: BrowserSession): Promise<PageSnapshot> {
   return evaluate<PageSnapshot>(session.connection, session.target, SNAPSHOT_SCRIPT);
 }
 
+/**
+ * SPA pages can finish the load event before the client app renders anything.
+ * Wait a bounded time for visible text or interactive elements to appear so
+ * exploration does not treat a slow but healthy app as an empty page.
+ */
+async function waitForRendered(
+  session: BrowserSession,
+  timeoutMs: number,
+): Promise<PageSnapshot> {
+  const deadline = Date.now() + timeoutMs;
+  let current = await snapshot(session).catch(() => null);
+  while (
+    Date.now() < deadline &&
+    (!current ||
+      (current.textPreview.trim().length === 0 && current.elements.length === 0))
+  ) {
+    await sleep(500);
+    current = await snapshot(session).catch(() => null);
+  }
+  return current ?? snapshot(session);
+}
+
 function summarizeSnapshot(pageSnapshot: PageSnapshot): string {
   const lines = [
     `URL: ${pageSnapshot.url}`,
@@ -337,6 +395,7 @@ export async function openBrowser(
   sessionId: string,
   url: string,
   browserKey = sessionId,
+  agentKey?: string,
 ): Promise<PageSnapshot> {
   const normalized = blankSafe(url);
   let session = sessions.get(browserKey);
@@ -349,7 +408,7 @@ export async function openBrowser(
       status: "running",
       index: 1,
     });
-    session = await getSession(sessionId, browserKey);
+    session = await getSession(sessionId, browserKey, agentKey);
     await emitStep(sessionId, {
       id: openStep,
       title: "打开浏览器",
@@ -377,9 +436,9 @@ export async function openBrowser(
   });
   try {
     await navigate(session.connection, session.target, normalized, 45_000);
-    await sleep(1_200);
+    await sleep(800);
+    const pageSnapshot = await waitForRendered(session, 12_000);
     const screenshot = await capture(sessionId, session);
-    const pageSnapshot = await snapshot(session);
     await emitStep(sessionId, {
       id: stepId,
       title: `打开 ${normalized}`,
@@ -414,20 +473,113 @@ export async function openBrowser(
 async function elementByRef(
   session: BrowserSession,
   ref: number,
-): Promise<{ ok: boolean; text?: string; tag?: string }> {
-  return evaluate<{ ok: boolean; text?: string; tag?: string }>(
+): Promise<{ ok: boolean; text?: string; tag?: string; isMenu?: boolean; rowHtml?: string }> {
+  return evaluate<{ ok: boolean; text?: string; tag?: string; isMenu?: boolean; rowHtml?: string }>(
     session.connection,
     session.target,
     `(() => {
       const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
       if (!el) return { ok: false };
+      const role = el.getAttribute("role") || "";
+      const menuItem = role === "menuitem" || el.closest('[role="menuitem"], [role="menu"]') !== null;
+      const row = el.closest('tr, [role="row"], li, [data-row]');
       return {
         ok: true,
         tag: el.tagName.toLowerCase(),
         text: (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 120),
+        isMenu: menuItem,
+        rowHtml: row ? String(row.innerHTML || "").slice(0, 8000) : "",
       };
     })()`,
   );
+}
+
+const DESTRUCTIVE_ACTION_PATTERN =
+  /\b(delete|purge|archive|remove|destroy|trash|void|deactivate)\b|删除|归档|销毁|移除|作废|永久删除/i;
+const MUTATING_MENU_PATTERN =
+  /^(cancel|approve|mark paid|convert to|clone to|merge|send|email)\b|取消|审批|标记已付|转换/i;
+const OWNED_MARKER_HINT =
+  /(timestamp|\$\{)|\d{4,}|[-_]\d|(?:disc|qa|rt|test|bench|tmp|auto)[-_]/i;
+const CREATE_ACTION_PATTERN =
+  /^(save|save & (close|new|continue)|create|submit|add|保存|创建|提交|新增)$/i;
+
+/**
+ * Remember values that look like unique test data created in this run. Only
+ * these markers allow destructive clicks on discovery-owned records.
+ */
+function rememberOwnedMarker(session: BrowserSession, text: string): void {
+  const value = (text ?? "").replace(/\s+/g, " ").trim();
+  if (value.length < 5 || value.length > 160) return;
+  const letters = value.match(/[a-z]|[^ -~]/gi)?.length ?? 0;
+  const digits = value.match(/\d/g)?.length ?? 0;
+  const likelyUnique =
+    OWNED_MARKER_HINT.test(value) ||
+    (value.length >= 6 && letters >= 2 && digits >= 2);
+  if (!likelyUnique) return;
+  session.ownedMarkers.add(value.toLowerCase());
+}
+
+async function assertOwnedDestructiveAction(
+  session: BrowserSession,
+  target: { text?: string; isMenu?: boolean },
+  currentUrl?: string,
+): Promise<void> {
+  if (session.agentKey !== "discovery") return;
+  const label = (target.text ?? "").replace(/\s+/g, " ").trim();
+  const destructive =
+    DESTRUCTIVE_ACTION_PATTERN.test(label) ||
+    (target.isMenu && MUTATING_MENU_PATTERN.test(label));
+  const saveOnEdit = CREATE_ACTION_PATTERN.test(label) && /\/edit(\/|$|\?)/i.test(currentUrl ?? "");
+  if (!destructive && !saveOnEdit) return;
+  const url = (currentUrl ?? "").split(/[?#]/)[0] ?? "";
+  if (url && [...session.createdUrls].some((created) => {
+    const base = created.split(/[?#]/)[0] ?? created;
+    return url === base || url.startsWith(`${base}/`);
+  })) {
+    return;
+  }
+  const staticSegments = new Set([
+    "edit",
+    "create",
+    "new",
+    "view",
+    "show",
+    "details",
+  ]);
+  const createdIds = [...session.createdUrls]
+    .map((created) => {
+      const segments = (created.split(/[?#]/)[0] ?? "")
+        .split("/")
+        .filter(Boolean)
+        .filter((segment) => !staticSegments.has(segment.toLowerCase()));
+      return segments[segments.length - 1] ?? "";
+    })
+    .filter((id) => id.length >= 4)
+    .map((id) => id.toLowerCase());
+  const rowHtml = (session.lastRowHtml ?? "").toLowerCase();
+  if (rowHtml && createdIds.some((id) => rowHtml.includes(id))) {
+    return;
+  }
+  if (rowHtml && [...session.ownedMarkers].some((marker) => rowHtml.includes(marker))) {
+    return;
+  }
+  if (session.ownedMarkers.size === 0) {
+    throw new Error(
+      "安全保护：只能修改/删除/归档/取消本次探索中用唯一前缀创建的测试数据；当前尚未在本会话创建任何带标记的数据，禁止对站点既有数据执行破坏性操作。",
+    );
+  }
+  const pageText = await evaluate<string>(
+    session.connection,
+    session.target,
+    "document.body ? document.body.innerText : ''",
+  ).catch(() => "");
+  const haystack = String(pageText ?? "").toLowerCase();
+  const owned = [...session.ownedMarkers].some((marker) => haystack.includes(marker));
+  if (!owned) {
+    throw new Error(
+      "安全保护：当前页面没有检测到本次探索创建的唯一前缀数据标记，禁止修改/删除/归档/取消站点既有数据。请先创建自己的前缀数据，再对它执行生命周期与清理操作。",
+    );
+  }
 }
 
 export async function clickBrowserRef(
@@ -453,6 +605,10 @@ export async function clickBrowserRef(
   });
   try {
     if (!targetElement.ok) throw new Error(`没有找到元素 ref=${ref}，请先 snapshot。`);
+    if (/^(actions|more|\.\.\.|…|操作|更多)$/i.test(label.trim())) {
+      session.lastRowHtml = targetElement.rowHtml ?? "";
+    }
+    await assertOwnedDestructiveAction(session, targetElement, before?.url);
     const clicked = await evaluate<{ ok: boolean }>(
       session.connection,
       session.target,
@@ -465,9 +621,17 @@ export async function clickBrowserRef(
       })()`,
     );
     if (!clicked.ok) throw new Error(`点击 ref=${ref} 失败`);
-    await sleep(1_500);
+    await sleep(1_200);
+    const pageSnapshot = await waitForRendered(session, 6_000);
+    if (CREATE_ACTION_PATTERN.test(label) && before?.url) {
+      if (pageSnapshot.url && pageSnapshot.url !== before.url) {
+        session.createdUrls.add(pageSnapshot.url);
+        session.pendingCreateFrom = undefined;
+      } else if (/\/(create|new)(\/|$|\?)/i.test(before.url)) {
+        session.pendingCreateFrom = before.url;
+      }
+    }
     const screenshot = await capture(sessionId, session);
-    const pageSnapshot = await snapshot(session);
     await emitStep(sessionId, {
       id: stepId,
       title: `点击 @${ref} ${label}`,
@@ -524,13 +688,28 @@ export async function typeBrowserRef(
   });
   try {
     if (!targetElement.ok) throw new Error(`没有找到元素 ref=${ref}，请先 snapshot。`);
-    const filled = await evaluate<{ ok: boolean }>(
+    const filled = await evaluate<{ ok: boolean; reason?: string }>(
       session.connection,
       session.target,
       `(() => {
         const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
-        if (!el) return { ok: false };
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        if (!el) return { ok: false, reason: "not_found" };
+        const tag = el.tagName;
+        const editable =
+          tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
+        if (!editable) return { ok: false, reason: "not_editable:" + tag };
+        if (el.isContentEditable === true && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+          el.textContent = ${JSON.stringify(text)};
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return { ok: true };
+        }
+        const proto = tag === "TEXTAREA"
+          ? HTMLTextAreaElement.prototype
+          : tag === "SELECT"
+            ? HTMLSelectElement.prototype
+            : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
         if (setter) setter.call(el, ${JSON.stringify(text)});
         else el.value = ${JSON.stringify(text)};
         el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -538,7 +717,12 @@ export async function typeBrowserRef(
         return { ok: true };
       })()`,
     );
-    if (!filled.ok) throw new Error(`填写 ref=${ref} 失败`);
+    if (!filled.ok) {
+      throw new Error(
+        `填写 ref=${ref} 失败（${filled.reason ?? "unknown"}）：目标 ${label} 不是可输入字段；要点击它请使用 action=click。`,
+      );
+    }
+    rememberOwnedMarker(session, text);
     if (submit) {
       await evaluate(
         session.connection,
@@ -556,7 +740,7 @@ export async function typeBrowserRef(
       );
       await sleep(1_200);
     } else {
-      await sleep(200);
+      await sleep(350);
     }
     const screenshot = await capture(sessionId, session);
     const pageSnapshot = await snapshot(session);
@@ -609,8 +793,17 @@ export async function readBrowser(
     pageUrl: before?.url,
     index,
   });
+  const pageSnapshot = await waitForRendered(session, 4_000);
+  if (
+    session.pendingCreateFrom &&
+    pageSnapshot.url &&
+    pageSnapshot.url !== session.pendingCreateFrom &&
+    !/\/(create|new)(\/|$|\?)/i.test(pageSnapshot.url)
+  ) {
+    session.createdUrls.add(pageSnapshot.url);
+    session.pendingCreateFrom = undefined;
+  }
   const screenshot = await capture(sessionId, session);
-  const pageSnapshot = await snapshot(session);
   await emitStep(sessionId, {
     id: stepId,
     title: "读取当前页面",

@@ -10,6 +10,7 @@ import {
 } from "@reintest/queue";
 import { and, eq, notInArray, sql } from "drizzle-orm";
 import {
+  agents,
   artifacts,
   executionCaseResults,
   executionTouches,
@@ -30,6 +31,7 @@ import {
   buildMinimalHostEnv,
   buildRedactor,
   collectSecretValues,
+  defaultAgentByKey,
 } from "@reintest/shared";
 import { recordRunnerEvalEvent } from "./eval.js";
 
@@ -38,9 +40,12 @@ interface ExecutionRunJob {
   caseResultId: string;
   projectId: string;
   caseKey: string;
+  caseTitle?: string;
+  caseGoal?: string;
   baseUrl: string;
   runSettings?: Record<string, unknown> | null;
   steps: Array<{ type: string; description: string }>;
+  executionMode?: "script" | "agent";
   scriptMode?: boolean;
   code?: string;
   entry?: string;
@@ -52,6 +57,7 @@ interface ExecutionChainJob {
   executionId: string;
   projectId: string;
   baseUrl: string;
+  executionMode?: "script" | "agent";
   chainId?: string;
   entry?: string;
   planVersionId?: string | null;
@@ -64,8 +70,10 @@ interface ExecutionChainJob {
   cases: Array<{
     caseResultId: string;
     caseKey: string;
+    caseTitle?: string;
+    caseGoal?: string;
     steps: Array<{ type: string; description: string }>;
-    code: string;
+    code: string | null;
     runSettings?: Record<string, unknown> | null;
   }>;
 }
@@ -95,12 +103,37 @@ interface EngineEvent {
   failureCause?: string;
   failureFixPrompt?: string;
   videoPath?: string;
+  thought?: string;
+  actionType?: string;
+  locator?: string | null;
+  box?: Record<string, unknown> | null;
+  viewport?: Record<string, unknown> | null;
+  beforeScreenshotPath?: string | null;
+  afterScreenshotPath?: string | null;
+  beforeUrl?: string | null;
+  beforeTitle?: string | null;
+  afterUrl?: string | null;
+  afterTitle?: string | null;
+  stepDescription?: string | null;
+  stepType?: string | null;
+  retryAttempt?: number;
+  grounding?: Record<string, unknown>;
+  pagesAppend?: unknown[];
+  actionsAppend?: unknown[];
+  activeIndex?: number;
+  startedAt?: string;
+  finishedAt?: string | null;
+  effectiveBaseUrl?: string | null;
+  entryUrl?: string | null;
+  steps?: Array<{ index: number; type?: string; description: string }>;
+  title?: string | null;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
 const runnerRoot = resolve(here, "..");
 const enginePath = resolve(runnerRoot, "engine", "run_case.py");
 const scriptEnginePath = resolve(runnerRoot, "engine", "run_script_case.py");
+const runtimeEnginePath = resolve(runnerRoot, "engine", "run_agent_case.py");
 const resultRoot = resolve(runnerRoot, "midscene_run", "executions");
 async function upsertStep(
   caseResultId: string,
@@ -160,6 +193,63 @@ async function writeLiveActivity(
     .catch((error) => {
       console.error("[runner] failed to persist live activity", error);
     });
+}
+
+async function writeRuntimeGrounding(
+  job: Pick<ExecutionRunJob, "executionId" | "caseKey">,
+  event: EngineEvent,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const base = event.grounding ?? null;
+  const baseJson = base ? JSON.stringify(base) : null;
+  const patch: Record<string, unknown> = { mode: "runtime", updatedAt: now };
+  if (typeof event.status === "string") patch.status = event.status;
+  if (typeof event.activeIndex === "number") patch.activeIndex = event.activeIndex;
+  if (typeof event.startedAt === "string") patch.startedAt = event.startedAt;
+  if (event.finishedAt !== undefined) patch.finishedAt = event.finishedAt;
+  if (event.error !== undefined) patch.error = event.error;
+  if (event.effectiveBaseUrl !== undefined) patch.effectiveBaseUrl = event.effectiveBaseUrl;
+  if (event.entryUrl !== undefined) patch.entryUrl = event.entryUrl;
+  if (event.title !== undefined) patch.title = event.title;
+  if (Array.isArray(event.steps)) patch.steps = event.steps;
+  const patchJson = JSON.stringify(patch);
+  const pagesJson = JSON.stringify(event.pagesAppend ?? []);
+  const actionsJson = JSON.stringify(event.actionsAppend ?? []);
+  await db.execute(sql`
+    with cur as (
+      select coalesce(stats->'grounding'->${job.caseKey}, '{}'::jsonb) as g
+      from executions
+      where id = ${job.executionId}
+    ),
+    merged as (
+      select (
+        case when ${baseJson}::text is not null then ${baseJson}::jsonb else g end
+        || ${patchJson}::jsonb
+        || jsonb_build_object(
+          'pages',
+          coalesce(
+            case when ${baseJson}::text is not null then ${baseJson}::jsonb->'pages' else g->'pages' end,
+            '[]'::jsonb
+          ) || ${pagesJson}::jsonb,
+          'actions',
+          coalesce(
+            case when ${baseJson}::text is not null then ${baseJson}::jsonb->'actions' else g->'actions' end,
+            '[]'::jsonb
+          ) || ${actionsJson}::jsonb
+        )
+      ) as g
+      from cur
+    )
+    update executions e
+    set stats = jsonb_set(
+          coalesce(e.stats, '{}'::jsonb),
+          '{grounding}',
+          coalesce(e.stats->'grounding', '{}'::jsonb) || jsonb_build_object(${job.caseKey}::text, (select g from merged)),
+          true
+        ),
+        updated_at = now()
+    where e.id = ${job.executionId}
+  `);
 }
 
 function escapeHtml(value: string): string {
@@ -241,6 +331,35 @@ th,td{text-align:left;border-bottom:1px solid #e5e7eb;padding:10px;font-size:12p
         updated_at = now()
     where id = ${executionId}
   `);
+}
+
+async function loadRuntimeExecutor(projectId: string): Promise<{
+  soul: string;
+  model: string | null;
+}> {
+  const fallback = defaultAgentByKey("executor");
+  try {
+    const [row] = await db
+      .select({ soul: agents.soul, model: agents.model })
+      .from(agents)
+      .innerJoin(projects, eq(projects.workspaceId, agents.workspaceId))
+      .where(
+        and(
+          eq(projects.id, projectId),
+          eq(agents.key, "executor"),
+          eq(agents.system, "execution"),
+          eq(agents.enabled, true),
+        ),
+      )
+      .limit(1);
+    return {
+      soul: (row?.soul ?? fallback?.soul ?? "").trim(),
+      model: row?.model ?? null,
+    };
+  } catch (error) {
+    console.error("[runner] failed to load runtime executor config", error);
+    return { soul: (fallback?.soul ?? "").trim(), model: null };
+  }
 }
 
 async function handleJob(
@@ -381,9 +500,13 @@ async function handleJob(
       await writeFile(storageStatePath, JSON.stringify(storageState), "utf8");
     }
 
-    const scriptMode = Boolean(job.scriptMode && job.code);
+    const executionMode: "script" | "agent" =
+      job.executionMode ??
+      (job.scriptMode && job.code ? "script" : job.code ? "script" : "agent");
+    const scriptMode = executionMode === "script" && Boolean(job.code);
     let payload: string;
-    let runEngine = enginePath;
+    let runEngine = runtimeEnginePath;
+    let runtimeAgentModel: string | null = null;
     if (scriptMode) {
       const codePath = resolve(caseDir, "generated-test.py");
       // Older generated scripts sometimes imported the non-existent
@@ -399,7 +522,10 @@ async function handleJob(
         caseResultId: job.caseResultId,
         projectId: job.projectId,
         caseKey: job.caseKey,
+        caseTitle: job.caseTitle ?? job.caseKey,
+        caseGoal: job.caseGoal ?? "",
         baseUrl: job.baseUrl,
+        entry: job.entry ?? null,
         runSettings: job.runSettings ?? null,
         outputDir,
         codePath,
@@ -411,13 +537,18 @@ async function handleJob(
         redactValues,
       });
     } else {
+      runEngine = runtimeEnginePath;
+      const runtimeExecutor = await loadRuntimeExecutor(job.projectId);
+      runtimeAgentModel = runtimeExecutor.model;
       payload = JSON.stringify({
         executionId: job.executionId,
         caseResultId: job.caseResultId,
         projectId: job.projectId,
         caseKey: job.caseKey,
-        caseName: job.caseKey,
+        caseTitle: job.caseTitle ?? job.caseKey,
+        caseGoal: job.caseGoal ?? "",
         baseUrl: job.baseUrl,
+        entryUrl: job.baseUrl,
         runSettings: job.runSettings ?? null,
         steps: job.steps,
         outputDir,
@@ -427,6 +558,7 @@ async function handleJob(
           : null,
         variables: environmentVariables,
         redactValues,
+        runtimeAgentSoul: runtimeExecutor.soul,
       });
     }
 
@@ -443,10 +575,11 @@ async function handleJob(
       ...buildMinimalHostEnv(process.env),
       PYTHONUNBUFFERED: "1",
       PAGE_LOCALE: process.env.PAGE_LOCALE || "zh-CN",
-      TEST_TIMESTAMP: new Date()
-        .toISOString()
-        .replace(/[-:TZ.]/g, "")
-        .slice(0, 14),
+      // Unique per case even when several cases start in the same second.
+      TEST_TIMESTAMP: `${Date.now()}${job.caseResultId
+        .replace(/\D/g, "")
+        .padStart(4, "0")
+        .slice(0, 4)}`,
       TEST_RUN_ID: `${job.executionId.slice(0, 8)}-${job.caseResultId.slice(0, 8)}`,
     };
     // The natural-language execution engine needs LLM configuration; generated
@@ -456,6 +589,7 @@ async function handleJob(
         const value = process.env[key];
         if (typeof value === "string" && value.length) childEnv[key] = value;
       }
+      if (runtimeAgentModel) childEnv.RUNTIME_AGENT_MODEL = runtimeAgentModel;
     }
     const child = spawn("python3", [runEngine], {
       env: childEnv,
@@ -517,18 +651,45 @@ async function handleJob(
             );
             continue;
           }
+          if (event.type === "grounding_init" || event.type === "grounding_update") {
+            enqueueDb(() => writeRuntimeGrounding(job, event));
+            continue;
+          }
           if (event.type === "touch" && typeof event.seq === "number") {
             enqueueDb(async () => {
+              const meta: Record<string, unknown> = {
+                ...(event.elementMeta ?? {}),
+              };
+              if (event.thought !== undefined) meta.thought = event.thought;
+              if (event.actionType !== undefined) meta.actionType = event.actionType;
+              if (event.locator !== undefined) meta.locator = event.locator;
+              if (event.box !== undefined) meta.box = event.box;
+              if (event.viewport !== undefined) meta.viewport = event.viewport;
+              if (event.stepDescription !== undefined) meta.stepDescription = event.stepDescription;
+              if (event.stepType !== undefined) meta.stepType = event.stepType;
+              if (event.beforeScreenshotPath !== undefined) meta.beforeScreenshotPath = event.beforeScreenshotPath;
+              if (event.afterScreenshotPath !== undefined) meta.afterScreenshotPath = event.afterScreenshotPath;
+              if (event.beforeUrl !== undefined) meta.beforeUrl = event.beforeUrl;
+              if (event.beforeTitle !== undefined) meta.beforeTitle = event.beforeTitle;
+              if (event.afterUrl !== undefined) meta.afterUrl = event.afterUrl;
+              if (event.afterTitle !== undefined) meta.afterTitle = event.afterTitle;
+              if (typeof event.stepIndex === "number") meta.stepIndex = event.stepIndex;
+              if (typeof event.retryAttempt === "number") meta.retryAttempt = event.retryAttempt;
               await db.insert(executionTouches).values({
                 caseResultId: job.caseResultId,
                 seq: event.seq!,
-                pageUrl: event.pageUrl ?? null,
-                pageTitle: event.pageTitle ?? null,
+                pageUrl: event.pageUrl ?? event.afterUrl ?? null,
+                pageTitle: event.pageTitle ?? event.afterTitle ?? null,
                 action: event.action ?? null,
-                elementMeta: event.elementMeta ?? null,
-                screenshotPath: event.screenshotPath ?? null,
+                elementMeta: meta,
+                screenshotPath:
+                  event.screenshotPath ??
+                  event.beforeScreenshotPath ??
+                  event.afterScreenshotPath ??
+                  null,
               });
-              const metaStep = event.elementMeta?.stepIndex;
+              const metaStep =
+                typeof event.stepIndex === "number" ? event.stepIndex : meta.stepIndex;
               if (
                 account &&
                 event.pageUrl &&
@@ -542,7 +703,7 @@ async function handleJob(
                 phase: "step",
                 label: event.action ?? "读取页面",
                 action: event.action ?? null,
-                pageUrl: event.pageUrl ?? null,
+                pageUrl: event.pageUrl ?? event.afterUrl ?? null,
                 ...(typeof metaStep === "number" ? { stepIndex: metaStep } : {}),
                 ...(scriptMode && typeof metaStep === "number"
                   ? {}
@@ -850,6 +1011,7 @@ async function handleCaseWithRetryLocked(job: ExecutionRunJob): Promise<void> {
     .where(eq(executionCaseResults.id, job.caseResultId))
     .limit(1);
   if (row?.status !== "failed") return;
+  if ((job.executionMode ?? "agent") === "agent") return;
   const signature = row.signature ?? "";
   const retryable =
     /unexpected value "https?:\/\/[^"]*\/login|waiting for scheduled navigations to finish|navigating to .*domcontentloaded|net::ERR_|ERR_CONNECTION|Timeout \d+ms exceeded/i.test(
@@ -878,11 +1040,14 @@ async function handleChain(job: ExecutionChainJob): Promise<void> {
       caseResultId: item.caseResultId,
       projectId: job.projectId,
       caseKey: item.caseKey,
+      caseTitle: item.caseTitle,
+      caseGoal: item.caseGoal,
       baseUrl: job.baseUrl,
       runSettings: item.runSettings ?? null,
       steps: item.steps,
+      executionMode: job.executionMode ?? (item.code ? "script" : "agent"),
       scriptMode: true,
-      code: item.code,
+      code: item.code ?? undefined,
       entry: job.entry,
       planVersionId: job.planVersionId ?? null,
       experimentId: job.experimentId ?? null,

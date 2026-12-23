@@ -143,7 +143,7 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     name: "save_evidence_brief",
     label: "保存证据简报",
     description:
-      "保存探索阶段的结构化 Evidence Brief（JSON 契约，服务端校验：目标/范围/覆盖清单/事实与引用/未验证项/建议关系与测试数据），写入会话工作区并记录事件，供用例编写阶段读取。",
+      "保存探索阶段的结构化 Evidence Brief（JSON 契约，服务端校验：目标/范围/覆盖清单/事实与引用/行为矩阵 behaviors/未验证项/建议关系与测试数据），写入会话工作区并记录事件，供用例编写阶段读取。",
     category: "platform",
   },
   {
@@ -339,7 +339,6 @@ const EXECUTION_READ_TOOLS = [
 export const DEFAULT_EXECUTION_ORCHESTRATOR_TOOLS = [
   ...EXECUTION_READ_TOOLS,
   "browser",
-  "save_test_code",
   ...WORKSPACE_READ_TOOLS,
 ];
 
@@ -347,7 +346,6 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
   executor: [
     ...EXECUTION_READ_TOOLS,
     "browser",
-    "save_test_code",
     ...WORKSPACE_READ_TOOLS,
   ],
   discovery: [
@@ -424,6 +422,10 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
     ...CASE_LIST_READ_TOOLS,
     ...MEMORY_READ_TOOLS,
     "get_evidence_brief",
+    ...WORKSPACE_READ_TOOLS,
+  ],
+  "code-exporter": [
+    ...EXECUTION_READ_TOOLS,
     ...WORKSPACE_READ_TOOLS,
   ],
   "script-fixer": [

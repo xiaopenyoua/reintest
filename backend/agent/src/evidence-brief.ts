@@ -62,14 +62,25 @@ function clipText(text: string, max: number): string {
  */
 function fitBriefToLimit(brief: EvidenceBrief, limit: number): EvidenceBrief {
   const clone = structuredClone(brief) as EvidenceBrief;
-  clone.facts = clone.facts.slice(0, 30).map((fact) => ({
+  clone.facts = clone.facts.slice(0, 60).map((fact) => ({
     ...fact,
-    claim: clipText(String(fact.claim ?? ""), 220),
+    claim: clipText(String(fact.claim ?? ""), 300),
     refs: (fact.refs ?? []).slice(0, 2).map((ref) => ({
       ...ref,
       value: clipText(String(ref.value ?? ""), 160),
       ...(ref.page ? { page: clipText(String(ref.page), 80) } : {}),
     })),
+  }));
+  clone.coverage = (clone.coverage ?? []).slice(0, 40).map((item) => ({
+    ...item,
+    area: clipText(String(item.area ?? ""), 80),
+    refs: (item.refs ?? []).slice(0, 8),
+  }));
+  clone.behaviors = (clone.behaviors ?? []).slice(0, 80).map((item) => ({
+    ...item,
+    area: clipText(String(item.area ?? ""), 80),
+    claim: clipText(String(item.claim ?? ""), 260),
+    refs: (item.refs ?? []).slice(0, 4),
   }));
   clone.unverified = (clone.unverified ?? []).slice(0, 8).map((item) => ({
     ...item,
@@ -90,7 +101,7 @@ function fitBriefToLimit(brief: EvidenceBrief, limit: number): EvidenceBrief {
     out: (clone.scope?.out ?? []).slice(0, 8).map((v) => clipText(String(v), 100)),
   };
   let guard = 0;
-  while (JSON.stringify(clone).length > limit && clone.facts.length > 1 && guard < 40) {
+  while (JSON.stringify(clone).length > limit && clone.facts.length > 1 && guard < 80) {
     const removed = clone.facts.pop();
     if (!removed) break;
     clone.coverage = clone.coverage.map((item) => {
@@ -100,7 +111,17 @@ function fitBriefToLimit(brief: EvidenceBrief, limit: number): EvidenceBrief {
       }
       return { ...item, refs };
     });
+    clone.behaviors = (clone.behaviors ?? []).map((item) => {
+      const refs = item.refs.filter((id) => id !== removed.id);
+      if (item.status === "verified" && refs.length === 0) {
+        return { ...item, refs, status: "partial" as const };
+      }
+      return { ...item, refs };
+    });
     guard += 1;
+  }
+  while (JSON.stringify(clone).length > limit && (clone.behaviors?.length ?? 0) > 1) {
+    clone.behaviors!.pop();
   }
   return clone;
 }
@@ -120,7 +141,7 @@ function normalizeBriefInput(raw: unknown): unknown {
   const brief = structuredClone(raw) as Record<string, unknown>;
   brief.goal = clipTextTo(brief.goal, 300);
   if (Array.isArray(brief.facts)) {
-    brief.facts = brief.facts.slice(0, 30).map((fact) => {
+    brief.facts = brief.facts.slice(0, 60).map((fact) => {
       if (!fact || typeof fact !== "object") return fact;
       const item = { ...(fact as Record<string, unknown>) };
       item.claim = clipTextTo(item.claim, 400);
@@ -137,10 +158,23 @@ function normalizeBriefInput(raw: unknown): unknown {
     });
   }
   if (Array.isArray(brief.coverage)) {
-    brief.coverage = brief.coverage.slice(0, 20).map((cov) => {
+    brief.coverage = brief.coverage.slice(0, 40).map((cov) => {
       if (!cov || typeof cov !== "object") return cov;
       const item = { ...(cov as Record<string, unknown>) };
       item.area = clipTextTo(item.area, 80);
+      if (Array.isArray(item.refs)) item.refs = (item.refs as unknown[]).slice(0, 10);
+      return item;
+    });
+  }
+  if (Array.isArray(brief.behaviors)) {
+    brief.behaviors = brief.behaviors.slice(0, 80).map((raw) => {
+      if (!raw || typeof raw !== "object") return raw;
+      const item = { ...(raw as Record<string, unknown>) };
+      item.area = clipTextTo(item.area, 120);
+      item.claim = clipTextTo(item.claim, 400);
+      if (Array.isArray(item.refs)) {
+        item.refs = [...new Set((item.refs as unknown[]).map((v) => String(v)))].slice(0, 6);
+      }
       return item;
     });
   }
@@ -183,12 +217,149 @@ function normalizeBriefInput(raw: unknown): unknown {
   return brief;
 }
 
+
+/**
+ * A supplemental discovery pass that times out can produce a tiny Brief that
+ * would otherwise replace the richer earlier Brief of the same session. When
+ * the incoming Brief is strictly smaller (fewer facts/behaviors), merge the
+ * previous verified observations back in so downstream authoring keeps the
+ * complete evidence picture. Full (larger) Briefs replace as before.
+ */
+async function mergeWithPreviousBrief(
+  sessionId: string,
+  incoming: EvidenceBrief,
+): Promise<EvidenceBrief> {
+  let previous: EvidenceBrief | null = null;
+  try {
+    const rows = await db
+      .select()
+      .from(sessionEvents)
+      .where(
+        and(
+          eq(sessionEvents.sessionId, sessionId),
+          eq(sessionEvents.type, "evidence_brief"),
+        ),
+      )
+      .orderBy(desc(sessionEvents.seq))
+      .limit(1);
+    const payload = (rows[0]?.payload ?? {}) as Record<string, unknown>;
+    if (payload.brief && typeof payload.brief === "object") {
+      previous = payload.brief as EvidenceBrief;
+    }
+  } catch {
+    return incoming;
+  }
+  if (!previous || !Array.isArray(previous.facts)) return incoming;
+  const incomingFacts = incoming.facts.length;
+  const incomingBehaviors = (incoming.behaviors ?? []).length;
+  const previousBehaviors = (previous.behaviors ?? []).length;
+  const isSupplement =
+    incomingFacts < previous.facts.length ||
+    (incomingBehaviors === 0 && previousBehaviors > 0) ||
+    incomingBehaviors < previousBehaviors;
+  if (!isSupplement) return incoming;
+
+  const facts = [...incoming.facts];
+  const usedFactIds = new Set(facts.map((fact) => fact.id));
+  const maxFactNum = () =>
+    facts.reduce((max, fact) => {
+      const num = Number(String(fact.id).replace(/^F/, ""));
+      return Number.isFinite(num) ? Math.max(max, num) : max;
+    }, 0);
+  let nextFactNum = maxFactNum() + 1;
+  const factMap = new Map<string, string>();
+  for (const prev of previous.facts) {
+    if (facts.length >= BRIEF_LIMITS.maxFacts) break;
+    const dup = facts.find((fact) => fact.claim === prev.claim);
+    if (dup) {
+      factMap.set(prev.id, dup.id);
+      continue;
+    }
+    let id = prev.id;
+    if (usedFactIds.has(id)) id = `F${nextFactNum++}`;
+    usedFactIds.add(id);
+    factMap.set(prev.id, id);
+    facts.push({ ...prev, id });
+  }
+
+  const coverage = incoming.coverage.map((item) => ({
+    ...item,
+    refs: [...item.refs],
+  }));
+  for (const prevCov of previous.coverage ?? []) {
+    const mappedRefs = (prevCov.refs ?? [])
+      .map((ref) => factMap.get(ref))
+      .filter((ref): ref is string => Boolean(ref));
+    const existing = coverage.find((item) => item.area === prevCov.area);
+    if (!existing) {
+      if (coverage.length >= BRIEF_LIMITS.maxCoverage) continue;
+      coverage.push({
+        ...prevCov,
+        refs: mappedRefs,
+        status:
+          prevCov.status === "covered" && mappedRefs.length === 0
+            ? "partial"
+            : prevCov.status,
+      });
+    } else {
+      existing.refs = [...new Set([...existing.refs, ...mappedRefs])];
+      if (existing.status === "missing" && prevCov.status !== "missing") {
+        existing.status = prevCov.status;
+      }
+    }
+  }
+
+  const behaviors = [...(incoming.behaviors ?? [])].map((item) => ({
+    ...item,
+    refs: [...item.refs],
+  }));
+  const usedBehaviorIds = new Set(behaviors.map((item) => item.id));
+  let nextBehaviorNum =
+    behaviors.reduce((max, item) => {
+      const num = Number(String(item.id).replace(/^B/, ""));
+      return Number.isFinite(num) ? Math.max(max, num) : max;
+    }, 0) + 1;
+  for (const prev of previous.behaviors ?? []) {
+    if (behaviors.length >= BRIEF_LIMITS.maxBehaviors) break;
+    const dup = behaviors.find(
+      (item) =>
+        item.area === prev.area &&
+        item.kind === prev.kind &&
+        item.claim === prev.claim,
+    );
+    if (dup) continue;
+    let id = prev.id;
+    if (usedBehaviorIds.has(id)) id = `B${nextBehaviorNum++}`;
+    usedBehaviorIds.add(id);
+    const refs = (prev.refs ?? [])
+      .map((ref) => factMap.get(ref))
+      .filter((ref): ref is string => Boolean(ref));
+    behaviors.push({
+      ...prev,
+      id,
+      refs,
+      status: prev.status === "verified" && refs.length === 0 ? "partial" : prev.status,
+    });
+  }
+
+  return {
+    ...incoming,
+    coverage,
+    facts,
+    behaviors,
+  };
+}
+
 export async function saveEvidenceBrief(
   input: SaveEvidenceBriefInput,
 ): Promise<SaveEvidenceBriefResult> {
   const normalized = normalizeBriefInput(input.brief);
-  let validation: EvidenceBriefValidation = validateEvidenceBrief(normalized);
-  let briefCandidate = normalized as EvidenceBrief;
+  const merged = await mergeWithPreviousBrief(
+    input.sessionId,
+    normalized as EvidenceBrief,
+  ).catch(() => normalized as EvidenceBrief);
+  let validation: EvidenceBriefValidation = validateEvidenceBrief(merged);
+  let briefCandidate = merged as EvidenceBrief;
   if (
     !validation.ok &&
     validation.errors.length > 0 &&

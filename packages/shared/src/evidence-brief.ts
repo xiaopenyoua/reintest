@@ -12,6 +12,21 @@ export type CoverageStatus = "covered" | "partial" | "missing";
 export type RefKind = "url" | "file" | "element" | "doc" | "api";
 export type NeededFrom = "user" | "planner_probe" | "env";
 export type IsolationScope = "auth" | "session" | "none";
+export type BehaviorKind =
+  | "create"
+  | "read"
+  | "update"
+  | "delete"
+  | "state_transition"
+  | "calculation"
+  | "validation"
+  | "search_filter"
+  | "persistence"
+  | "cross_entity"
+  | "auth_session"
+  | "cleanup"
+  | "negative";
+export type BehaviorStatus = "verified" | "partial" | "missing";
 
 export interface BriefRef {
   kind: RefKind;
@@ -39,6 +54,24 @@ export interface UnverifiedItem {
   neededFrom: NeededFrom;
 }
 
+/**
+ * A generic, evidence-backed behavior observation: what the app does for an
+ * entity or workflow (create/update/delete, state transition, calculation,
+ * validation, cross-entity linkage, persistence, cleanup, ...). Discovery
+ * records what it actually exercised, and the case-authoring/audit stages use
+ * this matrix to make sure every verified behavior has a covering test case.
+ */
+export interface BriefBehavior {
+  id: string;
+  /** Entity or workflow name observed in the app (for example "Invoice", "Quote"). */
+  area: string;
+  kind: BehaviorKind;
+  status: BehaviorStatus;
+  claim: string;
+  /** Supporting fact ids (F1, F2, ...); verified behaviors require >=1. */
+  refs: string[];
+}
+
 export interface SuggestedRelation {
   resource: string;
   mutates?: string[];
@@ -61,6 +94,8 @@ export interface EvidenceBrief {
   scope: { in: string[]; out: string[] };
   coverage: CoverageItem[];
   facts: BriefFact[];
+  /** Generic behavior matrix observed by exploration; may be empty for old briefs. */
+  behaviors?: BriefBehavior[];
   unverified: UnverifiedItem[];
   suggestedRelations: SuggestedRelation[];
   suggestedData: SuggestedData;
@@ -76,6 +111,10 @@ export interface EvidenceBriefStats {
   coverageCovered: number;
   coveragePartial: number;
   coverageMissing: number;
+  behaviorCount: number;
+  behaviorsVerified: number;
+  behaviorsPartial: number;
+  behaviorsMissing: number;
 }
 
 export interface EvidenceBriefValidation {
@@ -86,13 +125,16 @@ export interface EvidenceBriefValidation {
 }
 
 export const BRIEF_LIMITS = {
-  briefChars: 12_000,
+  briefChars: 48_000,
   digestChars: 1_200,
   goalChars: 300,
   claimChars: 400,
-  maxFacts: 30,
+  maxFacts: 60,
   maxRefsPerFact: 3,
-  maxCoverage: 20,
+  maxCoverage: 40,
+  maxBehaviors: 80,
+  behaviorClaimChars: 400,
+  maxBehaviorRefs: 6,
   maxUnverified: 20,
   maxRelations: 12,
   refValueChars: 300,
@@ -103,6 +145,22 @@ const COVERAGE_STATUSES = new Set<string>(["covered", "partial", "missing"]);
 const REF_KINDS = new Set<string>(["url", "file", "element", "doc", "api"]);
 const NEEDED_FROM = new Set<string>(["user", "planner_probe", "env"]);
 const ISOLATION_SCOPES = new Set<string>(["auth", "session", "none"]);
+const BEHAVIOR_KINDS = new Set<string>([
+  "create",
+  "read",
+  "update",
+  "delete",
+  "state_transition",
+  "calculation",
+  "validation",
+  "search_filter",
+  "persistence",
+  "cross_entity",
+  "auth_session",
+  "cleanup",
+  "negative",
+]);
+const BEHAVIOR_STATUSES = new Set<string>(["verified", "partial", "missing"]);
 
 const SECRET_PATTERNS: RegExp[] = [
   /\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/,
@@ -173,6 +231,7 @@ export function briefStats(brief: Partial<EvidenceBrief>): EvidenceBriefStats {
   } catch {
     chars = 0;
   }
+  const behaviors = Array.isArray(brief.behaviors) ? brief.behaviors : [];
   return {
     chars,
     factCount: facts.length,
@@ -183,6 +242,10 @@ export function briefStats(brief: Partial<EvidenceBrief>): EvidenceBriefStats {
     coverageCovered: coverage.filter((c) => c?.status === "covered").length,
     coveragePartial: coverage.filter((c) => c?.status === "partial").length,
     coverageMissing: coverage.filter((c) => c?.status === "missing").length,
+    behaviorCount: behaviors.length,
+    behaviorsVerified: behaviors.filter((b) => b?.status === "verified").length,
+    behaviorsPartial: behaviors.filter((b) => b?.status === "partial").length,
+    behaviorsMissing: behaviors.filter((b) => b?.status === "missing").length,
   };
 }
 
@@ -328,6 +391,65 @@ export function validateEvidenceBrief(input: unknown): EvidenceBriefValidation {
     errors.push("missing_coverage");
   }
 
+  if (b.behaviors !== undefined) {
+    if (!Array.isArray(b.behaviors)) {
+      errors.push("invalid_behaviors");
+    } else {
+      if (b.behaviors.length > BRIEF_LIMITS.maxBehaviors) {
+        errors.push(`too_many_behaviors:${b.behaviors.length}>${BRIEF_LIMITS.maxBehaviors}`);
+      }
+      const seenBehaviors = new Set<string>();
+      for (const raw of b.behaviors) {
+        if (!isRecord(raw)) {
+          errors.push("behavior_not_object");
+          continue;
+        }
+        const item = raw as unknown as BriefBehavior;
+        if (typeof item.id !== "string" || !/^B\d+$/.test(item.id)) {
+          errors.push(`invalid_behavior_id:${String(item.id)}`);
+        } else if (seenBehaviors.has(item.id)) {
+          errors.push(`duplicate_behavior_id:${item.id}`);
+        } else {
+          seenBehaviors.add(item.id);
+        }
+        if (typeof item.area !== "string" || item.area.trim().length === 0) {
+          errors.push(`missing_behavior_area:${String(item.id)}`);
+        } else if (item.area.length > 120) {
+          errors.push(`behavior_area_too_long:${String(item.id)}`);
+        }
+        if (!BEHAVIOR_KINDS.has(String(item.kind))) {
+          errors.push(`invalid_behavior_kind:${String(item.id)}=${String(item.kind)}`);
+        }
+        if (!BEHAVIOR_STATUSES.has(String(item.status))) {
+          errors.push(`invalid_behavior_status:${String(item.id)}=${String(item.status)}`);
+        }
+        if (typeof item.claim !== "string" || item.claim.trim().length === 0) {
+          errors.push(`missing_behavior_claim:${String(item.id)}`);
+        } else if (item.claim.length > BRIEF_LIMITS.behaviorClaimChars) {
+          errors.push(`behavior_claim_too_long:${String(item.id)}=${item.claim.length}`);
+        }
+        if (!isStringArray(item.refs)) {
+          errors.push(`behavior_refs_not_array:${String(item.id)}`);
+        } else {
+          if (item.refs.length > BRIEF_LIMITS.maxBehaviorRefs) {
+            errors.push(`too_many_behavior_refs:${String(item.id)}=${item.refs.length}`);
+          }
+          if (item.status === "verified" && item.refs.length === 0) {
+            errors.push(`behavior_verified_without_refs:${String(item.id)}`);
+          }
+          for (const refId of item.refs) {
+            if (!factIds.has(refId)) {
+              errors.push(`behavior_unknown_fact:${String(item.id)}=${refId}`);
+            }
+          }
+        }
+      }
+      if (b.behaviors.length === 0) warnings.push("no_behaviors_observed");
+    }
+  } else {
+    warnings.push("missing_behaviors");
+  }
+
   if (!Array.isArray(b.unverified)) {
     errors.push("missing_unverified");
   } else {
@@ -439,6 +561,27 @@ export function validateEvidenceBrief(input: unknown): EvidenceBriefValidation {
   if (stats.factCount > 0 && stats.verified === 0) warnings.push("no_verified_facts");
   if (stats.coverageMissing > 0) warnings.push(`coverage_missing:${stats.coverageMissing}`);
   if (stats.unverifiedFacts > 0) warnings.push(`unverified_facts:${stats.unverifiedFacts}`);
+  if (Array.isArray(b.behaviors) && b.behaviors.length > 0) {
+    const behaviors = b.behaviors as unknown as BriefBehavior[];
+    const hasWriteBehavior = behaviors.some(
+      (item) =>
+        item?.status === "verified" &&
+        [
+          "create",
+          "update",
+          "delete",
+          "state_transition",
+          "calculation",
+          "cross_entity",
+        ].includes(String(item.kind)),
+    );
+    const hasCleanup = behaviors.some(
+      (item) => item?.kind === "cleanup" && item?.status !== "missing",
+    );
+    if (hasWriteBehavior && !hasCleanup) {
+      warnings.push("cleanup_behavior_not_recorded");
+    }
+  }
 
   return { ok: errors.length === 0, errors, warnings, stats };
 }
@@ -487,6 +630,23 @@ export function renderBriefDigest(
     if (!push(`- ${f.id} [inferred ${f.refs.slice(0, 1).map(refTag).join("")}] ${clip(f.claim, 100)}`)) break;
   }
   push(`Coverage: ${clip(brief.coverage.map((c) => `${c.area}=${c.status}`).join(", "), 200)}`);
+  const behaviors = Array.isArray(brief.behaviors) ? brief.behaviors : [];
+  if (behaviors.length) {
+    const bstats = {
+      verified: behaviors.filter((b) => b.status === "verified").length,
+      partial: behaviors.filter((b) => b.status === "partial").length,
+      missing: behaviors.filter((b) => b.status === "missing").length,
+    };
+    push(
+      `Behaviors(${behaviors.length}): verified=${bstats.verified} partial=${bstats.partial} missing=${bstats.missing} — ${clip(
+        behaviors
+          .slice(0, 3)
+          .map((b) => `${b.id}:${b.area}/${b.kind}=${b.status}`)
+          .join("; "),
+        160,
+      )}`,
+    );
+  }
   if (brief.unverified.length === 0) {
     push("Unverified: none");
   } else {

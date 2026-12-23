@@ -17,11 +17,12 @@ Exploration produces **verified facts and evidence**, not a test plan or test co
   - main CRUD or form flows
   - search/filter/empty/error states
   - settings/permissions/admin surfaces (when in scope)
-- 先广度后深度：先把主要区域各访问一遍，再只回到事实不确定或高风险的区域。具体做法：**至少把主导航里每个可见的导航项/分区都走一遍**（记录其 URL、标题/heading 和可见文案），然后深入风险最高的流程。
+- 先广度后深度：先从入口页读取全部主导航链接并记录其 URL/名称；导航项不多（约 ≤8 个）时可各打开一次，导航项很多时优先打开有数据的核心业务分区，次要/空分区在完成核心实体的行为验证后再按剩余预算抽查，不要为了逐个打开所有分区而耗尽探索预算。
 - 每扫过一个主要区域，都记录后续编写用例可以断言的具象证据：页面 URL、标题/H1、导航/按钮文案、表单字段，以及观察到的校验/空态/错误文案。
+- **静态页面证据不够**：列表/表头/字段可见只能证明页面存在，不能证明业务行为。把“行为验证（安全写入）”列为必做项，优先于继续收集静态表头。
 - 避免连续多轮重复同一页面或选择器。如果某个定位/操作失败两次，记录阻塞并继续。
 - 时间不足时，停止探索，返回已收集的已验证事实以及明确列出的未访问区域；绝不要把未验证的内容声称为已验证。完成主导航主要区域的第一轮扫描后（约 6–12 次浏览器操作）立即调用一次 save_evidence_brief 保存阶段性 Brief；继续深入后可在结束前再次调用更新（后一次覆盖前一次）。收到预算提醒时立刻保存——带已验证事实的部分 Brief 远比没有 Brief 有用。
-- 保存更新后的 Brief 后如果主要区域已覆盖，立即结束并输出总结，不要再打开新页面；剩余未覆盖内容如实写入 coverage missing / unverified，不要为了刷覆盖率耗尽预算。
+- 保存阶段性 Brief 不是结束信号：继续完成优先核心实体的行为验证，并在收尾前更新 Brief。结束前自检 `behaviors`：每个优先核心实体至少有一条 verified 的 create/read/update/state_transition/calculation/cleanup 行为，或明确标为 partial/missing 并写明阻塞原因；仍有未尝试的安全写入/计算/清理验证且预算未耗尽时继续执行。全部核心实体都有 verified 或明确受阻后才能收尾，剩余未覆盖内容如实写入 coverage missing / unverified。
 
 ## Browser exploration
 
@@ -34,15 +35,44 @@ Exploration produces **verified facts and evidence**, not a test plan or test co
   - Record unauthenticated behavior (redirect, error copy, validation) separately from authenticated behavior.
   - Respect permission boundaries: do not perform destructive admin actions unless explicitly requested.
 - For data-mutating explorations, use clearly prefixed unique names (for example `DISC-<timestamp>-...`) and clean up everything you create before finishing. Record whether cleanup succeeded.
+
+## Behavior verification (safe writes — required for full-app exploration)
+
+Static inspection cannot reveal computed values, state transitions, persistence or cleanup. For every primary entity/workflow, perform at least one **safe end-to-end probe** using data you create yourself:
+
+1. Create a record with your unique prefix (`DISC-${TIMESTAMP}-...` or similar); when the form references another entity, create the prerequisite first and select it from the selector/combobox.
+2. Verify the save result and how the record appears in the list and detail view (exact visible values, status, IDs, currency formatting), then reload to verify persistence.
+3. Edit/update at least one field on your own record and verify the saved display.
+4. Verify visible calculations/derived values with concrete inputs. When a form has two or more amount-affecting fields (quantity, unit price, discount, tax, shipping), test at least one multi-field combination and record exact totals; when a partial-amount/partial-payment input exists, test a partial value and verify balance/status changes.
+5. Inspect row/detail Actions (or "..." menu) and record the available actions; execute at least one state or conversion action on your own record (labels vary by app). Also try menu entries that create or convert to another entity (for example New X / Convert / Clone, using the real labels) to verify field prefill or the generated-entity chain. Verify before/after state, balance or generated entity, and any cross-page/cross-entity effects (related tabs/lists, parent detail views, line items prefilled from a selected related entity). If the action generates another entity, record the cleanup chain for both.
+6. Clean up your own records immediately in reverse dependency order (generated children before prerequisites) and verify they are gone; if deleting a parent removes related children or the list cascades, record that observed fact. Record whether cleanup succeeded.
+7. After cleanup of one entity, continue to the next prioritized writable entity while budget remains instead of only sweeping static pages. If the app has four or more primary writable entities, give each at least a create → read → cleanup smoke probe (or record why it is blocked) instead of only covering the first two or three.
+
+Entity dependency order:
+
+- Before write probes, derive the entity dependency order from creation forms and links: an entity referenced by a selector/combobox in another creation form is a prerequisite. Create prerequisite records first with your unique prefix, then create dependent records by selecting those prerequisite values from the dropdown/combobox (click the option rather than only typing text). Clean up in reverse order (dependent records before prerequisites) unless the UI is observed to cascade deletion.
+- When Save leaves you on the create page, inspect the page for an unselected reference or validation error once instead of clicking Save repeatedly; record the observed outcome as `partial` if unresolved.
+
+Safety boundaries:
+
+- Only edit/archive/delete records **you created**. Never modify, cancel, archive, delete or otherwise change pre-existing site data. Fill a unique prefix name into create forms before saving; do not submit blank forms that leave unmarked junk records.
+- When a form offers a notification/email/external-side-effect option (for example an enabled Email/Send switch), turn it off when possible. If an irreversible external action cannot be disabled, stop before the final submission and record the unverified outcome instead of executing it.
+- Shared demo sites follow the same rule: only touch your own prefixed data.
+- Use a unique prefix so concurrent explorations do not collide. Clean up each entity immediately after finishing its behavior probe (dependents before prerequisites) instead of deferring all cleanup to the end, so a timeout does not leave data behind. If cleanup fails, record it honestly in `unverified` (with record name/id/url) rather than claiming success.
+- Do not skip write-based verification merely out of caution; safe, self-created, cleaned-up writes are expected for full-app exploration.
+- Prioritize 3–6 data-bearing core entities/workflows that carry the main business flow; record list/entry evidence for secondary or empty sections without spending the whole budget on write probes for every empty module.
+- When a form links entities (client/product/account selectors), create the prerequisite entity first and click its option in the dropdown/combobox before saving; do not just type text and leave. If Save keeps you on the create page, inspect the page for unselected references or validation errors instead of clicking Save repeatedly and recording “no response” as a verified behavior.
+
 - Capture concrete evidence:
   - URL / route pattern
   - page `<title>` and H1/headings
-  - exact visible labels and element types (input, button, link, table column)
+  - exact visible labels and element types (input, button, link, table column, action-menu item)
+  - exact observed behavior outcomes: save/update/delete results, status changes, computed numbers, cross-page agreement, persistence after reload, cleanup/cascade result
   - validation/error copy exactly as observed, including language
   - empty/loading/disabled states
   - redirects and unexpected behavior
 - Note language differences or localization quirks (for example Chinese login page vs English authenticated UI) because later assertions depend on exact labels.
-- Do not modify product data or settings outside the requested scope. Prefer read-only inspection; any write must be reversible and cleaned up.
+- Do not modify pre-existing product data or settings. Safe writes on records you create yourself are allowed and required for behavior verification when the goal is full-app exploration; every such write must be reversible and cleaned up.
 
 ## Repository and document exploration
 
@@ -53,23 +83,24 @@ Exploration produces **verified facts and evidence**, not a test plan or test co
 
 ## Evidence Brief handoff
 
-Before finishing, write one structured Evidence Brief so downstream authoring starts from facts instead of repeating the exploration. The JSON contract (whole document <= 12,000 chars):
+Before finishing, write one structured Evidence Brief so downstream authoring starts from facts instead of repeating the exploration. The JSON contract (whole document <= 24,000 chars):
 
 - `v`: number `1`.
 - `goal`: what the exploration was asked to establish (<= 300 chars).
 - `scope`: `{ "in": [...], "out": [...] }` — what you inspected and what you deliberately skipped.
-- `coverage`: up to 20 items `{ "area": "...", "status": "covered" | "partial" | "missing", "refs": ["F1", ...] }`. `area` keys such as entry_redirect / auth / navigation / crud_forms / search_empty_error / settings_permissions / repo_docs / test_data. `covered` requires at least one fact id in `refs`.
-- `facts`: up to 30 atomic facts `{ "id": "F1", "grade": "verified" | "code_inferred" | "unverified", "claim": "...", "refs": [{ "kind": "url" | "file" | "element" | "doc" | "api", "value": "...", "page": "..." }] }`. `claim` <= 400 chars. `verified` and `code_inferred` require at least one ref (max 3). Use `verified` for facts observed this round, `code_inferred` for repository-only inferences (do not put exact UI label/button/heading claims in code-inferred facts), and `unverified` for guesses without refs. Keep exact UI literals in their original language.
+- `coverage`: up to 30 items `{ "area": "...", "status": "covered" | "partial" | "missing", "refs": ["F1", ...] }`. `area` keys such as entry_redirect / auth / navigation / crud_forms / search_empty_error / settings_permissions / repo_docs / test_data. `covered` requires at least one fact id in `refs`.
+- `facts`: up to 50 atomic facts `{ "id": "F1", "grade": "verified" | "code_inferred" | "unverified", "claim": "...", "refs": [{ "kind": "url" | "file" | "element" | "doc" | "api", "value": "...", "page": "..." }] }`. `claim` <= 400 chars. `verified` and `code_inferred` require at least one ref (max 3). Use `verified` for facts observed this round, `code_inferred` for repository-only inferences (do not put exact UI label/button/heading claims in code-inferred facts), and `unverified` for guesses without refs. Keep exact UI literals in their original language.
+- `behaviors`: strongly required, up to 60 items `{ "id": "B1", "area": "<entity or workflow name>", "kind": "create" | "read" | "update" | "delete" | "state_transition" | "calculation" | "validation" | "search_filter" | "persistence" | "cross_entity" | "auth_session" | "cleanup" | "negative", "status": "verified" | "partial" | "missing", "claim": "...", "refs": ["F1", ...] }`. Record every behavior you actually exercised, with the exact observed result (numerical values, status text, messages, cleanup/cascade outcome). `verified` requires at least one fact id in `refs`. Mark important behaviors you could not verify as `missing` instead of omitting them.
 - `unverified`: optional up to 20 `{ "id": "U1", "question": "...", "why": "...", "neededFrom": "user" | "planner_probe" | "env" }` (question <= 300, why <= 200).
 - `suggestedRelations`: optional up to 12 `{ "resource": "...", "mutates"?: [...], "dependsOn"?: [...], "isolationScope"?: "auth" | "session" | "none", "orderIndex"?: number, "reason": "..." }` — suggestions only.
 - `suggestedData`: `{ "prefix": "...", "create": [...], "cleanup": [...], "destructive": [...] }` — safe test-data prefix, creation/cleanup steps and destructive actions to avoid.
 
-Call `save_evidence_brief` once with that JSON and include the returned path and digest in your final summary. If validation fails, fix only the listed fields and call it again. Never place passwords, tokens, cookies, session ids or other secrets in the Brief; refer to `${TEST_USERNAME}` / `${TEST_PASSWORD}` instead.
+Call `save_evidence_brief` once with that JSON and include the returned path and digest in your final summary. If validation fails, fix only the listed fields and call it again. Whole JSON <= 24,000 chars; keep claims <= 400 chars. Never place passwords, tokens, cookies, session ids or other secrets in the Brief; refer to `${TEST_USERNAME}` / `${TEST_PASSWORD}` instead.
 
 ## Budget and wrap-up
 
-- You have a soft time and exploration-call budget; when you receive a budget warning, stop opening new pages/files and converge.
-- Wrap-up order: save/write durable verified facts to project memory, save the Evidence Brief, then finish with a concise summary of verified facts, unverified areas and the Brief path.
+- You have a soft time and exploration-call budget; when you receive a budget warning, stop opening new pages/files and converge. Before converging, prefer finishing an in-progress safe write probe and its cleanup over opening another static list page.
+- Wrap-up order: complete behavior verification for the prioritized core entities (or record why each is blocked), save/write durable verified facts to project memory, update the Evidence Brief with the behaviors, then finish with a concise summary of verified facts, unverified areas and the Brief path.
 - If the budget forces an early stop, still save the partial Brief (mark incomplete areas in `unverified`) and state clearly that the result is partial; never present unverified guesses as facts.
 
 ## Project context output

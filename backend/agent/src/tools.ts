@@ -1209,11 +1209,9 @@ async function loadActiveCases(projectId: string) {
     .where(eq(plans.projectId, projectId))
     .limit(1);
   if (!plan) return { plan: null, version: null, cases: [] as Array<typeof testCases.$inferSelect> };
-  if (!plan.activeVersion) {
-    return { plan, version: null, cases: [] as Array<typeof testCases.$inferSelect> };
-  }
   // Prefer the latest non-archived version (applied or pending proposal) so
-  // planners/healers see cases already proposed in this session.
+  // planners/healers/auditors see cases already proposed in this session, even
+  // before the first plan has been applied (activeVersion is still null then).
   const [version] = await db
     .select()
     .from(planVersions)
@@ -1464,6 +1462,30 @@ function slugify(value: string): string {
     .slice(0, 48) || "case";
 }
 
+/**
+ * Canonicalize case priority values at proposal-write time so legacy/P-style
+ * or localized values never reach the stored plan. Mirrors the API's
+ * normalizePriority mapping while keeping unknown custom values untouched.
+ */
+function normalizeCasePriority(value: string | undefined | null): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const trimmed = String(value).trim();
+  if (!trimmed) return undefined;
+  const map: Record<string, string> = {
+    P0: "High",
+    P1: "Medium",
+    P2: "Low",
+    P3: "Low",
+    high: "High",
+    medium: "Medium",
+    low: "Low",
+    高: "High",
+    中: "Medium",
+    低: "Low",
+  };
+  return map[trimmed] ?? map[trimmed.toLowerCase()] ?? trimmed;
+}
+
 const caseStepSchema = Type.Object({
   type: Type.Union([Type.Literal("action"), Type.Literal("assertion")]),
   description: Type.String({ minLength: 1 }),
@@ -1684,8 +1706,9 @@ async function submitCaseProposal(input: {
     }
     const resolveCategory = (nameInput?: string | null): string => {
       const name = nameInput?.trim() || "常规用例";
+      const normalized = name.toLowerCase();
       for (const category of categories.values()) {
-        if (category.name === name) return category.slug;
+        if (category.name.toLowerCase() === normalized) return category.slug;
       }
       const base = slugify(name) || "case";
       let slug = base;
@@ -1737,7 +1760,7 @@ async function submitCaseProposal(input: {
           categorySlug: resolveCategory(item.category),
           title: item.title,
           description,
-          priority: item.priority ?? "Medium",
+          priority: normalizeCasePriority(item.priority) ?? "Medium",
           steps,
           semanticHash: caseSemanticHash({
             title: item.title,
@@ -1792,7 +1815,10 @@ async function submitCaseProposal(input: {
               ? item.description
               : null
             : existing.description;
-        const priority = item.priority ?? existing.priority ?? "Medium";
+        const priority =
+          normalizeCasePriority(item.priority) ??
+          normalizeCasePriority(existing.priority) ??
+          "Medium";
         const categorySlug =
           item.category !== undefined
             ? resolveCategory(item.category)

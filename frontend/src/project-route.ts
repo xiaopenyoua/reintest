@@ -11,7 +11,12 @@ interface ProjectScope {
 export type ProjectView =
   | ({ kind: "panel"; panel: ProjectPanelTab } & ProjectScope)
   | ({ kind: "testCases" } & ProjectScope)
-  | ({ kind: "testCase"; caseKey: string; caseTab?: ProjectCaseTab } & ProjectScope)
+  | ({
+      kind: "testCase";
+      caseKey: string;
+      caseTab?: ProjectCaseTab;
+      runId?: string;
+    } & ProjectScope)
   | ({ kind: "runs" } & ProjectScope)
   | ({ kind: "run"; runId: string } & ProjectScope)
   | ({ kind: "insights" } & ProjectScope)
@@ -66,6 +71,18 @@ export function parseProjectPath(pathname: string): ParsedProjectPath | null {
   }
   if (head === "cases") {
     if (!rest.length) return { projectId, sessionId, view: { kind: "testCases", sessionId } };
+    if (rest[1] === "runs" && rest[2]) {
+      return {
+        projectId,
+        sessionId,
+        view: {
+          kind: "testCase",
+          caseKey: rest[0]!,
+          runId: rest[2],
+          sessionId,
+        },
+      };
+    }
     const caseTab = CASE_TABS.includes(rest[1] as ProjectCaseTab)
       ? (rest[1] as ProjectCaseTab)
       : undefined;
@@ -108,6 +125,9 @@ export function projectViewPath(projectId: string, view: ProjectView): string {
     case "testCases":
       return `${base}/cases`;
     case "testCase": {
+      if (view.runId) {
+        return `${base}/cases/${encodeURIComponent(view.caseKey)}/runs/${encodeURIComponent(view.runId)}`;
+      }
       const tabSuffix =
         view.caseTab && view.caseTab !== "preview" ? `/${view.caseTab}` : "";
       return `${base}/cases/${encodeURIComponent(view.caseKey)}${tabSuffix}`;

@@ -65,7 +65,6 @@ import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
 import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
 import { RunDispatchView } from "../components/RunDispatchView";
-import RunGroundingTrace from "../components/RunGroundingTrace";
 import { ProjectContextPanel } from "../components/ProjectContextPanel";
 import { EnvironmentDialog } from "../components/EnvironmentDialog";
 import {
@@ -75,6 +74,7 @@ import {
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { usePendingAction } from "../usePendingAction";
 import {
+  RunListView,
   RunMap,
   RunTestsPanel,
   RunPageInspector,
@@ -134,7 +134,7 @@ const RUN_STATUS_FILTERS = ["all", "completed", "failed", "running"] as const;
 const RUN_SOURCE_FILTERS = ["all", "manual", "schedule", "api"] as const;
 const RUN_SORT_DIRS = ["desc", "asc"] as const;
 const INSIGHT_TABS = ["all", "covered", "planned", "gap"] as const;
-const RUN_VIEWS = ["map", "list", "dispatch", "explore"] as const;
+const RUN_VIEWS = ["map", "list", "dispatch"] as const;
 const CASE_RESULT_TABS = ["analysis", "runlog", "console"] as const;
 const CASE_VIEWS = ["replay", "recording"] as const;
 
@@ -1071,25 +1071,11 @@ function RunPanel({
         >
           运行调度
         </button>
-        <button
-          role="tab"
-          aria-selected={view === "explore"}
-          className={`run-view-tab ${view === "explore" ? "active" : ""}`}
-          onClick={() => setView("explore")}
-        >
-          探索过程
-        </button>
       </div>
 
       {detail ? (
         view === "dispatch" ? (
           <RunDispatchView detail={detail} now={now} />
-        ) : view === "explore" ? (
-          <RunGroundingTrace
-            runId={runId}
-            stats={detail.execution.stats}
-            running={running}
-          />
         ) : view === "map" ? (
           <div className="run-live-layout">
             <RunMap
@@ -1133,6 +1119,7 @@ function RunPanel({
                   runId={runId}
                   page={selectedPage}
                   cases={detail.cases}
+                  stats={detail.execution.stats}
                   onBack={() => setSelectedPage(null)}
                   onSelectElement={setSelectedElement}
                   onSelectPage={(page) => {
@@ -1158,28 +1145,13 @@ function RunPanel({
             )}
           </div>
         ) : (
-          <div className="run-case-list-view">
-            {detail.cases.map((item) => (
-              <button
-                type="button"
-                className="run-case-group-row"
-                key={item.id}
-                onClick={() => onOpenCase(item.caseKey, item.title ?? item.caseKey)}
-              >
-                <span className={`badge ${item.status === "failed" ? "badge-fail" : item.status === "passed" ? "badge-pass" : "badge-muted"}`}>
-                  {item.status === "failed"
-                    ? "失败"
-                    : item.status === "passed"
-                      ? "通过"
-                      : item.status === "skipped"
-                        ? "阻塞"
-                        : item.status}
-                </span>
-                <span className="run-case-group-title">{item.title ?? item.caseKey}</span>
-                <span className="muted">{item.steps?.length ?? 0} 步</span>
-              </button>
-            ))}
-          </div>
+          <RunListView
+            cases={detail.cases}
+            onOpenCase={(caseId) => {
+              const item = detail.cases.find((row) => row.id === caseId);
+              if (item) onOpenCase(item.caseKey, item.title ?? item.caseKey);
+            }}
+          />
         )
       ) : (
         <div className="run-map-empty live">
@@ -1219,7 +1191,7 @@ function panelPageIdFor(view: ProjectView): string | null {
     case "testCases":
       return "testCases";
     case "testCase":
-      return `case:${view.caseKey}`;
+      return view.runId ? `case:${view.caseKey}:${view.runId}` : `case:${view.caseKey}`;
     case "insights":
       return "insights";
     case "activity":
@@ -1234,7 +1206,13 @@ function panelPageFromView(view: ProjectView): PanelPageState | null {
   if (!id) return null;
   if (view.kind === "run") return { id, kind: "run", runId: view.runId };
   if (view.kind === "testCase") {
-    return { id, kind: "testCase", caseKey: view.caseKey, caseTab: view.caseTab };
+    return {
+      id,
+      kind: "testCase",
+      caseKey: view.caseKey,
+      caseTab: view.caseTab,
+      runId: view.runId,
+    };
   }
   if (view.kind === "settings") {
     return { id, kind: "settings", settingsTab: view.settingsTab ?? "general" };
@@ -1267,7 +1245,13 @@ function viewFromPanelPage(
       return { kind: "testCases", sessionId };
     case "testCase":
       return page.caseKey
-        ? { kind: "testCase", caseKey: page.caseKey, caseTab: page.caseTab, sessionId }
+        ? {
+            kind: "testCase",
+            caseKey: page.caseKey,
+            caseTab: page.caseTab,
+            runId: page.runId,
+            sessionId,
+          }
         : null;
     case "insights":
       return { kind: "insights", sessionId };
@@ -2234,6 +2218,7 @@ function TestCasePanel({
   projectId,
   caseKey,
   caseTab,
+  runId: scopedRunId,
   onCaseTabChange,
   onDeleted,
   onOpenRun,
@@ -2242,6 +2227,7 @@ function TestCasePanel({
   projectId?: string;
   caseKey: string;
   caseTab?: ProjectCaseTab;
+  runId?: string;
   onCaseTabChange?: (tab: ProjectCaseTab) => void;
   onDeleted: () => void;
   onOpenRun: (runId: string, createdAt: string) => void;
@@ -2378,6 +2364,70 @@ function TestCasePanel({
         setEditingStep(null);
       }
     }
+    if (scopedRunId) {
+      const response = await authFetch(`/api/v1/executions/${scopedRunId}`);
+      if (response.ok) {
+        const detail = (await response.json()) as {
+          execution: { id: string; status: string; createdAt: string };
+          cases: Array<{
+            id: string;
+            caseKey: string;
+            status: string;
+            failureSignature: string | null;
+            failureError?: string | null;
+            failureCause?: string | null;
+            failureFixPrompt?: string | null;
+            steps?: Array<{
+              id?: string;
+              stepIndex?: number;
+              plannedType: string | null;
+              actualAction: string | null;
+              status: string;
+              durationMs: number | null;
+              pageUrl?: string | null;
+              pageTitle?: string | null;
+              screenshotPath?: string | null;
+            }>;
+            touches?: ExecutionTouch[];
+          }>;
+          artifacts?: Array<{ id: string; kind: string; resultId?: string | null }>;
+        };
+        const matched = detail.cases?.find((row) => row.caseKey === caseKey);
+        const passedCount = detail.cases?.filter((row) => row.status === "passed").length ?? 0;
+        const failedCount = detail.cases?.filter((row) => row.status === "failed").length ?? 0;
+        setHistory([
+          {
+            id: scopedRunId,
+            status: detail.execution?.status ?? "",
+            passed: passedCount,
+            failed: failedCount,
+            total: detail.cases?.length ?? 0,
+            createdAt: detail.execution?.createdAt ?? new Date().toISOString(),
+            caseStatus: matched?.status ?? null,
+          },
+        ]);
+        setLatest(
+          matched
+            ? {
+                runId: scopedRunId,
+                createdAt: detail.execution?.createdAt ?? new Date().toISOString(),
+                resultId: matched.id,
+                status: matched.status,
+                failureSignature: matched.failureSignature,
+                failureError: matched.failureError ?? null,
+                failureCause: matched.failureCause ?? null,
+                failureFixPrompt: matched.failureFixPrompt ?? null,
+                steps: matched.steps ?? [],
+                touches: matched.touches ?? [],
+                artifacts: detail.artifacts ?? [],
+              }
+            : null,
+        );
+      } else {
+        setLatest(null);
+      }
+      return;
+    }
     if (runResponse.ok) {
       const runRows = (await runResponse.json()) as Array<{
         id: string;
@@ -2479,7 +2529,7 @@ function TestCasePanel({
           : null,
       );
     }
-  }, [projectId, caseKey, activeEnvironmentId]);
+  }, [projectId, caseKey, activeEnvironmentId, scopedRunId]);
 
   useEffect(() => {
     void load();
@@ -3302,6 +3352,9 @@ function TestCasePanel({
                   {view === "replay" && stepTouches.length > 0 && (
                     <span className="test-case-player-camera">运镜 · 元素框选</span>
                   )}
+                  {view === "recording" && videoUrl && (
+                    <span className="test-case-player-camera">录屏回放</span>
+                  )}
                   {currentHost && <span className="test-case-player-host">{currentHost}</span>}
                 </div>
                 <div className="test-case-player-stage">
@@ -3491,22 +3544,24 @@ function TestCasePanel({
                         <button
                           type="button"
                           className={view === "replay" ? "active" : ""}
-                          title="逐步回放"
-                          aria-label="逐步回放"
+                          title="步骤回放与元素框选"
+                          aria-label="步骤回放"
                           aria-pressed={view === "replay"}
                           onClick={switchToReplay}
                         >
-                          <MonitorPlay size={14} />
+                          <MonitorPlay size={13} />
+                          <span>步骤回放</span>
                         </button>
                         <button
                           type="button"
                           className={view === "recording" ? "active" : ""}
-                          title="屏幕录像"
-                          aria-label="屏幕录像"
+                          title="录屏回放"
+                          aria-label="录屏回放"
                           aria-pressed={view === "recording"}
                           onClick={() => setView("recording")}
                         >
-                          <Video size={14} />
+                          <Video size={13} />
+                          <span>录屏回放</span>
                         </button>
                       </div>
                     )}
@@ -7897,12 +7952,16 @@ export function ProjectPage({
           projectId={projectId}
           caseKey={view.caseKey}
           caseTab={view.caseTab}
+          runId={view.runId}
           onCaseTabChange={(caseTab) =>
             openPage({
-              id: `case:${view.caseKey}`,
+              id: view.runId
+                ? `case:${view.caseKey}:${view.runId}`
+                : `case:${view.caseKey}`,
               kind: "testCase",
               caseKey: view.caseKey,
               caseTab,
+              runId: view.runId,
             })
           }
           environmentId={applyEnvironmentId}
@@ -7945,9 +8004,10 @@ export function ProjectPage({
         runId={view.runId}
         onOpenCase={(caseKey, title) =>
           openPage({
-            id: `case:${caseKey}`,
+            id: `case:${caseKey}:${view.runId}`,
             kind: "testCase",
             caseKey,
+            runId: view.runId,
             label: title,
           })
         }

@@ -2,8 +2,10 @@
  * Runtime exploration budget for specialist subagents (optimization #004/#15).
  *
  * Defaults (validated by the offline experiment):
- *   discovery: 300s timeout, 210s soft deadline, 90 exploration calls
- *              (warn at 60), 30s wrap-up window after finalize deadline.
+ *   discovery: 480s timeout, 390s soft deadline, 150 exploration calls
+ *              (warn at ~66%), 30s wrap-up window after finalize deadline.
+ *              Safe-write behavior verification (create/verify/cleanup) needs
+ *              more room than a static page sweep.
  *   planner:   420s timeout, 360s soft deadline, 90 exploration calls.
  *   healer:               120s timeout, 96s soft deadline, 20 exploration calls
  *                        (warn at 15), 12s wrap-up window.
@@ -123,17 +125,23 @@ export function resolveBudgetConfig(
     ? parseEnvInt("AGENT_HEALER_TIMEOUT_MS", env.AGENT_HEALER_TIMEOUT_MS, 120_000)
     : isPlanner
       ? parseEnvInt("AGENT_PLANNER_TIMEOUT_MS", env.AGENT_PLANNER_TIMEOUT_MS, 420_000)
-      : isQuickSpecialist
+      : isDiscovery
         ? parseEnvInt(
             "AGENT_SPECIALIST_TIMEOUT_MS",
             env.AGENT_SPECIALIST_TIMEOUT_MS,
-            180_000,
+            480_000,
           )
-        : parseEnvInt(
-            "AGENT_SPECIALIST_TIMEOUT_MS",
-            env.AGENT_SPECIALIST_TIMEOUT_MS,
-            300_000,
-          );
+        : isQuickSpecialist
+          ? parseEnvInt(
+              "AGENT_SPECIALIST_TIMEOUT_MS",
+              env.AGENT_SPECIALIST_TIMEOUT_MS,
+              180_000,
+            )
+          : parseEnvInt(
+              "AGENT_SPECIALIST_TIMEOUT_MS",
+              env.AGENT_SPECIALIST_TIMEOUT_MS,
+              300_000,
+            );
   // Discovery gets a longer wrap-up gap (90s) after its soft warning so it can
   // save/update the Evidence Brief and finish normally instead of being cut
   // off as a timeout (which makes the orchestrator delegate it again).
@@ -168,7 +176,7 @@ export function resolveBudgetConfig(
     ? parseEnvInt(
         "AGENT_BUDGET_MAX_EXPLORATION_CALLS",
         env.AGENT_BUDGET_MAX_EXPLORATION_CALLS,
-        90,
+        isDiscovery ? 150 : 90,
       )
     : isHealer
       ? parseEnvInt(
@@ -183,7 +191,7 @@ export function resolveBudgetConfig(
           { allowZero: true },
         );
   const warnExplorationCalls = isBuiltinExplorer
-    ? 60
+    ? Math.floor(maxExplorationCalls * 0.66)
     : isHealer
       ? 15
       : maxExplorationCalls > 0
@@ -255,9 +263,13 @@ export class BudgetTracker {
       if (this.softWarned || this.budgetHit !== "none") return;
       this.softWarned = true;
       const message =
-        `探索时间预算提醒：已用约 ${Math.round(delay / 1000)} 秒，剩余约 ${Math.round(
-          this.remainingMs() / 1000,
-        )} 秒。请尽快保存 Evidence Brief / 写入关键项目记忆，并准备输出总结。`;
+        this.agentKey === "discovery"
+          ? `探索时间预算提醒：已用约 ${Math.round(delay / 1000)} 秒，剩余约 ${Math.round(
+              this.remainingMs() / 1000,
+            )} 秒。请优先清理本轮创建的自建测试数据（先删依赖记录再删前置记录），然后立即保存 Evidence Brief / 写入关键项目记忆，并输出总结。`
+          : `探索时间预算提醒：已用约 ${Math.round(delay / 1000)} 秒，剩余约 ${Math.round(
+              this.remainingMs() / 1000,
+            )} 秒。请尽快保存 Evidence Brief / 写入关键项目记忆，并准备输出总结。`;
       void Promise.resolve(this.port.steer(message)).catch(() => undefined);
       this.port.emit("agent_budget_warn", {
         agentKey: this.agentKey,

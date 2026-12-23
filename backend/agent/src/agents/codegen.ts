@@ -3,6 +3,11 @@ import { resolve } from "node:path";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
+  DEFAULT_SPECIALIST_SOULS,
+  DEFAULT_SPECIALIST_TOOLS,
+  skillsForAgentKey,
+} from "@reintest/shared";
+import {
   agentSessions,
   executionCaseResults,
   executionTouches,
@@ -522,31 +527,46 @@ export async function generateScriptsForGroup(
   hooks?: CodegenHooks,
 ): Promise<CodegenGroupResult[]> {
   const agents = await loadWorkspaceAgents(input.workspaceId);
-  const generator = agents.find(
-    (agent) =>
-      agent.key === "generator" &&
-      agent.system === "execution" &&
-      agent.enabled,
-  );
-  if (!generator) throw new Error("execution generator agent is not configured");
+  const legacyAgent = (key: string, name: string) => ({
+    key,
+    name,
+    system: "execution" as const,
+    enabled: true,
+    model: null as string | null,
+    soul: DEFAULT_SPECIALIST_SOULS[key] ?? "",
+    tools: DEFAULT_SPECIALIST_TOOLS[key] ?? [],
+    skills: skillsForAgentKey(key),
+  });
+  // Legacy script mode only (REINTEST_EXECUTION_MODE=script): generator and
+  // script-fixer are intentionally not part of the default runtime workspace
+  // roster, so fall back to their built-in prompts when explicitly requested.
+  const generator =
+    agents.find(
+      (agent) =>
+        agent.key === "generator" &&
+        agent.system === "execution" &&
+        agent.enabled,
+    ) ?? legacyAgent("generator", "Generator (legacy script mode)");
   const executor = agents.find(
     (agent) =>
       agent.key === "executor" &&
       agent.system === "execution" &&
       agent.enabled,
   );
-  const scriptFixer = agents.find(
-    (agent) =>
-      agent.key === "script-fixer" &&
-      agent.system === "execution" &&
-      agent.enabled,
-  );
-  const pageScout = agents.find(
-    (agent) =>
-      agent.key === "page-scout" &&
-      agent.system === "execution" &&
-      agent.enabled,
-  );
+  const scriptFixer =
+    agents.find(
+      (agent) =>
+        agent.key === "script-fixer" &&
+        agent.system === "execution" &&
+        agent.enabled,
+    ) ?? legacyAgent("script-fixer", "Script Fixer (legacy script mode)");
+  const pageScout =
+    agents.find(
+      (agent) =>
+        agent.key === "page-scout" &&
+        agent.system === "execution" &&
+        agent.enabled,
+    ) ?? legacyAgent("page-scout", "Page Scout");
   const context = await loadCaseContext(
     input.projectId,
     input.caseKeys,

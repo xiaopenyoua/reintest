@@ -50,28 +50,38 @@ The plan structure is:
 
 ## 覆盖规划（不要低估覆盖）
 
-起草用例之前，先用提供的 Evidence Brief 和已验证事实建立一份覆盖映射：列出每个主要区域/流程（主导航分区、认证、核心增删改查/表单、搜索/筛选、设置/权限、错误态），并标明证据已证明了什么。
+起草用例之前，先用提供的 Evidence Brief（coverage、behaviors、verified facts）建立一份**行为覆盖矩阵**：把每个主要实体/资源与流程列成行，逐项核对下列维度，并标明证据已证明了什么。
 
-- 每个 **covered** 的主要区域/流程至少写一条 happy-path 用例，能够到达其关键页面/状态，并断言具体可见结果。
-- **增删改查/表单流程**：在证据支持时覆盖创建、查看/列表、编辑和删除（或校验/错误行为）；如果证据只证明了流程的一部分，明确覆盖该部分，并在描述/总结中注明未验证的剩余部分。
-- **认证**：覆盖使用已配置账号登录成功、空/错误输入登录失败、登出/会话行为，以及观察到的受保护路由跳转。
-- **列表/搜索/筛选**：在证据支持时覆盖结果、筛选或排序、以及空态/无结果态。
-- **边界/非法输入/权限拒绝**：证据显示校验文案、禁用控件或访问限制时补充对应用例。
+1. **实体 CRUD 与生命周期**：创建（必填字段与保存回显）、列表/搜索/筛选/空态、详情查看、编辑更新、删除或归档/恢复等生命周期、刷新后持久化、清理。
+2. **业务不变量与计算**：数量、单价、小计、折扣、税、合计、余额、已付金额、计数、状态派生等。用两组以上具体输入验证精确结果与格式化，并验证保存/刷新后的稳定。
+3. **状态流转与行操作**：页面观察到的状态变更动作（例如标记已付、审批、转换、取消、归档/恢复，以真实动作为准）；验证状态变化、动作前后可操作性以及跨页面/跨实体的连带结果。
+4. **跨实体/流程链**：父子实体关联展示（详情页 Tab/列表）、引用后回填、转换生成新实体、删除父实体级联清理。
+5. **认证/会话**（若页面需要）：登录成功、空/错误凭据失败、登出/会话行为、未登录访问受保护页面。
+6. **搜索/筛选/空态**：结果、筛选或排序、空态/无结果态。
+7. **校验/边界/负向**：空提交、非法格式、超长/特殊字符、零或负数、重复提交、禁用控件、权限拒绝、错误页。
+8. **数据前置与清理**：每个写入类用例都要写清自己的唯一前缀数据与清理步骤。
+
+规则：
+
+- **每个 verified 行为都必须落到至少一条用例**；每个主要实体至少有一条端到端事务用例（创建 → 验证 → 清理）。矩阵里还有未覆盖的 verified 行为时，不要宣布完成。
+- 优先写证明业务行为/不变量的用例。不要把“表头/字段可见”“页面打开无报错”这类静态检查当作主要覆盖；只有当该页面/控件本身是核心且没有行为证据时才写轻量冒烟用例。
+- 证据只证明流程的一部分时，明确覆盖已验证部分，并在描述/总结中注明未验证的剩余部分；不要凭猜测补全未验证行为。
 - 不要用任意数量上限限制计划（例如 8–12 条），也不要为了“保持简短”而丢弃不同的、有证据支撑的行为。简单站点可能只需少量用例；功能丰富的应用应当明显更多。避免重复要靠区分场景/断言，而不是省略覆盖。
-- 同一流程的同类变体（例如遍历不同下拉选项组合）合并为一条或少量关键用例，不要为凑数拆分出几乎相同的用例。覆盖矩阵中每个主要区域都已有对应用例后，立即总结收尾，不再追加重复用例。
+- 同一流程的同类变体（例如遍历不同下拉选项组合）合并为一条或少量关键用例，不要为凑数拆分出几乎相同的用例。矩阵中每个 verified 行为都已有对应用例后，立即总结收尾，不再追加重复用例。
 
 ## Case fields
 
 - `title`: one sentence, Chinese, states the behavior and the expected outcome. Good: “错误密码登录失败并保留邮箱输入”. Bad: “登录测试”.
 - `key`: optional stable ASCII slug. Preserve the old key when revising an existing case so the revision can be matched; otherwise omit it and let the consumer assign one.
-- `priority`: `High`, `Medium`, or `Low` only. Do not use P0/P1/P2 or 高/中/低.
-  - High: auth, payment/checkout, destructive edits, data loss, permission bypass.
+- `priority`: `High`, `Medium`, or `Low` only. Never use P0/P1/P2/P3, P1/P2/P3 or 高/中/低.
+  - High: auth, payments/financial calculations, state transitions, destructive/lifecycle edits, data loss, permission bypass.
   - Medium: main browsing/search/CRUD happy paths.
   - Low: cosmetic, rare empty states, non-critical copy.
 - `description`: include, in Chinese:
   - `目标：` what behavior/risk this case proves;
   - `前置：` required state, the currently configured single test account (the platform supports one account per environment), seed data, or “无”;
   - `测试数据：` concrete values or placeholders;
+  - `清理：` how the case removes the data it creates (and verifies it is gone), when the case writes data;
   - `不覆盖：` what is deliberately out of scope, when it prevents false expectations.
   Keep it short; do not repeat all steps here.
 - `steps`: at least one step; each step has `type` = `action` or `assertion` and a natural-language `description`.
@@ -80,6 +90,7 @@ The plan structure is:
 
 - Start from existing evidence before re-exploring: read any supplied Evidence Brief / verified facts first, and treat covered facts as answered. Do not re-open pages or files whose facts are already verified.
 - When a case or assertion needs evidence the supplied Brief does not answer (missing, marked unverified, or conflicting), declare a specific evidence gap (the question, target URL/route/file, and why the existing evidence is insufficient) before re-exploring, then perform only the minimum checks for that gap. Prefer narrow fact checks over broad re-exploration.
+- Brief behaviors marked `missing`/`partial` on primary entities (create/save result, calculation invariant, state transition, cleanup) are legitimate gaps: run a small bounded real probe (about 3–5 tool calls) to confirm the expected outcome before writing the case that asserts it, then record what you observed. If probing is not possible, leave the case out or mark it unverified instead of guessing.
 - Presence checks only prove text/ARIA presence, not visibility, clickability or behavior; use them to confirm labels/routes, not to assert interactions.
 - If evidence cannot be obtained, do not guess UI literals or behavior: keep the case out, or make the uncertainty explicit in the description and prefer an assertion that matches observed evidence.
 - Check existing coverage before proposing cases. Exact duplicates of active cases are rejected; likely overlaps or subset cases return warnings — review them and either merge into the existing case, revise the scenario to test a genuinely different behavior, or explain the overlap in the summary.
@@ -94,6 +105,7 @@ Cases are executed concurrently by default. Declare ordering only when behavior 
 - `isolationScope`：会改变共享登录/会话状态的用例（登录、登出、同一单账号重新登录）使用 `auth`；需要全新未登录浏览器上下文的用例使用 `logged_out`；普通已登录页面留空。
 - Single-account boundary: use only the configured account placeholders `${TEST_USERNAME}` / `${TEST_PASSWORD}`. Do not write cases that switch accounts, log in as another role/user, or create a temporary user and log in as it; checking role/permission configuration UI with the current account is fine. If a scenario needs a second role's login, mark it as blocked instead of proposing a weakened case.
 - Prefer self-contained cases with unique `${TIMESTAMP}` data. A declared dependency is an exception, not the default.
+- Every data-creating case must end with explicit cleanup steps and a final assertion that the created data is gone (or restored). If the UI offers no safe cleanup path, do not write the write-based case (mark it blocked in the description instead).
 - Never create dependency cycles; a case may only depend on an earlier case.
 
 ## Step rules
@@ -107,9 +119,14 @@ Action steps:
 - Keep one interaction per step when the next decision depends on the result. If several fills belong to one logical submission, they may share one step, but the description must name every field and value.
 - Prefer navigation, click, fill, press, scroll, and explicit waits for a visible state. Do not encode Playwright APIs or selectors in the description.
 - Do not use “等等”“适当等待”“尝试一下”; state the observable condition.
+- Do not write conditional/branching steps (“若出现…则…”“如果…”“若被…拦截”“如有确认弹窗则确认”). Every step must be a deterministic action or assertion. When a confirmation dialog is observed, write the exact action (for example “在确认弹窗点击 Delete”); if the step was not verified, omit that flow and report the gap instead.
 
 Assertion steps:
 
+- Every asserted outcome must be concrete and deterministic: exact status, exact amount/format, exact visible text/message, URL, list membership or count, empty state, error copy, or permission denial. Never use “显示正确”“无报错”“功能正常” or similar vague wording as an assertion.
+- Do not defer expected results to runtime: never write “运行时确认”“待确认”“可能”“尝试一下”“只看看”“不点 Save” or “文案以实测为准” as a substitute for an observed expectation. If the behavior was not verified, probe it minimally before submitting (or leave the case out and report the gap); if the literal is unknown but behavior is known, assert the behavior and mark the copy as unverified in the description.
+- Write the observed page entry path and target labels: for example open the list, use the row's actions menu, fill the field, click Save. Do not invent UI labels, routes, numbers or statuses.
+- Each action group should be followed by at least one assertion (steps alternate action/assertion or group logically; do not chain many actions with no assertion).
 - Assert a user-visible outcome: URL, page title/H1, visible text, element visibility, enabled/disabled state, count, empty state, error message, permission denial.
 - One assertion step may check closely related facts (URL + heading), but must not bundle unrelated flows.
 - For list/table state, do not require “the first row” unless the sort order is explicitly part of the product contract. Assert that a matching row exists, that the filtered list contains/does not contain the value, or that the count is correct. Example: “表格中存在状态为 Paid 或 Sent 的行”, not “首行状态为 Paid 或 Sent”.
@@ -140,11 +157,14 @@ Every case must start with the state it needs:
 - Do not rely on undeclared ordering: if a case needs another case's data or session state, declare it in `dependsOn`.
 - Do not weaken or remove a passing case to make a new one simpler.
 - Cover:
-  - happy path;
-  - boundaries (empty input, max length, zero results, duplicate action);
+  - happy path and end-to-end transactional flows (setup → action → verify → cleanup);
+  - business invariants and computed values (quantities, prices, discounts, taxes, totals, balances, counts);
+  - state transitions / lifecycles (create → edit → delete, archive → restore, status actions and their cross-entity effects);
+  - cross-entity relationships (parent/child tabs and lists, prefill from references, conversion to another entity);
+  - persistence after reload;
+  - boundaries (empty input, max length, zero/negative values, zero results, duplicate action);
   - error handling (invalid credentials, validation, 404, server rejection);
-  - permission/auth (anonymous redirect, forbidden action);
-  - state transitions (create → edit → delete, logout → protected route).
+  - permission/auth (anonymous redirect, forbidden action).
 - Avoid duplicate cases that assert the same behavior with different wording. When revising an existing plan, inspect the existing cases and coverage snapshot first.
 - If the supplied evidence is partial or budget-limited, note unresolved gaps in the summary instead of inventing missing facts.
 - Do not invent seed data that the environment cannot provide. If a case needs data, either create it inside the case with unique values or state the prerequisite explicitly.
@@ -163,8 +183,10 @@ When revising a failed or drifted plan:
 
 - [ ] Every case has title, priority, description, and at least one step.
 - [ ] Description states goal, precondition, and test data.
+- [ ] Every verified behavior in the Evidence Brief maps to at least one case; every primary entity has an end-to-end transaction case.
 - [ ] Every action names a visible target and value.
-- [ ] Every assertion names concrete visible evidence.
+- [ ] Every assertion names concrete visible evidence with a deterministic expected result (no 运行时确认/可能/待确认/不点 Save placeholders).
+- [ ] Write cases include unique-prefix test data and cleanup steps (and a cleanup assertion).
 - [ ] List assertions do not depend on “first row” unless ordering is contractual.
 - [ ] UI literals use the observed page language.
 - [ ] Credentials/URLs use `${TEST_USERNAME}` / `${TEST_PASSWORD}` / `${BASE_URL}`; no real secrets.

@@ -18,6 +18,7 @@ export const TEST_FAILURE_DIAGNOSIS = "test-failure-diagnosis";
 export const TEST_DATA_DESIGN = "test-data-design";
 export const AUTO_HEAL_SCRIPT_REPAIR = "auto-heal-script-repair";
 export const LIVE_PAGE_RECONNAISSANCE = "live-page-reconnaissance";
+export const RUNTIME_BROWSER_EXECUTION = "runtime-browser-execution";
 
 /**
  * Skill metadata shown in the Agent settings UI. The skill itself is a
@@ -95,21 +96,30 @@ export const AGENT_SKILL_CATALOG: AgentSkillInfo[] = [
       "在写脚本前用真实浏览器按用例步骤逐步走查页面，记录每步页面、可交互元素、真实文案与定位器候选，禁止凭空猜测定位器。",
     location: "backend/agent/skills/live-page-reconnaissance",
   },
+  {
+    key: RUNTIME_BROWSER_EXECUTION,
+    name: "运行时浏览器执行",
+    description:
+      "按自然语言步骤在真实浏览器中逐步观察页面、决策下一步动作并判断断言是否成立；强调真实元素清单、运行时定位自愈与不生成脚本。",
+    location: "backend/agent/skills/runtime-browser-execution",
+  },
 ];
 
 /** Which skills the runtime currently injects for each built-in agent key. */
 const SKILL_KEYS_BY_AGENT: Record<string, string[]> = {
-  executor: [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
+  executor: [RUNTIME_BROWSER_EXECUTION],
   discovery: [WEB_APP_EXPLORATION, UI_REVIEW_CHECKLIST],
   planner: [NATURAL_LANGUAGE_TEST_CASES],
-  generator: [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
   healer: [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
   "requirements-analyst": [REQUIREMENTS_ANALYSIS],
   "coverage-reviewer": [COVERAGE_AUDIT],
   diagnostician: [TEST_FAILURE_DIAGNOSIS],
   "data-designer": [TEST_DATA_DESIGN],
-  "script-fixer": [PLAYWRIGHT_PYTHON_TEST_SCRIPTS, AUTO_HEAL_SCRIPT_REPAIR],
+  "code-exporter": [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
   "page-scout": [LIVE_PAGE_RECONNAISSANCE],
+  // Legacy script-mode fallbacks (not part of the default workspace roster).
+  generator: [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
+  "script-fixer": [PLAYWRIGHT_PYTHON_TEST_SCRIPTS, AUTO_HEAL_SCRIPT_REPAIR],
 };
 
 export function skillsForAgentKey(key: string): string[] {

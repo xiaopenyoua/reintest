@@ -335,10 +335,12 @@ export default function RunGroundingTrace({
   if (!entries.length || !entry || !current) {
     return (
       <div className="rg-trace-empty">
-        这次运行还没有记录写脚本前的页面摸排过程。
+        这次运行还没有记录页面摸排与探索过程。
       </div>
     );
   }
+
+  const runtimeMode = entry.mode === "runtime";
 
   const grouped = new Map<number, Frame[]>();
   for (const frame of frames) {
@@ -402,9 +404,13 @@ export default function RunGroundingTrace({
     <div className="rg-trace" data-testid="run-grounding-trace">
       <div className="rg-trace-head">
         <div>
-          <span className="rg-trace-kicker">PRE-SCRIPT EXPLORATION · 写前页面摸排</span>
+          <span className="rg-trace-kicker">
+            {runtimeMode ? "RUNTIME EXPLORATION · 运行摸排与元素框选" : "PRE-SCRIPT EXPLORATION · 写前页面摸排"}
+          </span>
           <strong>
-            Agent 按自然语言用例在真实浏览器中逐步探索待测页面，找到每一步要操作的元素
+            {runtimeMode
+              ? "运行时 Agent 在真实浏览器中逐步观察页面并操作元素，完整记录页面元素清单与操作框选"
+              : "Agent 按自然语言用例在真实浏览器中逐步探索待测页面，找到每一步要操作的元素"}
           </strong>
           <div className="rg-trace-stats">
             <span className="rg-trace-stat">

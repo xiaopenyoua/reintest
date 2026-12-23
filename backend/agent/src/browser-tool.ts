@@ -51,7 +51,7 @@ async function revealExplorationPanel(sessionId: string): Promise<void> {
 
 function formatSnapshot(snapshot: PageSnapshot): string {
   const elements = snapshot.elements
-    .slice(0, 100)
+    .slice(0, 180)
     .map((element) => {
       const kind = element.role ?? element.tag + (element.type ? `[${element.type}]` : "");
       const label = element.text || element.id || element.name || element.href || "";
@@ -79,6 +79,7 @@ function formatSnapshot(snapshot: PageSnapshot): string {
 export function createBrowserTool(
   sessionId: string,
   browserKey = sessionId,
+  agentKey?: string,
 ): ToolDefinition<typeof params> {
   return {
     name: "browser",
@@ -93,7 +94,7 @@ export function createBrowserTool(
           case "open":
             if (!input.url) throw new Error("action=open requires url");
             await revealExplorationPanel(sessionId).catch(() => undefined);
-            snapshot = await openBrowser(sessionId, input.url, browserKey);
+            snapshot = await openBrowser(sessionId, input.url, browserKey, agentKey);
             break;
           case "click":
             if (typeof input.ref !== "number") throw new Error("action=click requires ref");

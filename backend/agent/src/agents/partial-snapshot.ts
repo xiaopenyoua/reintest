@@ -154,6 +154,7 @@ export async function buildPartialEvidenceBrief(input: {
     scope: { in: [], out: [] },
     coverage,
     facts,
+    behaviors: [],
     unverified: [
       {
         id: "U1",

@@ -52,14 +52,19 @@ export interface AgentControlJob {
   action: "abort" | "cleanup";
 }
 
+export type ExecutionMode = "script" | "agent";
+
 export interface ExecutionRunJob {
   executionId: string;
   caseResultId: string;
   projectId: string;
   caseKey: string;
+  caseTitle?: string;
+  caseGoal?: string;
   baseUrl: string;
   runSettings?: Record<string, unknown> | null;
   steps: Array<{ type: string; description: string }>;
+  executionMode?: ExecutionMode;
   scriptMode?: boolean;
   code?: string;
   entry?: string;
@@ -106,6 +111,7 @@ export interface ExecutionChainJob {
   executionId: string;
   projectId: string;
   baseUrl: string;
+  executionMode?: ExecutionMode;
   chainId?: string;
   entry?: string;
   planVersionId?: string | null;
@@ -118,6 +124,8 @@ export interface ExecutionChainJob {
   cases: Array<{
     caseResultId: string;
     caseKey: string;
+    caseTitle?: string;
+    caseGoal?: string;
     steps: Array<{ type: string; description: string }>;
     code: string | null;
     runSettings?: Record<string, unknown> | null;

@@ -272,6 +272,12 @@ export function deriveRunActivityView(
   const classesRaw: ExecutionClassRecord[] = Array.isArray(stats?.classes)
     ? (stats.classes as ExecutionClassRecord[])
     : [];
+  const dispatchMode =
+    ((stats?.dispatch as Record<string, unknown> | undefined)?.executionMode as string | undefined) ??
+    (((stats?.dispatch as Record<string, unknown> | undefined)?.policy as Record<string, unknown> | undefined)
+      ?.executionMode as string | undefined) ??
+    "script";
+  const runtimeMode = dispatchMode === "agent";
   const total = cases.length;
   const records = cases
     .map((item) => codegenRaw[item.caseKey])
@@ -359,8 +365,8 @@ export function deriveRunActivityView(
     detail = `${total} 条用例`;
     count = `${readyRecords.length}/${total}`;
   } else if (classesRaw.length > 0) {
-    label = "正在派发脚本生成任务";
-    detail = `${total} 条用例`;
+    label = runtimeMode ? "正在派生运行时测试任务" : "正在派发脚本生成任务";
+    detail = runtimeMode ? `${total} 条用例 · Runtime Agent` : `${total} 条用例`;
     count = `${classesRaw.length} 个执行类`;
   } else if (executionStatus === "dispatching") {
     label = "正在构建执行链";

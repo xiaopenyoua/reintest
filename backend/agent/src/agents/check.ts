@@ -4,6 +4,7 @@ import {
   RUNTIME_TOOL_NAMES,
   WORKSPACE_TOOL_NAMES,
   DEFAULT_AGENTS,
+  DEFAULT_SPECIALIST_SOULS,
   DEFAULT_SPECIALIST_TOOLS,
   EXECUTION_FORBIDDEN_TOOLS,
   NATURAL_LANGUAGE_TEST_CASES,
@@ -16,6 +17,7 @@ import {
   TEST_DATA_DESIGN,
   AUTO_HEAL_SCRIPT_REPAIR,
   LIVE_PAGE_RECONNAISSANCE,
+  RUNTIME_BROWSER_EXECUTION,
   skillsForAgentKey,
   type AgentSummary,
 } from "@reintest/shared";
@@ -264,27 +266,33 @@ const executionChildren = resolveAvailableAgents({
   agents: summaries,
 });
 assert(
-  executionChildren.length === 3 &&
+  executionChildren.length === 2 &&
     executionChildren.some((child) => child.key === "page-scout") &&
-    executionChildren.some((child) => child.key === "generator") &&
-    executionChildren.some((child) => child.key === "script-fixer") &&
+    executionChildren.some((child) => child.key === "code-exporter") &&
     executionChildren.every((child) => child.system === "execution"),
-  "execution orchestrator must discover execution page-scout + generator + script-fixer",
+  "execution orchestrator must discover execution page-scout + code-exporter (runtime agent architecture)",
 );
 assert(
   executionOrchestrator.tools.every(
     (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
   ) &&
-    DEFAULT_SPECIALIST_TOOLS.generator!.every(
-      (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
-    ) &&
     DEFAULT_SPECIALIST_TOOLS["page-scout"]!.every(
       (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
     ) &&
-    DEFAULT_SPECIALIST_TOOLS["script-fixer"]!.every(
+    DEFAULT_SPECIALIST_TOOLS["code-exporter"]!.every(
       (name) => !EXECUTION_FORBIDDEN_TOOLS.has(name),
     ),
   "execution agents must not own project/environment/plan write tools",
+);
+assert(
+  !DEFAULT_AGENTS.some((agent) => agent.key === "generator" || agent.key === "script-fixer"),
+  "legacy script generation agents must not be part of the default workspace roster",
+);
+assert(
+  executionOrchestrator.soul.includes("Runtime Browser Agent") &&
+    executionOrchestrator.soul.includes("观察页面") &&
+    executionOrchestrator.soul.includes("不要输出 Playwright 脚本"),
+  "execution orchestrator soul must describe runtime browser execution",
 );
 // Authoring specialist roster completeness (TestSprite public responsibilities).
 const authoringKeys = defaultChildren.map((child) => child.key);
@@ -326,6 +334,28 @@ assert(
 );
 
 assert(
+  DEFAULT_SPECIALIST_SOULS.discovery?.includes("安全写入") &&
+    DEFAULT_SPECIALIST_SOULS.discovery?.includes("behaviors"),
+  "discovery soul must require safe-write behavior verification and behaviors brief contract",
+);
+assert(
+  DEFAULT_SPECIALIST_SOULS.planner?.includes("行为覆盖矩阵") &&
+    DEFAULT_SPECIALIST_SOULS.planner?.includes("运行时确认") &&
+    DEFAULT_SPECIALIST_SOULS.planner?.includes("清理"),
+  "planner soul must carry the generic behavior coverage matrix and deterministic-case rules",
+);
+assert(
+  DEFAULT_SPECIALIST_SOULS["coverage-reviewer"]?.includes("behaviorCoverage") &&
+    DEFAULT_SPECIALIST_SOULS["coverage-reviewer"]?.includes("suggestedIntent"),
+  "coverage-reviewer soul must audit behavior coverage with actionable suggestions",
+);
+assert(
+  !defaultOrchestrator.soul.includes("行为覆盖矩阵") &&
+    defaultOrchestrator.soul.includes("behaviors"),
+  "orchestrator soul must check behaviors without hardcoding case authoring rules",
+);
+
+assert(
   loadSkillText(NATURAL_LANGUAGE_TEST_CASES),
   "natural-language-test-cases skill failed to load",
 );
@@ -333,6 +363,22 @@ assert(
   loadSkillText(PLAYWRIGHT_PYTHON_TEST_SCRIPTS),
   "playwright-python-test-scripts skill failed to load",
 );
+assert(
+  loadSkillText(WEB_APP_EXPLORATION)!.includes("Behavior verification") &&
+    loadSkillText(WEB_APP_EXPLORATION)!.includes("behaviors"),
+  "exploration skill must document safe-write behavior verification and behaviors",
+);
+assert(
+  loadSkillText(NATURAL_LANGUAGE_TEST_CASES)!.includes("行为覆盖矩阵") &&
+    loadSkillText(NATURAL_LANGUAGE_TEST_CASES)!.includes("清理"),
+  "natural-language test case skill must carry the behavior coverage matrix",
+);
+assert(
+  loadSkillText(COVERAGE_AUDIT)!.includes("behaviorCoverage") &&
+    loadSkillText(COVERAGE_AUDIT)!.includes("suggestedIntent"),
+  "coverage-audit skill must audit behavior coverage with actionable suggestions",
+);
+
 assert(
   loadSkillText(WEB_APP_EXPLORATION),
   "web-app-exploration skill failed to load",
@@ -348,6 +394,7 @@ for (const [key, label] of [
   [TEST_DATA_DESIGN, "test-data-design"],
   [AUTO_HEAL_SCRIPT_REPAIR, "auto-heal-script-repair"],
   [LIVE_PAGE_RECONNAISSANCE, "live-page-reconnaissance"],
+  [RUNTIME_BROWSER_EXECUTION, "runtime-browser-execution"],
 ] as const) {
   assert(loadSkillText(key), `${label} skill failed to load`);
 }
@@ -362,6 +409,7 @@ const ALL_SKILL_KEYS = [
   TEST_DATA_DESIGN,
   AUTO_HEAL_SCRIPT_REPAIR,
   LIVE_PAGE_RECONNAISSANCE,
+  RUNTIME_BROWSER_EXECUTION,
 ];
 for (const key of ALL_SKILL_KEYS) {
   const text = loadSkillText(key)!;
@@ -386,11 +434,10 @@ assert(
 assert(
   skillPathsForAgentKey("discovery").length === 2 &&
     skillPathsForAgentKey("planner").length === 1 &&
-    skillPathsForAgentKey("generator").length === 1 &&
     skillPathsForAgentKey("healer").length === 2 &&
     skillPathsForAgentKey("orchestrator").length === 0 &&
     skillPathsForAgentKey("executor").length === 1 &&
-    skillPathsForAgentKey("script-fixer").length === 2 &&
+    skillPathsForAgentKey("code-exporter").length === 1 &&
     skillPathsForAgentKey("page-scout").length === 1 &&
     skillPathsForAgentKey("requirements-analyst").length === 1 &&
     skillPathsForAgentKey("coverage-reviewer").length === 1 &&
@@ -399,14 +446,14 @@ assert(
   "skill paths per agent drifted",
 );
 assert(
-  skillsForAgentKey("script-fixer").includes(PLAYWRIGHT_PYTHON_TEST_SCRIPTS) &&
-    skillsForAgentKey("script-fixer").includes(AUTO_HEAL_SCRIPT_REPAIR) &&
+  skillsForAgentKey("executor").includes(RUNTIME_BROWSER_EXECUTION) &&
+    skillsForAgentKey("code-exporter").includes(PLAYWRIGHT_PYTHON_TEST_SCRIPTS) &&
     skillsForAgentKey("requirements-analyst").includes(REQUIREMENTS_ANALYSIS) &&
     skillsForAgentKey("coverage-reviewer").includes(COVERAGE_AUDIT) &&
     skillsForAgentKey("diagnostician").includes(TEST_FAILURE_DIAGNOSIS) &&
     skillsForAgentKey("data-designer").includes(TEST_DATA_DESIGN) &&
     skillsForAgentKey("page-scout").includes(LIVE_PAGE_RECONNAISSANCE),
-  "new specialist skill bindings drifted",
+  "specialist skill bindings drifted",
 );
 const skillLoader = new DefaultResourceLoader({
   cwd: process.cwd(),
@@ -437,8 +484,8 @@ assert(
   "planner is missing the case-authoring skill",
 );
 assert(
-  skillsForAgentKey("generator").includes(PLAYWRIGHT_PYTHON_TEST_SCRIPTS),
-  "generator is missing the script-authoring skill",
+  skillsForAgentKey("code-exporter").includes(PLAYWRIGHT_PYTHON_TEST_SCRIPTS),
+  "code-exporter is missing the script-export skill",
 );
 for (const key of [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS]) {
   assert(
@@ -460,7 +507,10 @@ assert(
   "run_specialist description must expose the dynamic catalog and parallel tasks",
 );
 for (const [key, tools] of Object.entries(DEFAULT_SPECIALIST_TOOLS)) {
-  assert(DEFAULT_AGENTS.some((agent) => agent.key === key), `unknown specialist default ${key}`);
+  // Legacy script-mode entries (generator/script-fixer) intentionally stay in
+  // the tool map as internal fallbacks but are no longer part of the default
+  // workspace agent roster.
+  if (!DEFAULT_AGENTS.some((agent) => agent.key === key)) continue;
   for (const name of tools) {
     assert(AGENT_TOOL_NAMES.includes(name), `specialist ${key} uses unknown tool ${name}`);
   }

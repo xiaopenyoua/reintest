@@ -63,6 +63,43 @@ const coverageSchema = Type.Object({
   }),
 });
 
+const behaviorSchema = Type.Object({
+  id: Type.String({ description: "B1, B2, ..." }),
+  area: Type.String({
+    minLength: 1,
+    maxLength: 240,
+    description: "实体或流程名称（来自页面真实观察，例如 Invoice、Quote）",
+  }),
+  kind: Type.Union([
+    Type.Literal("create"),
+    Type.Literal("read"),
+    Type.Literal("update"),
+    Type.Literal("delete"),
+    Type.Literal("state_transition"),
+    Type.Literal("calculation"),
+    Type.Literal("validation"),
+    Type.Literal("search_filter"),
+    Type.Literal("persistence"),
+    Type.Literal("cross_entity"),
+    Type.Literal("auth_session"),
+    Type.Literal("cleanup"),
+    Type.Literal("negative"),
+  ]),
+  status: Type.Union([
+    Type.Literal("verified"),
+    Type.Literal("partial"),
+    Type.Literal("missing"),
+  ]),
+  claim: Type.String({
+    minLength: 1,
+    maxLength: 1200,
+    description: "实际观察到的行为与精确结果（数值/状态/文案），<=400 字符最佳",
+  }),
+  refs: Type.Array(Type.String(), {
+    description: "支撑该行为的事实 id（F1,F2,...）；verified 至少 1 条",
+  }),
+});
+
 const unverifiedSchema = Type.Object({
   id: Type.String({ description: "U1, U2, ..." }),
   question: Type.String({ minLength: 1, maxLength: 1200 }),
@@ -107,8 +144,9 @@ const saveBriefParams = Type.Object({
     in: Type.Array(Type.String()),
     out: Type.Array(Type.String()),
   }),
-  coverage: Type.Array(coverageSchema, { minItems: 1, maxItems: 20 }),
-  facts: Type.Array(factSchema, { minItems: 1, maxItems: 30 }),
+  coverage: Type.Array(coverageSchema, { minItems: 1, maxItems: 40 }),
+  facts: Type.Array(factSchema, { minItems: 1, maxItems: 60 }),
+  behaviors: Type.Optional(Type.Array(behaviorSchema, { maxItems: 80 })),
   unverified: Type.Optional(Type.Array(unverifiedSchema, { maxItems: 20 })),
   suggestedRelations: Type.Optional(
     Type.Array(relationSchema, { maxItems: 12 }),
@@ -125,9 +163,10 @@ export function createSaveEvidenceBriefTool(
     label: "Save Evidence Brief",
     description: [
       "Save the structured Evidence Brief for this exploration round. Call it after the main-area sweep, and optionally again before your final summary (later saves supersede earlier ones).",
-      "The brief is a small JSON contract validated server-side (limit 12,000 chars, max 30 facts). On error, fix the listed fields and call it again.",
+      "The brief is a JSON contract validated server-side (limit 48,000 chars, max 60 facts, max 80 behaviors). On error, fix the listed fields and call it again.",
       "Required: v=1, goal, scope{in,out}, coverage[{area,status:covered|partial|missing,refs}], facts[{id:F1,grade:verified|code_inferred|unverified,claim,refs[{kind,value,page?}]}].",
       "Use verified for facts observed this round, code_inferred for repository-only inferences (no UI literal claims), unverified for guesses. verified/code_inferred facts need ≥1 ref. Coverage 'covered' needs ≥1 fact id.",
+      "Strongly required for full-app exploration: behaviors[{id:B1,area,kind:create|read|update|delete|state_transition|calculation|validation|search_filter|persistence|cross_entity|auth_session|cleanup|negative,status:verified|partial|missing,claim,refs:[fact ids]}]. Every behavior you actually exercised (safe write, calculation, state change, cleanup, ...) should be recorded with its exact observed result; verified needs ≥1 fact id.",
       "Optional: unverified[{id:U1,question,why,neededFrom:user|planner_probe|env}], suggestedRelations[{resource,mutates?,dependsOn?,isolationScope?,orderIndex?,reason}], suggestedData{prefix,create,cleanup,destructive}.",
       "Never include passwords, tokens, cookies or secrets.",
     ].join(" "),
@@ -140,6 +179,7 @@ export function createSaveEvidenceBriefTool(
         scope: (raw.scope as EvidenceBrief["scope"]) ?? { in: [], out: [] },
         coverage: (raw.coverage as EvidenceBrief["coverage"]) ?? [],
         facts: (raw.facts as EvidenceBrief["facts"]) ?? [],
+        behaviors: (raw.behaviors as EvidenceBrief["behaviors"]) ?? [],
         unverified: (raw.unverified as EvidenceBrief["unverified"]) ?? [],
         suggestedRelations:
           (raw.suggestedRelations as EvidenceBrief["suggestedRelations"]) ?? [],
@@ -165,7 +205,7 @@ export function createSaveEvidenceBriefTool(
               errors: result.errors,
               warnings: result.warnings,
               stats: result.stats,
-              hint: "Fix only the listed fields and call save_evidence_brief again. Keep claims <=400 chars and the whole JSON <=12000 chars; reduce facts if over budget.",
+              hint: "Fix only the listed fields and call save_evidence_brief again. Keep claims <=400 chars and the whole JSON <=48000 chars; reduce facts/behaviors if over budget.",
             }),
             { errors: result.errors },
           );

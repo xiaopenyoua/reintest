@@ -47,12 +47,17 @@ export type RunEntry =
   | "heal";
 
 export interface DispatchPolicy {
+  /** Runtime agent execution is the new default: no pre-generated script is required. */
+  executionMode: "script" | "agent";
   codegen: "ensure" | "reuse_only" | "regenerate";
   verifyOnReuse: boolean;
   execute: boolean;
   dependencies: "warn" | "closure";
   freshness: "strict" | "lenient";
 }
+
+const DEFAULT_EXECUTION_MODE: "script" | "agent" =
+  process.env.REINTEST_EXECUTION_MODE === "script" ? "script" : "agent";
 
 export function resolveDispatchPolicy(
   entry: RunEntry,
@@ -61,6 +66,7 @@ export function resolveDispatchPolicy(
   const defaults: DispatchPolicy =
     entry === "heal"
       ? {
+          executionMode: DEFAULT_EXECUTION_MODE,
           codegen: "regenerate",
           verifyOnReuse: true,
           execute: true,
@@ -69,6 +75,7 @@ export function resolveDispatchPolicy(
         }
       : entry === "schedule" || entry === "test_list" || entry === "rerun"
         ? {
+            executionMode: DEFAULT_EXECUTION_MODE,
             codegen: "reuse_only",
             verifyOnReuse: false,
             execute: true,
@@ -76,6 +83,7 @@ export function resolveDispatchPolicy(
             freshness: "lenient",
           }
         : {
+            executionMode: DEFAULT_EXECUTION_MODE,
             codegen: "ensure",
             verifyOnReuse: true,
             execute: true,
@@ -330,7 +338,7 @@ export async function prepareDispatch(
   // Determine which cases are skipped/missing before inserting result rows so
   // completedCount is consistent from the first read.
   const skippedKeys = new Set<string>();
-  if (policy.codegen === "reuse_only") {
+  if (policy.executionMode === "script" && policy.codegen === "reuse_only") {
     for (const item of selected) {
       if (!item.generatedCode) {
         skippedKeys.add(item.caseKey);
@@ -493,6 +501,43 @@ export async function prepareDispatch(
       .filter((item): item is SnapshotCase => Boolean(item));
     const caseKeys = chainCases.map((item) => item.caseKey);
 
+    if (policy.executionMode === "agent") {
+      const executable = chainCases.filter(
+        (item) => !skippedKeys.has(item.caseKey),
+      );
+      groups.push({
+        chainId,
+        groupKey: chain.groupKey,
+        classMeta: meta,
+        caseKeys,
+        jobKind: executable.length ? "chain" : "none",
+      });
+      if (!executable.length) return;
+      if (policy.execute) {
+        chainJobs.push({
+          executionId: execution.id,
+          projectId: request.projectId,
+          baseUrl: environment.baseUrl,
+          executionMode: "agent",
+          chainId,
+          entry: request.entry,
+          planVersionId: version.id,
+          experimentId: request.experimentId ?? null,
+          classMeta,
+          cases: executable.map((item) => ({
+            caseResultId: resultByKey.get(item.caseKey) ?? "",
+            caseKey: item.caseKey,
+            caseTitle: item.title,
+            caseGoal: item.description ?? "",
+            steps: item.steps,
+            code: null,
+            runSettings: item.runSettings,
+          })),
+        });
+      }
+      return;
+    }
+
     if (policy.codegen === "reuse_only") {
       const executable = chainCases.filter(
         (item) => !skippedKeys.has(item.caseKey),
@@ -518,6 +563,8 @@ export async function prepareDispatch(
           cases: executable.map((item) => ({
             caseResultId: resultByKey.get(item.caseKey) ?? "",
             caseKey: item.caseKey,
+            caseTitle: item.title,
+            caseGoal: item.description ?? "",
             steps: item.steps,
             code: item.generatedCode,
             runSettings: item.runSettings,
@@ -572,6 +619,7 @@ export async function prepareDispatch(
     dispatch: {
       entry: request.entry,
       policy,
+      executionMode: policy.executionMode,
       planVersionId: version.id,
       relationHash,
       environmentId: environment.id,

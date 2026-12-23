@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, Filter } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronLeft, Filter, Search, X } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
+  BaseEdge,
   Controls,
   Handle,
   Position,
   ReactFlow,
   useReactFlow,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
@@ -143,6 +145,43 @@ function statusClass(status: string): string {
 
 const URL_PATTERN = /https?:\/\/[A-Za-z0-9\-._~:/?#@!$&'()*+=%]+/g;
 
+const screenshotUrlCache = new Map<string, string>();
+const screenshotRequests = new Map<string, Promise<string | null>>();
+
+function loadCachedScreenshot(cacheKey: string, url: string): Promise<string | null> {
+  const cached = screenshotUrlCache.get(cacheKey);
+  if (cached) return Promise.resolve(cached);
+  const pending = screenshotRequests.get(cacheKey);
+  if (pending) return pending;
+  const request = (async () => {
+    try {
+      const response = await authFetch(url);
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      // Keep fetched page snapshots cached so live detail refreshes never
+      // revoke the currently painted image (which caused map thumbnail
+      // blank/white flashes while a new touch snapshot was loading).
+      if (screenshotUrlCache.size > 400) {
+        const oldest = screenshotUrlCache.keys().next().value as string | undefined;
+        if (oldest) {
+          const oldUrl = screenshotUrlCache.get(oldest);
+          screenshotUrlCache.delete(oldest);
+          if (oldUrl) window.setTimeout(() => URL.revokeObjectURL(oldUrl), 5000);
+        }
+      }
+      screenshotUrlCache.set(cacheKey, objectUrl);
+      return objectUrl;
+    } catch {
+      return null;
+    } finally {
+      screenshotRequests.delete(cacheKey);
+    }
+  })();
+  screenshotRequests.set(cacheKey, request);
+  return request;
+}
+
 function normalizePage(url: string): string {
   try {
     const parsed = new URL(url);
@@ -174,6 +213,7 @@ function pagesOfCase(steps: ResultStep[] | undefined): string[] {
 }
 
 function plural(count: number, word: string): string {
+  if (word === "touch") return `${count} ${count === 1 ? "touch" : "touches"}`;
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
@@ -188,6 +228,75 @@ function pathLabel(url: string): string {
 
 type ActivityLabel = { id: string; title: string; seconds: number };
 
+type ElementBox = {
+  box: { x: number; y: number; width: number; height: number };
+  actionType?: string | null;
+  status?: string | null;
+  kind?: "interactive" | "action";
+};
+
+type GroundingPage = {
+  url?: string;
+  screenshotPath?: string;
+  elements?: Array<{
+    box?: { x: number; y: number; width: number; height: number };
+    inViewport?: boolean;
+  }>;
+};
+
+function groundingPages(stats: Record<string, unknown> | null | undefined): GroundingPage[] {
+  const raw = stats?.grounding;
+  if (!raw || typeof raw !== "object") return [];
+  const pages: GroundingPage[] = [];
+  for (const value of Object.values(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const entry = value as { pages?: GroundingPage[] };
+    if (Array.isArray(entry.pages)) pages.push(...entry.pages);
+  }
+  return pages;
+}
+
+function interactiveBoxesForStats(
+  stats: Record<string, unknown> | null | undefined,
+  page: string,
+  screenshotPath?: string | null,
+): ElementBox[] {
+  const found = groundingPages(stats).filter((entry) => {
+    if (!entry.url) return false;
+    if (normalizePage(entry.url) !== page) return false;
+    return !screenshotPath || !entry.screenshotPath || entry.screenshotPath === screenshotPath;
+  });
+  const boxes: ElementBox[] = [];
+  const seen = new Set<string>();
+  for (const entry of found) {
+    for (const element of entry.elements ?? []) {
+      const box = element?.box;
+      if (!box || !(box.width > 0) || !(box.height > 0)) continue;
+      if (element.inViewport === false) continue;
+      const key = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      boxes.push({ box, kind: "interactive", actionType: "interactive" });
+    }
+  }
+  return boxes;
+}
+
+function mergePageBoxes(base: ElementBox[], touched: ElementBox[]): ElementBox[] {
+  const merged = new Map<string, ElementBox>();
+  for (const entry of base) {
+    const box = entry.box;
+    const key = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}`;
+    merged.set(key, entry);
+  }
+  for (const entry of touched) {
+    const box = entry.box;
+    const key = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}`;
+    merged.set(key, { ...entry, kind: entry.kind ?? "action" });
+  }
+  return [...merged.values()];
+}
+
 type RunNodeData = {
   page: string;
   runId: string;
@@ -200,6 +309,8 @@ type RunNodeData = {
   dim: boolean;
   running: boolean;
   activities: ActivityLabel[];
+  boxes: ElementBox[];
+  start?: number;
   box?: { x: number; y: number; width: number; height: number } | null;
 };
 type RunFlowNode = Node<RunNodeData, "runPage">;
@@ -209,11 +320,26 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
     <div
       className={`run-flow-card${data.active ? " active" : ""}${data.dim ? " dimmed" : ""}${data.box ? " highlighted" : ""}${data.failed ? " failed" : ""}`}
       data-page={data.page}
+      role="button"
+      aria-label={`${pathLabel(data.page)}, ${plural(data.tests, "test")} reached it`}
+      title={pathLabel(data.page)}
     >
       <Handle type="target" position={Position.Left} className="run-flow-handle" />
+      {data.start ? (
+        <span className="run-flow-start">
+          <i />
+          start · {data.start}
+        </span>
+      ) : null}
+      <div className="run-flow-path">{pathLabel(data.page)}</div>
       <div className="run-flow-thumb">
         {data.touch ? (
-          <TouchThumb runId={data.runId} touch={data.touch} box={data.box} />
+          <TouchThumb
+            runId={data.runId}
+            touch={data.touch}
+            box={data.box}
+            boxes={data.boxes}
+          />
         ) : data.step ? (
           <StepThumb runId={data.runId} step={data.step} />
         ) : (
@@ -234,11 +360,10 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
         ))}
       </div>
       <div className="run-flow-text">
-        <strong>{pathLabel(data.page)}</strong>
-        {data.failed > 0 && (
-          <span className="run-flow-failed">{data.failed} failed here</span>
-        )}
         <span>
+          {data.failed > 0 && (
+            <b className="run-flow-failed">{data.failed} failed here · </b>
+          )}
           {plural(data.tests, "test")} · {plural(data.touches, "touch")}
         </span>
       </div>
@@ -248,6 +373,28 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
 }
 
 const runNodeTypes = { runPage: RunPageNode };
+
+function RunCurvedEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  style,
+  markerEnd,
+}: EdgeProps) {
+  // Gentle upward arc between page cards (matches the reference map's curved
+  // connection lines, including pages laid out on the same row).
+  const distance = Math.max(120, Math.abs(targetX - sourceX));
+  const bend = Math.min(44, Math.max(18, distance * 0.08));
+  const middleX = (sourceX + targetX) / 2;
+  const path = `M ${sourceX} ${sourceY} C ${middleX} ${sourceY - bend}, ${middleX} ${targetY - bend}, ${targetX} ${targetY}`;
+  return (
+    <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
+  );
+}
+
+const runEdgeTypes = { runCurved: RunCurvedEdge };
 
 function FlowApiBridge({ onReady }: { onReady: (flow: any) => void }) {
   const flow = useReactFlow();
@@ -260,25 +407,53 @@ function FlowApiBridge({ onReady }: { onReady: (flow: any) => void }) {
 function AutoCamera({
   pages,
   running,
+  activePage,
   onState,
 }: {
   pages: string[];
   running: boolean;
+  activePage: string | null;
   onState: (state: "idle" | "focus" | "overview") => void;
 }) {
   const flow = useReactFlow();
-  const seen = useRef<string[]>([]);
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
-  const focusTimer = useRef<number | null>(null);
-  const overviewTimer = useRef<number | null>(null);
+  const activeRef = useRef(activePage);
+  activeRef.current = activePage;
+  const timerRef = useRef<number | null>(null);
+  const lastActive = useRef<string | null>(null);
+  const lastFocusAt = useRef(0);
+  const pendingTarget = useRef<string | null>(null);
   const wasRunning = useRef(false);
   const hasCamera = useRef(false);
   const key = pages.join("|");
-  const overview = (duration: number) => {
+
+  const overview = (duration: number, attempt = 0) => {
     const nodes = flow.getNodes();
-    hasCamera.current = true;
-    if (!nodes.length) return;
+    const container = document.querySelector(".run-map-flow .react-flow") as
+      | HTMLElement
+      | null;
+    const rect = container?.getBoundingClientRect();
+    // React Flow may not have measured/registered nodes or the container yet
+    // on the first paint (or while switching from the loader to the live map).
+    // Never leave the viewport on an empty/off-screen transform: retry shortly.
+    if (
+      !nodes.length ||
+      !rect ||
+      rect.width < 80 ||
+      rect.height < 80 ||
+      !Number.isFinite(rect.width) ||
+      !Number.isFinite(rect.height)
+    ) {
+      hasCamera.current = false;
+      if (attempt < 12) {
+        timerRef.current = window.setTimeout(
+          () => overview(duration, attempt + 1),
+          160,
+        );
+      }
+      return;
+    }
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -291,25 +466,30 @@ function AutoCamera({
       maxX = Math.max(maxX, node.position.x + width);
       maxY = Math.max(maxY, node.position.y + height);
     }
-    const width = maxX - minX;
-    const height = maxY - minY;
-    const container = document.querySelector(".run-map-flow .react-flow") as
-      | HTMLElement
-      | null;
-    const rect = container?.getBoundingClientRect();
-    const viewWidth = rect?.width ?? 1200;
-    const viewHeight = rect?.height ?? 600;
-    const padding = 0.08;
+    if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+      hasCamera.current = false;
+      return;
+    }
+    const startMargin = 64;
+    minX -= startMargin;
+    maxX += 16;
+    const width = Math.max(1, maxX - minX);
+    const height = Math.max(1, maxY - minY);
+    const viewWidth = rect.width;
+    const viewHeight = rect.height;
+    const padding = 0.035;
     const zoom = Math.max(
       0.2,
       Math.min(
-        1.15,
+        1.0,
         Math.min(
-          (viewWidth * (1 - 2 * padding)) / Math.max(1, width),
-          (viewHeight * (1 - 2 * padding)) / Math.max(1, height),
+          (viewWidth * (1 - 2 * padding)) / width,
+          (viewHeight * (1 - 2 * padding)) / height,
         ),
       ),
     );
+    hasCamera.current = true;
+    onState("overview");
     void flow.setViewport(
       {
         x: (viewWidth - width * zoom) / 2 - minX * zoom,
@@ -320,90 +500,90 @@ function AutoCamera({
     );
   };
 
+  const focusNode = (page: string, duration: number) => {
+    const node = flow.getNode(page);
+    if (!node) return false;
+    const container = document.querySelector(".run-map-flow .react-flow") as
+      | HTMLElement
+      | null;
+    const rect = container?.getBoundingClientRect();
+    if (!rect || rect.width < 80 || rect.height < 80) return false;
+    const viewWidth = rect.width;
+    const width = node.measured?.width ?? 240;
+    const height = node.measured?.height ?? 200;
+    // Glide to the page the runtime agent is currently working on, matching
+    // the reference run-map's smooth focus motion while keeping context in view.
+    const zoom = Math.min(1.6, Math.max(0.85, (viewWidth * 0.34) / width));
+    onState("focus");
+    void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+      zoom,
+      duration,
+    });
+    return true;
+  };
+
   useEffect(() => {
-    if (overviewTimer.current) window.clearTimeout(overviewTimer.current);
-    if (focusTimer.current) window.clearTimeout(focusTimer.current);
-    overviewTimer.current = null;
-    focusTimer.current = null;
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
     const current = pagesRef.current;
-    const previous = new Set(seen.current);
-    const fresh = current.filter((page) => !previous.has(page));
-    if (running) wasRunning.current = true;
-    seen.current = current;
     if (!current.length) {
       onState("idle");
       return;
     }
-    if (!running && (!previous.size || !hasCamera.current)) {
-      onState("overview");
-      overviewTimer.current = window.setTimeout(() => {
-        overview(700);
-      }, 260);
-      return;
-    }
-    const target = fresh[fresh.length - 1];
-    if (target) {
-      overviewTimer.current = window.setTimeout(() => {
-        const node = flow.getNode(target);
-        if (node) {
-          const width = 240;
-          const height = 200;
-          onState("focus");
-          void flow.setCenter(
-            node.position.x + width / 2,
-            node.position.y + height / 2,
-            { zoom: 3.4, duration: 900 },
-          );
-          focusTimer.current = window.setTimeout(() => {
-            onState("overview");
-            overview(1000);
-          }, 2800);
-        } else {
-          onState("overview");
-          overview(1000);
+    if (running) wasRunning.current = true;
+    if (running) {
+      const target =
+        activeRef.current && current.includes(activeRef.current)
+          ? activeRef.current
+          : current[current.length - 1] ?? null;
+      if (!target) return;
+      if (lastActive.current === target && hasCamera.current) return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const elapsed = now - lastFocusAt.current;
+      const runFocus = (page: string, attempt = 0) => {
+        if (!focusNode(page, 900)) {
+          if (attempt < 10) {
+            timerRef.current = window.setTimeout(
+              () => runFocus(page, attempt + 1),
+              160,
+            );
+            return;
+          }
+          lastActive.current = null;
+          overview(800);
+          return;
         }
-      }, 40);
+        lastActive.current = page;
+        lastFocusAt.current =
+          typeof performance !== "undefined" ? performance.now() : Date.now();
+        hasCamera.current = true;
+      };
+      if (elapsed >= 800) {
+        timerRef.current = window.setTimeout(() => runFocus(target), 60);
+      } else {
+        pendingTarget.current = target;
+        timerRef.current = window.setTimeout(() => {
+          const next = pendingTarget.current;
+          if (next && pagesRef.current.includes(next)) runFocus(next);
+        }, Math.max(80, 800 - elapsed));
+      }
       return;
     }
     if (!hasCamera.current) {
-      onState("overview");
-      overviewTimer.current = window.setTimeout(() => {
-        overview(700);
-      }, 260);
+      lastActive.current = null;
+      timerRef.current = window.setTimeout(() => overview(700), 220);
       return;
     }
-    if (!running && wasRunning.current && current.length) {
-      // Match the recorded run: one last focus on the final page, then settle
-      // into the complete overview.
+    if (wasRunning.current) {
       wasRunning.current = false;
-      const last = current[current.length - 1];
-      if (!last) return;
-      overviewTimer.current = window.setTimeout(() => {
-        const node = flow.getNode(last);
-        if (!node) {
-          onState("overview");
-          overview(1000);
-          return;
-        }
-        onState("focus");
-        void flow.setCenter(
-          node.position.x + 240 / 2,
-          node.position.y + 152 / 2,
-          { zoom: 3.4, duration: 900 },
-        );
-        focusTimer.current = window.setTimeout(() => {
-          onState("overview");
-          overview(1000);
-        }, 2200);
-      }, 40);
-      return;
+      lastActive.current = null;
+      timerRef.current = window.setTimeout(() => overview(900), 60);
     }
-  }, [flow, key, onState, running]);
+  }, [flow, key, running, activePage, onState]);
 
   useEffect(
     () => () => {
-      if (focusTimer.current) window.clearTimeout(focusTimer.current);
-      if (overviewTimer.current) window.clearTimeout(overviewTimer.current);
+      if (timerRef.current) window.clearTimeout(timerRef.current);
     },
     [],
   );
@@ -433,14 +613,53 @@ export function RunMap({
   stats?: Record<string, unknown> | null;
   executionStatus?: string;
 }) {
-  // Positions are assigned once per page and never reshuffled. New pages are
-  // appended to the grid so the camera never targets a stale coordinate.
-  const layoutRef = useRef<Map<string, { x: number; y: number }>>(new Map());
-  const layoutRunRef = useRef(runId);
-  if (layoutRunRef.current !== runId) {
-    layoutRef.current = new Map();
-    layoutRunRef.current = runId;
-  }
+  const groundingInfo = useMemo(() => {
+    const entryByCase = new Map<string, string>();
+    const interactiveByUrl = new Map<string, ElementBox[]>();
+    const interactiveByShot = new Map<string, ElementBox[]>();
+    const raw = stats?.grounding;
+    if (!raw || typeof raw !== "object") {
+      return { entryByCase, interactiveByUrl, interactiveByShot };
+    }
+    for (const [caseKey, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (!value || typeof value !== "object") continue;
+      const entry = value as {
+        entryUrl?: string;
+        pages?: Array<{
+          url?: string;
+          screenshotPath?: string;
+          elements?: Array<{
+            box?: { x: number; y: number; width: number; height: number };
+            inViewport?: boolean;
+          }>;
+        }>;
+      };
+      if (entry.entryUrl) entryByCase.set(caseKey, normalizePage(entry.entryUrl));
+      for (const page of entry.pages ?? []) {
+        if (!page.url || !Array.isArray(page.elements)) continue;
+        const url = normalizePage(page.url);
+        const boxes: ElementBox[] = [];
+        const seen = new Set<string>();
+        for (const element of page.elements) {
+          const box = element?.box;
+          if (!box || !(box.width > 0) || !(box.height > 0)) continue;
+          if (element.inViewport === false) continue;
+          const key = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          boxes.push({ box, kind: "interactive", actionType: "interactive" });
+        }
+        if (boxes.length) {
+          interactiveByUrl.set(url, boxes);
+          if (page.screenshotPath) {
+            interactiveByShot.set(`${url}|${page.screenshotPath}`, boxes);
+          }
+        }
+      }
+    }
+    return { entryByCase, interactiveByUrl, interactiveByShot };
+  }, [stats]);
+
   const graph = useMemo(() => {
     const order: string[] = [];
     const touches = new Map<string, number>();
@@ -452,10 +671,30 @@ export function RunMap({
     const edgeCases = new Map<string, Set<string>>();
     const statusByCase = new Map(cases.map((item) => [item.caseKey, item.status]));
     const failedByPage = new Map<string, number>();
+    const boxesByPage = new Map<string, ElementBox[]>();
     for (const item of cases) {
       for (const touch of item.touches ?? []) {
-        if (!touch.pageUrl || !touch.screenshotPath) continue;
-        thumbByPage.set(normalizePage(touch.pageUrl), touch);
+        if (!touch.pageUrl) continue;
+        const page = normalizePage(touch.pageUrl);
+        const metaBox = touch.elementMeta?.box;
+        if (metaBox && metaBox.width > 0 && metaBox.height > 0) {
+          const bucket = boxesByPage.get(page) ?? [];
+          const geometryKey = `${Math.round(metaBox.x)},${Math.round(metaBox.y)},${Math.round(metaBox.width)},${Math.round(metaBox.height)}`;
+          const nextEntry: ElementBox = {
+            box: metaBox,
+            actionType: touch.elementMeta?.actionType ?? "",
+            status: touch.elementMeta?.status ?? null,
+          };
+          const existingIndex = bucket.findIndex(
+            (entry) =>
+              `${Math.round(entry.box.x)},${Math.round(entry.box.y)},${Math.round(entry.box.width)},${Math.round(entry.box.height)}` === geometryKey,
+          );
+          if (existingIndex >= 0) bucket[existingIndex] = nextEntry;
+          else bucket.push(nextEntry);
+          boxesByPage.set(page, bucket);
+        }
+        if (!touch.screenshotPath) continue;
+        thumbByPage.set(page, touch);
       }
       for (const step of item.steps ?? []) {
         if (!step.pageUrl || !step.screenshotPath) continue;
@@ -465,16 +704,28 @@ export function RunMap({
         .map((touch) => (touch.pageUrl ? normalizePage(touch.pageUrl) : null))
         .filter((page): page is string => Boolean(page));
       const pages = pagesOfCase(item.steps);
-      const path = touchPages.length ? touchPages : pages;
+      const rawPath = touchPages.length ? touchPages : pages;
+      const path: string[] = [];
+      for (const page of rawPath) {
+        if (path[path.length - 1] !== page) path.push(page);
+      }
+      const entryPage = groundingInfo.entryByCase.get(item.caseKey);
+      if (entryPage && path[0] !== entryPage) path.unshift(entryPage);
       casePaths.set(item.caseKey, path);
-      for (const page of path) {
+      if (entryPage && !order.includes(entryPage)) order.push(entryPage);
+      const touchPagesForCount = touchPages.length ? touchPages : pages;
+      for (const page of touchPagesForCount) {
         if (!order.includes(page)) order.push(page);
         touches.set(page, (touches.get(page) ?? 0) + 1);
+      }
+      for (const page of path) {
+        if (!order.includes(page)) order.push(page);
         const bucket = tests.get(page) ?? new Set<string>();
         bucket.add(item.caseKey);
         tests.set(page, bucket);
       }
       for (let index = 0; index < path.length - 1; index += 1) {
+        if (path[index] === path[index + 1]) continue;
         const key = `${path[index]}→${path[index + 1]}`;
         edges.set(key, (edges.get(key) ?? 0) + 1);
         const bucket = edgeCases.get(key) ?? new Set<string>();
@@ -482,14 +733,19 @@ export function RunMap({
         edgeCases.set(key, bucket);
       }
       if (item.status === "failed") {
-        const failedPage = path[path.length - 1];
+        const failedStep = (item.steps ?? []).find(
+          (step) => step.status === "failed" && step.pageUrl,
+        );
+        const failedPage = failedStep?.pageUrl
+          ? normalizePage(failedStep.pageUrl)
+          : path[path.length - 1];
         if (failedPage) {
           failedByPage.set(failedPage, (failedByPage.get(failedPage) ?? 0) + 1);
         }
       }
     }
-    return { order, touches, tests, edges, thumbByPage, stepByPage, casePaths, edgeCases, statusByCase, failedByPage };
-  }, [cases]);
+    return { order, touches, tests, edges, thumbByPage, stepByPage, casePaths, edgeCases, statusByCase, failedByPage, boxesByPage };
+  }, [cases, groundingInfo]);
 
   const activityByPage = useMemo(() => {
     const map = new Map<string, ActivityLabel[]>();
@@ -555,6 +811,57 @@ export function RunMap({
     }, 30);
     return () => window.clearTimeout(timer);
   }, [highlightElement]);
+  useEffect(() => {
+    if (!highlightCaseKey || !flowRef.current || !activePages || !activePages.size) return;
+    const flow = flowRef.current;
+    const timer = window.setTimeout(() => {
+      const nodes = flow
+        .getNodes()
+        .filter((node: any) => activePages.has(node.id));
+      if (!nodes.length) return;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const node of nodes) {
+        const width = node.measured?.width ?? 240;
+        const height = node.measured?.height ?? 200;
+        minX = Math.min(minX, node.position.x);
+        minY = Math.min(minY, node.position.y);
+        maxX = Math.max(maxX, node.position.x + width);
+        maxY = Math.max(maxY, node.position.y + height);
+      }
+      const width = maxX - minX;
+      const height = maxY - minY;
+      const container = document.querySelector(".run-map-flow .react-flow") as
+        | HTMLElement
+        | null;
+      const rect = container?.getBoundingClientRect();
+      const viewWidth = rect?.width ?? 1200;
+      const viewHeight = rect?.height ?? 600;
+      const padding = 0.32;
+      const zoom = Math.max(
+        0.25,
+        Math.min(
+          1.25,
+          Math.min(
+            (viewWidth * (1 - 2 * padding)) / Math.max(1, width),
+            (viewHeight * (1 - 2 * padding)) / Math.max(1, height),
+          ),
+        ),
+      );
+      void flow.setViewport(
+        {
+          x: (viewWidth - width * zoom) / 2 - minX * zoom,
+          y: (viewHeight - height * zoom) / 2 - minY * zoom,
+          zoom,
+        },
+        { duration: 450 },
+      );
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [highlightCaseKey, activePages]);
+
   useEffect(() => {
     if (!focusPage || !flowRef.current) return;
     const timer = window.setTimeout(() => {
@@ -632,22 +939,127 @@ export function RunMap({
 
   const nodeWidth = 240;
   const nodeHeight = 200;
-  const columns = 5;
-  const gapX = 100;
-  const gapY = 110;
-  const positions = layoutRef.current;
+  const gapX = 82;
+  const gapY = 74;
+  const maxColumns = 4;
+  // Layered left-to-right layout (forward trace columns) similar to the
+  // reference run map: start pages left, dependent pages further right. Long
+  // chains wrap onto a second row block so the overview stays readable.
+  const positions = new Map<string, { x: number; y: number }>();
+  const incoming = new Map<string, number>();
+  const outgoing = new Map<string, string[]>();
+  for (const page of graph.order) incoming.set(page, 0);
+  for (const key of graph.edges.keys()) {
+    const [from, to] = key.split("→");
+    if (!from || !to || from === to) continue;
+    incoming.set(to, (incoming.get(to) ?? 0) + 1);
+    const bucket = outgoing.get(from) ?? [];
+    bucket.push(to);
+    outgoing.set(from, bucket);
+  }
+  const depth = new Map<string, number>();
+  const queue: string[] = [];
   for (const page of graph.order) {
-    if (positions.has(page)) continue;
-    const index = positions.size;
+    if ((incoming.get(page) ?? 0) === 0) {
+      depth.set(page, 0);
+      queue.push(page);
+    }
+  }
+  if (!queue.length && graph.order.length) {
+    depth.set(graph.order[0]!, 0);
+    queue.push(graph.order[0]!);
+  }
+  while (queue.length) {
+    const page = queue.shift()!;
+    const current = depth.get(page) ?? 0;
+    for (const next of outgoing.get(page) ?? []) {
+      if (depth.has(next)) continue;
+      depth.set(next, Math.min(current + 1, 9));
+      queue.push(next);
+    }
+  }
+  for (const page of graph.order) {
+    if (!depth.has(page)) depth.set(page, 0);
+  }
+  const depthCounts = new Map<number, number>();
+  for (const page of graph.order) {
+    const col = depth.get(page) ?? 0;
+    depthCounts.set(col, (depthCounts.get(col) ?? 0) + 1);
+  }
+  const blockHeights = new Map<number, number>();
+  const blockTops = new Map<number, number>();
+  const blockCount = Math.ceil((Math.max(0, ...depth.values()) + 1) / maxColumns);
+  let nextBlockTop = 0;
+  for (let block = 0; block < blockCount; block += 1) {
+    let maxRows = 1;
+    for (let col = 0; col < maxColumns; col += 1) {
+      maxRows = Math.max(maxRows, depthCounts.get(block * maxColumns + col) ?? 0);
+    }
+    const height = maxRows * (nodeHeight + gapY) - gapY;
+    blockHeights.set(block, height);
+    blockTops.set(block, nextBlockTop);
+    nextBlockTop += height + gapY + 36;
+  }
+  const columnSlots = new Map<string, number>();
+  for (const page of graph.order) {
+    const pageDepth = depth.get(page) ?? 0;
+    const block = Math.floor(pageDepth / maxColumns);
+    const col = pageDepth % maxColumns;
+    const slotKey = `${block}:${col}`;
+    const row = columnSlots.get(slotKey) ?? 0;
+    columnSlots.set(slotKey, row + 1);
     positions.set(page, {
-      x: (index % columns) * (nodeWidth + gapX),
-      y: Math.floor(index / columns) * (nodeHeight + gapY),
+      x: col * (nodeWidth + gapX),
+      y: (blockTops.get(block) ?? 0) + row * (nodeHeight + gapY),
     });
   }
 
+  const activePage = useMemo(() => {
+    if (!running) return null;
+    let latest: ExecutionTouch | null = null;
+    for (const item of cases) {
+      if (item.status !== "running") continue;
+      for (const touch of item.touches ?? []) {
+        if (!touch.pageUrl) continue;
+        if (
+          !latest ||
+          touch.createdAt > latest.createdAt ||
+          (touch.createdAt === latest.createdAt && touch.seq > latest.seq)
+        ) {
+          latest = touch;
+        }
+      }
+    }
+    return latest?.pageUrl ? normalizePage(latest.pageUrl) : null;
+  }, [cases, running]);
+
+  const entryPages = new Set(groundingInfo.entryByCase.values());
+  const fallbackTouch = cases
+    .flatMap((item) => item.touches ?? [])
+    .find((touch) => touch.screenshotPath && touch.pageUrl);
   const nodes: RunFlowNode[] = graph.order.map((page) => {
     const position = positions.get(page);
     const activities = activityByPage.get(page) ?? [];
+    const preferredTouch =
+      highlightElement?.page === page && highlightTouch
+        ? highlightTouch
+        : graph.thumbByPage.get(page);
+    const nodeTouch =
+      preferredTouch ?? (entryPages.has(page) ? fallbackTouch : undefined);
+    const lookupPage = entryPages.has(page) && nodeTouch?.pageUrl
+      ? normalizePage(nodeTouch.pageUrl)
+      : page;
+    const shotPath = nodeTouch?.screenshotPath;
+    const interactive = mergePageBoxes(
+      shotPath && groundingInfo.interactiveByShot.get(`${lookupPage}|${shotPath}`)
+        ? groundingInfo.interactiveByShot.get(`${lookupPage}|${shotPath}`)!
+        : groundingInfo.interactiveByUrl.get(lookupPage) ??
+            groundingInfo.interactiveByUrl.get(page) ??
+            [],
+      [],
+    );
+    const touchedBoxes = graph.boxesByPage.get(page) ?? [];
+    const boxes = mergePageBoxes(interactive, touchedBoxes).slice(-180);
     return {
       id: page,
       type: "runPage",
@@ -659,19 +1071,27 @@ export function RunMap({
       data: {
         page,
         runId,
-        touch:
-          highlightElement?.page === page && highlightTouch
-            ? highlightTouch
-            : graph.thumbByPage.get(page),
+        touch: nodeTouch,
         step: graph.stepByPage.get(page),
         tests: graph.tests.get(page)?.size ?? 0,
         touches: graph.touches.get(page) ?? 0,
         failed: graph.failedByPage.get(page) ?? 0,
+        start:
+          (incoming.get(page) ?? 0) === 0
+            ? graph.tests.get(page)?.size ?? 0
+            : undefined,
         active:
-          Boolean(activePages?.has(page)) || highlightElement?.page === page,
-        dim: Boolean(activePages && !activePages.has(page)),
+          Boolean(activePages?.has(page)) ||
+          highlightElement?.page === page ||
+          focusPage === page ||
+          (running && activePage === page),
+        dim: Boolean(
+          (activePages && !activePages.has(page)) ||
+            (focusPage && focusPage !== page),
+        ),
         running: activities.length > 0,
         activities,
+        boxes,
         box:
           highlightElement?.page === page
             ? highlightTouch?.elementMeta?.box ?? null
@@ -684,7 +1104,11 @@ export function RunMap({
 
   const flowEdges: Edge[] = [...graph.edges.entries()].map(([key]) => {
     const [from, to] = key.split("→");
-    const active = Boolean(activePages && activePages.has(from!) && activePages.has(to!));
+    const incident =
+      Boolean(focusPage) && (from === focusPage || to === focusPage);
+    const active =
+      Boolean(activePages && activePages.has(from!) && activePages.has(to!)) ||
+      incident;
     const edgeStatuses = [...(graph.edgeCases.get(key) ?? [])].map(
       (caseKey) => graph.statusByCase.get(caseKey),
     );
@@ -698,16 +1122,17 @@ export function RunMap({
         : allPassed
           ? "var(--green)"
           : "var(--border-strong)";
+    const dimmedByFocus = Boolean(focusPage) && !incident;
     return {
       id: key,
       source: from!,
       target: to!,
-      type: "default",
+      type: "runCurved",
       className: active ? "edge-active" : anyFailed ? "edge-failed" : "",
       style: {
         stroke: color,
-        strokeWidth: active ? 2.6 : 1.4,
-        opacity: activePages && !active ? 0.18 : 1,
+        strokeWidth: active ? 2: 1.2,
+        opacity: dimmedByFocus || (activePages && !active) ? 0.14 : 1,
       },
     };
   });
@@ -722,6 +1147,7 @@ export function RunMap({
         nodes={nodes}
         edges={flowEdges}
         nodeTypes={runNodeTypes}
+        edgeTypes={runEdgeTypes}
         defaultViewport={{ x: 80, y: 220, zoom: 1 }}
         minZoom={0.2}
         maxZoom={4}
@@ -748,6 +1174,7 @@ export function RunMap({
         <AutoCamera
           pages={graph.order}
           running={running}
+          activePage={activePage}
           onState={setCameraState}
         />
       </ReactFlow>
@@ -767,32 +1194,40 @@ function TouchThumb({
   runId,
   touch,
   box,
+  boxes,
 }: {
   runId: string;
   touch: ExecutionTouch;
   box?: { x: number; y: number; width: number; height: number } | null;
+  boxes?: ElementBox[];
 }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(
+    () => screenshotUrlCache.get(`touch:${touch.id}`) ?? null,
+  );
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const hasShot = Boolean(touch.screenshotPath);
   useEffect(() => {
-    let revoked: string | null = null;
     if (!hasShot) return;
-    void (async () => {
-      const response = await authFetch(
-        `/api/v1/executions/${runId}/touches/${touch.id}/asset`,
-      );
-      if (!response.ok) return;
-      const blob = await response.blob();
-      revoked = URL.createObjectURL(blob);
-      setUrl(revoked);
-    })();
+    let cancelled = false;
+    const cached = screenshotUrlCache.get(`touch:${touch.id}`);
+    if (cached) {
+      setUrl(cached);
+      return;
+    }
+    void loadCachedScreenshot(
+      `touch:${touch.id}`,
+      `/api/v1/executions/${runId}/touches/${touch.id}/asset`,
+    ).then((objectUrl) => {
+      if (!cancelled && objectUrl) setUrl(objectUrl);
+    });
     return () => {
-      if (revoked) URL.revokeObjectURL(revoked);
+      cancelled = true;
     };
   }, [runId, touch.id, hasShot]);
-  if (!hasShot || !url) return <span className="run-case-thumb placeholder" />;
-  if (!box || !size) {
+  if (!url) return <span className="run-case-thumb placeholder" />;
+  const overlayBoxes = boxes ?? [];
+  const hasOverlays = overlayBoxes.length > 0 || Boolean(box);
+  if (!hasOverlays) {
     return (
       <img
         className="run-case-thumb"
@@ -820,37 +1255,70 @@ function TouchThumb({
           })
         }
       />
-      <span
-        className="run-thumb-box-outline"
-        style={{
-          left: `${(box.x / size.width) * 100}%`,
-          top: `${(box.y / size.height) * 100}%`,
-          width: `${(box.width / size.width) * 100}%`,
-          height: `${(box.height / size.height) * 100}%`,
-        }}
-      />
+      {size ? (
+        <svg
+          className="run-thumb-boxes"
+          viewBox={`0 0 ${size.width} ${size.height}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {overlayBoxes.map((entry, index) => {
+            const elementBox = entry.box;
+            const action =
+              entry.kind === "interactive" ? "interactive" : entry.actionType || "click";
+            return (
+              <rect
+                key={`${index}-${elementBox.x}-${elementBox.y}`}
+                x={elementBox.x}
+                y={elementBox.y}
+                width={elementBox.width}
+                height={elementBox.height}
+                rx={3}
+                className={`run-box action-${action}${
+                  entry.status === "failed" ? " failed" : ""
+                }`}
+              />
+            );
+          })}
+          {box ? (
+            <rect
+              x={box.x}
+              y={box.y}
+              width={box.width}
+              height={box.height}
+              rx={3}
+              className="run-box selected"
+            />
+          ) : null}
+        </svg>
+      ) : null}
     </span>
   );
 }
 
 function StepThumb({ runId, step }: { runId: string; step: ResultStep }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const cacheKey = `step:${runId}:${step.id}`;
+  const [url, setUrl] = useState<string | null>(
+    () => screenshotUrlCache.get(cacheKey) ?? null,
+  );
   useEffect(() => {
-    let revoked: string | null = null;
     if (!step.screenshotPath) return;
-    void (async () => {
-      const response = await authFetch(
-        `/api/v1/executions/${runId}/steps/${step.id}/asset?kind=screenshot`,
-      );
-      if (!response.ok) return;
-      const blob = await response.blob();
-      revoked = URL.createObjectURL(blob);
-      setUrl(revoked);
-    })();
+    let cancelled = false;
+    const cached = screenshotUrlCache.get(cacheKey);
+    if (cached) {
+      setUrl(cached);
+      return;
+    }
+    void loadCachedScreenshot(
+      cacheKey,
+      `/api/v1/executions/${runId}/steps/${step.id}/asset?kind=screenshot`,
+    ).then((objectUrl) => {
+      if (!cancelled && objectUrl) setUrl(objectUrl);
+    });
     return () => {
-      if (revoked) URL.revokeObjectURL(revoked);
+      cancelled = true;
     };
-  }, [runId, step.id, step.screenshotPath]);
+  }, [cacheKey, runId, step.id, step.screenshotPath]);
   if (!url) return <span className="run-map-thumb-skeleton" />;
   return (
     <img
@@ -858,6 +1326,167 @@ function StepThumb({ runId, step }: { runId: string; step: ResultStep }) {
       src={url}
       alt={`${step.pageTitle ?? "页面"} 步骤截图`}
     />
+  );
+}
+
+export function RunListView({
+  cases,
+  onOpenCase,
+}: {
+  cases: ExecutionDetail["cases"];
+  onOpenCase: (caseId: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const visible = cases.filter((item) => {
+    if (statusFilter === "passed" && item.status !== "passed") return false;
+    if (statusFilter === "failed" && item.status !== "failed") return false;
+    if (statusFilter === "running" && item.status !== "running") return false;
+    const text = query.trim().toLowerCase();
+    if (!text) return true;
+    return `${item.title ?? ""} ${item.caseKey}`.toLowerCase().includes(text);
+  });
+  const groups = new Map<string, ExecutionDetail["cases"]>();
+  for (const item of visible) {
+    const key = item.categorySlug ?? "测试";
+    const bucket = groups.get(key) ?? [];
+    bucket.push(item);
+    groups.set(key, bucket);
+  }
+  const statusText = (status: string) =>
+    status === "passed"
+      ? "通过"
+      : status === "failed"
+        ? "失败"
+        : status === "running"
+          ? "运行中"
+          : status === "skipped"
+            ? "阻塞"
+            : status === "pending"
+              ? "待运行"
+              : STATUS_LABEL[status] ?? status;
+  return (
+    <div className="run-list-view">
+      <div className="run-list-toolbar">
+        <label className="run-list-search">
+          <Search size={14} />
+          <input
+            placeholder="搜索测试"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <div className="panel-page-menu">
+          <button
+            type="button"
+            className="run-list-filter"
+            title="筛选测试"
+            aria-expanded={filterOpen}
+            onClick={() => setFilterOpen((value) => !value)}
+          >
+            <Filter size={14} />
+          </button>
+          {filterOpen && (
+            <div className="page-menu page-menu-right" style={{ width: 180 }}>
+              <label className="settings-field">
+                <span>运行状态</span>
+                <select
+                  className="setup-input"
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value)}
+                >
+                  <option value="all">全部状态</option>
+                  <option value="passed">通过</option>
+                  <option value="failed">失败</option>
+                  <option value="running">运行中</option>
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="run-list-head">
+        <span>运行状态</span>
+        <span>测试</span>
+        <span>优先级</span>
+      </div>
+      {[...groups.entries()].map(([group, items]) => {
+        const passedCount = items.filter((item) => item.status === "passed").length;
+        const allPassed = passedCount === items.length && items.length > 0;
+        return (
+          <section className="run-list-group" key={group}>
+            <button
+              type="button"
+              className={`run-list-group-head ${allPassed ? "all-passed" : "has-failed"}`}
+              aria-expanded={!collapsed.has(group)}
+              onClick={() =>
+                setCollapsed((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(group)) next.delete(group);
+                  else next.add(group);
+                  return next;
+                })
+              }
+            >
+              <ChevronDown
+                size={13}
+                className={collapsed.has(group) ? "collapsed" : ""}
+              />
+              <strong>{group}</strong>
+              <span className="run-list-group-count">
+                {items.length} 条测试 ·{" "}
+                {allPassed ? "全部通过" : `${passedCount} 条通过`}
+              </span>
+              <span className="run-list-progress">
+                <i
+                  style={{
+                    width: `${items.length ? Math.round((passedCount / items.length) * 100) : 0}%`,
+                  }}
+                />
+              </span>
+            </button>
+            {!collapsed.has(group) &&
+              items.map((item) => (
+                <button
+                  type="button"
+                  className="run-list-row"
+                  key={item.id}
+                  onClick={() => onOpenCase(item.id)}
+                >
+                  <span className={`run-list-status ${item.status}`}>
+                    {item.status === "passed" ? (
+                      <CheckCircle2 size={12} />
+                    ) : item.status === "failed" ? (
+                      <X size={12} />
+                    ) : null}
+                    {statusText(item.status)}
+                  </span>
+                  <span className="run-list-title">{item.title ?? item.caseKey}</span>
+                  <span className="run-list-priority">
+                    <i
+                      className={`priority ${
+                        String(item.priority ?? "Medium").toLowerCase() === "high"
+                          ? "priority-high"
+                          : String(item.priority ?? "Medium").toLowerCase() === "low"
+                            ? "priority-low"
+                            : "priority-medium"
+                      }`}
+                    />
+                    {item.priority ?? "Medium"}
+                  </span>
+                </button>
+              ))}
+          </section>
+        );
+      })}
+      {!visible.length && <div className="explore-empty">还没有用例结果。</div>}
+      <div className="run-list-foot">
+        <span>{visible.length} 行</span>
+        <span className="run-list-pages">上一页 · 1 · 下一页</span>
+      </div>
+    </div>
   );
 }
 
@@ -874,6 +1503,7 @@ export function RunTestsPanel({
 }) {
   const [filter, setFilter] = useState("all");
   const [filterOpen, setFilterOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const visible = cases.filter((item) => {
     if (filter === "passed") return item.status === "passed";
     if (filter === "failed") return item.status === "failed";
@@ -887,14 +1517,10 @@ export function RunTestsPanel({
     bucket.push(item);
     groups.set(key, bucket);
   }
-  const passed = cases.filter((item) => item.status === "passed").length;
   return (
     <aside className="run-tests-panel">
       <div className="run-tests-head">
         <strong>测试</strong>
-        <span className="muted">
-          {passed}/{cases.length} 通过
-        </span>
         <div className="panel-page-menu" style={{ marginLeft: "auto" }}>
           <button
             type="button"
@@ -927,10 +1553,27 @@ export function RunTestsPanel({
       <div className="run-tests-body">
         {[...groups.entries()].map(([group, items]) => (
           <section key={group}>
-            <div className="run-tests-group">{group}</div>
-            {items.map((item) => {
+            <button
+              type="button"
+              className="run-tests-group"
+              aria-expanded={!collapsed.has(group)}
+              onClick={() =>
+                setCollapsed((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(group)) next.delete(group);
+                  else next.add(group);
+                  return next;
+                })
+              }
+            >
+              <span className="run-tests-group-chevron">
+                {collapsed.has(group) ? "▸" : "▾"}
+              </span>
+              {group}
+            </button>
+            {!collapsed.has(group) && items.map((item) => {
               const thumbTouch = latestShotTouch(item);
-              const pages = casePath(item).length;
+              const pages = casePageCount(item);
               const latest = item.touches?.[item.touches.length - 1];
               return (
               <button
@@ -947,12 +1590,17 @@ export function RunTestsPanel({
                 )}
                 <span className="run-test-meta">
                   <strong>{item.title ?? item.caseKey}</strong>
-                  <span className="muted">
+                  <span className="muted run-test-sub">
                     {pages} pages
-                    {latest
-                      ? ` · ${touchLabel(latest)}`
-                      : item.status === "running"
-                        ? " · Running"
+                    {item.status === "failed"
+                      ? ` · ${
+                          item.failureError ??
+                          item.failureCause ??
+                          item.failureSignature ??
+                          "失败"
+                        }`
+                      : item.status === "running" && latest
+                        ? ` · ${touchLabel(latest)}`
                         : ""}
                   </span>
                 </span>
@@ -972,6 +1620,7 @@ export function RunTestsPanel({
         ))}
         {!visible.length && <div className="explore-empty">还没有用例结果。</div>}
       </div>
+      <div className="run-tests-foot">悬停测试以追踪路径，点击打开结果。</div>
     </aside>
   );
 }
@@ -1044,13 +1693,39 @@ function casePath(cases: ExecutionDetail["cases"][number]): string[] {
     .map((touch) => (touch.pageUrl ? normalizePage(touch.pageUrl) : null))
     .filter((page): page is string => Boolean(page));
   const pages = pagesOfCase(cases.steps);
-  return touchPages.length ? touchPages : pages;
+  const raw = touchPages.length ? touchPages : pages;
+  const path: string[] = [];
+  for (const page of raw) {
+    if (path[path.length - 1] !== page) path.push(page);
+  }
+  return path;
+}
+
+function casePageCount(cases: ExecutionDetail["cases"][number]): number {
+  return new Set(casePath(cases)).size;
+}
+
+
+function boxesFromTouches(touches: ExecutionTouch[]): ElementBox[] {
+  const byGeometry = new Map<string, ElementBox>();
+  for (const touch of touches) {
+    const metaBox = touch.elementMeta?.box;
+    if (!metaBox || metaBox.width <= 0 || metaBox.height <= 0) continue;
+    const key = `${Math.round(metaBox.x)},${Math.round(metaBox.y)},${Math.round(metaBox.width)},${Math.round(metaBox.height)}`;
+    byGeometry.set(key, {
+      box: metaBox,
+      actionType: touch.elementMeta?.actionType ?? "",
+      status: touch.elementMeta?.status ?? null,
+    });
+  }
+  return [...byGeometry.values()];
 }
 
 export function RunPageInspector({
   runId,
   page,
   cases,
+  stats,
   onBack,
   onOpenCase,
   onSelectElement,
@@ -1059,11 +1734,13 @@ export function RunPageInspector({
   runId: string;
   page: string;
   cases: ExecutionDetail["cases"];
+  stats?: Record<string, unknown> | null;
   onBack: () => void;
   onOpenCase?: (caseId: string) => void;
   onSelectElement?: (action: string) => void;
   onSelectPage?: (page: string) => void;
 }) {
+  const [showAllActions, setShowAllActions] = useState(false);
   const relevant = cases.filter((item) => casePath(item).includes(page));
   const pageTouches = cases.flatMap((item) =>
     (item.touches ?? []).filter(
@@ -1075,15 +1752,25 @@ export function RunPageInspector({
     const action = touchLabel(touch);
     actions.set(action, (actions.get(action) ?? 0) + 1);
   }
-  const arrivedFrom = new Map<string, number>();
+  const arrivedFrom = new Map<string, { count: number; action: string }>();
   const leadsTo = new Map<string, number>();
   for (const item of cases) {
     const path = casePath(item);
+    const itemTouches = item.touches ?? [];
     for (const [index, entry] of path.entries()) {
       if (entry !== page) continue;
       const previous = path[index - 1];
       const next = path[index + 1];
-      if (previous) arrivedFrom.set(previous, (arrivedFrom.get(previous) ?? 0) + 1);
+      if (previous) {
+        const entryTouch = itemTouches.find(
+          (touch) => touch.pageUrl && normalizePage(touch.pageUrl) === entry,
+        );
+        const entryAction = entryTouch ? touchLabel(entryTouch) : "";
+        const current = arrivedFrom.get(previous) ?? { count: 0, action: entryAction };
+        current.count += 1;
+        if (!current.action && entryAction) current.action = entryAction;
+        arrivedFrom.set(previous, current);
+      }
       if (next) leadsTo.set(next, (leadsTo.get(next) ?? 0) + 1);
     }
   }
@@ -1097,6 +1784,10 @@ export function RunPageInspector({
           step.screenshotPath &&
           normalizePage(step.pageUrl) === page,
       ) ?? null;
+  const pageBoxes = mergePageBoxes(
+    interactiveBoxesForStats(stats, page, shot?.screenshotPath),
+    boxesFromTouches(pageTouches),
+  );
   return (
     <aside className="run-tests-panel run-page-panel">
       <div className="run-tests-head">
@@ -1112,7 +1803,7 @@ export function RunPageInspector({
         </span>
         <div className="run-page-shot">
           {shot ? (
-            <TouchThumb runId={runId} touch={shot} />
+            <TouchThumb runId={runId} touch={shot} boxes={pageBoxes} />
           ) : stepShot ? (
             <StepThumb runId={runId} step={stepShot} />
           ) : (
@@ -1122,19 +1813,35 @@ export function RunPageInspector({
         <section>
           <h4>Touched here</h4>
           {actions.size ? (
-            [...actions.entries()].map(([action, count], index) => (
-              <button
-                type="button"
-                className="run-page-line run-page-link"
-                key={action}
-                onClick={() => onSelectElement?.(action)}
-              >
-                <span>
-                  {index + 1} {action}
-                </span>
-                <span className="muted">×{count}</span>
-              </button>
-            ))
+            <>
+              {[...actions.entries()]
+                .slice(0, showAllActions ? undefined : 5)
+                .map(([action, count], index) => (
+                  <button
+                    type="button"
+                    className="run-page-line run-page-link"
+                    key={action}
+                    onClick={() => onSelectElement?.(action)}
+                  >
+                    <span>
+                      {index + 1} {action}
+                    </span>
+                    <span className="muted">×{count}</span>
+                  </button>
+                ))}
+              {actions.size > 5 && (
+                <button
+                  type="button"
+                  className="run-page-line run-page-link run-page-viewall"
+                  onClick={() => setShowAllActions((value) => !value)}
+                >
+                  <span>
+                    {showAllActions ? "收起" : `查看全部 ${actions.size}`}
+                  </span>
+                  <span className="muted">{showAllActions ? "▴" : "▾"}</span>
+                </button>
+              )}
+            </>
           ) : (
             <p className="muted">这个页面没有记录到元素操作。</p>
           )}
@@ -1142,7 +1849,7 @@ export function RunPageInspector({
         <section>
           <h4>Arrived from</h4>
           {arrivedFrom.size ? (
-            [...arrivedFrom.entries()].map(([from, count]) => (
+            [...arrivedFrom.entries()].map(([from, info]) => (
               <button
                 type="button"
                 className="run-page-line run-page-link"
@@ -1150,7 +1857,9 @@ export function RunPageInspector({
                 onClick={() => onSelectPage?.(from)}
               >
                 <span>← {pathLabel(from)}</span>
-                <span className="muted">×{count}</span>
+                <span className="muted">
+                  {info.action ? `${info.action} · ` : ""}×{info.count}
+                </span>
               </button>
             ))
           ) : (
