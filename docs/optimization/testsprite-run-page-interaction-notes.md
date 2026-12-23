@@ -194,3 +194,50 @@
    - 运行中的用例显示运行中/步骤日志，不能因为某次重试失败或步骤尚未完成就显示“测试失败”。
 5. **失败用例也必须有录屏回放**：
    - 录屏来自浏览器上下文整段录制，与断言/动作是否失败无关；即使异常中止也要在关闭浏览器前/后提取视频文件并写入 artifact，保证失败用例可回放；前端切换到录屏视图时要保持视频 URL 与当前 runId/caseResultId 对应，不能残留上一个用例的视频。
+
+## 14. 竞品 Map View 排版 / 悬浮高亮逻辑与后台模型反推（2026-12-23 复核）
+
+基于完整录屏逐帧检查（重点帧 177 / 200 / 316 / 336 / 342）与 Image #18：
+
+### 14.1 卡片排版
+- Map View 是**按页面跳转深度分列的横向分层图**：`/demo` → `/dashboard` → 各业务列表/创建页 → 详情/子步骤页依次从左到右展开，深度列**不会每 4 列折行/分块**，长链路横向延伸，由画布平移/缩放查看。
+- 同一深度列内多个页面卡片纵向堆叠；列内节点居中于公共中轴附近，卡片尺寸统一、列间距与行间距固定，整体形成紧凑网格，而不是每列顶对齐后留下大片空白。
+- 节点首次出现时创建卡片（先占位后截图），后续同一 URL 的访问合并到同一节点，并累计 `N tests · M touches`；边按前后 URL 对累积。
+- 运行中当前活动页卡片高亮描边，相机平滑聚焦当前页；结束后回到全览。
+
+### 14.2 悬浮高亮 / 置灰
+- 测试面板提示“Hover a test to trace its path. Click to open its result.”：右侧悬浮某条测试时，高亮该测试经过的全部页面和连线，其余页面/连线降低透明度。
+- 地图卡片悬浮（Image #18，悬停 `/clients/create`）采用对应反向逻辑：该卡片保持高亮，**所有经过该页面的测试所覆盖的页面与边**保持高亮，其余不相关测试的页面卡片和连线置灰；鼠标移出后恢复。
+- 点击卡片仍是居中不放大；选中聚焦（点击节点/测试）与 hover 追踪是两套效果，但可以叠加优先级。
+
+### 14.3 从录屏信号反推竞品后台执行逻辑
+- 启动阶段出现 `Opening the browsers...`，运行中出现底部活动胶囊 `... in 6 browsers`、顶部 `Reading page snapshot 3/4`、右侧逐测试实时动作副标题（`N pages · <当前动作>`）→ 后台有**有界并发的浏览器会话池**，多条测试同时运行，每条测试独立 browser agent。
+- 每条测试执行循环：读取页面快照（DOM/可交互元素/截图）→ LLM 决策下一步动作 → 执行 → 校验/记录 → 推送当前动作与页面快照。节点/边/计数/截图实时流式合并进同一张运行图。
+- 运行结束后产出每条测试的 pages 数、状态、失败原因、录屏/步骤回放；失败测试仍继续完成后续清理步骤，最终页面节点保留失败归属。
+- 前端 Map View 的深度列布局、悬停追踪、相机跟随全部建立在后台统一事件流（页面访问、跳转边、touch、断言结果）之上，而非前端自行推断。
+
+## 15. 竞品 CLI 设计要点与 Reintest 对照
+
+来源：TestSprite CLI (`test.ts` / `runs.types.ts` / `result/types.ts` / `DOCUMENTATION.md`) 与 Docs（Managing Test Cases / Edit & Rerun / Run Behavior / Auto-Heal）。
+
+| 设计点 | 竞品模型 | Reintest 当前实现 |
+|---|---|---|
+| 主执行路径 | 自然语言计划步骤 → 运行时 browser agent；Code 只是本次运行记录/审计导出 | 默认 `executionMode=agent`，Runtime Browser Agent 逐步骤 observe→decide→act→verify；Code 页目前按生成脚本或运行时 trace 只读展示，旧 script 模式回退保留 |
+| Code 定位 | 只读本次运行记录 | 前端 Code 页只读展示（`<pre>`），runtime trace 明确标注“只读审计”；但旧 script 模式仍可由 healer 保存脚本提案作为回退真源，需在文档/开关上显式区分 |
+| Plan Step | 区分 `action` / `assertion`，单独维护 pass criterion | `test_case_steps.type` 已有 `action/assertion`，断言由运行时 `run_assertion` 判定；尚无独立结构化 `passCriterion` 字段 |
+| 执行策略开关 | “总是使用计划步骤” vs “回放上次记录步骤”显式策略 | 目前只有全局 `REINTEST_EXECUTION_MODE=agent/script`，没有逐用例/运行级的 replay strategy 开关 |
+| Auto-Heal | 步骤级复用已成功步骤，仅失效步骤重决策；不覆盖保存的测试定义 | 当前每轮完整重跑所有步骤；healer 以提案修订自然语言用例/脚本，需用户确认；尚无步骤级检查点复用 |
+
+与竞品对齐 Playwright → browser-use：最初 Runner 运行期引擎为自研 Playwright observe/decide/act 循环（旧 Playwright 引擎），Browser Use 1.0 以 raw CDP REPL + Agent 循环为核心。现已按 15.1 节完成 Browser Use 1.0.12 Agent 框架集成：运行期由 Browser Use Agent 逐步骤决策，原平台证据链（touch/grounding/录屏/元素框选）通过 workspace helper 与 after-cell CDP hook 适配保留。
+
+### 15.1 最新版 Browser Use (1.0.12) 集成实现（2026-12-23）
+
+- 运行测试默认 runtime engine 已从自研 Playwright observe/decide/act 循环切换为 `backend/runner/engine/run_agent_case.py`，内部使用 browser-use 1.0.12 的 `Agent` + `Browser('chromium', headless=True, keep_alive=True)` + raw CDP REPL Agent 框架；Runner worker 的 `runtimeEnginePath` 指向该引擎。
+- 每个自然语言 action/assertion 步骤通过 Browser Use Agent 执行（一个 Case 复用 Agent/REPL，`add_new_task` 推进步骤），`finish(success=true/false)` 返回步骤/断言结论。
+- 平台证据链通过两级 hook 保留：
+  - 在 Agent workspace `.browser-use/agent-workspace/agent_helpers.py` 中包装 browser-harness helpers 并追踪 `_send`，记录 click/fill/type/press/scroll/goto 等语义动作及匹配元素；
+  - 通过自定义 `Browser` 子类注入 `REINTEST_BU_TRACE` 环境变量，并利用 browser-use 的 after-cell 回调，在每个 Python cell 后通过 CDP 抓取页面截图、可交互元素清单、URL/title、toast，实时输出 `grounding_update`、`touch`、`step` 等原有 NDJSON 事件。
+- 截图保留为运行中每个 cell 后的页面帧并合成轻量 WebM 录屏；元素框选数据由 after-cell 的通用交互元素 DOM 采集生成；断言严格性（拼写、行项目 Description 为空——按列头水平重叠定位同列 Description 字段，列表状态）与断言隐式准备操作（Restore/Delete/切换 Lifecycle 等）通过通用 Agent 指导消息实现，不包含项目专用提示词或硬编码业务逻辑。
+- 通用稳定性/速度机制：步骤任务强制“只完成当前步骤、完成后立即 finish”的边界；系统提示加入通用规则（原生/自定义下拉、开关状态确认、向导/Advanced Settings 先判断再填、无标签输入框回退定位、严格字段名匹配、清理删除只执行一次不进入 Deleted/Purge、页面已加载不重复 wait_for_load、完成即交付不做额外二次验证）；workspace `agent_helpers.py` 包装 `js()`，检测重复相同只读查询（含交替查询）且结果不变时在返回值追加平台提醒，确定性打破模型重复只读循环。以上均为通用 Web 自动化规则，不含特定项目业务提示。
+- 慢 SPA 与循环保护：after-cell 页面就绪等待上限提高到 15 秒（页面正文稳定后提前返回），避免慢应用首屏尚未渲染时模型误判空白页；`js()` 相同只读查询在重复 ≥3 次（允许与其他只读查询交替）、间隔 ≥6 秒且页面已渲染正文时写入 loop 信号文件，引擎 watcher 取消当前 Agent run 并要求模型基于当前页面做一次交付判定（空白页允许重载一次），避免模型死循环耗尽步骤预算；若重复只读时页面正文仍为空（慢 SPA 未渲染/临时空白），helper 自动触发最多 2 次页面刷新并等待真实内容，不提前中止当前步骤；引擎在每个步骤开始写入 step marker，helper 检测 marker 变化并重置只读查询/刷新计数，避免上一自然语言步骤的观察记录误触发下一步的循环中断。
+- 通用交互补充：`agent_helpers.py` 提供 `choose_option(label_text, option_text)` 通用下拉选择辅助（按字段标签定位控件、真实鼠标点击、可见 option 点击或无可见项时输入过滤并回车）；页面就绪判断要求正文与可交互元素同时就绪，避免把尚未渲染的 SPA 空壳当作已加载；`_wait_ready_sync` 在轮询期间累积短暂出现的 toast/alert，避免成功提示闪退造成断言误判；循环保护按步骤 marker 重置，finalize 提示附带当前步骤任务文本，避免取消后误用上一步历史交付；动作步骤明确只判动作是否完成（后续断言问题由断言步骤判定）。

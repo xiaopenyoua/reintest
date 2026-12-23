@@ -50,18 +50,12 @@ POST /v1/projects/:projectId/test-cases/run
 
 ### 3. Runtime Browser Agent Engine
 
-- `backend/runner/engine/run_agent_case.py`
-  - 真实 Chromium/Playwright 上下文（1920×1080、locale、storage state、入口导航重试）。
-  - 完整可交互元素提取（含 `role`、`name`、`label`、`placeholder`、`testid/data-test`、`href`、`options`、`checked/disabled/expanded`、`box`、`inViewport`），并支持跨 frame/iframe 观察与定位（按 frame 偏移校正元素框，定位时在对应 frame 内执行）。
-  - 运行时定位：
-    - 优先当前观察的 `data-rt-id` 快照索引；
-    - SPA 重渲染后回退语义定位（testid → label → placeholder → role+name → text → href → id → name → css）；
-    - 多匹配按可见性和与观察框距离消歧，记录 `locator` 策略与 matchCount；
-    - 动作失败自动重新观察并语义重试一次。
-  - 动作执行：click/fill/select/press/scroll/goto/back/wait；滚动到目标；fill 后回读验证；click 失败重试时可强制点击；凭据占位符仅在 fill 边界替换；未配置账号时明确失败。
-  - 断言：使用当前页面 + 运行期 MutationObserver 捕获的 toast/notification 历史判定；断言步骤如包含“返回列表确认”等导航诉求，允许最多 3 个准备动作后再判定。
-  - 安全/稳定性：步骤/用例动作预算、连续重复动作熔断、运行时超时、凭据脱敏、异常也写 grounding 状态。
-  - 事件输出：`grounding_init/grounding_update/touch/step/finish`，供 Runner 落库和 SSE 实时展示。
+- `backend/runner/engine/run_agent_case.py`：当前为 Browser Use 1.0 的 `Agent` + `Browser` raw CDP REPL 运行时（旧的自研 Playwright observe/decide/act 循环已被替换；详见 `docs/optimization/testsprite-run-page-interaction-notes.md` 15.1）。
+  - 每个自然语言 action/assertion 步骤通过 Browser Use Agent 执行（Python cell → CDP 动作 → `finish` 判定），一个 Case 复用 Agent/Browser；步骤提示强制当前步骤边界，完成即 `finish`。
+  - 1920×1080 视口；after-cell CDP hook 采集页面截图、URL/title、通知与可交互元素清单；截图帧合成 WebM 录屏。
+  - workspace `agent_helpers.py` 包装 browser-harness helpers 记录 click/input/press/scroll/goto 语义动作与匹配元素；`js()` 连续相同只读查询触发 loop 信号，引擎 watcher 取消并强制交付判定。
+  - 通用稳定性规则：慢 SPA 首屏等待、空白页重试、下拉/开关/无标签输入框/动态行项目/清理删除等通用 Web 交互指导，以及 line item Description 空值等断言一致性校验；不包含项目专用业务提示。
+  - 事件输出：`grounding_init/grounding_update/touch/step/finish`，供 Runner 落库和 SSE 实时展示；失败也输出录屏 artifact。
 
 ### 4. 前端运行页
 

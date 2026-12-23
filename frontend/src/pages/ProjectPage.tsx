@@ -1293,44 +1293,71 @@ const CASE_STATUS_LABEL: Record<string, string> = {
   not_run: "未运行",
 };
 
-function failureFactsFromRun(run: {
-  failureSignature: string | null;
-  failureError: string | null;
-  failureCause: string | null;
-  steps: Array<{
-    plannedType: string | null;
-    actualAction: string | null;
-    status: string;
-    pageUrl?: string | null;
-  }>;
-}): { expected: string; actual: string; observations: string[] } {
+function failureFactsFromRun(
+  run: {
+    failureSignature: string | null;
+    failureError: string | null;
+    failureCause: string | null;
+    steps: Array<{
+      stepIndex?: number;
+      plannedType: string | null;
+      actualAction: string | null;
+      status: string;
+      pageUrl?: string | null;
+    }>;
+  },
+  planSteps?: Array<{ type: string; description: string }>,
+): { expected: string; actual: string; observations: string[] } {
   const error = run.failureError ?? "";
   const failedStep = run.steps.find((step) => step.status === "failed");
-  const actual =
+  const planIndex =
+    typeof failedStep?.stepIndex === "number"
+      ? failedStep.stepIndex
+      : failedStep
+        ? run.steps.indexOf(failedStep)
+        : -1;
+  const planDescription =
+    planIndex >= 0 ? planSteps?.[planIndex]?.description ?? "" : "";
+  const extracted =
     error.match(/Actual value:\s*([^\n]+)/i)?.[1]?.trim() ??
     error.match(/unexpected value\s+"([^"]*)"/i)?.[1] ??
     error
       .split("\n")
       .find((line) => /AssertionError|TimeoutError|Error:/.test(line))
       ?.trim()
-      .slice(0, 500) ??
-    "—";
+      .slice(0, 500);
+  const actual =
+    extracted ?? (run.failureError || run.failureSignature || "—");
   const observations: string[] = [];
   if (failedStep) {
     observations.push(
-      `第 ${run.steps.indexOf(failedStep) + 1} 步失败：${
+      `第 ${planIndex + 1} 步失败：${
         failedStep.plannedType === "assertion" ? "断言" : "操作"
       }`,
     );
-    observations.push(`预期动作：${failedStep.actualAction ?? "—"}`);
+    if (planDescription) {
+      observations.push(`检查项：${planDescription.slice(0, 400)}`);
+    } else if (failedStep.actualAction) {
+      observations.push(`预期动作：${failedStep.actualAction.slice(0, 400)}`);
+    }
+    if (
+      failedStep.plannedType !== "assertion" &&
+      failedStep.actualAction
+    ) {
+      observations.push(`实际动作：${failedStep.actualAction.slice(0, 400)}`);
+    }
     if (failedStep.pageUrl) observations.push(`失败页面：${failedStep.pageUrl}`);
   }
   const waiting = error.match(/waiting for (.+)/i)?.[1]?.trim();
   if (waiting) observations.push(`失败定位器：${waiting.slice(0, 300)}`);
   if (run.failureCause) observations.push(`初步原因：${run.failureCause.slice(0, 600)}`);
   return {
-    expected: failedStep?.actualAction ?? run.failureSignature ?? "—",
-    actual,
+    expected:
+      planDescription ||
+      failedStep?.actualAction ||
+      run.failureSignature ||
+      "—",
+    actual: actual.slice(0, 1500),
     observations,
   };
 }
@@ -2263,6 +2290,7 @@ function TestCasePanel({
   const [device, setDevice] = useState("inherit");
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [codeSource, setCodeSource] = useState<"generated_script" | "runtime_trace" | null>(null);
   const [codeGeneratedAt, setCodeGeneratedAt] = useState<string | null>(null);
   const [codeLoading, setCodeLoading] = useState(false);
   const [tab, setTab] = useState<ProjectCaseTab>(caseTab ?? "preview");
@@ -2354,6 +2382,7 @@ function TestCasePanel({
         );
         setDevice(found.runSettings?.device ?? "inherit");
         setGeneratedCode(null);
+        setCodeSource(null);
         setCodeGeneratedAt(found.codeGeneratedAt ?? null);
         setSteps(
           (found.steps ?? []).map((step) => ({
@@ -2540,7 +2569,7 @@ function TestCasePanel({
   const codeHydrated = useRef(false);
   useEffect(() => {
     codeHydrated.current = false;
-  }, [caseKey]);
+  }, [caseKey, scopedRunId]);
   useEffect(() => {
     if (tab !== "code") codeHydrated.current = false;
   }, [tab]);
@@ -2558,25 +2587,29 @@ function TestCasePanel({
     setCodeLoading(true);
     void (async () => {
       try {
+        const params = new URLSearchParams();
+        if (activeEnvironmentId) params.set("environmentId", activeEnvironmentId);
+        if (scopedRunId) params.set("runId", scopedRunId);
+        const query = params.toString();
         const response = await authFetch(
           `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}/code${
-            activeEnvironmentId
-              ? `?environmentId=${encodeURIComponent(activeEnvironmentId)}`
-              : ""
+            query ? `?${query}` : ""
           }`,
         );
         if (!response.ok) return;
         const body = (await response.json()) as {
           code: string | null;
           generatedAt: string | null;
+          source?: "generated_script" | "runtime_trace" | null;
         };
         setGeneratedCode(body.code);
+        setCodeSource(body.source ?? null);
         setCodeGeneratedAt(body.generatedAt);
       } finally {
         setCodeLoading(false);
       }
     })();
-  }, [tab, projectId, caseKey, activeEnvironmentId, generatedCode, codeLoading]);
+  }, [tab, projectId, caseKey, activeEnvironmentId, scopedRunId, generatedCode, codeLoading]);
 
   useEffect(() => {
     const artifact = latest?.artifacts.find(
@@ -2740,23 +2773,78 @@ function TestCasePanel({
     }
   };
 
-  const actionSteps = latest?.steps ?? [];
+  // Playback steps follow the recorded runtime action trace (like the
+  // reference run detail), not the natural-language plan step count: one
+  // preview/log entry per observed browser action/assertion.
+  const playbackSteps = (() => {
+    const touches = [...(latest?.touches ?? [])].sort((a, b) => a.seq - b.seq);
+    if (touches.length) {
+      return touches.map((touch) => {
+        const meta = touch.elementMeta ?? {};
+        const plannedType =
+          meta.actionType === "assert" || meta.stepType === "assertion"
+            ? "assertion"
+            : "action";
+        const failed = meta.status === "failed";
+        return {
+          id: touch.id,
+          touch,
+          stepIndex: typeof meta.stepIndex === "number" ? meta.stepIndex : null,
+          plannedType,
+          actualAction: touch.action ?? "",
+          description:
+            meta.stepDescription ||
+            touch.action ||
+            (typeof meta.stepIndex === "number"
+              ? steps[meta.stepIndex]?.description ?? ""
+              : ""),
+          status: failed ? "failed" : "passed",
+          durationMs: null as number | null,
+          pageUrl: touch.pageUrl,
+          pageTitle: touch.pageTitle,
+          screenshotPath: touch.screenshotPath,
+        };
+      });
+    }
+    return (latest?.steps ?? []).map((step) => ({
+      id: step.id,
+      touch: null as ExecutionTouch | null,
+      stepIndex: step.stepIndex ?? null,
+      plannedType: step.plannedType,
+      actualAction: step.actualAction ?? "",
+      description:
+        (typeof step.stepIndex === "number"
+          ? steps[step.stepIndex]?.description
+          : "") ??
+        step.actualAction ??
+        "",
+      status: step.status,
+      durationMs: step.durationMs,
+      pageUrl: step.pageUrl ?? null,
+      pageTitle: step.pageTitle ?? null,
+      screenshotPath: step.screenshotPath ?? null,
+    }));
+  })();
+  const actionSteps = playbackSteps;
   const actionCount = actionSteps.length;
   const currentAction = actionSteps[Math.min(activeStepIndex, Math.max(actionCount - 1, 0))];
-  const stepTouches = (latest?.touches ?? []).filter(
-    (touch) =>
-      touch.elementMeta?.stepIndex === activeStepIndex &&
-      Boolean(touch.elementMeta?.actionType),
+  const activeStepNumber = currentAction?.stepIndex ?? null;
+  const stepTouches = (latest?.touches ?? []).filter((touch) =>
+    activeStepNumber === null
+      ? touch.id === currentAction?.touch?.id
+      : touch.elementMeta?.stepIndex === activeStepNumber &&
+        Boolean(touch.elementMeta?.actionType),
   );
   const activeTouch =
+    currentAction?.touch ??
     stepTouches.find((touch) => touch.id === activeTouchId) ??
     [...stepTouches].reverse().find((touch) => touch.screenshotPath) ??
     stepTouches[stepTouches.length - 1] ??
     null;
   const currentStepDescription =
-    steps[activeStepIndex]?.description ??
-    activeTouch?.elementMeta?.stepDescription ??
+    activeTouch?.action ??
     currentAction?.actualAction ??
+    (activeStepNumber !== null ? steps[activeStepNumber]?.description : "") ??
     "";
   const actionTypeLabel = (value?: string | null) => {
     switch (value) {
@@ -2810,10 +2898,37 @@ function TestCasePanel({
     const label = meta?.label || meta?.locator || "";
     return `${actionTypeLabel(meta?.actionType)}${label ? ` · ${String(label).slice(0, 100)}` : ""}`;
   })();
-  const actionTypeAt = (index: number) =>
-    actionSteps[index]?.plannedType ??
-    (actionCount === steps.length ? (steps[index]?.type ?? null) : null);
-  const failedActionIndex = actionSteps.findIndex((step) => step.status === "failed");
+  const actionTypeAt = (index: number) => actionSteps[index]?.plannedType ?? null;
+  const overallFailed = latest?.status === "failed";
+  const failedResultStep = overallFailed
+    ? (latest?.steps ?? []).find((step) => step.status === "failed")
+    : undefined;
+  const failedActionIndex = (() => {
+    if (!overallFailed) return -1;
+    const failedStepIndex =
+      typeof failedResultStep?.stepIndex === "number"
+        ? failedResultStep.stepIndex
+        : null;
+    if (failedStepIndex !== null) {
+      const candidates = actionSteps
+        .map((step, index) => ({ step, index }))
+        .filter(
+          ({ step }) =>
+            step.stepIndex === failedStepIndex &&
+            (failedResultStep?.plannedType === "assertion"
+              ? step.plannedType === "assertion"
+              : true),
+        );
+      const failedCandidate = [...candidates]
+        .reverse()
+        .find(({ step }) => step.status === "failed");
+      if (failedCandidate) return failedCandidate.index;
+      if (candidates.length) return candidates[candidates.length - 1]!.index;
+    }
+    return actionSteps.findIndex((step) => step.status === "failed");
+  })();
+  const isActualFailureIndex = (index: number) =>
+    overallFailed && index === failedActionIndex;
   const hasRecording = Boolean(videoUrl);
   const projectTitle = data.projectRows.find((row) => row.id === projectId)?.name;
   const currentPageTitle =
@@ -2924,16 +3039,9 @@ function TestCasePanel({
 
   useEffect(() => {
     if (tab !== "preview" || view !== "replay" || !latest) return;
-    const stepActs = (latest.touches ?? []).filter(
-      (touch) =>
-        touch.elementMeta?.stepIndex === activeStepIndex &&
-        Boolean(touch.elementMeta?.actionType),
-    );
-    const preferred =
-      [...stepActs].reverse().find((touch) => touch.screenshotPath) ??
-      stepActs[stepActs.length - 1] ??
-      null;
-    setActiveTouchId(preferred?.id ?? null);
+    const playback = actionSteps[Math.min(activeStepIndex, Math.max(actionCount - 1, 0))];
+    setActiveTouchId(playback?.touch?.id ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latest?.resultId, latest?.runId, latest?.touches?.length, activeStepIndex]);
 
   useEffect(() => {
@@ -2965,7 +3073,7 @@ function TestCasePanel({
         cancelled = true;
       };
     }
-    // 2) Fall back to the latest step screenshot.
+    // 2) Fall back to the latest recorded screenshot (touch or result step).
     let source: (typeof actionSteps)[number] | null = null;
     for (let index = Math.min(activeStepIndex, actionCount - 1); index >= 0; index -= 1) {
       const step = actionSteps[index];
@@ -2975,7 +3083,7 @@ function TestCasePanel({
       }
     }
     if (!source?.id) return;
-    const key = `${latest.runId}:${source.id}`;
+    const key = `${latest.runId}:${source.touch ? "touch" : "step"}:${source.id}`;
     const cached = replayImageCache.current.get(key);
     if (cached) {
       setReplayImage(cached);
@@ -2984,7 +3092,9 @@ function TestCasePanel({
     let cancelled = false;
     void (async () => {
       const response = await authFetch(
-        `/api/v1/executions/${latest.runId}/steps/${source.id}/asset?kind=screenshot`,
+        source.touch
+          ? `/api/v1/executions/${latest.runId}/touches/${source.touch.id}/asset`
+          : `/api/v1/executions/${latest.runId}/steps/${source.id}/asset?kind=screenshot`,
       );
       if (!response.ok || cancelled) return;
       const url = URL.createObjectURL(await response.blob());
@@ -3398,13 +3508,13 @@ function TestCasePanel({
                   )}
                   {view === "replay" && (
                     <>
-                      {currentAction?.status === "failed" && (
+                      {isActualFailureIndex(activeStepIndex) && (
                         <div className="test-case-player-wash" />
                       )}
                       {currentAction && (
                         <div
                           className={`test-case-player-caption ${
-                            currentAction.status === "failed" ? "failed" : ""
+                            isActualFailureIndex(activeStepIndex) ? "failed" : ""
                           }`}
                         >
                           <span className={`test-case-caption-icon ${currentAction.status}`}>
@@ -3424,12 +3534,12 @@ function TestCasePanel({
                               </span>
                             ) : null}
                           </span>
-                          {currentAction.status === "failed" && latest.failureError && (
+                          {isActualFailureIndex(activeStepIndex) && latest.failureError && (
                             <span className="test-case-caption-error">{latest.failureError}</span>
                           )}
                         </div>
                       )}
-                      {currentAction?.status === "failed" ? (
+                      {isActualFailureIndex(activeStepIndex) ? (
                         <span className="test-case-player-badge failed" title="失败">
                           <X size={12} />
                         </span>
@@ -3468,6 +3578,10 @@ function TestCasePanel({
                             meta?.status === "failed" ? "failed" : ""
                           }`}
                           onClick={() => {
+                            const playbackIndex = actionSteps.findIndex(
+                              (entry) => entry.touch?.id === touch.id,
+                            );
+                            if (playbackIndex >= 0) setActiveStepIndex(playbackIndex);
                             setActiveTouchId(touch.id);
                             setPlaying(false);
                           }}
@@ -3569,20 +3683,19 @@ function TestCasePanel({
                 </div>
                 <div className="test-case-timeline" role="listbox" aria-label="步骤">
                   {actionSteps.map((step, index) => {
-                    const state =
-                      step.status === "failed"
-                        ? "failed"
-                        : step.status === "skipped"
-                          ? "skipped"
-                          : "passed";
+                    const state = isActualFailureIndex(index)
+                      ? "failed"
+                      : step.status === "skipped"
+                        ? "skipped"
+                        : "passed";
                     return (
                       <button
                         key={`${index}-${step.status}`}
                         type="button"
                         role="option"
                         aria-selected={index === activeStepIndex}
-                        aria-label={`#${index + 1} ${steps[index]?.description ?? step.actualAction ?? ""}`}
-                        data-tip={`#${index + 1} ${steps[index]?.description ?? step.actualAction ?? ""}`}
+                        aria-label={`#${index + 1} ${step.actualAction || step.description || ""}`}
+                        data-tip={`#${index + 1} ${step.actualAction || step.description || ""}`}
                         className={`test-case-timeline-segment ${state} ${
                           index === activeStepIndex ? "current" : ""
                         }`}
@@ -3633,6 +3746,26 @@ function TestCasePanel({
                       </div>
                       <p className="test-case-analysis-note">没有检测到错误。</p>
                     </>
+                  ) : latest.status !== "failed" ? (
+                    <>
+                      <div className="test-case-analysis-banner">
+                        <span className="run-live-dot" />
+                        <strong>测试运行中</strong>
+                        <span className="test-case-analysis-meta">
+                          {new Date(latest.createdAt).toLocaleString("zh-CN")} · {environmentLabel}
+                        </span>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => navigate(`/projects/${projectId}/runs/${latest.runId}`)}
+                        >
+                          查看完整运行
+                        </button>
+                      </div>
+                      <p className="test-case-analysis-note">
+                        用例仍在执行，完成后会在这里给出最终结果。
+                      </p>
+                    </>
                   ) : (
                     <>
                       <div className="test-case-analysis-banner fail">
@@ -3650,7 +3783,7 @@ function TestCasePanel({
                         </button>
                       </div>
                       {(() => {
-                        const facts = failureFactsFromRun(latest);
+                        const facts = failureFactsFromRun(latest, steps);
                         return (
                           <div className="test-case-analysis-facts">
                             <div className="test-case-fact">
@@ -3729,22 +3862,26 @@ function TestCasePanel({
                     <>
                       <div className="test-case-runlog-head">
                         {failedActionIndex >= 0
-                          ? `第 ${failedActionIndex + 1} 个动作失败`
+                          ? `第 ${failedActionIndex + 1} 个动作失败 · 计划 ${steps.length} 步 · 共执行 ${actionCount} 个动作`
                           : `计划 ${steps.length} 步 · 执行 ${actionCount} 个动作`}
                       </div>
                       {actionSteps.map((step, index) => {
                         const type = actionTypeAt(index);
+                        const rowFailed = isActualFailureIndex(index);
+                        const recovered = step.status === "failed" && !rowFailed;
                         return (
                           <button
                             type="button"
                             key={`${index}-${step.status}`}
                             className={`test-case-runlog-row ${
-                              step.status === "failed" ? "failed" : ""
-                            } ${index === activeStepIndex ? "selected" : ""}`}
+                              rowFailed ? "failed" : ""
+                            } ${recovered ? "recovered" : ""} ${
+                              index === activeStepIndex ? "selected" : ""
+                            }`}
                             onClick={() => selectActionStep(index)}
                           >
-                            <span className={`test-case-runlog-status ${step.status}`}>
-                              {step.status === "failed" ? (
+                            <span className={`test-case-runlog-status ${rowFailed ? "failed" : "passed"}`}>
+                              {rowFailed ? (
                                 <X size={11} />
                               ) : (
                                 <CheckCircle2 size={11} />
@@ -3752,12 +3889,15 @@ function TestCasePanel({
                             </span>
                             <span className="test-case-runlog-index">#{index + 1}</span>
                             <span className="test-case-runlog-text">
-                              {steps[index]?.description ?? step.actualAction ?? "（没有记录实际动作）"}
-                              {steps[index]?.description &&
+                              {step.actualAction || step.description || "（没有记录实际动作）"}
+                              {recovered ? (
+                                <em className="test-case-runlog-actual">重试后已恢复</em>
+                              ) : null}
+                              {step.description &&
                               step.actualAction &&
-                              steps[index].description !== step.actualAction ? (
+                              step.description !== step.actualAction ? (
                                 <em className="test-case-runlog-actual">
-                                  {step.actualAction}
+                                  计划步骤：{step.description}
                                 </em>
                               ) : null}
                             </span>
@@ -3802,10 +3942,16 @@ function TestCasePanel({
           <div className="test-case-code-bar">
             <p className="muted test-case-code-note">
               {generatedCode
-                ? codeGeneratedAt
-                  ? `由 Agent 根据测试计划与页面证据生成；运行时会先执行这份脚本 · ${new Date(codeGeneratedAt).toLocaleString("zh-CN")}`
-                  : "由 Agent 根据测试计划与页面证据生成；运行时会先执行这份脚本"
-                : "还没有生成脚本。运行测试时会先由 Agent 写好脚本，再执行脚本。"}
+                ? codeSource === "runtime_trace"
+                  ? `由本次运行时动作轨迹导出的 Playwright Python 复现代码（只读审计）${
+                      codeGeneratedAt
+                        ? ` · ${new Date(codeGeneratedAt).toLocaleString("zh-CN")}`
+                        : ""
+                    }`
+                  : codeGeneratedAt
+                    ? `旧 script 模式生成的历史脚本（默认运行时 Agent 直接执行自然语言步骤）· ${new Date(codeGeneratedAt).toLocaleString("zh-CN")}`
+                    : "旧 script 模式生成的历史脚本（默认运行时 Agent 直接执行自然语言步骤）"
+                : "还没有生成脚本。运行测试后会根据实际动作轨迹导出 Playwright Python 代码。"}
             </p>
           </div>
           {codeLoading ? (
@@ -3817,7 +3963,7 @@ function TestCasePanel({
           ) : (
             <div className="test-case-preview-empty">
               <strong>还没有生成脚本</strong>
-              <p>运行测试时，Agent 会先写好 Playwright 脚本，再执行脚本并产出结果。</p>
+              <p>默认运行时 Agent 直接执行自然语言步骤；运行后会根据实际动作轨迹导出 Playwright Python 复现代码。</p>
             </div>
           )}
         </>

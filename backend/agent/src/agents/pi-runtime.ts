@@ -145,6 +145,11 @@ export async function createPiRuntimeSession(
   });
   const skillPaths = skillPathsForAgentKey(input.definition.key);
   const settingsManager = SettingsManager.inMemory({}, { projectTrusted: false });
+  const activeDelegates = new Map<string, number>();
+  const delegateDependencies: Record<string, string[]> = {
+    planner: ["discovery"],
+    "coverage-reviewer": ["planner"],
+  };
   const withDelegation =
     children.length && input.onDelegate
       ? [
@@ -164,7 +169,28 @@ export async function createPiRuntimeSession(
                 durationMs: 0,
               });
             }
-            return input.onDelegate!(child, task);
+            const blocking = (delegateDependencies[key] ?? []).find(
+              (dependency) => (activeDelegates.get(dependency) ?? 0) > 0,
+            );
+            if (blocking) {
+              return Promise.resolve({
+                runId: "",
+                agentKey: key,
+                ok: false,
+                status: "error" as const,
+                summary: "",
+                error: `Dependency violation: ${key} depends on ${blocking}; wait for ${blocking} to finish before delegating ${key} (do not run them in parallel).`,
+                durationMs: 0,
+              });
+            }
+            activeDelegates.set(key, (activeDelegates.get(key) ?? 0) + 1);
+            return Promise.resolve()
+              .then(() => input.onDelegate!(child, task))
+              .finally(() => {
+                const remaining = (activeDelegates.get(key) ?? 1) - 1;
+                if (remaining <= 0) activeDelegates.delete(key);
+                else activeDelegates.set(key, remaining);
+              });
           }),
         ]
       : [...selected, ...workspaceTools];

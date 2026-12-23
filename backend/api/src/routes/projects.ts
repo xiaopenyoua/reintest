@@ -1,13 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "typebox";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   agentSessions,
   artifacts,
   auditEvents,
   environments,
   executionCaseResults,
+  executionTouches,
   executions,
   healRuns,
   memberships,
@@ -16,6 +17,7 @@ import {
   projectContext,
   projects,
   repoSnapshots,
+  resultSteps,
   secrets,
   testCaseSteps,
   testCases,
@@ -35,6 +37,7 @@ import {
   deriveSummary,
 } from "@reintest/shared";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
+import { buildRuntimePlaywrightCode } from "../runtime-code-export.js";
 import { db } from "../db.js";
 import { logAudit } from "../audit.js";
 import { deleteProjectRows, finalizeDeletionCleanup } from "../deletion.js";
@@ -1003,9 +1006,96 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         .where(and(eq(testCases.planVersionId, active.id), eq(testCases.caseKey, caseKey)))
         .limit(1);
       if (!testCase) return reply.code(404).send({ error: "not_found" });
+      if (testCase.generatedCode) {
+        return {
+          code: testCase.generatedCode,
+          generatedAt: testCase.codeGeneratedAt?.toISOString() ?? null,
+          source: "generated_script",
+        };
+      }
+      // Runtime-agent runs execute natural-language steps directly, so no
+      // generated script is stored. Export a readable Playwright Python trace
+      // from the latest (or requested) execution for audit/reproduction.
+      const queryRunId = (request.query as { runId?: string } | undefined)?.runId;
+      let executionId: string | null = null;
+      let executionAt: Date | null = null;
+      if (queryRunId) {
+        const [execution] = await db
+          .select({ id: executions.id, createdAt: executions.createdAt })
+          .from(executions)
+          .where(and(eq(executions.id, queryRunId), eq(executions.projectId, projectId)))
+          .limit(1);
+        executionId = execution?.id ?? null;
+        executionAt = execution?.createdAt ?? null;
+      } else {
+        const [latest] = await db
+          .select({ id: executions.id, createdAt: executions.createdAt })
+          .from(executions)
+          .innerJoin(
+            executionCaseResults,
+            eq(executionCaseResults.executionId, executions.id),
+          )
+          .where(
+            and(
+              eq(executions.projectId, projectId),
+              eq(executionCaseResults.caseKey, caseKey),
+            ),
+          )
+          .orderBy(desc(executions.createdAt))
+          .limit(1);
+        executionId = latest?.id ?? null;
+        executionAt = latest?.createdAt ?? null;
+      }
+      if (!executionId) {
+        return { code: null, generatedAt: null, source: null };
+      }
+      const [caseResult] = await db
+        .select()
+        .from(executionCaseResults)
+        .where(
+          and(
+            eq(executionCaseResults.executionId, executionId),
+            eq(executionCaseResults.caseKey, caseKey),
+          ),
+        )
+        .limit(1);
+      if (!caseResult) {
+        return { code: null, generatedAt: null, source: null };
+      }
+      const [caseSteps, caseTouches] = await Promise.all([
+        db
+          .select()
+          .from(resultSteps)
+          .where(eq(resultSteps.caseResultId, caseResult.id))
+          .orderBy(asc(resultSteps.stepIndex)),
+        db
+          .select()
+          .from(executionTouches)
+          .where(eq(executionTouches.caseResultId, caseResult.id))
+          .orderBy(asc(executionTouches.seq)),
+      ]);
+      const code = buildRuntimePlaywrightCode({
+        caseKey,
+        title: testCase.title,
+        entryUrl:
+          caseTouches.find((touch) => touch.pageUrl)?.pageUrl ?? null,
+        steps: caseSteps.map((step) => ({
+          stepIndex: step.stepIndex,
+          plannedType: step.plannedType,
+          actualAction: step.actualAction,
+          status: step.status,
+        })),
+        touches: caseTouches.map((touch) => ({
+          seq: touch.seq,
+          action: touch.action,
+          pageUrl: touch.pageUrl,
+          elementMeta: (touch.elementMeta as Record<string, unknown> | null) ?? null,
+        })),
+      });
       return {
-        code: testCase.generatedCode ?? null,
-        generatedAt: testCase.codeGeneratedAt?.toISOString() ?? null,
+        code,
+        generatedAt: executionAt?.toISOString() ?? null,
+        source: "runtime_trace",
       };
     },
   );

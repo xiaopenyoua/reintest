@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { EvidenceBrief } from "@reintest/shared";
+import { behaviorGapSummary, type EvidenceBrief } from "@reintest/shared";
 import { loadEvidenceBrief, saveEvidenceBrief } from "./evidence-brief.js";
 
 function errorResult(message: string, details: Record<string, unknown> = {}) {
@@ -144,9 +144,9 @@ const saveBriefParams = Type.Object({
     in: Type.Array(Type.String()),
     out: Type.Array(Type.String()),
   }),
-  coverage: Type.Array(coverageSchema, { minItems: 1, maxItems: 40 }),
-  facts: Type.Array(factSchema, { minItems: 1, maxItems: 60 }),
-  behaviors: Type.Optional(Type.Array(behaviorSchema, { maxItems: 80 })),
+  coverage: Type.Array(coverageSchema, { minItems: 1, maxItems: 50 }),
+  facts: Type.Array(factSchema, { minItems: 1, maxItems: 100 }),
+  behaviors: Type.Optional(Type.Array(behaviorSchema, { maxItems: 100 })),
   unverified: Type.Optional(Type.Array(unverifiedSchema, { maxItems: 20 })),
   suggestedRelations: Type.Optional(
     Type.Array(relationSchema, { maxItems: 12 }),
@@ -163,7 +163,7 @@ export function createSaveEvidenceBriefTool(
     label: "Save Evidence Brief",
     description: [
       "Save the structured Evidence Brief for this exploration round. Call it after the main-area sweep, and optionally again before your final summary (later saves supersede earlier ones).",
-      "The brief is a JSON contract validated server-side (limit 48,000 chars, max 60 facts, max 80 behaviors). On error, fix the listed fields and call it again.",
+      "The brief is a JSON contract validated server-side (limit 64,000 chars, max 100 facts, max 100 behaviors, max 50 coverage). On error, fix the listed fields and call it again.",
       "Required: v=1, goal, scope{in,out}, coverage[{area,status:covered|partial|missing,refs}], facts[{id:F1,grade:verified|code_inferred|unverified,claim,refs[{kind,value,page?}]}].",
       "Use verified for facts observed this round, code_inferred for repository-only inferences (no UI literal claims), unverified for guesses. verified/code_inferred facts need ≥1 ref. Coverage 'covered' needs ≥1 fact id.",
       "Strongly required for full-app exploration: behaviors[{id:B1,area,kind:create|read|update|delete|state_transition|calculation|validation|search_filter|persistence|cross_entity|auth_session|cleanup|negative,status:verified|partial|missing,claim,refs:[fact ids]}]. Every behavior you actually exercised (safe write, calculation, state change, cleanup, ...) should be recorded with its exact observed result; verified needs ≥1 fact id.",
@@ -217,7 +217,9 @@ export function createSaveEvidenceBriefTool(
               text: JSON.stringify({
                 ok: true,
                 ...result.saved,
-                hint: "Brief saved. Include brief.path and brief.digest in your final summary so the next stage can read the full brief.",
+                behaviorGaps: behaviorGapSummary(brief),
+                hint:
+                  "Brief saved. Include brief.path and brief.digest in your final summary so the next stage can read the full brief. If time/budget remains and behaviorGaps lists missing kinds, shallow areas or uncovered coverage areas that exist in this UI, continue with a minimal safe probe for each and save the updated brief.",
               }),
             },
           ],

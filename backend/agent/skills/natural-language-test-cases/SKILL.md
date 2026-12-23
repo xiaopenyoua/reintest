@@ -66,6 +66,8 @@ The plan structure is:
 - **每个 verified 行为都必须落到至少一条用例**；每个主要实体至少有一条端到端事务用例（创建 → 验证 → 清理）。矩阵里还有未覆盖的 verified 行为时，不要宣布完成。
 - 优先写证明业务行为/不变量的用例。不要把“表头/字段可见”“页面打开无报错”这类静态检查当作主要覆盖；只有当该页面/控件本身是核心且没有行为证据时才写轻量冒烟用例。
 - 证据只证明流程的一部分时，明确覆盖已验证部分，并在描述/总结中注明未验证的剩余部分；不要凭猜测补全未验证行为。
+- 每条用例必须有顶层“通过标准（What counts as a pass）”：用 1–3 句可判定的话写清楚什么可观察结果算整条用例通过（最终状态/精确金额/列表或详情/跨页面联动/清理结果），不能只是复述步骤或写“显示正确”。运行判定以通过标准为准，assertion 步骤提供证据；编辑步骤时保持通过标准与测试意图同步。
+- 区分产品预期与当前缺陷：若观察行为明显违背通用业务预期或界面自身声明（必填项可空、保存后值丢失、合计不随数量/单价变化、金额不显示、非法格式被接受、确认文案拼写错误等），用例断言仍按合理业务预期编写，并在标题/描述标注【已知缺陷观察：…】；不要把缺陷行为写成期望结果。
 - 不要用任意数量上限限制计划（例如 8–12 条），也不要为了“保持简短”而丢弃不同的、有证据支撑的行为。简单站点可能只需少量用例；功能丰富的应用应当明显更多。避免重复要靠区分场景/断言，而不是省略覆盖。
 - 同一流程的同类变体（例如遍历不同下拉选项组合）合并为一条或少量关键用例，不要为凑数拆分出几乎相同的用例。矩阵中每个 verified 行为都已有对应用例后，立即总结收尾，不再追加重复用例。
 
@@ -78,10 +80,11 @@ The plan structure is:
   - Medium: main browsing/search/CRUD happy paths.
   - Low: cosmetic, rare empty states, non-critical copy.
 - `description`: include, in Chinese:
+  - `通过标准（What counts as a pass）：` 1–3 sentences stating the exact observable condition that decides pass/fail for the whole case (final state, exact amounts/balances, list/detail/cross-page result, cleanup result); do not merely restate steps or write “显示正确”.
   - `目标：` what behavior/risk this case proves;
   - `前置：` required state, the currently configured single test account (the platform supports one account per environment), seed data, or “无”;
   - `测试数据：` concrete values or placeholders;
-  - `清理：` how the case removes the data it creates (and verifies it is gone), when the case writes data;
+  - `清理：` how the case removes the data it creates (and verifies it is gone), when the case writes data; if the product soft-deletes by default and exposes Purge / a Deleted lifecycle view, include permanent-delete and verify absence from both Active and Deleted/Archived views;
   - `不覆盖：` what is deliberately out of scope, when it prevents false expectations.
   Keep it short; do not repeat all steps here.
 - `steps`: at least one step; each step has `type` = `action` or `assertion` and a natural-language `description`.

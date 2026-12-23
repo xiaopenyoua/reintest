@@ -90,3 +90,33 @@
 
 - Discovery：所有有列表数据/创建入口的主要实体至少完成 create → read → cleanup 冒烟（完整金额/状态/转换验证集中在最重要的 3–6 个实体）；Actions/“...”菜单中跨实体创建/转换入口（New X / Convert / Clone）默认点开验证预填/生成链；可逆生命周期动作（Archive/Restore 等）验证正向与恢复；折叠/高级金额字段（Tax/Discount/Shipping 等）展开验证；规划前通用覆盖自检与最多 3 次 discovery 聚焦补探索。
 - 可靠性：Orchestrator 对 malformed/未返回 Brief 的子 Agent 结果重试；规划请求结束前必须有 planner 提案；Brief 上限 48k/60/80/40；跨轮次自建数据所有权按会话持久化。
+
+### 第五轮通用优化（2026-12-22）
+
+- Discovery 对所有主要可写实体做 create→read→cleanup 冒烟；Planner 行为矩阵与 Coverage Reviewer `behaviorCoverage` 审计闭环；修复 `list_test_cases` 在首次 apply 前看不到待审提案、分类名大小写重复、Brief 合并覆盖已有事实等问题。
+- 验收（workspace Generic Bench 727455 / project 921100f7）：35 条用例，覆盖 Expense、Mark Invoice Paid/Sent、Quote Convert To Invoice、Invoice Archive/Restore 等；仍缺税额/折扣、部分支付、Product 行项目预填、Quote Approve 文案精确拼写、Client Archive/Restore。
+
+### 第六~九轮通用优化与发现（2026-12-22 ~ 2026-12-23）
+
+- Evidence Brief 新增确定性 breadth 提示 `BehaviorGaps`（缺失行为 kind / shallowAreas / coverage 未 covered 区域），并调整 digest 优先级：先输出 Coverage / Behaviors / BehaviorGaps / Unverified（planner_probe 优先），再输出事实样例；`save_evidence_brief` 返回值附带 `behaviorGaps` 与继续探测提示。
+- 委派依赖保护：`planner` 不可在 `discovery` 运行中并行调用，`coverage-reviewer` 不可在 `planner` 运行中并行调用；Orchestrator 在还有 discovery 次数时，遇到 `neededFrom=planner_probe` 的 unverified 或可安全验证的 coverage partial，先聚焦补探索再规划。
+- Discovery 增加“广度优先于缺陷深挖”：疑似缺陷最多一次最小复核后记录并继续覆盖其他行为族；明确具体业务预期 vs 当前缺陷的用例写法（缺陷行为不应被写成期望结果，应断言合理预期并标注已知缺陷），Coverage Reviewer 同步检查。
+- **关键根因修复（通用浏览器工具）**：早期用 DOM value setter + `input/change` 在部分 React 受控表单上未真正更新框架状态，造成“保存后值丢失/合计不重算/金额不显示”等误报。`typeBrowserRef` 与登录自动填充改为 CDP `Input.insertText`（真实信任文本输入 + focus/blur），并保留 DOM fallback。修复后同站点实测 Client 创建/编辑名称持久化、Product 价格持久化、Invoice 数量重算、税额/折扣精确合计、部分付款 $100 后 Balance/Paid to Date 联动、Quote Approve 拼写缺陷等均可正常验证。
+- 沙箱/清理：发现并手工清理测试脚本产生的自建测试数据；`Google Chrome For Testing` 空闲进程按需清理。
+
+### 当前验收方式与状态（2026-12-23）
+
+- 后续验收录入改为通过 `browser-skill` 走 Reintest Web UI 端到端：打开 `http://172.30.2.108:36013` → 新建项目页输入原句 `帮我测试 https://react.invoicing.co/demo 这个示例项目` → 在 UI 中确认项目创建卡片 → 观察 Authoring Agent 的探索/规划/待审提案。
+- 待该 UI 验收会话完成后，再对照竞品 10 条基线逐项核对并继续下一轮通用优化。
+
+### Web UI 端到端验收（browser-skill，2026-12-23）
+
+按用户要求，验收改为使用 `browser-skill` 驱动 Reintest Web UI 完成真实端到端流程（创建项目 → 原句 prompt → UI 确认卡 → discovery/planner/coverage-reviewer → 计划面板待审提案），不再使用直连脚本作为验收入口。
+
+- **UI 验收第 1 轮**（project `59bd0867-d8b7-470c-bd47-9d7570f3cb36`，session `d7c5fc7c-5175-4c83-8e8a-536d3ee877da`）：34 条待审用例，含税额计算（10% 免税/含税精确合计）、部分支付、Quote Mark Sent→Approve（拼写缺陷）→Convert To Invoice、Client/Product CRUD、Invoice 状态链与清理等；计划面板显示 34 条待审提案（含“仅应用/应用并运行”）。
+- **UI 验收第 2 轮**（project `64d7d9cd-18d1-48b3-8994-b806c05b73d2`，session `556f626e-e900-4ce0-94eb-0a072ffa1fe1`，使用修复后的 Brief 合并、容量与 pass criterion 提示）：29 条待审用例，29 条均包含“通过标准（What counts as a pass）”，覆盖 Client 创建（含联系人/邮箱/账单地址）、Expense 创建/更新/Client Expenses tab、Invoice 税额与保存/编辑持久、Mark Paid 自动付款与删付款回退、部分付款 $250 后发票与 Client Standing 同步、Quote 审批拼写与 Convert To Invoice、PO/Project/Task 写入与清理；Brief 合并保留 85 facts / 65 behaviors 且无 ID 冲突。
+- **通用修复**：Brief 合并改为始终 union 历史 facts/behaviors（修复聚焦补探索覆盖旧行为导致证据丢失）；Brief 上限提升至 64,000 字符 / 100 facts / 100 behaviors / 50 coverage；`typeBrowserRef` 与登录填充使用 CDP `Input.insertText`；点击 react-select/combobox 触发 pointer/mouse/focus 打开菜单；导航超时一次重试；planner/reviewer 要求每条用例包含可判定的“通过标准（What counts as a pass）”；discovery 要求代表性字段、税/折扣分别与组合验证、行项目 picker（含 Catalog/弹窗）预填验证及软删后的 Purge 清理。
+
+### 竞品“What counts as a pass”调研
+
+TestSprite 官方文档确认用例有顶层 `What counts as a pass` 字段（Edit Steps & Rerun）：运行判定以该字段为准而非步骤；步骤 action/assertion 只是证据，编辑步骤时必须同步更新 pass criterion。详见 `docs/optimization/testsprite-what-counts-as-a-pass.md`。

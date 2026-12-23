@@ -14,14 +14,17 @@ import {
   executions,
   healRuns,
   pendingActions,
+  plans,
   projects,
   repoSnapshots,
+  sessionEvents,
   testCases,
 } from "@reintest/db";
 import { PENDING_RESULT_MARKER } from "@reintest/shared";
 import { db, pool } from "./db.js";
 import { env } from "./env.js";
 import { createReintestSession } from "./session.js";
+import { runSubagent } from "./agents/run.js";
 import { appendAgentEvent } from "./pending.js";
 import { loadWorkspaceAgents, pickOrchestrator } from "./agents/registry.js";
 import { createSkillReadTracker } from "./agents/skills.js";
@@ -384,6 +387,79 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       });
 
       await session.prompt(job.text);
+      // Deterministic safety net: a test-planning request must not end with
+      // no plan proposal when discovery already produced an Evidence Brief
+      // (for example, the orchestrator stops because later browser probes are
+      // blocked). Let the planner produce a reviewable proposal from the
+      // available evidence, with gaps explicitly marked.
+      if (!abortRequested && row.projectId && !job.text.startsWith(HEAL_REQUEST_MARKER)) {
+        try {
+          const existingPlans = await db
+            .select({ id: plans.id })
+            .from(plans)
+            .where(eq(plans.projectId, row.projectId))
+            .limit(1);
+          if (existingPlans.length === 0) {
+            const waitingForUser = await db
+              .select({ id: pendingActions.id })
+              .from(pendingActions)
+              .where(
+                and(
+                  eq(pendingActions.sessionId, job.sessionId),
+                  eq(pendingActions.status, "proposed"),
+                ),
+              )
+              .limit(1);
+            if (waitingForUser.length === 0) {
+              const [latestBrief] = await db
+                .select({ payload: sessionEvents.payload })
+                .from(sessionEvents)
+                .where(
+                  and(
+                    eq(sessionEvents.sessionId, job.sessionId),
+                    eq(sessionEvents.type, "evidence_brief"),
+                  ),
+                )
+                .orderBy(desc(sessionEvents.seq))
+                .limit(1);
+              const briefPayload = (latestBrief?.payload ?? null) as Record<string, unknown> | null;
+              const briefPath =
+                typeof briefPayload?.path === "string" ? briefPayload.path : null;
+              const briefDigest =
+                typeof briefPayload?.digest === "string" ? briefPayload.digest : "";
+              const plannerDefinition = agents.find(
+                (agent) =>
+                  agent.key === "planner" &&
+                  agent.system === "authoring" &&
+                  agent.enabled,
+              );
+              if (briefPath && plannerDefinition) {
+                await appendEvent(job.sessionId, "plan_fallback_started", {
+                  reason: "no_plan_proposal_after_discovery",
+                  briefPath,
+                });
+                await runSubagent({
+                  sessionId: job.sessionId,
+                  workspaceId: row.session.workspaceId,
+                  agents,
+                  definition: plannerDefinition,
+                  task: `用户目标：${job.text.startsWith(PENDING_RESULT_MARKER) ? "根据本会话最初的用户请求起草测试用例" : job.text}
+
+上一次编排在规划请求结束时没有提交任何待审用例提案。请立即基于最新 Evidence Brief（path: ${briefPath}${briefDigest ? `，digest: ${briefDigest}` : ""}）用 create_test_cases 提交一套待审阅的自然语言用例提案（可分批）；如果部分行为在 Brief 中仍为 partial/missing，请基于已 verified 的事实与 coverage 设计可判定用例，并在总结中明确列出未验证缺口，不要再次委派 discovery，也不要留空结束。`,
+                  systemPromptSuffix: suffix || undefined,
+                  memorySuffixRefresh: row.projectId
+                    ? { projectId: row.projectId, parts: baseSuffixParts }
+                    : undefined,
+                  parentRunId: agentRunId,
+                  depth: 1,
+                });
+              }
+            }
+          }
+        } catch (error) {
+          console.error("[agent] deterministic plan fallback failed", error);
+        }
+      }
       const runtimeSessionId = session.getRuntimeSessionId();
       const sessionFile = session.getSessionFile();
       const updates: Partial<typeof agentSessions.$inferInsert> = {

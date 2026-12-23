@@ -250,14 +250,10 @@ async function mergeWithPreviousBrief(
     return incoming;
   }
   if (!previous || !Array.isArray(previous.facts)) return incoming;
-  const incomingFacts = incoming.facts.length;
-  const incomingBehaviors = (incoming.behaviors ?? []).length;
-  const previousBehaviors = (previous.behaviors ?? []).length;
-  const isSupplement =
-    incomingFacts < previous.facts.length ||
-    (incomingBehaviors === 0 && previousBehaviors > 0) ||
-    incomingBehaviors < previousBehaviors;
-  if (!isSupplement) return incoming;
+  // Always union with the previous Brief in this session. Focused passes often
+  // save fewer facts/behaviors than an earlier pass while re-verifying a
+  // subset; dropping the richer earlier record loses behavior evidence that
+  // no later pass re-observes (e.g. archive/restore tested in pass 1).
 
   const facts = [...incoming.facts];
   const usedFactIds = new Set(facts.map((fact) => fact.id));

@@ -72,6 +72,11 @@ export interface ExecutionTouch {
     assertion?: string | null;
     viewport?: { width?: number | null; height?: number | null } | null;
     phase?: string | null;
+    beforeUrl?: string | null;
+    afterUrl?: string | null;
+    beforeScreenshotPath?: string | null;
+    afterScreenshotPath?: string | null;
+    thought?: string | null;
   } | null;
   screenshotPath: string | null;
   createdAt: string;
@@ -282,6 +287,11 @@ function interactiveBoxesForStats(
   return boxes;
 }
 
+function touchActionPage(touch: ExecutionTouch): string | null {
+  const source = touch.elementMeta?.beforeUrl ?? touch.pageUrl;
+  return source ? normalizePage(source) : null;
+}
+
 function mergePageBoxes(base: ElementBox[], touched: ElementBox[]): ElementBox[] {
   const merged = new Map<string, ElementBox>();
   for (const entry of base) {
@@ -306,6 +316,7 @@ type RunNodeData = {
   touches: number;
   failed: number;
   active: boolean;
+  hovered: boolean;
   dim: boolean;
   running: boolean;
   activities: ActivityLabel[];
@@ -318,7 +329,7 @@ type RunFlowNode = Node<RunNodeData, "runPage">;
 function RunPageNode({ data }: NodeProps<RunFlowNode>) {
   return (
     <div
-      className={`run-flow-card${data.active ? " active" : ""}${data.dim ? " dimmed" : ""}${data.box ? " highlighted" : ""}${data.failed ? " failed" : ""}`}
+      className={`run-flow-card${data.active ? " active" : ""}${data.hovered ? " hovered" : ""}${data.dim ? " dimmed" : ""}${data.box ? " highlighted" : ""}${data.failed ? " failed" : ""}`}
       data-page={data.page}
       role="button"
       aria-label={`${pathLabel(data.page)}, ${plural(data.tests, "test")} reached it`}
@@ -613,6 +624,8 @@ export function RunMap({
   stats?: Record<string, unknown> | null;
   executionStatus?: string;
 }) {
+  const [hoverPage, setHoverPage] = useState<string | null>(null);
+  const hoverPageRef = useRef<string | null>(null);
   const groundingInfo = useMemo(() => {
     const entryByCase = new Map<string, string>();
     const interactiveByUrl = new Map<string, ElementBox[]>();
@@ -677,8 +690,9 @@ export function RunMap({
         if (!touch.pageUrl) continue;
         const page = normalizePage(touch.pageUrl);
         const metaBox = touch.elementMeta?.box;
-        if (metaBox && metaBox.width > 0 && metaBox.height > 0) {
-          const bucket = boxesByPage.get(page) ?? [];
+        const boxPage = touchActionPage(touch);
+        if (metaBox && boxPage && metaBox.width > 0 && metaBox.height > 0) {
+          const bucket = boxesByPage.get(boxPage) ?? [];
           const geometryKey = `${Math.round(metaBox.x)},${Math.round(metaBox.y)},${Math.round(metaBox.width)},${Math.round(metaBox.height)}`;
           const nextEntry: ElementBox = {
             box: metaBox,
@@ -691,7 +705,7 @@ export function RunMap({
           );
           if (existingIndex >= 0) bucket[existingIndex] = nextEntry;
           else bucket.push(nextEntry);
-          boxesByPage.set(page, bucket);
+          boxesByPage.set(boxPage, bucket);
         }
         if (!touch.screenshotPath) continue;
         thumbByPage.set(page, touch);
@@ -776,13 +790,28 @@ export function RunMap({
   const activePages = highlightCaseKey
     ? new Set(graph.casePaths.get(highlightCaseKey) ?? [])
     : null;
+  const hoverTests = hoverPage ? graph.tests.get(hoverPage) ?? null : null;
+  const hoverPages = hoverPage ? new Set<string>([hoverPage]) : null;
+  if (hoverPage && hoverPages) {
+    if (hoverTests && hoverTests.size) {
+      for (const page of graph.order) {
+        const pageTests = graph.tests.get(page);
+        if (!pageTests) continue;
+        for (const key of pageTests) {
+          if (hoverTests.has(key)) {
+            hoverPages.add(page);
+            break;
+          }
+        }
+      }
+    }
+  }
   const highlightTouch = useMemo(() => {
     if (!highlightElement) return null;
     for (const item of cases) {
       for (const touch of item.touches ?? []) {
         if (
-          touch.pageUrl &&
-          normalizePage(touch.pageUrl) === highlightElement.page &&
+          touchActionPage(touch) === highlightElement.page &&
           touchLabel(touch) === highlightElement.action
         ) {
           return touch;
@@ -939,13 +968,13 @@ export function RunMap({
 
   const nodeWidth = 240;
   const nodeHeight = 200;
-  const gapX = 82;
-  const gapY = 74;
-  const maxColumns = 4;
-  // Layered left-to-right layout (forward trace columns) similar to the
-  // reference run map: start pages left, dependent pages further right. Long
-  // chains wrap onto a second row block so the overview stays readable.
-  const positions = new Map<string, { x: number; y: number }>();
+  const gapX = 72;
+  const gapY = 38;
+  // Layered left-to-right layout (BFS depth columns), matching the reference
+  // run map: every depth level is one column and columns continue horizontally
+  // instead of wrapping into separate blocks. Within a column, nodes are
+  // ordered by predecessor barycenter to reduce edge crossings and centered
+  // vertically around the shared axis.
   const incoming = new Map<string, number>();
   const outgoing = new Map<string, string[]>();
   for (const page of graph.order) incoming.set(page, 0);
@@ -974,43 +1003,55 @@ export function RunMap({
     const current = depth.get(page) ?? 0;
     for (const next of outgoing.get(page) ?? []) {
       if (depth.has(next)) continue;
-      depth.set(next, Math.min(current + 1, 9));
+      depth.set(next, current + 1);
       queue.push(next);
     }
   }
   for (const page of graph.order) {
     if (!depth.has(page)) depth.set(page, 0);
   }
-  const depthCounts = new Map<number, number>();
+  const columns = new Map<number, string[]>();
   for (const page of graph.order) {
     const col = depth.get(page) ?? 0;
-    depthCounts.set(col, (depthCounts.get(col) ?? 0) + 1);
+    const bucket = columns.get(col) ?? [];
+    bucket.push(page);
+    columns.set(col, bucket);
   }
-  const blockHeights = new Map<number, number>();
-  const blockTops = new Map<number, number>();
-  const blockCount = Math.ceil((Math.max(0, ...depth.values()) + 1) / maxColumns);
-  let nextBlockTop = 0;
-  for (let block = 0; block < blockCount; block += 1) {
-    let maxRows = 1;
-    for (let col = 0; col < maxColumns; col += 1) {
-      maxRows = Math.max(maxRows, depthCounts.get(block * maxColumns + col) ?? 0);
+  const maxDepth = Math.max(0, ...depth.values());
+  const positions = new Map<string, { x: number; y: number }>();
+  const placedY = new Map<string, number>();
+  const predecessors = new Map<string, string[]>();
+  for (const key of graph.edges.keys()) {
+    const [from, to] = key.split("→");
+    if (!from || !to || from === to) continue;
+    const bucket = predecessors.get(to) ?? [];
+    bucket.push(from);
+    predecessors.set(to, bucket);
+  }
+  for (let col = 0; col <= maxDepth; col += 1) {
+    const pages = [...(columns.get(col) ?? [])];
+    if (col > 0 && pages.length > 1) {
+      const orderIndex = new Map(graph.order.map((page, index) => [page, index]));
+      pages.sort((a, b) => {
+        const avg = (page: string) => {
+          const preds = (predecessors.get(page) ?? []).filter((p) => placedY.has(p));
+          if (!preds.length) return Number.POSITIVE_INFINITY;
+          return preds.reduce((sum, p) => sum + (placedY.get(p) ?? 0), 0) / preds.length;
+        };
+        const ay = avg(a);
+        const by = avg(b);
+        if (ay !== by) return ay - by;
+        return (orderIndex.get(a) ?? 0) - (orderIndex.get(b) ?? 0);
+      });
     }
-    const height = maxRows * (nodeHeight + gapY) - gapY;
-    blockHeights.set(block, height);
-    blockTops.set(block, nextBlockTop);
-    nextBlockTop += height + gapY + 36;
-  }
-  const columnSlots = new Map<string, number>();
-  for (const page of graph.order) {
-    const pageDepth = depth.get(page) ?? 0;
-    const block = Math.floor(pageDepth / maxColumns);
-    const col = pageDepth % maxColumns;
-    const slotKey = `${block}:${col}`;
-    const row = columnSlots.get(slotKey) ?? 0;
-    columnSlots.set(slotKey, row + 1);
-    positions.set(page, {
-      x: col * (nodeWidth + gapX),
-      y: (blockTops.get(block) ?? 0) + row * (nodeHeight + gapY),
+    const total = pages.length;
+    pages.forEach((page, row) => {
+      const y = (row - (total - 1) / 2) * (nodeHeight + gapY);
+      placedY.set(page, y);
+      positions.set(page, {
+        x: col * (nodeWidth + gapX),
+        y,
+      });
     });
   }
 
@@ -1084,10 +1125,14 @@ export function RunMap({
           Boolean(activePages?.has(page)) ||
           highlightElement?.page === page ||
           focusPage === page ||
+          hoverPage === page ||
           (running && activePage === page),
+        hovered: hoverPage === page,
         dim: Boolean(
-          (activePages && !activePages.has(page)) ||
-            (focusPage && focusPage !== page),
+          hoverPages && !hoverPages.has(page)
+            ? true
+            : (activePages && !activePages.has(page)) ||
+                (focusPage && focusPage !== page),
         ),
         running: activities.length > 0,
         activities,
@@ -1097,6 +1142,9 @@ export function RunMap({
             ? highlightTouch?.elementMeta?.box ?? null
             : null,
       },
+      width: nodeWidth,
+      height: nodeHeight,
+      measured: { width: nodeWidth, height: nodeHeight },
       style: { width: nodeWidth },
       draggable: false,
     };
@@ -1115,7 +1163,18 @@ export function RunMap({
     const anyFailed = edgeStatuses.some((status) => status === "failed");
     const allPassed =
       edgeStatuses.length > 0 && edgeStatuses.every((status) => status === "passed");
-    const color = active
+    const edgeHovered = Boolean(
+      hoverPage &&
+        (from === hoverPage ||
+          to === hoverPage ||
+          (hoverTests &&
+            edgeStatuses.length > 0 &&
+            [...(graph.edgeCases.get(key) ?? [])].some((caseKey) =>
+              hoverTests.has(caseKey),
+            ))),
+    );
+    const highlighted = active || edgeHovered;
+    const color = highlighted
       ? "var(--blue)"
       : anyFailed
         ? "var(--red)"
@@ -1123,16 +1182,18 @@ export function RunMap({
           ? "var(--green)"
           : "var(--border-strong)";
     const dimmedByFocus = Boolean(focusPage) && !incident;
+    const dimmedByHover = Boolean(hoverPages) && !edgeHovered;
     return {
       id: key,
       source: from!,
       target: to!,
       type: "runCurved",
-      className: active ? "edge-active" : anyFailed ? "edge-failed" : "",
+      className: highlighted ? "edge-active" : anyFailed ? "edge-failed" : "",
       style: {
         stroke: color,
-        strokeWidth: active ? 2: 1.2,
-        opacity: dimmedByFocus || (activePages && !active) ? 0.14 : 1,
+        strokeWidth: highlighted ? 2 : 1.2,
+        opacity:
+          dimmedByHover || dimmedByFocus || (activePages && !active) ? 0.14 : 1,
       },
     };
   });
@@ -1142,6 +1203,21 @@ export function RunMap({
       className="run-map run-map-flow"
       data-camera-state={cameraState}
       data-testid="run-map"
+      onMouseOver={(event) => {
+        const target = event.target as HTMLElement | null;
+        const card = target?.closest?.(".run-flow-card") as HTMLElement | null;
+        const page = card?.dataset.page ?? null;
+        if (page !== hoverPageRef.current) {
+          hoverPageRef.current = page;
+          setHoverPage(page);
+        }
+      }}
+      onMouseLeave={() => {
+        if (hoverPageRef.current !== null) {
+          hoverPageRef.current = null;
+          setHoverPage(null);
+        }
+      }}
     >
       <ReactFlow
         nodes={nodes}
@@ -1747,8 +1823,11 @@ export function RunPageInspector({
       (touch) => touch.pageUrl && normalizePage(touch.pageUrl) === page,
     ),
   );
+  const touchedHere = cases.flatMap((item) =>
+    (item.touches ?? []).filter((touch) => touchActionPage(touch) === page),
+  );
   const actions = new Map<string, number>();
-  for (const touch of pageTouches) {
+  for (const touch of touchedHere) {
     const action = touchLabel(touch);
     actions.set(action, (actions.get(action) ?? 0) + 1);
   }
@@ -1774,7 +1853,14 @@ export function RunPageInspector({
       if (next) leadsTo.set(next, (leadsTo.get(next) ?? 0) + 1);
     }
   }
-  const shot = pageTouches.find((touch) => touch.screenshotPath) ?? null;
+  const shot =
+    pageTouches.find(
+      (touch) =>
+        touch.screenshotPath &&
+        (!touch.elementMeta?.afterUrl || normalizePage(touch.elementMeta.afterUrl) === page),
+    ) ??
+    pageTouches.find((touch) => touch.screenshotPath) ??
+    null;
   const stepShot =
     cases
       .flatMap((item) => item.steps ?? [])
@@ -1786,7 +1872,7 @@ export function RunPageInspector({
       ) ?? null;
   const pageBoxes = mergePageBoxes(
     interactiveBoxesForStats(stats, page, shot?.screenshotPath),
-    boxesFromTouches(pageTouches),
+    boxesFromTouches(touchedHere),
   );
   return (
     <aside className="run-tests-panel run-page-panel">
@@ -1925,8 +2011,7 @@ export function RunElementInspector({
   const matched = cases.flatMap((item) => {
     const touches = (item.touches ?? []).filter(
       (touch) =>
-        touch.pageUrl &&
-        normalizePage(touch.pageUrl) === page &&
+        touchActionPage(touch) === page &&
         touchLabel(touch) === action,
     );
     return touches.map((touch) => ({ item, touch }));

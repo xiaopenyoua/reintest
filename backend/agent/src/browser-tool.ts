@@ -51,7 +51,7 @@ async function revealExplorationPanel(sessionId: string): Promise<void> {
 
 function formatSnapshot(snapshot: PageSnapshot): string {
   const elements = snapshot.elements
-    .slice(0, 180)
+    .slice(0, 220)
     .map((element) => {
       const kind = element.role ?? element.tag + (element.type ? `[${element.type}]` : "");
       const label = element.text || element.id || element.name || element.href || "";

@@ -12,6 +12,7 @@ import { and, eq, notInArray, sql } from "drizzle-orm";
 import {
   agents,
   artifacts,
+  executionCaseGroundings,
   executionCaseResults,
   executionTouches,
   executions,
@@ -216,39 +217,62 @@ async function writeRuntimeGrounding(
   const pagesJson = JSON.stringify(event.pagesAppend ?? []);
   const actionsJson = JSON.stringify(event.actionsAppend ?? []);
   await db.execute(sql`
-    with cur as (
-      select coalesce(stats->'grounding'->${job.caseKey}, '{}'::jsonb) as g
-      from executions
-      where id = ${job.executionId}
-    ),
-    merged as (
-      select (
-        case when ${baseJson}::text is not null then ${baseJson}::jsonb else g end
+    insert into execution_case_groundings (
+      execution_id,
+      case_key,
+      case_result_id,
+      grounding,
+      updated_at
+    )
+    values (
+      ${job.executionId},
+      ${job.caseKey},
+      ${(job as { caseResultId?: string }).caseResultId ?? null},
+      (
+        case when ${baseJson}::text is not null then ${baseJson}::jsonb else '{}'::jsonb end
+        || ${patchJson}::jsonb
+        || jsonb_build_object(
+          'pages',
+          coalesce(case when ${baseJson}::text is not null then ${baseJson}::jsonb->'pages' end, '[]'::jsonb)
+            || ${pagesJson}::jsonb,
+          'actions',
+          coalesce(case when ${baseJson}::text is not null then ${baseJson}::jsonb->'actions' end, '[]'::jsonb)
+            || ${actionsJson}::jsonb
+        )
+      ),
+      now()
+    )
+    on conflict (execution_id, case_key) do update set
+      case_result_id = coalesce(
+        excluded.case_result_id,
+        execution_case_groundings.case_result_id
+      ),
+      grounding = (
+        case
+          when ${baseJson}::text is not null then ${baseJson}::jsonb
+          else execution_case_groundings.grounding
+        end
         || ${patchJson}::jsonb
         || jsonb_build_object(
           'pages',
           coalesce(
-            case when ${baseJson}::text is not null then ${baseJson}::jsonb->'pages' else g->'pages' end,
+            case
+              when ${baseJson}::text is not null then ${baseJson}::jsonb->'pages'
+              else execution_case_groundings.grounding->'pages'
+            end,
             '[]'::jsonb
           ) || ${pagesJson}::jsonb,
           'actions',
           coalesce(
-            case when ${baseJson}::text is not null then ${baseJson}::jsonb->'actions' else g->'actions' end,
+            case
+              when ${baseJson}::text is not null then ${baseJson}::jsonb->'actions'
+              else execution_case_groundings.grounding->'actions'
+            end,
             '[]'::jsonb
           ) || ${actionsJson}::jsonb
         )
-      ) as g
-      from cur
-    )
-    update executions e
-    set stats = jsonb_set(
-          coalesce(e.stats, '{}'::jsonb),
-          '{grounding}',
-          coalesce(e.stats->'grounding', '{}'::jsonb) || jsonb_build_object(${job.caseKey}::text, (select g from merged)),
-          true
-        ),
-        updated_at = now()
-    where e.id = ${job.executionId}
+      ),
+      updated_at = now()
   `);
 }
 
@@ -575,6 +599,12 @@ async function handleJob(
       ...buildMinimalHostEnv(process.env),
       PYTHONUNBUFFERED: "1",
       PAGE_LOCALE: process.env.PAGE_LOCALE || "zh-CN",
+      ...(process.env.RUNTIME_PROFILE
+        ? { RUNTIME_PROFILE: process.env.RUNTIME_PROFILE }
+        : {}),
+      ...(process.env.RUNTIME_DEBUG_AGENT
+        ? { RUNTIME_DEBUG_AGENT: process.env.RUNTIME_DEBUG_AGENT }
+        : {}),
       // Unique per case even when several cases start in the same second.
       TEST_TIMESTAMP: `${Date.now()}${job.caseResultId
         .replace(/\D/g, "")
@@ -591,6 +621,7 @@ async function handleJob(
       }
       if (runtimeAgentModel) childEnv.RUNTIME_AGENT_MODEL = runtimeAgentModel;
     }
+    const environmentStepsCount = job.steps?.length ?? 0;
     const child = spawn("python3", [runEngine], {
       env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
@@ -598,10 +629,18 @@ async function handleJob(
     child.stdin.write(payload);
     child.stdin.end();
 
+    const runtimeStepBudgetMs =
+      environmentStepsCount > 0
+        ? environmentStepsCount * 120_000 + 240_000
+        : 0;
+    const engineTimeoutMs = Math.max(
+      15 * 60 * 1000,
+      Math.min(30 * 60 * 1000, runtimeStepBudgetMs),
+    );
     const timeout = setTimeout(() => {
       console.error(`[runner] case ${job.caseKey} timed out, killing engine`);
       child.kill("SIGKILL");
-    }, 15 * 60 * 1000);
+    }, engineTimeoutMs);
 
     const stderrLines: string[] = [];
     createInterface({ input: child.stderr }).on("line", (line) => {
@@ -1057,8 +1096,26 @@ async function handleChain(job: ExecutionChainJob): Promise<void> {
 
 const executionConcurrency = Math.max(
   1,
-  Math.min(8, Number(process.env.EXECUTION_CONCURRENCY) || 3),
+  Math.min(16, Number(process.env.EXECUTION_CONCURRENCY) || 10),
 );
+// Stagger parallel chain launches slightly so upstream apps/web servers do
+// not receive a single synchronized TLS/API burst when many cases start.
+const startStaggerMs = Math.max(
+  0,
+  Number(process.env.RUNNER_START_STAGGER_MS ?? 1200) || 0,
+);
+let launchGate: Promise<void> = Promise.resolve();
+function reserveLaunchSlot(): Promise<void> {
+  const next = launchGate.then(
+    () =>
+      new Promise<void>((resolve) => {
+        if (startStaggerMs > 0) setTimeout(resolve, startStaggerMs);
+        else resolve();
+      }),
+  );
+  launchGate = next;
+  return next;
+}
 
 const workerOptions = {
   concurrency: executionConcurrency,
@@ -1079,6 +1136,7 @@ createWorker<ExecutionRunJob>(
 createWorker<ExecutionChainJob>(
   QUEUES.executionChain,
   async (job) => {
+    await reserveLaunchSlot();
     console.log(
       "[runner] chain",
       job.id,

@@ -48,7 +48,7 @@ export async function createReintestSession(
   // other quick specialist reviews run at most once per orchestrator session.
   const delegationCounts = new Map<string, number>();
   const delegationLimits: Record<string, number> = {
-    discovery: 3,
+    discovery: 4,
     "requirements-analyst": 1,
     "coverage-reviewer": 2,
     "data-designer": 1,

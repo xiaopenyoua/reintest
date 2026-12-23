@@ -2,7 +2,7 @@
  * Runtime exploration budget for specialist subagents (optimization #004/#15).
  *
  * Defaults (validated by the offline experiment):
- *   discovery: 480s timeout, 390s soft deadline, 150 exploration calls
+ *   discovery: 900s timeout, 810s soft deadline, 300 exploration calls
  *              (warn at ~66%), 30s wrap-up window after finalize deadline.
  *              Safe-write behavior verification (create/verify/cleanup) needs
  *              more room than a static page sweep.
@@ -129,7 +129,7 @@ export function resolveBudgetConfig(
         ? parseEnvInt(
             "AGENT_SPECIALIST_TIMEOUT_MS",
             env.AGENT_SPECIALIST_TIMEOUT_MS,
-            480_000,
+            900_000,
           )
         : isQuickSpecialist
           ? parseEnvInt(
@@ -176,7 +176,7 @@ export function resolveBudgetConfig(
     ? parseEnvInt(
         "AGENT_BUDGET_MAX_EXPLORATION_CALLS",
         env.AGENT_BUDGET_MAX_EXPLORATION_CALLS,
-        isDiscovery ? 150 : 90,
+        isDiscovery ? 300 : 90,
       )
     : isHealer
       ? parseEnvInt(

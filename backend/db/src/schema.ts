@@ -724,6 +724,28 @@ export const executionTouches = pgTable(
   (t) => [index("execution_touches_case_idx").on(t.caseResultId)],
 );
 
+export const executionCaseGroundings = pgTable(
+  "execution_case_groundings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    executionId: uuid("execution_id")
+      .notNull()
+      .references(() => executions.id, { onDelete: "cascade" }),
+    caseKey: text("case_key").notNull(),
+    caseResultId: uuid("case_result_id").references(() => executionCaseResults.id, {
+      onDelete: "cascade",
+    }),
+    grounding: jsonb("grounding").$type<Record<string, unknown>>().notNull().default({}),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("execution_case_groundings_exec_case_idx").on(
+      t.executionId,
+      t.caseKey,
+    ),
+  ],
+);
+
 export const artifacts = pgTable(
   "artifacts",
   {

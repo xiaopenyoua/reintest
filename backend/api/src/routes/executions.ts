@@ -9,6 +9,7 @@ import {
   agentSessions,
   artifacts,
   environments,
+  executionCaseGroundings,
   executionCaseResults,
   executionTouches,
   executions,
@@ -202,7 +203,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       .orderBy(asc(executionCaseResults.createdAt));
     const caseIds = cases.map((item) => item.id);
     const caseKeys = cases.map((item) => item.caseKey);
-    const [steps, touches, files, planCaseRows, environmentRow, heals] = await Promise.all([
+    const [steps, touches, files, planCaseRows, environmentRow, groundingRows, heals] = await Promise.all([
       caseIds.length
         ? db
             .select()
@@ -256,6 +257,13 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
             .where(eq(environments.id, found.execution.environmentId))
             .limit(1)
         : Promise.resolve([]),
+      db
+        .select({
+          caseKey: executionCaseGroundings.caseKey,
+          grounding: executionCaseGroundings.grounding,
+        })
+        .from(executionCaseGroundings)
+        .where(eq(executionCaseGroundings.executionId, executionId)),
       db
         .select({
           id: healRuns.id,
@@ -333,6 +341,21 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
+    const baseStats =
+      found.execution.stats && typeof found.execution.stats === "object"
+        ? (found.execution.stats as Record<string, unknown>)
+        : {};
+    const baseGrounding =
+      baseStats.grounding && typeof baseStats.grounding === "object"
+        ? (baseStats.grounding as Record<string, unknown>)
+        : {};
+    const groundingMap = Object.fromEntries(
+      groundingRows.map((row) => [row.caseKey, row.grounding]),
+    );
+    const mergedStats =
+      groundingRows.length > 0
+        ? { ...baseStats, grounding: { ...baseGrounding, ...groundingMap } }
+        : baseStats;
     return {
       execution: {
         id: found.execution.id,
@@ -341,7 +364,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         status: found.execution.status,
         expectedCount: found.execution.expectedCount,
         completedCount: found.execution.completedCount,
-        stats: found.execution.stats,
+        stats: mergedStats,
         runSource: found.execution.runSource,
         scheduleId: found.execution.scheduleId,
         createdAt: found.execution.createdAt.toISOString(),

@@ -125,14 +125,14 @@ export interface EvidenceBriefValidation {
 }
 
 export const BRIEF_LIMITS = {
-  briefChars: 48_000,
-  digestChars: 1_200,
+  briefChars: 64_000,
+  digestChars: 1_600,
   goalChars: 300,
   claimChars: 400,
-  maxFacts: 60,
+  maxFacts: 100,
   maxRefsPerFact: 3,
-  maxCoverage: 40,
-  maxBehaviors: 80,
+  maxCoverage: 50,
+  maxBehaviors: 100,
   behaviorClaimChars: 400,
   maxBehaviorRefs: 6,
   maxUnverified: 20,
@@ -247,6 +247,70 @@ export function briefStats(brief: Partial<EvidenceBrief>): EvidenceBriefStats {
     behaviorsPartial: behaviors.filter((b) => b?.status === "partial").length,
     behaviorsMissing: behaviors.filter((b) => b?.status === "missing").length,
   };
+}
+
+const CORE_BEHAVIOR_KINDS: BehaviorKind[] = [
+  "create",
+  "update",
+  "delete",
+  "state_transition",
+  "calculation",
+  "validation",
+  "search_filter",
+  "persistence",
+  "cross_entity",
+  "cleanup",
+];
+const SHALLOW_BEHAVIOR_KINDS = new Set<BehaviorKind>([
+  "read",
+  "create",
+  "search_filter",
+  "validation",
+  "persistence",
+]);
+
+/**
+ * Deterministic breadth hints derived from the recorded behavior matrix. These
+ * are advisory (an app may legitimately lack a behavior family), but they make
+ * obvious holes visible to orchestration so a focused discovery pass can probe
+ * them instead of guessing from coverage labels alone.
+ */
+export function behaviorGapSummary(brief: EvidenceBrief): {
+  missingKinds: BehaviorKind[];
+  shallowAreas: string[];
+  lifecycleAreas: string[];
+  coverageGaps: string[];
+} {
+  const behaviors = Array.isArray(brief.behaviors) ? brief.behaviors : [];
+  const observedKinds = new Set(
+    behaviors
+      .filter((b) => b && b.status !== "missing")
+      .map((b) => b.kind),
+  );
+  const missingKinds = CORE_BEHAVIOR_KINDS.filter((kind) => !observedKinds.has(kind));
+  const byArea = new Map<string, BehaviorKind[]>();
+  for (const b of behaviors) {
+    if (!b || !b.area) continue;
+    const list = byArea.get(b.area) ?? [];
+    list.push(b.kind);
+    byArea.set(b.area, list);
+  }
+  const shallowAreas = [...byArea.entries()]
+    .filter(([, kinds]) => kinds.length > 0 && kinds.every((kind) => SHALLOW_BEHAVIOR_KINDS.has(kind)))
+    .map(([area]) => area)
+    .slice(0, 6);
+  const lifecycleAreas = [...byArea.entries()]
+    .filter(([, kinds]) =>
+      kinds.some((kind) => kind === "create" || kind === "update") &&
+      !kinds.some((kind) => kind === "state_transition"),
+    )
+    .map(([area]) => area)
+    .slice(0, 6);
+  const coverageGaps = (Array.isArray(brief.coverage) ? brief.coverage : [])
+    .filter((item) => item && item.status !== "covered")
+    .map((item) => `${item.area}=${item.status}`)
+    .slice(0, 6);
+  return { missingKinds, shallowAreas, lifecycleAreas, coverageGaps };
 }
 
 export function validateEvidenceBrief(input: unknown): EvidenceBriefValidation {
@@ -614,22 +678,13 @@ export function renderBriefDigest(
     return true;
   };
 
+  // Structural lines (scope, coverage, behavior gaps, unverified probes) are
+  // what orchestration acts on, so reserve space for them before fact samples.
   push(
     `EvidenceBrief ${opts.briefId} v1 | facts=${stats.factCount} verified=${stats.verified} inferred=${stats.codeInferred} unverifiedItems=${brief.unverified.length}`,
   );
-  push(`Goal: ${clip(brief.goal, 180)}`);
-  push(
-    `Scope: in=[${clip(brief.scope.in.join("; "), 90)}] out=[${clip(brief.scope.out.join("; "), 70)}]`,
-  );
-
-  for (const f of verified.slice(0, 5)) {
-    if (!push(`- ${f.id} [${f.refs.slice(0, 1).map(refTag).join("")}] ${clip(f.claim, 138)}`)) break;
-  }
-  if (verified.length > 5) push(`- +${verified.length - 5} more verified facts in full brief`);
-  for (const f of inferred.slice(0, 2)) {
-    if (!push(`- ${f.id} [inferred ${f.refs.slice(0, 1).map(refTag).join("")}] ${clip(f.claim, 100)}`)) break;
-  }
-  push(`Coverage: ${clip(brief.coverage.map((c) => `${c.area}=${c.status}`).join(", "), 200)}`);
+  push(`Goal: ${clip(brief.goal, 160)}`);
+  push(`Coverage: ${clip(brief.coverage.map((c) => `${c.area}=${c.status}`).join(", "), 240)}`);
   const behaviors = Array.isArray(brief.behaviors) ? brief.behaviors : [];
   if (behaviors.length) {
     const bstats = {
@@ -638,25 +693,34 @@ export function renderBriefDigest(
       missing: behaviors.filter((b) => b.status === "missing").length,
     };
     push(
-      `Behaviors(${behaviors.length}): verified=${bstats.verified} partial=${bstats.partial} missing=${bstats.missing} — ${clip(
-        behaviors
-          .slice(0, 3)
-          .map((b) => `${b.id}:${b.area}/${b.kind}=${b.status}`)
-          .join("; "),
-        160,
-      )}`,
+      `Behaviors(${behaviors.length}): verified=${bstats.verified} partial=${bstats.partial} missing=${bstats.missing}`,
     );
+    const gaps = behaviorGapSummary(brief);
+    if (
+      gaps.missingKinds.length ||
+      gaps.shallowAreas.length ||
+      gaps.lifecycleAreas.length ||
+      gaps.coverageGaps.length
+    ) {
+      push(
+        `BehaviorGaps: kinds=${gaps.missingKinds.join(",") || "-"}; shallowAreas=${
+          gaps.shallowAreas.join(",") || "-"
+        }; lifecycleAreas=${gaps.lifecycleAreas.join(",") || "-"}; coverage=${
+          gaps.coverageGaps.join(",") || "-"
+        }`,
+      );
+    }
   }
   if (brief.unverified.length === 0) {
     push("Unverified: none");
   } else {
+    const probes = [...brief.unverified]
+      .sort((a, b) => Number(b.neededFrom === "planner_probe") - Number(a.neededFrom === "planner_probe"))
+      .slice(0, 3);
     push(
       `Unverified(${brief.unverified.length}): ${clip(
-        brief.unverified
-          .slice(0, 2)
-          .map((u) => `${u.id}:${clip(u.question, 58)}(${u.neededFrom})`)
-          .join("; "),
-        190,
+        probes.map((u) => `${u.id}:${clip(u.question, 70)}(${u.neededFrom})`).join("; "),
+        300,
       )}`,
     );
   }
@@ -681,6 +745,16 @@ export function renderBriefDigest(
         210,
       )}`,
     );
+  }
+  push(
+    `Scope: in=[${clip(brief.scope.in.join("; "), 90)}] out=[${clip(brief.scope.out.join("; "), 70)}]`,
+  );
+  for (const f of verified.slice(0, 5)) {
+    if (!push(`- ${f.id} [${f.refs.slice(0, 1).map(refTag).join("")}] ${clip(f.claim, 138)}`)) break;
+  }
+  if (verified.length > 5) push(`- +${verified.length - 5} more verified facts in full brief`);
+  for (const f of inferred.slice(0, 2)) {
+    if (!push(`- ${f.id} [inferred ${f.refs.slice(0, 1).map(refTag).join("")}] ${clip(f.claim, 100)}`)) break;
   }
   const result = `${lines.join("\n")}${tail}`;
   return result.length > max ? result.slice(0, max) : result;

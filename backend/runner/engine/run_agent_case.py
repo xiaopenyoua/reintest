@@ -1,3343 +1,1764 @@
-#!/usr/bin/env python3
-"""Reintest runtime browser agent.
+"""Reintest runtime browser agent powered by browser-use 1.0 (Agent framework).
 
-Executes one natural-language test case in a live Chromium session:
-observe -> decide -> act -> verify -> record.
-Reads one JSON job from stdin, emits NDJSON events to stdout.
-
-This engine is the execution source of truth for runtime mode. It never
-requires a pre-generated Playwright script and records action telemetry for
-the run page (screenshots, target boxes, page element inventories).
+Each natural-language step is executed by a Browser Use Agent running Python
+cells against raw CDP in a persistent REPL. Evidence (page screenshots, DOM
+element inventories, UI actions) is captured through a Browser Use workspace
+agent_helpers tracer plus an after-cell CDP hook and emitted as the existing
+runner NDJSON protocol (grounding, touches, steps, finish).
 """
+
+from __future__ import annotations
+
+import asyncio
 import base64
+import hashlib
+import io
 import json
+import logging
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import traceback
+import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from typing import Any
 
-from playwright.sync_api import sync_playwright
+# Keep NDJSON on the original stdout; redirect library/human output to stderr.
+_EVENT_FD = os.dup(1)
+os.dup2(2, 1)
+_event_stream = os.fdopen(_EVENT_FD, "w", encoding="utf-8", buffering=1)
+sys.stdout = sys.stderr
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "false")
+
+from browser_use import Agent, Browser, Tools  # noqa: E402
+from browser_use.domains import DomainRules  # noqa: E402
+from browser_use.llm import ChatOpenAI  # noqa: E402
+
+try:
+    from PIL import Image  # noqa: E402
+except Exception:  # pragma: no cover
+    Image = None
+
+for _logger_name in ("browser_use", "bubus", "browser_harness", "httpx2", "pydantic_ai"):
+    logging.getLogger(_logger_name).setLevel(logging.ERROR)
 
 LLM_BASE = os.environ.get("LLM_BASE_URL", "").rstrip("/")
 LLM_KEY = os.environ.get("LLM_API_KEY", "")
 LLM_MODEL = os.environ.get("RUNTIME_AGENT_MODEL") or os.environ.get("LLM_MODEL", "")
-VISION_ENABLED = os.environ.get("RUNTIME_AGENT_VISION", "0") != "0"
-AGENT_SOUL = ""
+REASONING = os.environ.get("RUNTIME_AGENT_REASONING_EFFORT", "none").strip()
+VIEWPORT = {"width": 1920, "height": 1080}
+_VIDEO_FRAMES: list[str] = []
 
 
-def emit(payload):
-    print(json.dumps(payload, ensure_ascii=False), flush=True)
-
-
-def log(message):
-    print("[runtime-agent] " + str(message), file=sys.stderr, flush=True)
-
-
-def llm(messages, max_tokens=1600, timeout=35):
-    if not LLM_BASE or not LLM_MODEL:
-        raise RuntimeError("LLM is not configured for runtime agent")
-    body = json.dumps(
-        {
-            "model": LLM_MODEL,
-            "messages": messages,
-            "temperature": 0,
-            "max_tokens": max_tokens,
-        }
-    ).encode("utf-8")
-    last = None
-    for attempt in range(4):
-        try:
-            req = urllib.request.Request(
-                LLM_BASE + "/chat/completions",
-                data=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer " + LLM_KEY,
-                },
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.load(resp)
-                message = data["choices"][0]["message"]
-                content = message.get("content")
-                if isinstance(content, list):
-                    content = "".join(
-                        part.get("text", "")
-                        for part in content
-                        if isinstance(part, dict)
-                    )
-                if not content:
-                    content = message.get("reasoning_content") or ""
-                if not isinstance(content, str) or not content.strip():
-                    raise RuntimeError("LLM returned empty content")
-                return content
-        except Exception as error:  # pragma: no cover - network path
-            last = error
-            time.sleep(0.8 + attempt * 0.7)
-    raise RuntimeError("LLM request failed: %s" % last)
-
-
-def parse_json(text):
-    if not isinstance(text, str):
-        raise ValueError("model reply is not text")
-    cleaned = text.strip()
-    if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", cleaned)
-        cleaned = re.sub(r"\s*```$", "", cleaned)
-    decoder = json.JSONDecoder()
-    for index, char in enumerate(cleaned):
-        if char != "{":
-            continue
-        try:
-            value, _ = decoder.raw_decode(cleaned[index:])
-            if isinstance(value, dict):
-                return value
-        except json.JSONDecodeError:
-            continue
-    raise ValueError("no JSON object in model reply")
-
-
-def image_content(path):
-    if not VISION_ENABLED or not path:
-        return None
+def emit(payload: dict[str, Any]) -> None:
     try:
-        data = base64.b64encode(Path(path).read_bytes()).decode("ascii")
-        return {
-            "type": "image_url",
-            "image_url": {"url": "data:image/jpeg;base64," + data},
-        }
+        _event_stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        _event_stream.flush()
     except Exception:
-        return None
+        pass
 
 
-def ask_json(system, text, image_path=None, max_tokens=1600):
-    last = None
-    for attempt in range(3):
-        suffix = "" if attempt == 0 else "\n只返回一个合法 JSON 对象，不要输出任何解释。"
-        content = [{"type": "text", "text": text}]
-        image = image_content(image_path) if attempt == 0 else None
-        if image:
-            content.append(image)
-        full_system = ((AGENT_SOUL + "\n\n" + system) if AGENT_SOUL else system) + suffix
-        messages = [
-            {"role": "system", "content": full_system},
-            {"role": "user", "content": content},
-        ]
-        try:
-            return parse_json(llm(messages, max_tokens=max_tokens))
-        except Exception as error:
-            last = error
-    raise RuntimeError("model JSON reply failed: %s" % last)
-
-
-def now_iso():
+def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
 
 
-# ---------------------------------------------------------------------------
-# Placeholder substitution / credential boundaries
-# ---------------------------------------------------------------------------
-
-def substitute_text(text, job):
-    """Resolve non-secret placeholders for prompts and actions.
-
-    Credentials are normalized to ${TEST_USERNAME}/${TEST_PASSWORD} tokens and
-    resolved only immediately before a Playwright fill call.
-    """
-    if not isinstance(text, str):
-        return text
-    base_url = str(job.get("baseUrl") or "").rstrip("/")
-    entry_url = str(job.get("entryUrl") or job.get("entry") or base_url)
-    variables = job.get("variables") or {}
-    timestamp = os.environ.get("TEST_TIMESTAMP") or str(int(time.time() * 1000))
-
-    def lookup(name):
-        upper = name.upper()
-        if name in variables and upper not in {"BASE_URL", "BASEURL", "TIMESTAMP", "TS", "NOW"}:
-            return str(variables[name])
-        if upper in ("BASE_URL", "BASEURL", "ENTRY_URL", "ENTRYURL"):
-            return entry_url
-        if re.search(r"(EMAIL|USERNAME|LOGIN|USER)$", upper):
-            return "${TEST_USERNAME}"
-        if re.search(r"(PASSWORD|PASSWD|PASS|PWD|SECRET)", upper):
-            return "${TEST_PASSWORD}"
-        if upper.endswith("URL"):
-            return base_url
-        if upper in ("TIMESTAMP", "TS", "NOW"):
-            return timestamp
-        return None
-
-    def replace(match):
-        name = match.group(1) or match.group(2)
-        value = lookup(name)
-        return value if value not in (None, "") else match.group(0)
-
-    resolved = re.sub(
-        r"\$\{([A-Za-z0-9_]+)\}|\$\(([A-Za-z0-9_]+)\)", replace, text
-    )
-    resolved = re.sub(
-        r"<\s*(?:时间戳|时间|timestamp|time)\s*>",
-        timestamp,
-        resolved,
-        flags=re.I,
-    )
-    return resolved
-
-
-def resolve_fill_text(text, job):
-    """Insert real credentials only at the Playwright boundary."""
-    if not isinstance(text, str):
-        return text
-    credentials = job.get("credentials") or {}
-    username = str(credentials.get("username") or "")
-    password = str(credentials.get("password") or "")
-    if re.search(r"\$\{(?:TEST_USERNAME|USERNAME|EMAIL|TEST_EMAIL)\}", text, re.I) and not username:
-        raise RuntimeError("需要测试账号用户名，但当前环境未配置测试账号")
-    if re.search(r"\$\{(?:TEST_PASSWORD|PASSWORD|PASSWD|PWD)\}", text, re.I) and not password:
-        raise RuntimeError("需要测试账号密码，但当前环境未配置测试账号")
-    resolved = re.sub(
-        r"\$\{(?:TEST_USERNAME|USERNAME|EMAIL|TEST_EMAIL)\}",
-        username,
-        text,
-        flags=re.I,
-    )
-    resolved = re.sub(
-        r"\$\{(?:TEST_PASSWORD|PASSWORD|PASSWD|PWD)\}",
-        password,
-        resolved,
-        flags=re.I,
-    )
-    remaining = re.search(r"\$\{[A-Za-z0-9_]+\}|\$\([A-Za-z0-9_]+\)", resolved)
-    if remaining:
-        raise RuntimeError("unresolved placeholder: %s" % remaining.group(0))
-    return resolved
-
-
-def safe_text(text, job):
-    value = str(text)
-    credentials = job.get("credentials") or {}
-    for key in ("password", "username"):
-        secret = credentials.get(key)
+def safe_text(value: Any, job: dict[str, Any], limit: int = 1500) -> str:
+    text = str(value or "")
+    for secret in (job.get("credentials") or {}).values():
         if secret:
-            value = value.replace(str(secret), "***")
+            text = text.replace(str(secret), "***")
+    for hidden in job.get("redactValues") or []:
+        if hidden:
+            text = text.replace(str(hidden), "***")
+    return text[:limit]
+
+
+def substitute_text(text: str, job: dict[str, Any]) -> str:
+    value = str(text or "")
+    timestamp = os.environ.get("TEST_TIMESTAMP") or time.strftime("%Y%m%d%H%M%S")
+    value = value.replace("<timestamp>", timestamp)
+    for key, item in (job.get("variables") or {}).items():
+        token = "${" + str(key) + "}"
+        if token in value:
+            value = value.replace(token, str(item))
     return value
 
 
-# ---------------------------------------------------------------------------
-# Page observation
-# ---------------------------------------------------------------------------
-
-OBSERVE_JS = r"""
-(action) => {
-  const tag = action && action.tag !== false;
-  const selector = [
-    'a', 'button', 'input', 'textarea', 'select', 'summary',
-    '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
-    '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
-    '[role="combobox"]', '[role="searchbox"]', '[role="spinbutton"]',
-    '[contenteditable="true"]', '[role="slider"]'
-  ].join(',');
-  let nodes;
-  if (tag) {
-    document.querySelectorAll('[data-rt-id]').forEach((el) => el.removeAttribute('data-rt-id'));
-    const isVisible = (el) => {
-      const rect = el.getBoundingClientRect();
-      const style = window.getComputedStyle(el);
-      if (rect.width <= 0 || rect.height <= 0) return false;
-      if (style.visibility === 'hidden' || style.display === 'none') return false;
-      if (el.getAttribute('aria-hidden') === 'true') return false;
-      return true;
-    };
-    const primary = Array.from(document.querySelectorAll(selector)).filter(isVisible);
-    const seen = new Set(primary);
-    const pointer = Array.from(document.querySelectorAll('div,span,li')).filter((el) => {
-      if (seen.has(el)) return false;
-      if (!isVisible(el)) return false;
-      if (el.closest(selector)) return false;
-      if (el.querySelector(selector)) return false;
-      const style = window.getComputedStyle(el);
-      if (style.cursor !== 'pointer') return false;
-      const text = String(el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-      if (!text || text.length > 300) return false;
-      const rect = el.getBoundingClientRect();
-      const inView = rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth;
-      if (!inView) return false;
-      return true;
-    }).slice(0, 70);
-    nodes = primary.concat(pointer);
-    nodes.forEach((el, index) => el.setAttribute('data-rt-id', String(index)));
-  } else {
-    nodes = Array.from(document.querySelectorAll('[data-rt-id]'));
-  }
-  const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-  const labelFor = (el) => {
-    const aria = clean(el.getAttribute('aria-label'));
-    if (aria) return aria;
-    const id = el.getAttribute('id');
-    if (id) {
-      try {
-        const lbl = document.querySelector('label[for="' + CSS.escape(id) + '"]');
-        if (lbl) return clean(lbl.innerText || lbl.textContent);
-      } catch (error) {}
-    }
-    const wrapper = el.closest('label');
-    if (wrapper) return clean(wrapper.innerText || wrapper.textContent);
-    try {
-      const labels = el.labels;
-      if (labels && labels.length) {
-        return clean(Array.from(labels).map((x) => x.innerText || x.textContent).join(' '));
-      }
-    } catch (error) {}
-    // Many React component libraries render <dt>Label</dt><dd><input/></dd>
-    // or label/control wrappers without associating them via for/id.
-    let cursor = el;
-    for (let depth = 0; depth < 4 && cursor; depth += 1) {
-      const previous = cursor.previousElementSibling;
-      if (previous && !previous.contains(el)) {
-        const text = clean(previous.innerText || previous.textContent || '');
-        if (text && text.length <= 80 && !text.includes('\n')) return text;
-      }
-      cursor = cursor.parentElement;
-    }
-    return '';
-  };
-  const roleFor = (el) => {
-    const explicit = clean(el.getAttribute('role'));
-    if (explicit) return explicit;
-    const tag = (el.tagName || '').toLowerCase();
-    if (tag === 'a') return 'link';
-    if (tag === 'button' || tag === 'summary') return 'button';
-    if (tag === 'textarea') return 'textbox';
-    if (tag === 'select') return 'combobox';
-    if (tag === 'input') {
-      const type = (el.getAttribute('type') || 'text').toLowerCase();
-      if (type === 'checkbox') return 'checkbox';
-      if (type === 'radio') return 'radio';
-      if (type === 'submit' || type === 'button' || type === 'reset') return 'button';
-      if (type === 'search') return 'searchbox';
-      if (type === 'number') return 'spinbutton';
-      if (type === 'range') return 'slider';
-      return 'textbox';
-    }
-    return tag;
-  };
-  const nameFor = (el, role, label) => {
-    const aria = clean(el.getAttribute('aria-label'));
-    if (aria) return aria;
-    const tag = (el.tagName || '').toLowerCase();
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-      if (type === 'submit' || type === 'button' || type === 'reset') {
-        return clean(el.getAttribute('value'));
-      }
-      if (type === 'password') {
-        return label || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('name')) || 'password';
-      }
-      return (
-        label ||
-        clean(el.getAttribute('placeholder')) ||
-        clean(el.getAttribute('title')) ||
-        clean(el.getAttribute('name')) ||
-        clean((el.parentElement && el.parentElement.innerText) || '').slice(0, 120) ||
-        ''
-      );
-    }
-    const labelledBy = clean(el.getAttribute('aria-labelledby'));
-    if (labelledBy) {
-      const parts = labelledBy.split(/\s+/).map((id) => {
-        const target = document.getElementById(id);
-        return target ? clean(target.innerText || target.textContent) : '';
-      }).filter(Boolean);
-      if (parts.length) return parts.join(' ');
-    }
-    return (
-      clean(el.innerText || '') ||
-      clean(el.getAttribute('title')) ||
-      clean(el.getAttribute('alt')) ||
-      clean(el.getAttribute('placeholder')) ||
-      clean((el.parentElement && el.parentElement.innerText) || '').slice(0, 120) ||
-      ''
-    );
-  };
-  const items = nodes.map((el) => {
-    const rect = el.getBoundingClientRect();
-    const tag = (el.tagName || '').toLowerCase();
-    const role = roleFor(el);
-    const label = labelFor(el);
-    const name = nameFor(el, role, label);
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    const rawIndex = el.getAttribute('data-rt-id');
-    const index = rawIndex != null ? parseInt(rawIndex, 10) : -1;
-    const optionNodes = tag === 'select' ? Array.from(el.options || []).slice(0, 40) : [];
-    let value = '';
-    try {
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-        value = type === 'password' ? '(hidden)' : clean(el.value || '').slice(0, 100);
-      }
-    } catch (error) {}
-    return {
-      i: index,
-      tag: tag,
-      role: role,
-      name: name.slice(0, 120),
-      label: label.slice(0, 120),
-      placeholder: clean(el.getAttribute('placeholder')).slice(0, 120),
-      testId: (el.getAttribute('data-testid') || el.getAttribute('data-test-id') || '').slice(0, 120),
-      dataTest: (el.getAttribute('data-test') || '').slice(0, 120),
-      type: type,
-      href: (el.getAttribute('href') || '').slice(0, 300),
-      elementId: (el.id || '').slice(0, 120),
-      nameAttr: (el.getAttribute('name') || '').slice(0, 120),
-      value: value,
-      options: optionNodes.map((opt) => ({
-        value: opt.value,
-        label: clean(opt.text || opt.label || opt.value).slice(0, 120),
-        selected: Boolean(opt.selected),
-      })),
-      disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
-      expanded: el.getAttribute('aria-expanded') === 'true' ? true : el.getAttribute('aria-expanded') === 'false' ? false : null,
-      ariaSelected: el.getAttribute('aria-selected') === 'true' ? true : el.getAttribute('aria-selected') === 'false' ? false : null,
-      checked: typeof el.checked === 'boolean'
-        ? el.checked
-        : el.getAttribute('aria-checked') === 'true'
-          ? true
-          : el.getAttribute('aria-checked') === 'false'
-            ? false
-            : null,
-      inViewport: rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth,
-      box: {
-        x: Math.round(rect.x),
-        y: Math.round(rect.y),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-      },
-    };
-  });
-  const headings = Array.from(document.querySelectorAll('h1,h2,h3'))
-    .map((el) => clean(el.innerText || el.textContent))
-    .filter(Boolean)
-    .slice(0, 40);
-  return {
-    url: location.href,
-    title: document.title,
-    text: (document.body ? document.body.innerText : '').slice(0, 6000),
-    headings: headings,
-    viewport: { width: window.innerWidth, height: window.innerHeight },
-    scrollY: window.scrollY,
-    elements: items.slice(0, 260),
-  };
-}
-"""
-
-
-INIT_ALERT_SCRIPT = r"""
-(() => {
-  try {
-    const KEY = '__rt_alerts';
-    const sel = '[role="alert"], [role="status"], [aria-live="assertive"], [aria-live="polite"], [class*="toast" i], [class*="Toast"], [class*="notification" i], [class*="Notification"]';
-    const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-    let timer = null;
-    const capture = () => {
-      const found = Array.from(document.querySelectorAll(sel))
-        .map((el) => clean(el.innerText || el.textContent))
-        .filter((text) => text && text.length >= 4 && text.length <= 400);
-      if (!found.length) return;
-      let list = [];
-      try { list = JSON.parse(sessionStorage.getItem(KEY) || '[]'); } catch (error) {}
-      if (!Array.isArray(list)) list = [];
-      let changed = false;
-      for (const text of found) {
-        if (!list.includes(text)) { list.push(text); changed = true; }
-      }
-      if (changed) {
-        if (list.length > 30) list = list.slice(-30);
-        try { sessionStorage.setItem(KEY, JSON.stringify(list)); } catch (error) {}
-      }
-    };
-    const schedule = () => {
-      if (timer) return;
-      timer = setTimeout(() => { timer = null; capture(); }, 60);
-    };
-    const start = () => {
-      capture();
-      const obs = new MutationObserver(schedule);
-      obs.observe(document.documentElement, {subtree: true, childList: true, characterData: true});
-    };
-    if (document.documentElement) start();
-    else document.addEventListener('DOMContentLoaded', start, {once: true});
-  } catch (error) {}
-})()
-"""
-
-ALERTS_JS = r"""
-() => {
-  const selector = '[role="alert"], [role="status"], [aria-live="assertive"], [aria-live="polite"], [class*="toast" i], [class*="Toast"], [class*="notification" i], [class*="Notification"]';
-  const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-  const stored = [];
-  try {
-    const raw = sessionStorage.getItem('__rt_alerts');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) stored.push(...parsed.map((x) => clean(x)));
-    }
-  } catch (error) {}
-  const live = Array.from(document.querySelectorAll(selector))
-    .map((el) => clean(el.innerText || el.textContent))
-    .filter((text) => text && text.length >= 4)
-    .slice(0, 8);
-  const out = [];
-  for (const text of stored.concat(live)) {
-    if (text && !out.includes(text)) out.push(text);
-  }
-  return out.slice(-30);
-}
-"""
-
-
-def quick_alerts(page):
+def save_b64_image(data: str | None, path: Path) -> str | None:
+    if not data:
+        return None
     try:
-        return [str(item) for item in (page.evaluate(ALERTS_JS) or []) if str(item).strip()]
+        raw = base64.b64decode(data.split(",", 1)[-1] if data.startswith("data:") else data)
+        if Image is not None:
+            image = Image.open(io.BytesIO(raw)).convert("RGB")
+            target = path.with_suffix(".jpg")
+            image.save(target, "JPEG", quality=72)
+            return str(target)
+        target = path.with_suffix(".jpg")
+        target.write_bytes(raw)
+        return str(target)
     except Exception:
-        return []
+        return None
 
 
-def settle_page(page, timeout=8.0, alerts=None):
-    """Wait for SPA content to settle without fixed sleeps as the only wait."""
-    deadline = time.time() + timeout
-    last_url = None
-    last_title = None
-    last_text = None
-    stable = 0
-    while time.time() < deadline:
-        if alerts is not None:
-            for alert_text in quick_alerts(page):
-                if alert_text not in alerts:
-                    alerts.append(alert_text)
-        try:
-            url = page.url
-            title = page.title()
-            text = page.evaluate("document.body ? document.body.innerText : ''")
-            spinner = page.evaluate(
-                """() => {
-                  const nodes = document.querySelectorAll(
-                    '[role="progressbar"], [aria-busy="true"], .animate-spin, ' +
-                    '[class*="animate-spin"], [class*="spinner"], [class*="Spinner"]'
-                  );
-                  for (const el of nodes) {
-                    const rect = el.getBoundingClientRect();
-                    const style = window.getComputedStyle(el);
-                    if (rect.width > 0 && rect.height > 0 &&
-                        style.visibility !== 'hidden' && style.display !== 'none' &&
-                        parseFloat(style.opacity || '1') > 0) {
-                      return true;
-                    }
-                  }
-                  return false;
-                }"""
-            )
-        except Exception:
-            page.wait_for_timeout(200)
-            continue
-        if url == last_url and title == last_title and text == last_text:
-            stable += 1
-        else:
-            stable = 0
-        last_url, last_title, last_text = url, title, text
-        lowered = str(text or "").lower()
-        text_lines = [line.strip().lower() for line in str(text or "").splitlines()]
-        loading = (
-            "loading" in lowered
-            or "加载中" in str(text or "")
-            or "正在加载" in str(text or "")
-            or "please wait" in lowered
-            or "processing" in text_lines
-            or "保存中" in str(text or "")
-            or bool(spinner)
+def build_slideshow_video(video_dir: Path, frames: list[str]) -> str | None:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    unique: list[str] = []
+    for frame in frames:
+        if frame and Path(frame).is_file() and (not unique or unique[-1] != frame):
+            unique.append(frame)
+    if not unique:
+        return None
+    try:
+        list_path = video_dir / "frames.txt"
+        per_frame = 1.2 if len(unique) <= 24 else max(0.5, 24.0 / len(unique))
+        lines: list[str] = []
+        for frame in unique:
+            lines.append("file '%s'" % frame.replace("'", "'\\''"))
+            lines.append("duration %.2f" % per_frame)
+        lines.append("file '%s'" % unique[-1].replace("'", "'\\''"))
+        list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        out_path = video_dir / "recording.webm"
+        proc = subprocess.run(
+            [
+                ffmpeg, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(list_path),
+                "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+                "-c:v", "libvpx", "-b:v", "600k", "-r", "6", str(out_path),
+            ],
+            capture_output=True,
+            timeout=120,
         )
-        if len(str(text or "").strip()) > 20 and stable >= 2 and not loading:
-            try:
-                page.wait_for_timeout(120)
-                again = page.evaluate(
-                    """() => {
-                      const nodes = document.querySelectorAll(
-                        '[role="progressbar"], [aria-busy="true"], .animate-spin, ' +
-                        '[class*="animate-spin"], [class*="spinner"], [class*="Spinner"]'
-                      );
-                      for (const el of nodes) {
-                        const rect = el.getBoundingClientRect();
-                        const style = window.getComputedStyle(el);
-                        if (rect.width > 0 && rect.height > 0 &&
-                            style.visibility !== 'hidden' && style.display !== 'none' &&
-                            parseFloat(style.opacity || '1') > 0) return true;
-                      }
-                      return false;
-                    }"""
-                )
-                if not again:
-                    return
-                stable = 0
-            except Exception:
-                return
-        try:
-            page.wait_for_load_state("domcontentloaded", timeout=1000)
-        except Exception:
-            pass
-        page.wait_for_timeout(220)
-
-
-def frame_offset(frame):
-    try:
-        if frame.parent_frame is None:
-            return 0.0, 0.0
-        element = frame.frame_element()
-        box = element.bounding_box()
-        if not box:
-            return 0.0, 0.0
-        px, py = frame_offset(frame.parent_frame)
-        return box.get("x", 0) + px, box.get("y", 0) + py
+        if proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0:
+            return str(out_path)
     except Exception:
-        return 0.0, 0.0
+        pass
+    return None
 
 
-def observe_page(page, output_dir, name, tag=True, save_screenshot=True):
-    transient_alerts = quick_alerts(page)
-    settle_page(page, alerts=transient_alerts)
-    frames = list(page.frames) or [page.main_frame]
-    all_elements = []
-    main_data = None
-    frame_texts = []
-    for fi, frame in enumerate(frames):
-        try:
-            data = frame.evaluate(OBSERVE_JS, {"tag": tag})
-        except Exception:
-            continue
-        if fi == 0 and isinstance(data, dict):
-            main_data = data
-        elif isinstance(data, dict) and data.get("text"):
-            frame_texts.append("FRAME %d (%s): %s" % (fi, frame.url, str(data.get("text"))[:1200]))
-        off_x, off_y = frame_offset(frame) if fi > 0 else (0.0, 0.0)
-        for el in (data.get("elements") or []) if isinstance(data, dict) else []:
-            local_index = el.get("i", 0)
-            if fi > 0:
-                box = el.get("box") or {}
-                el["box"] = {
-                    "x": round(float(box.get("x", 0)) + off_x, 1),
-                    "y": round(float(box.get("y", 0)) + off_y, 1),
-                    "width": box.get("width", 0),
-                    "height": box.get("height", 0),
-                }
-            el["_frameIndex"] = fi
-            el["_localIndex"] = local_index
-            el["_frameUrl"] = frame.url
-            el["i"] = len(all_elements)
-            all_elements.append(el)
-    if main_data is None:
-        side = next((f for f in frames if f == page.main_frame), None)
-        try:
-            main_data = side.evaluate(OBSERVE_JS, {"tag": tag}) if side else {}
-        except Exception:
-            main_data = {}
-        main_data["elements"] = []
-    else:
-        main_data["elements"] = all_elements
-    if frame_texts:
-        main_data["text"] = (str(main_data.get("text") or "")[:4000] + "\n" + "\n".join(frame_texts))[:6000]
-    data = main_data
-    data["alerts"] = []
-    for text in transient_alerts + quick_alerts(page):
-        if text not in data["alerts"]:
-            data["alerts"].append(text)
-    screenshot_path = None
-    if save_screenshot:
-        shot = output_dir / (name + ".jpg")
-        try:
-            page.screenshot(path=str(shot), type="jpeg", quality=72, full_page=False)
-            screenshot_path = str(shot)
-        except Exception:
-            try:
-                shot_png = output_dir / (name + ".png")
-                page.screenshot(path=str(shot_png), type="png", full_page=False)
-                screenshot_path = str(shot_png)
-            except Exception:
-                screenshot_path = None
-    data["screenshotPath"] = screenshot_path
-    data["at"] = now_iso()
-    return data
-
-
-def page_entry(snapshot):
-    return {
-        "url": str(snapshot.get("url") or ""),
-        "title": str(snapshot.get("title") or ""),
-        "status": None,
-        "screenshotPath": snapshot.get("screenshotPath"),
-        "error": snapshot.get("error"),
-        "at": snapshot.get("at") or now_iso(),
-        "elementCount": len(snapshot.get("elements") or []),
-        "elements": snapshot.get("elements") or [],
-        "viewport": snapshot.get("viewport") or {"width": 1920, "height": 1080},
+def simple_llm_json(system: str, prompt: str, max_tokens: int = 600) -> dict[str, Any] | None:
+    if not LLM_BASE or not LLM_MODEL:
+        return None
+    payload: dict[str, Any] = {
+        "model": LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0,
+        "max_tokens": max_tokens,
     }
-
-
-def observation_text(obs, element_limit=130):
-    elements = obs.get("elements") or []
-    in_view = [el for el in elements if el.get("inViewport")]
-    others = [el for el in elements if not el.get("inViewport")]
-    selected = in_view[: max(60, element_limit - 25)] + others[: max(0, element_limit - len(in_view[: max(60, element_limit - 25)]))]
-    selected = selected[:element_limit]
-    selected.sort(key=lambda el: ((el.get("box") or {}).get("y", 0), (el.get("box") or {}).get("x", 0)))
-    lines = [
-        "URL: " + str(obs.get("url") or ""),
-        "TITLE: " + str(obs.get("title") or ""),
-        "HEADINGS: " + " | ".join([str(h) for h in (obs.get("headings") or [])[:12]]),
-        "VISIBLE TEXT:",
-        str(obs.get("text") or "")[:3000],
-        "INTERACTIVE ELEMENTS (use elementIndex + exact role/name from this list):",
-    ]
-    for el in selected:
-        parts = [
-            "[%s]" % el.get("i"),
-            "role=%s" % el.get("role"),
-            "name=%r" % el.get("name"),
-            "tag=%s" % el.get("tag"),
-        ]
-        if el.get("label") and el.get("label") != el.get("name"):
-            parts.append("label=%r" % el.get("label"))
-        if el.get("placeholder"):
-            parts.append("placeholder=%r" % el.get("placeholder"))
-        if el.get("testId"):
-            parts.append("testid=%r" % el.get("testId"))
-        if el.get("dataTest"):
-            parts.append("data-test=%r" % el.get("dataTest"))
-        if el.get("href"):
-            parts.append("href=%r" % el.get("href"))
-        if el.get("elementId"):
-            parts.append("id=%r" % el.get("elementId"))
-        if el.get("type"):
-            parts.append("type=%s" % el.get("type"))
-        if el.get("value") and el.get("value") != "(hidden)":
-            parts.append("value=%r" % str(el.get("value"))[:120])
-        if el.get("options"):
-            opts = ", ".join([o.get("label") or o.get("value") or "" for o in el.get("options")[:12]])
-            parts.append("options=[%s]" % opts)
-        if el.get("disabled"):
-            parts.append("disabled=true")
-        if el.get("checked") is not None:
-            parts.append("checked=%s" % str(el.get("checked")).lower())
-        if el.get("expanded") is not None:
-            parts.append("expanded=%s" % str(el.get("expanded")).lower())
-        if el.get("ariaSelected") is True:
-            parts.append("selected=true")
-        if el.get("_frameIndex"):
-            parts.append("iframe=%d" % el.get("_frameIndex"))
-        if not el.get("inViewport"):
-            parts.append("offscreen")
-        lines.append(" ".join(parts))
-    if len(elements) > len(selected):
-        lines.append("... 还有 %d 个元素未在提示中展示（可用 scroll 查看）" % (len(elements) - len(selected)))
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------------------
-# Target resolution and action execution
-# ---------------------------------------------------------------------------
-
-ROLE_MAP = {
-    "a": "link",
-    "button": "button",
-    "input": "textbox",
-    "textarea": "textbox",
-    "select": "combobox",
-}
-
-
-def normalize_role(role):
-    text = str(role or "").strip().lower()
-    return ROLE_MAP.get(text, text)
-
-
-def css_attr_escape(value):
-    return str(value).replace("\\", "\\\\").replace('"', '\\"')
-
-
-def find_hint(obs, decision):
-    hint = {}
-    idx = decision.get("elementIndex")
-    elements = obs.get("elements") or []
-    if isinstance(idx, int) and 0 <= idx < len(elements):
-        # The runtime attributes index might not equal the element index when a
-        # partial observation was used, so match by i when available.
-        for el in elements:
-            if el.get("i") == idx or el.get("i") == decision.get("elementIndex"):
-                hint = dict(el)
-                break
-        if not hint:
-            hint = dict(elements[idx])
-    return hint
-
-
-def build_target(decision, hint):
-    target = decision.get("target") if isinstance(decision.get("target"), dict) else {}
-    out = {}
-    for key in ("role", "name", "label", "placeholder", "testId", "href", "css", "selector"):
-        if isinstance(target.get(key), str) and target.get(key).strip():
-            out[key] = target.get(key).strip()
-    if not out.get("role"):
-        out["role"] = target.get("role") or decision.get("elementRole") or hint.get("role") or ""
-    if not out.get("name"):
-        out["name"] = target.get("name") or decision.get("elementName") or hint.get("name") or ""
-    for key in ("label", "placeholder", "testId", "href", "elementId", "nameAttr"):
-        if not out.get(key) and hint.get(key):
-            mapped = "testId" if key == "testId" else key
-            out[mapped] = hint.get(key)
-    if not out.get("label") and hint.get("label"):
-        out["label"] = hint.get("label")
-    # extra fallback for anchor links
-    if hint.get("href") and not out.get("href"):
-        out["href"] = hint.get("href")
-    out["exact"] = bool(target.get("exact")) if isinstance(target.get("exact"), bool) else False
-    return out
-
-
-def candidate_locators(scope, target, decision, hint):
-    """Yield (locator, strategy) candidates in semantic priority order."""
-    role = normalize_role(target.get("role") or "")
-    name = str(target.get("name") or "")
-    exact = bool(target.get("exact")) or False
-    label = str(target.get("label") or "")
-    placeholder = str(target.get("placeholder") or "")
-    test_id = str(target.get("testId") or "")
-    href = str(target.get("href") or "")
-    css = str(target.get("css") or target.get("selector") or "")
-    element_id = str(target.get("elementId") or hint.get("elementId") or "")
-    name_attr = str(target.get("nameAttr") or hint.get("nameAttr") or "")
-
-    if test_id:
-        yield scope.get_by_test_id(test_id), "testid:%s" % test_id
-        esc = css_attr_escape(test_id)
-        yield scope.locator(
-            '[data-testid="%s"], [data-test-id="%s"], [data-test="%s"]' % (esc, esc, esc)
-        ), "data-test:%s" % test_id
-    if label:
-        yield scope.get_by_label(label, exact=exact), "label:%s" % label
-    if placeholder:
-        yield scope.get_by_placeholder(placeholder, exact=exact), "placeholder:%s" % placeholder
-    if role and name:
-        yield scope.get_by_role(role, name=name, exact=exact), "role:%s[%s]" % (role, name)
-    elif role:
-        yield scope.get_by_role(role), "role:%s" % role
-    if name and not (role and name):
-        yield scope.get_by_text(name, exact=exact), "text:%s" % name
-    if href:
-        yield scope.locator('a[href="%s"]' % css_attr_escape(href)), "href:%s" % href
-    if element_id:
-        yield scope.locator('[id="%s"]' % css_attr_escape(element_id)), "id:%s" % element_id
-    if name_attr:
-        yield scope.locator('[name="%s"]' % css_attr_escape(name_attr)), "name:%s" % name_attr
-    if css:
-        try:
-            yield scope.locator(css), "css:%s" % css[:120]
-        except Exception:
-            pass
-
-
-def choose_visible(locator, expected_box=None):
-    """Return (nth_index, box) for the best visible candidate."""
+    if REASONING and REASONING != "default":
+        payload["reasoning_effort"] = REASONING
     try:
-        count = locator.count()
+        request = urllib.request.Request(
+            LLM_BASE + "/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + LLM_KEY},
+        )
+        with urllib.request.urlopen(request, timeout=35) as response:
+            data = json.load(response)
+        content = data["choices"][0]["message"].get("content") or ""
+        match = re.search(r"\{.*\}", content, re.S)
+        if match:
+            return json.loads(match.group(0))
     except Exception:
         return None
-    if count <= 0:
-        return None
-    candidates = []
-    limit = min(count, 40)
-    for index in range(limit):
-        item = locator.nth(index)
-        try:
-            if not item.is_visible():
-                continue
-            box = item.bounding_box()
-            if not box:
-                continue
-            candidates.append((index, box))
-        except Exception:
-            continue
-    if not candidates:
-        return None
-    if len(candidates) == 1:
-        return candidates[0]
-    if expected_box:
-        try:
-            ex = float(expected_box.get("x", 0)) + float(expected_box.get("width", 0)) / 2
-            ey = float(expected_box.get("y", 0)) + float(expected_box.get("height", 0)) / 2
-            best = min(
-                candidates,
-                key=lambda pair: (
-                    (pair[1]["x"] + pair[1]["width"] / 2 - ex) ** 2
-                    + (pair[1]["y"] + pair[1]["height"] / 2 - ey) ** 2
-                ),
-            )
-            return best
-        except Exception:
-            pass
-    return candidates[0]
+    return None
 
 
-def resolve_locator(page, decision, obs):
-    hint = find_hint(obs, decision)
-    idx = decision.get("elementIndex")
-    target = build_target(decision, hint)
-    expected_box = hint.get("box") if isinstance(hint.get("box"), dict) else None
+def quoted_values(text: str) -> list[str]:
+    values: list[str] = []
+    for pattern in (r'["“]([^"”]{2,160})["”]', r"(?<![A-Za-z0-9_])'([^']{2,160})'(?![A-Za-z0-9_])"):
+        for match in re.finditer(pattern, str(text or "")):
+            value = match.group(1).strip()
+            if value and value not in values and not re.fullmatch(r"[\d\s.,:$€¥%/-]+", value):
+                values.append(value)
+    return values
 
-    frame = page.main_frame
-    frame_index = hint.get("_frameIndex") if isinstance(hint, dict) else None
-    if isinstance(frame_index, int) and 0 <= frame_index < len(page.frames):
-        frame = page.frames[frame_index]
-    local_index = hint.get("_localIndex") if isinstance(hint, dict) else idx
-    if local_index is None:
-        local_index = idx
-
-    # 1) Current observation index has a live data attribute.
-    if isinstance(local_index, int) and local_index >= 0:
-        try:
-            locator = frame.locator('[data-rt-id="%d"]' % local_index)
-            if locator.count() == 1:
-                return locator, "snapshot-index:%d" % local_index, 1, target, hint
-        except Exception:
-            pass
-
-    # 2) Semantic locators, with visibility and box-proximity disambiguation.
-    for candidate, strategy in candidate_locators(frame, target, decision, hint):
-        try:
-            picked = choose_visible(candidate, expected_box)
-        except Exception:
-            picked = None
-        if not picked:
-            continue
-        nth, box = picked
-        try:
-            count = candidate.count()
-        except Exception:
-            count = 1
-        loc = candidate.nth(nth) if count > 1 else candidate
-        if count > 1:
-            strategy = "%s#nth(%d)" % (strategy, nth)
-        return loc, strategy, count, target, hint
-
-    return None, None, 0, target, hint
-
-
-def locator_box(locator):
-    try:
-        box = locator.bounding_box()
-        if not box:
-            return None
-        return {
-            "x": round(box["x"], 1),
-            "y": round(box["y"], 1),
-            "width": round(box["width"], 1),
-            "height": round(box["height"], 1),
-        }
-    except Exception:
-        return None
-
-
-def locator_tag_name(locator):
-    try:
-        return str(locator.evaluate("el => (el.tagName || '').toLowerCase()"))
-    except Exception:
-        return ""
-
-
-def action_summary(action, target, hint, decision, job):
-    name = target.get("name") or hint.get("name") or ""
-    role = target.get("role") or hint.get("role") or ""
-    if action == "click":
-        return "点击 %s %s" % (role or "元素", name)
-    if action == "fill":
-        raw = str(decision.get("text") or "")
-        safe = raw
-        credentials = job.get("credentials") or {}
-        for key in ("username", "password"):
-            if credentials.get(key):
-                safe = safe.replace(str(credentials[key]), "***")
-        return "填写 %s %s = %s" % (role or "输入框", name, safe[:120])
-    if action == "select":
-        option = decision.get("option") or decision.get("text") or decision.get("value") or ""
-        return "选择 %s %s => %s" % (role or "下拉框", name, option)
-    if action == "press":
-        return "按键 %s" % (decision.get("key") or "Enter")
-    if action == "goto":
-        return "打开 %s" % (decision.get("url") or "")
-    if action == "back":
-        return "返回上一页"
-    if action == "scroll":
-        return "滚动页面"
-    if action == "reload":
-        return "刷新页面"
-    if action == "wait":
-        return "等待页面稳定"
-    return action
-
-
-def resolve_goto_url(raw_url, current_url, job):
-    value = str(raw_url or "").strip()
-    if not value:
-        return current_url
-    entry = str(job.get("entryUrl") or job.get("baseUrl") or "").strip()
-    if value.startswith("http://") or value.startswith("https://"):
-        return value
-    try:
-        if entry and value.startswith("/"):
-            parsed = urlparse(entry)
-            base_path = parsed.path.rstrip("/")
-            if base_path and (value == base_path or value.startswith(base_path + "/")):
-                return urljoin(entry, value)
-            # The entry path (/demo) may be a session launcher, while app
-            # routes (/clients) live at the origin root. Prefer current URL
-            # origin for app-relative paths.
-            return urljoin(parsed.scheme + "://" + parsed.netloc + "/", value.lstrip("/"))
-        return urljoin(current_url, value)
-    except Exception:
-        return value
-
-
-# ---------------------------------------------------------------------------
-# Agent prompts
-# ---------------------------------------------------------------------------
-
-ACTION_SYSTEM = """你是 Reintest 的运行时浏览器测试 Agent。你在真实 Chromium 页面中执行自然语言测试步骤。
-你必须一次只选择一个最合理的动作，并且只返回一个 JSON 对象：
-{"thought":"用中文简述你的判断", "action":"click|fill|select|press|scroll|goto|back|reload|wait|done", "elementIndex":数字或null, "target":{"role":"","name":"","label":"","placeholder":"","testId":"","href":"","css":"","exact":false}, "text":"填写内容", "option":"下拉选项", "key":"按键", "url":"地址", "value":"可选"}
-
-规则：
-1. 优先使用元素清单中的 elementIndex，同时把元素清单中真实的 role/name 复制到 target 里；如果点击后 SPA 重渲染导致 index 失效，运行时会用 target 的语义信息自动恢复。
-2. 只允许操作当前页面清单中真实出现的元素，禁止编造按钮、链接、标签或路由。
-3. 如果一个步骤需要多个动作（例如填写多个字段、先打开菜单再选择菜单项），就逐个动作完成；只有当前步骤的目标已经完全达成时才返回 done，不要多余点击。
-3.1 对于“点击某按钮/填写某字段/打开某菜单”这类动作型步骤：动作一旦成功执行，即使页面停留在原 URL、菜单仍打开或按钮可见，也应立即返回 done；不要重复点击同一个动作。只有动作执行失败或页面没有出现预期变化时才重试。
-3.2 如果页面出现成功提示（toast）、状态变为 Deleted/Paid/Approved、或保存后已跳转到详情页/列表页，说明动作已完成，立即 done。
-3.3 如果一个步骤包含多个子目标（例如“选择客户、填写金额并保存”），必须逐个完成全部子目标后才返回 done；看到表单已打开但字段尚未填写时不要提前 done。
-3.4 如果步骤要求填写/查看的字段当前不可见，先检查页面上是否有 Advanced Settings/更多设置 开关、折叠区域、向导中的 Continue/Next/Back/Review 按钮或相关标签页（Tab）；可以切换/继续/返回后再操作。不要因为字段暂时不可见而放弃步骤，也不要把它填到其他不相关的字段里。
-4. 遇到下拉框：通常先 click 打开，再 click option；如果元素是原生 select，也可以使用 action=select 并填 option。行项目或表单中的附加字段（如税率 Tax Rate、折扣 Discount、标签等）如果当前不可见，先在该行或区块附近寻找并点击 Add Tax / Add Discount / Add Item / Add ... 按钮展开控件，再操作目标字段。
-4.1 如果点击列表/筛选下拉中的 option 后下拉菜单没有关闭（尤其是多选筛选），先看该 option 是否已显示 selected=true 或 checked=true：已经选中时绝不要重复点击同一个 option；需要的选项都选好后点击 Apply/应用 按钮（或点击下拉外部关闭菜单），再继续下一步。对于需要从下拉建议中选择已有记录（客户、商品、税率、付款类型等）的 combobox/autocomplete 字段，必须使用 action=select 并把完整选项放进 option，不要只 fill 后按 Enter 就假设已选中；自由文本字段（Description/Notes/Item 等）才使用 fill。
-5. 如果页面正在加载或刚跳转还没稳定，返回 action=wait，不要猜测元素。
-6. 需要输入测试账号时，返回 "${TEST_USERNAME}" 或 "${TEST_PASSWORD}" 作为 text，运行时会安全替换，绝不能自己编造账号密码。
-7. 页面文案可能是中文或英文，按页面实际语言匹配；不要因为语言不同而拒绝执行语义相同的动作。
-8. 如果元素在屏幕外但清单中可见，可以直接 click（运行时会滚动到它），或者先 scroll。
-9. 如果当前步骤已经完成，必须立即返回 {"action":"done","thought":"..."}。
-9.1 需要刷新页面时使用 action=reload；无目标的按键（如 F5）可以 action=press 且 target 留空。浏览器原生 alert/confirm 对话框由运行时自动处理，并记录消息供断言使用。
-10. 如果站点通过入口 URL 自动登录（例如 /demo），不要用 goto 直接访问深层业务路由；优先点击页面上的可见导航链接/按钮。若发现当前被重定向到登录页，先回到入口 URL（由运行时自动重试）而不是反复填写没有配置的账号。
-11. 对于“返回列表/打开某个已看到链接/进入某页面”的准备动作，一旦 URL 或页面内容已经到达目标，立刻返回 done，不要继续 wait 或重复 goto。点击列表中的行/编号/链接后 URL 已变为该记录的详情、编辑或 guided 路由（例如 /invoices/<id>、/invoices/<id>/guided、/products/<id>/edit），说明“打开”已经完成，立刻 done，不要返回列表。
-11.1 如果点击 Approve、Delete、Archive、Convert 等操作后出现确认弹窗（例如 Are you sure? / Yes / Confirm / OK / Delete），必须先点击弹窗确认按钮完成提交，再返回 done；不要看到弹窗就认为动作完成。
-12. Filter/Search 输入框通常输入即生效；fill 后等待结果即可，不要反复按 Enter、重复填写同一内容或点击 Clear input，除非页面明确有 Apply 按钮。操作成功或输入框已显示目标内容后立即 done。
-13. 如果为了找到当前步骤要求的字段而切换了表单模式/开关（例如 Advanced Settings、更多设置、显示全部字段）并且之前步骤填写的数据被重置/丢失，必须先补回前面步骤已建立的关键数据（例如客户、行项目、金额、已选下拉项），再完成当前步骤；不要留下空表单只填写当前字段。
-14. 步骤要求对主列表做筛选/搜索/查看（例如 Active/Archived 生命周期筛选）时，如果当前位于某条记录的详情或编辑页（URL 形如 /clients/<id>、/invoices/<id>/edit 等），先通过侧边栏进入对应主列表页，再操作主列表上的筛选器；不要误用详情页内嵌标签页里的同名筛选控件。
-15. 在列表中定位、删除或编辑某个带唯一名称的记录时，优先使用列表顶部的 Filter/Search 输入框搜索该名称，等待列表过滤到目标行后再点击该行的 Actions 菜单；不要反复切换 Lifecycle/状态筛选或翻页来找唯一记录。除非当前步骤/断言明确要求查看 Archived、Deleted 等状态，否则不要选择 Lifecycle 的 Archived/Deleted 选项；如果当前 Lifecycle 不是 Active 导致找不到目标记录，打开 Lifecycle 菜单点击 Reset，选择 Active，并务必点击 Apply/应用（多选下拉只有点击 Apply 才会生效），然后重新输入 Filter 等待目标行出现。
-16. 填写/选择表单字段时必须严格匹配步骤描述的字段名称（label/name），例如 “Select the client” 只能操作标签为 Client 的 combobox，绝不能把它填进标签为 Tags 的 Search 输入框或其他无关的 Search 框。点击 Client 下拉后如需输入搜索文本，应填入该 Client combobox 自身的输入框或它展开的下拉中用于搜索的输入框（不能填到下方 Tags/Vendor 等区域的 Search）。
-17. 如果用例目标（GOAL）要求填写 Discount/折扣或完整发票编辑表单中的字段，而点击新建发票后进入的是分步引导向导（页面有 Continue/Back 步骤），并且页面上有 Advanced Settings/高级设置 开关，请在填写客户和行项目之前先打开该开关切换到完整编辑表单，再从头填写所需字段；不要等到向导中途找不到字段时才切换，否则已填数据会丢失。
-18. 在发票/报价的分步向导最后一步（Review and Send / Review）需要保存时，点击 Save Draft / Save 保存草稿；如果保存成功并出现提示或跳转到列表/详情页，立即返回 done，不要反复点击 Review and Send 或 Back。"""
-
-ASSERT_SYSTEM = """你是 Reintest 的断言判定 Agent。根据当前页面真实观察（URL、标题、可见文本、交互元素和截图）判断给定断言是否成立。
-只返回 JSON：{"passed": true 或 false, "reason": "用中文说明依据"}。
-必须严格基于页面实际可见内容判断，不能因为页面成功打开就判通过；如果期望的状态、文本、数量、状态或金额不存在，必须判 false。若页面语言不同但语义等价，可以接受。对于引号中要求逐字匹配的文本、金额、状态或拼写，必须逐字符核对；页面出现拼写错误（例如 apporved 与 approved 不一致）时也要判 false，并在 reason 中明确指出差异。判断列表/视图类断言时，必须核对当前列表的筛选/标签状态是否与断言一致（例如断言 Active clients 时，当前页面必须处于 Active 列表筛选；不能因为页面在 Archived 列表里看不到记录就判“不在活跃列表”）；视图状态不符合时判 false 并说明原因。判断发票/报价的 line item 内容时，如果断言要求某条 line item 的名称/描述为引号中的文本（例如 It has the line item "X" / line item description "X"），必须确认该文本出现在行项目的 Description/描述字段或详情行的描述列中，并且 unit cost 与 quantity 匹配；如果 Item/产品下拉框显示 X 但 Description/描述字段为空，应判 false 并在 reason 中指出描述字段为空。"""
 
 ANALYZE_SYSTEM = """你分析一次运行时浏览器测试失败。只返回 JSON：
 {"error":"发生了什么", "cause":"根因分析", "fix":"给修复者的具体建议", "classification":"product_defect|test_fragility|environment_issue|agent_error|unknown"}。
 用简体中文，每项不超过 400 字。"""
 
+ACTION_EXTEND = """你正在执行一条端到端 Web 测试步骤。只完成当前这一步，完成或无法完成时都必须调用 finish(result='中文说明', success=true/false) 交付。
+规则：
+1. 只操作当前页面上真实可见的元素，不要执行后续步骤，不要编造不存在的按钮/路由。
+1.1 禁止无效循环：如果连续两次只读查询（页面文本/元素列表/DOM）得到相同结果，说明页面已稳定，必须立即基于当前结果执行真实交互或调用 finish 交付，禁止再次重复相同的只读查询或相同分析。
+1.2 完成即交付：一旦页面出现步骤要求的成功提示、目标详情页或目标数据（例如保存成功跳转详情、筛选结果已显示目标行），立即调用 finish(result=中文说明, success=true)，不要在本步骤末尾额外返回列表/筛选/刷新/切换筛选去二次验证，除非当前步骤明确要求这些操作。
+2. 优先使用页面辅助树或 js() 只读获取真实元素坐标，然后用 click_at_xy / type_text / fill_input / press_key / scroll 执行真实交互；不要用 js() 直接改 DOM 或执行 element.click()/派发点击事件，以便记录动作证据。
+3. 可搜索下拉/autocomplete：如果目标选项未出现，先在该字段输入搜索词并等待选项加载，再点击精确匹配的选项，不要点错不相关选项。
+3.1 在可搜索下拉/自动完成字段输入后，如果出现选项列表，必须点击与目标文本精确匹配的选项，并确认选中后页面自动填充的字段/价格/描述已经写入；绝不能在选项弹出但未选择时结束步骤或点击保存。
+3.2 新增行/子表单（点击 Add Item/添加 等按钮后）：在新出现的行内根据列标题/相邻标签定位各输入框并逐一填写，每次填写后读取 input.value 并检查行合计是否更新；若输入框未获得可见标签，使用表格列头或所在列位置判断字段；确认行数据已写入后再完成当前步骤。
+4. 列表清理/删除/恢复：使用页面 Filter/Search 过滤到目标记录行，点击该行的 Actions 菜单执行对应操作并确认弹窗；不要操作其他行。
+5. 表单字段按标签/列名严格匹配，填写后确认值正确；点击后若出现确认弹窗需确认。页面正在加载（spinner/空容器）时先等待内容出现，不要反复刷新或猜测 URL。
+5.1 列表 Filter/Search 输入框通常输入即生效：如果已有内容先清空（全选删除/Backspace）再输入目标文本，等待少量时间看过滤结果；不要反复按 Enter、重复填写相同内容或反复点击 Clear，输入框已显示目标内容且列表过滤后可继续下一步。
+5.2 分步向导/多步骤表单：按页面按钮（Continue/Next/Back/Review and Send 等）逐步完成；按钮在屏幕外时先滚动到可见再点击；按钮 disabled 时检查当前步骤的必填字段是否已填；在最终审核/保存页点击 Save Draft/Save/Save and Send 等保存按钮，出现成功提示或跳转到详情/列表后完成步骤。
+5.3 复杂表单页面如果有 Advanced Settings / 高级设置 / 全部字段 开关，或当前是分步向导但缺少当前步骤需要的字段（如行项目、税率、折扣、备注），优先在开始填写前先打开开关切换到完整表单再填写，避免在向导中反复 Back/Continue；已经填好关键数据后不要随意切换设置开关/向导模式，以免表单重置；如果确实切换后数据丢失，必须重新补齐所有关键字段再继续。
+5.4 步骤要求刷新页面时直接执行 cdp('Page.reload') 或 js('location.reload()') 并等待页面重新加载完成；不要重新导航到猜测 URL。
+5.5 表单中的下拉选择需打开选项并点击精确文本，开关/复选框按步骤要求切换并确认状态（aria-checked/checked/视觉状态）符合预期；保存前核对所有必需字段/金额已正确显示。
+5.6 打开新页面或点击跳转后，如果页面元素为空或仍在加载，先调用一次 wait_for_load()/wait_for_element(...) 或等待 1-2 秒后再读取 DOM；wait_for_load 最多调用一次，即使返回超时，只要页面已出现可见表单/按钮等真实元素就立即继续操作，禁止反复调用 wait_for_load 或反复刷新；如果连续等待后页面仍空白，可刷新一次再操作。
+5.7 如果表单输入框缺少可访问 label，不要放弃：结合 placeholder、name/id、aria-label、相邻可见字段文本、表格列头、所在区块或“表单中第一个空白文本输入框”等上下文定位字段并填写；填写后读取 input.value 确认值已写入。
+5.8 原生 <select> 下拉不要靠坐标点击选项弹窗：通过 JS 将 select.value 设为匹配 option 的 value 并派发冒泡的 input/change 事件，然后读取 select 的显示文本确认；自定义下拉则点击控件后读取 option 文本并点击精确匹配项。开关/复选框点击后读取 aria-checked/checked 确认状态已按步骤要求改变，未变化时可点击其可见 label 或相邻文本再确认。
+5.9 严格只填写步骤提到的字段，未提到的字段保持为空：字段必须按名称严格匹配，不要把值填进相邻字段；例如步骤只要求填写行项目 Item/名称时，只填写 Item 并继续后续字段，不要改成或额外填写 Description/描述/备注文本域（只有步骤明确提到 Description/描述/备注时才填写）。
+5.10 行项目 Item/名称输入框通常接受自由文本：输入后先等待并查看下拉选项，如果有精确匹配项必须点击该选项；如果等待后确实没有匹配项且字段允许自由文本，可保留已输入文本（必要时按 Enter/Tab 确认自由值）并继续填写数量/单价/保存，不要为了生成下拉选项而进入 New Product 等新增产品/实体弹窗（除非步骤明确要求创建该实体）。
+5.11 行项目填写 Item、Unit Cost、Quantity 后，确认 Line Total/Subtotal/Total 已按预期更新；如果金额仍为 0，点击输入框外空白或按 Tab 触发失焦计算，或重新打开 Item 下拉选择精确匹配项，确认行合计更新后再继续保存；不要反复读取同一页面状态。
+5.13 付款/收款表单同时存在“额外/总收款金额（Amount received / Overpayment）”字段与发票行内“已收（Received）”输入框时，如果步骤要求把某张具体发票的已收金额设为指定数值，应填写该发票行内的 Received/已收输入框并保持行勾选，不要填写上方的额外金额字段；填写后确认该行金额与 Total 已更新。
+5.14 表单所有要求的字段、下拉、开关都设置完成后，立即点击 Save/提交按钮；不要为了确认而反复读取 DOM、开关的父元素或页面文本。若一次读取已经显示字段值、选中项和开关状态符合步骤要求，下一步直接点击保存并等待成功提示/页面跳转后 finish(success=true)。
+5.12 自定义下拉（react-select / headlessui combobox 等）选择选项：优先直接调用通用辅助函数 choose_option('字段标签', '选项文本')（它内部用真实鼠标点击控件、点击匹配 option 或输入过滤后回车，并记录动作证据），无需先反复读取 HTML。若手动操作：先确保控件在视口内；点击控件打开选项列表后读取 option 真实位置并点击与目标文本精确匹配的选项；选项在视口下方时在已聚焦输入框 type_text(目标文本) 过滤后按 Enter。选择后必须读取控件显示文本确认已生效，再继续下一个字段/保存；不要只读取 DOM 后跳过操作或直接保存。若下拉选项较多、目标选项在视口下方（y 超出 1080）或无法看到，可在已聚焦的 combobox 输入框 type_text(选项文本) 过滤后按 Enter，或先滚动页面/选项列表再点击选项。若多次尝试仍无法展开/选择自定义下拉，可直接调用通用辅助函数 choose_option('字段标签', '选项文本')（内部用真实鼠标点击并记录证据，必要时自动输入过滤并回车），然后读取页面确认选中值。
+6. 多选筛选（如 Lifecycle：Active/Archived）如果步骤要求只看某个状态，必须先 Reset 或取消其他状态，只保留目标状态后点击 Apply，确认筛选文本只显示目标状态。
+6.1 请尽量在同一个 Python cell 中批量完成“读取页面→执行动作→确认结果”，减少仅做页面探查的单独轮次；不要用多个 cell 重复打印同一页面文本/元素列表；每次读取后直接执行下一步动作。但要保证每次真实动作发生在正确页面状态上。
+6.2 如果步骤要求操作主列表的筛选/搜索/菜单，而当前位于某条记录的详情或编辑页（URL 形如 /clients/<id>、/invoices/<id>/edit 等），请先点击侧边栏进入对应主列表页，再操作主列表上的筛选控件；不要误用详情页内嵌子列表的筛选器。
+7. 如果页面出现暂时性网络/服务器错误提示（例如 Server not reachable / An error occurred / 网络错误 / 连接失败），或者打开页面后只剩标题、正文为空/仅空白（SPA 尚未渲染或服务临时异常），等待 3-5 秒后刷新或重新打开当前/入口地址，最多重试 3 次，直到页面出现真实内容后继续该步骤；不要在一次等待后就判定失败。
+8. 如果步骤要求某个动作完成，必须在真实页面执行并确认结果出现后再 finish(success=true)。无法完成时 finish(success=false, text=原因)，不要伪造成功。
+8.1 动作步骤只判断当前动作是否完成并达到预期页面状态；不要因为成功提示文案拼写、金额/断言不一致等属于后续断言的问题而把动作步骤标为失败（这些由断言步骤判定）；动作已成功完成时返回 success=true，除非操作本身无法执行。
+8.2 如果入口 URL 显示登录/跳转中间页但当前步骤并未要求登录（例如演示环境自动登录尚未完成），不要猜测或输入任意账号密码；等待 3-5 秒或重新打开入口 URL（最多 3 次），等待页面自动进入应用后再继续。
+9. 清理/删除步骤：对每个目标记录执行一次 Actions → Delete → 确认弹窗；看到成功提示或目标从当前 Active 列表消失即视为已删除，不要为了确认而进入 Deleted/Purge、恢复记录或反复切换 Lifecycle 筛选；如果目标已不在 Active 列表中，直接视为已删除并处理下一个目标；所有目标的删除都完成后立即 finish(success=true)，不要执行步骤未要求的额外清理或验证。"""
 
-def build_action_prompt(job, step, step_index, obs, history, failures):
-    lines = [
-        "CASE: %s" % (job.get("caseTitle") or job.get("caseKey") or ""),
-        "GOAL: %s" % (substitute_text(job.get("caseGoal") or "", job)),
-        "CURRENT STEP %d (%s): %s"
-        % (
-            step_index + 1,
-            step.get("type") or "action",
-            substitute_text(step.get("description") or "", job),
-        ),
-        "ENTRY URL: %s" % (job.get("entryUrl") or job.get("baseUrl") or ""),
-        "RECENT ACTIONS:",
-    ]
-    for item in history[-12:]:
-        lines.append("- " + item)
-    if failures:
-        lines.append("RECENT FAILURES:")
-        for item in failures[-4:]:
-            lines.append("- " + item)
-    lines.append("")
-    lines.append(observation_text(obs))
-    return "\n".join(lines)
+ASSERT_EXTEND = """你正在核验一条端到端 Web 测试断言。先只读检查当前真实页面；如果断言依赖的操作结果（如 Restore / Delete / Approve / Convert / Mark Paid / 切换列表 Lifecycle 筛选）尚未执行且页面存在可见入口，请先完成最少的必要操作（打开正确记录行 Actions 菜单并执行对应操作、确认弹窗、必要时用 Filter/Search 过滤或切换筛选），再判定。
+必须调用 finish(result='中文依据', success=true/false) 交付：success=true 表示断言成立，false 表示不成立。
+严格基于页面实际可见内容：
+- 引号中的文案/金额/拼写必须逐字核对，页面拼写错误判 false；
+- 断言要求 line item "X" 时，必须确认 X 出现在行项目 Description/描述字段或详情描述列中；仅 Item/产品字段显示 X 而 Description 为空判 false；
+- 列表/状态断言必须核对当前筛选/生命周期/状态是否与断言一致；成功提示类断言若运行期捕获到通知也要核对；
+- 核对列表/记录是否列出时若当前在详情页，先点击侧边栏进入对应主列表页（必要时切换筛选为断言要求的列表状态）再判定；
+- 如果页面显示暂时性服务器/网络错误提示（Server not reachable / An error occurred / 连接失败），先等待几秒/刷新或重试读取，再判定；
+- 不要修改无关数据，不要伪造提示，无把握时不要判 true。"""
 
 
-def run_assertion(page, step, step_index, job, output_dir, state):
-    description = substitute_text(step.get("description") or "", job)
-    obs = observe_page(page, output_dir, "step-%d-assert" % (step_index + 1), tag=True)
-    recent_alerts = list(state.get("alerts") or [])
-    for alert_text in obs.get("alerts") or []:
-        if alert_text not in recent_alerts:
-            recent_alerts.append(alert_text)
-    prompt = "\n".join(
-        [
-            "CASE: %s" % (job.get("caseTitle") or job.get("caseKey") or ""),
-            "GOAL: %s" % substitute_text(job.get("caseGoal") or "", job),
-            "ASSERTION: %s" % description,
-            "RECENT NOTIFICATIONS / TOASTS (captured during this run; they may have disappeared from the current DOM):",
-            "\n".join("- " + item for item in recent_alerts[-12:]) or "(none)",
-            "",
-            observation_text(obs, element_limit=100),
-        ]
-    )
+# JavaScript injected into the REPL worker to trace UI helper actions.
+AGENT_HELPERS_TEMPLATE = r'''
+import json, os, time
+from browser_harness import helpers as _H
+
+_TRACE = os.environ.get("REINTEST_BU_TRACE") or r"__TRACE_PATH__"
+_SUPPRESS = [0]
+try:
+    import hashlib as _hashlib
+    _REDACT = set(x for x in (os.environ.get("REINTEST_REDACT_HASHES") or "").split(",") if x)
+except Exception:
+    _REDACT = set()
+
+def _safe_text(text):
     try:
-        reply = ask_json(ASSERT_SYSTEM, prompt, image_path=obs.get("screenshotPath"), max_tokens=800)
-        passed = reply.get("passed") is True
-        reason = str(reply.get("reason") or "")
-    except Exception as error:
-        passed = False
-        reason = "断言判定失败：%s" % error
-    return passed, reason, obs
-
-
-def _find_visible_option(page, option):
-    for candidate in (
-        page.get_by_role("option", name=re.compile(re.escape(option), re.I)),
-        page.get_by_text(option, exact=False),
-    ):
-        try:
-            if candidate.count() > 0:
-                picked = choose_visible(candidate)
-                if picked:
-                    return candidate, picked
-        except Exception:
-            continue
-    return None
-
-
-def pick_option(page, locator, option):
-    """Open a native/custom combobox and click the matching visible option."""
-    option = str(option or "").strip()
-    if not option:
-        return False
-
-    def wait_find(seconds):
-        end = time.time() + seconds
-        while time.time() < end:
-            match = _find_visible_option(page, option)
-            if match is not None:
-                return match
-            page.wait_for_timeout(250)
-        return _find_visible_option(page, option)
-
-    tag = ""
-    try:
-        tag = locator_tag_name(locator)
-    except Exception:
-        pass
-
-    # For searchable/autocomplete comboboxes, type the target value first. This
-    # avoids toggling an already-open dropdown closed and lets async option
-    # providers filter down to the matching record.
-    if tag in ("input", "textarea"):
-        try:
-            locator.click(timeout=4000)
-        except Exception:
-            pass
-        try:
-            locator.fill(option, timeout=4000)
-        except Exception:
-            pass
-        page.wait_for_timeout(350)
-        try:
-            page.wait_for_load_state("networkidle", timeout=1800)
-        except Exception:
-            pass
-        settle_page(page, 1.2)
-        found = wait_find(4.0)
-        if found is not None:
-            option_locator, picked = found
-            try:
-                option_locator.nth(picked[0]).click(timeout=8000)
-                return True
-            except Exception:
-                pass
-        # Some custom selects only open after focus/click; try opening once
-        # more after the search value is present.
-        try:
-            locator.click(timeout=4000)
-        except Exception:
-            pass
-        settle_page(page, 0.8)
-        found = wait_find(2.5)
-        if found is not None:
-            option_locator, picked = found
-            try:
-                option_locator.nth(picked[0]).click(timeout=8000)
-                return True
-            except Exception:
-                pass
-
-    if tag not in ("input", "textarea"):
-        found = wait_find(0.3)
-        if found is not None:
-            option_locator, picked = found
-            try:
-                option_locator.nth(picked[0]).click(timeout=8000)
-                return True
-            except Exception:
-                pass
-        try:
-            locator.click(timeout=5000)
-        except Exception:
-            pass
-        settle_page(page, 1.0)
-        found = wait_find(2.5)
-        if found is not None:
-            option_locator, picked = found
-            try:
-                option_locator.nth(picked[0]).click(timeout=8000)
-                return True
-            except Exception:
-                pass
-
-    # Headless UI/react-select arrow button sits next to the input.
-    for xpath in (
-        "xpath=ancestor::div[1]//button",
-        "xpath=following::button[1]",
-    ):
-        try:
-            button = locator.locator(xpath).last
-            if button.count() > 0:
-                button.click(timeout=4000)
-                settle_page(page, 0.8)
-                found = wait_find(2.5)
-                if found is not None:
-                    option_locator, picked = found
-                    option_locator.nth(picked[0]).click(timeout=8000)
-                    return True
-        except Exception:
-            continue
-    return False
-
-
-# ---------------------------------------------------------------------------
-# Deterministic list helpers (generic web-app patterns: Filter/Search +
-# row Actions + Delete + Lifecycle/状态 filter + Apply/Reset). These handle
-# cleanup and list-state verification without depending on a specific site.
-# ---------------------------------------------------------------------------
-
-def quoted_strings(text):
-    values = []
-    raw = str(text or "")
-    for pattern in (
-        r'["“]([^"”]{2,160})["”]',
-        r"(?<![A-Za-z0-9_])'([^']{2,160})'(?![A-Za-z0-9_])",
-    ):
-        for match in re.finditer(pattern, raw):
-            value = match.group(1).strip()
-            if value and value not in values:
-                values.append(value)
-    return values
-
-
-def extract_target_names(text):
-    values = []
-    for value in quoted_strings(text):
-        if re.search(
-            r"^(?:success|successfully|created|deleted|updated|approved|converted|saved)\b",
-            value,
-            re.I,
-        ):
-            continue
-        if re.search(r"successfully (?:created|deleted|updated|approved|restored|converted)", value, re.I):
-            continue
-        values.append(value)
-    return values
-
-
-def _visibility_pick(candidate):
-    try:
-        if candidate.count() <= 0:
-            return None
-        picked = choose_visible(candidate)
-        if not picked:
-            return None
-        return candidate.nth(picked[0]) if candidate.count() > 1 else candidate
-    except Exception:
-        return None
-
-
-def lifecycle_control(page):
-    try:
-        candidate = page.locator("div, button, [role='button']").filter(
-            has_text=re.compile(r"^\s*Lifecycle\s*:", re.I)
-        )
-        picked = choose_visible(candidate)
-        if picked:
-            count = candidate.count()
-            return candidate.nth(picked[0]) if count > 1 else candidate
-    except Exception:
-        pass
-    return None
-
-
-def lifecycle_text(page):
-    control = lifecycle_control(page)
-    if control is None:
-        return ""
-    try:
-        return " ".join(control.inner_text(timeout=2000).split())
+        raw = str(text or "")
+        if not raw:
+            return ""
+        if _hashlib.sha256(raw.encode("utf-8")).hexdigest() in _REDACT:
+            return "***"
+        return raw
     except Exception:
         return ""
 
-
-def ensure_lifecycle(page, option="Active"):
-    """Make a multi-select Lifecycle filter show only the desired state."""
-    text = lifecycle_text(page)
-    if not text:
-        return False
-    if re.match(r"^Lifecycle\s*:\s*" + re.escape(option) + r"\s*$", text, re.I):
-        return True
-    control = lifecycle_control(page)
-    if control is None:
-        return False
+def _emit(ev):
     try:
-        control.click(timeout=4000)
-    except Exception:
-        return False
-    settle_page(page, 0.7)
-    # Clear any previously selected values so shared demo/account filter state
-    # does not leak into this step.
-    try:
-        reset = _visibility_pick(
-            page.get_by_role("button", name=re.compile(r"^\s*(Reset|重置)\s*$", re.I))
-        )
-        if reset is not None:
-            reset.click(timeout=4000)
-            settle_page(page, 0.5)
+        with open(_TRACE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
     except Exception:
         pass
-    option_loc = None
+
+# Break deterministic read-only loops: if the model repeats the exact same js()
+# observation with an identical result, change the returned text with a nudge.
+_JS_SEEN = {}
+_JS_RELOAD = {"last": 0.0, "count": 0}
+_JS_STEP = {"marker": None}
+_JS_READS = [0]
+_JS_READ_LIMIT = 6
+_ORIG_JS = _H.js
+def _reset_loop_state_for_step():
     try:
-        option_loc = _visibility_pick(
-            page.get_by_role("option", name=re.compile(r"^\s*" + re.escape(option) + r"\s*$", re.I))
-        )
-    except Exception:
-        option_loc = None
-    if option_loc is None:
-        try:
-            option_loc = _visibility_pick(page.get_by_text(option, exact=True))
-        except Exception:
-            option_loc = None
-    if option_loc is None:
-        # Reset may have closed the dropdown; reopen and pick.
-        control = lifecycle_control(page)
-        if control is not None:
-            try:
-                control.click(timeout=4000)
-                settle_page(page, 0.5)
-                option_loc = _visibility_pick(
-                    page.get_by_role("option", name=re.compile(r"^\s*" + re.escape(option) + r"\s*$", re.I))
-                ) or _visibility_pick(page.get_by_text(option, exact=True))
-            except Exception:
-                option_loc = None
-    if option_loc is None:
-        try:
-            page.keyboard.press("Escape")
-        except Exception:
-            pass
-        return False
-    try:
-        option_loc.click(timeout=5000)
-        settle_page(page, 0.5)
-    except Exception:
-        return False
-    try:
-        apply_btn = _visibility_pick(
-            page.get_by_role("button", name=re.compile(r"^\s*(Apply|应用)\s*$", re.I))
-        )
-        if apply_btn is not None:
-            apply_btn.click(timeout=5000)
-            settle_page(page, 1.2)
+        with open(_TRACE + ".step", "r", encoding="utf-8") as f:
+            marker = f.read().strip()
+        if marker and marker != _JS_STEP["marker"]:
+            _JS_STEP["marker"] = marker
+            _JS_SEEN.clear()
+            _JS_RELOAD["last"] = 0.0
+            _JS_RELOAD["count"] = 0
+            _JS_READS[0] = 0
     except Exception:
         pass
+def js(expression, target_id=None):
+    _reset_loop_state_for_step()
+    result = _ORIG_JS(expression, target_id=target_id)
     try:
-        page.wait_for_load_state("networkidle", timeout=2000)
-    except Exception:
-        pass
-    settle_page(page, 1.2)
-    text_after = lifecycle_text(page)
-    return bool(text_after) and option.lower() in text_after.lower()
-
-
-def find_filter_input(page):
-    candidates = []
-    try:
-        candidates.append(
-            page.get_by_role(
-                "textbox", name=re.compile(r"(filter|search|搜索|过滤|筛选)", re.I)
-            )
-        )
-    except Exception:
-        pass
-    for selector in (
-        "input[placeholder*='Filter' i]",
-        "input[placeholder*='Search' i]",
-        "input[aria-label*='Filter' i]",
-        "input[aria-label*='Search' i]",
-        "input[type='search']",
-    ):
+        expr_text = str(expression or "")
+        action_tokens = (".click(", "dispatchEvent", ".submit(", ".focus(", ".scrollIntoView(", "location.href", "location.reload")
+        if any(tok in expr_text for tok in action_tokens):
+            _JS_SEEN.clear()
+            _JS_READS[0] = 0
+            return result
         try:
-            candidates.append(page.locator(selector))
+            sig = expr_text + "\x00" + json.dumps(result, ensure_ascii=False, sort_keys=True, default=str)
         except Exception:
-            pass
-    for candidate in candidates:
-        picked = _visibility_pick(candidate)
-        if picked is not None:
-            return picked
-    return None
-
-
-def current_filter_value(page):
-    inp = find_filter_input(page)
-    if inp is None:
-        return ""
-    try:
-        return str(inp.input_value(timeout=1500) or "").strip()
-    except Exception:
-        return ""
-
-
-def set_filter_query(page, query, wait_seconds=2.6):
-    inp = find_filter_input(page)
-    if inp is None:
-        return False
-    try:
-        inp.click(timeout=3500)
-    except Exception:
-        pass
-    try:
-        inp.fill(str(query), timeout=4000)
-    except Exception:
-        return False
-    page.wait_for_timeout(350)
-    try:
-        page.wait_for_load_state("networkidle", timeout=1800)
-    except Exception:
-        pass
-    settle_page(page, wait_seconds)
-    page.wait_for_timeout(250)
-    return True
-
-
-def find_row_with_text(page, query):
-    if not query:
-        return None
-    for selector in ("tr", "[role='row']"):
-        try:
-            candidate = page.locator(selector).filter(has_text=query)
-            picked = _visibility_pick(candidate)
-            if picked is not None:
-                return picked
-        except Exception:
-            continue
-    # Non-table row cards (e.g. embedded Expenses/Activities tabs): find the
-    # visible target text and climb to the nearest ancestor containing an
-    # Actions button for that row.
-    try:
-        text_candidates = page.get_by_text(query, exact=False)
-        picked = choose_visible(text_candidates)
-        if picked:
-            count = text_candidates.count()
-            base = text_candidates.nth(picked[0]) if count > 1 else text_candidates
-            for xpath in (
-                "xpath=ancestor::*[.//button[contains(normalize-space(.), 'Actions')]][1]",
-                "xpath=ancestor::*[.//*[@role='button' and contains(normalize-space(.), 'Actions')]][1]",
-                "xpath=ancestor::*[.//button[contains(normalize-space(.), '操作')]][1]",
-            ):
-                try:
-                    row = base.locator(xpath)
-                    if row.count() > 0:
-                        return row.first
-                except Exception:
-                    continue
-    except Exception:
-        pass
-    return None
-
-
-def delete_list_record(page, query):
-    """Filter a list to the target record and delete it via row Actions."""
-    query = str(query or "").strip()
-    if not query:
-        return False
-    if find_filter_input(page) is None:
-        return False
-    if lifecycle_control(page) is not None:
-        ensure_lifecycle(page, "Active")
-    if not set_filter_query(page, query):
-        return False
-    row = find_row_with_text(page, query)
-    if row is None:
-        page.wait_for_timeout(1000)
-        settle_page(page, 1.2)
-        row = find_row_with_text(page, query)
-    if row is None:
-        # Some list tabs/searches filter on different columns; clear the
-        # search box and match the target record by its visible row text.
-        if current_filter_value(page):
-            set_filter_query(page, "")
-            settle_page(page, 1.0)
-            row = find_row_with_text(page, query)
-    if row is None:
-        return False
-    actions = None
-    try:
-        actions = _visibility_pick(
-            row.locator("button, [role='button'], a").filter(
-                has_text=re.compile(r"^\s*(Actions?|操作)\s*$", re.I)
-            )
-        )
-    except Exception:
-        actions = None
-    if actions is None:
-        try:
-            actions = _visibility_pick(
-                page.get_by_role("button", name=re.compile(r"^\s*(Actions?|操作)\s*$", re.I))
-            )
-        except Exception:
-            actions = None
-    if actions is None:
-        return False
-    try:
-        actions.click(timeout=5000)
-    except Exception:
-        return False
-    settle_page(page, 0.7)
-    delete_item = None
-    for candidate in (
-        page.get_by_role("menuitem", name=re.compile(r"^\s*(Delete|删除)\s*$", re.I)),
-        page.get_by_role("button", name=re.compile(r"^\s*(Delete|删除)\s*$", re.I)),
-        page.get_by_text("Delete", exact=True),
-        page.get_by_text("删除", exact=True),
-    ):
-        delete_item = _visibility_pick(candidate)
-        if delete_item is not None:
-            break
-    if delete_item is None:
-        try:
-            page.keyboard.press("Escape")
-        except Exception:
-            pass
-        return False
-    try:
-        delete_item.click(timeout=5000)
-    except Exception:
-        return False
-    settle_page(page, 0.9)
-    # Optional confirmation modal / popover.
-    for candidate in (
-        page.get_by_role("button", name=re.compile(r"^\s*(Yes|Confirm|OK|确定|确认)\s*$", re.I)),
-        page.locator("[role='dialog'] button").filter(
-            has_text=re.compile(r"^\s*(Delete|删除|Yes|Confirm)\s*$", re.I)
-        ),
-    ):
-        confirm = _visibility_pick(candidate)
-        if confirm is not None:
-            try:
-                confirm.click(timeout=5000)
-                settle_page(page, 0.9)
-            except Exception:
-                pass
-            break
-    try:
-        page.wait_for_load_state("networkidle", timeout=2200)
-    except Exception:
-        pass
-    settle_page(page, 1.4)
-    return True
-
-
-def explicit_target_page(description):
-    """Return the page mentioned by phrases like 'Open the Clients page'."""
-    match = re.search(
-        r"(?:Open|Go to|Navigate to)(?:\s+the)?\s+([A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*){0,3})",
-        str(description or ""),
-    )
-    if not match:
-        return ""
-    words = match.group(1).split()
-    while words and words[-1].lower() in ("page", "list", "tab"):
-        words.pop()
-    return " ".join(words)
-
-
-def page_name_matches_url(page_name, url):
-    if not page_name:
-        return True
-    slug = page_name.lower().replace(" ", "_")
-    path = urlparse(str(url or "")).path.lower()
-    variants = {slug, slug.replace("_", "-"), slug.replace("_", "")}
-    return any(variant and variant in path for variant in variants)
-
-
-def case_prior_target_names(job, step_index):
-    names = []
-    for item in (job.get("steps") or [])[: max(0, step_index)]:
-        text = substitute_text(item.get("description") or "", job)
-        for value in extract_target_names(text):
-            if len(value) >= 3 and value not in names:
-                names.append(value)
-    names.sort(key=len, reverse=True)
-    return names
-
-
-def restore_list_record(page, job, step_index):
-    """Filter to the case's created record and Restore it via its row Actions."""
-    if find_filter_input(page) is None:
-        return ""
-    for query in case_prior_target_names(job, step_index):
-        set_filter_query(page, query)
-        row = find_row_with_text(page, query)
-        if row is None and lifecycle_control(page) is not None:
-            ensure_lifecycle(page, "Archived")
-            set_filter_query(page, query)
-            row = find_row_with_text(page, query)
-        if row is None:
-            continue
-        actions = None
-        try:
-            actions = _visibility_pick(
-                row.locator("button, [role='button'], a").filter(
-                    has_text=re.compile(r"^\s*(Actions?|操作)\s*$", re.I)
-                )
-            )
-        except Exception:
-            actions = None
-        if actions is None or actions.count() <= 0:
-            continue
-        try:
-            actions.click(timeout=5000)
-        except Exception:
-            continue
-        settle_page(page, 0.6)
-        restore_item = None
-        for candidate in (
-            page.get_by_role("menuitem", name=re.compile(r"^\s*(Restore|恢复)\s*$", re.I)),
-            page.get_by_role("button", name=re.compile(r"^\s*(Restore|恢复)\s*$", re.I)),
-            page.get_by_text("Restore", exact=True),
-            page.get_by_text("恢复", exact=True),
-        ):
-            restore_item = _visibility_pick(candidate)
-            if restore_item is not None:
-                break
-        if restore_item is None:
-            try:
-                page.keyboard.press("Escape")
-            except Exception:
-                pass
-            continue
-        try:
-            restore_item.click(timeout=5000)
-        except Exception:
-            continue
-        settle_page(page, 1.0)
-        for candidate in (
-            page.get_by_role("button", name=re.compile(r"^\s*(Yes|Confirm|OK|确定|确认)\s*$", re.I)),
-            page.locator("[role='dialog'] button").filter(
-                has_text=re.compile(r"^\s*(Restore|恢复|Yes|Confirm)\s*$", re.I)
-            ),
-        ):
-            confirm = _visibility_pick(candidate)
-            if confirm is not None:
-                try:
-                    confirm.click(timeout=5000)
-                    settle_page(page, 0.9)
-                except Exception:
-                    pass
-                break
-        try:
-            page.wait_for_load_state("networkidle", timeout=2200)
-        except Exception:
-            pass
-        settle_page(page, 1.2)
-        return query
-    return ""
-
-
-def is_list_page_url(url):
-    """Heuristic: exclude record detail/edit/creation routes from list helpers."""
-    try:
-        segments = [part for part in urlparse(str(url or "")).path.split("/") if part]
-    except Exception:
-        return False
-    if not segments:
-        return False
-    original = segments[-1]
-    last = original.lower()
-    if last in ("create", "edit", "new", "guided") or "guided" in segments:
-        return False
-    if re.fullmatch(r"[A-Za-z0-9]{8,}", original) and (
-        any(char.isdigit() for char in original)
-        or any(char.isupper() for char in original)
-    ):
-        # Mixed-case or numeric IDs (e.g. WJxboYKegw, 4openZle7A, Volej2RejN,
-        # l4zbq2dprO) are record routes, not list pages.
-        return False
-    return True
-
-
-def record_macro_action(page, step, step_index, job, output_dir, state, thought, summary, label="", before_snap=None, action_type="click"):
-    """Record a deterministic macro action into touches/grounding for the map."""
-    if before_snap is None:
-        before_snap = observe_page(
-            page,
-            output_dir,
-            "s%d-macro-before" % (step_index + 1),
-            tag=False,
-        )
-    after_snap = observe_page(
-        page,
-        output_dir,
-        "s%d-macro-after" % (step_index + 1),
-        tag=True,
-    )
-    for alert_text in (after_snap.get("alerts") or []) + (before_snap.get("alerts") or []):
-        clean_alert = str(alert_text).strip()
-        if clean_alert and clean_alert not in state["alerts"]:
-            state["alerts"].append(clean_alert)
-            state["alerts"] = state["alerts"][-20:]
-    state["seq"] += 1
-    seq = state["seq"]
-    state["total_actions"] += 1
-    step_description = substitute_text(step.get("description") or "", job)
-    meta = {
-        "stepIndex": step_index,
-        "stepDescription": step_description,
-        "stepType": step.get("type") or "action",
-        "actionType": action_type,
-        "phase": "action",
-        "thought": thought,
-        "locator": "list-record",
-        "label": label,
-        "role": "",
-        "tag": "",
-        "name": label,
-        "box": None,
-        "viewport": before_snap.get("viewport"),
-        "beforeUrl": before_snap.get("url"),
-        "beforeTitle": before_snap.get("title"),
-        "afterUrl": after_snap.get("url"),
-        "afterTitle": after_snap.get("title"),
-        "beforeScreenshotPath": before_snap.get("screenshotPath"),
-        "afterScreenshotPath": after_snap.get("screenshotPath"),
-        "screenshotPath": before_snap.get("screenshotPath"),
-        "status": "ok",
-        "error": None,
-    }
-    emit(
-        {
-            "type": "touch",
-            "seq": seq,
-            "stepIndex": step_index,
-            "stepDescription": step_description,
-            "stepType": meta["stepType"],
-            "action": summary,
-            "actionType": action_type,
-            "thought": thought,
-            "locator": "list-record",
-            "box": None,
-            "viewport": before_snap.get("viewport"),
-            "beforeUrl": before_snap.get("url"),
-            "beforeTitle": before_snap.get("title"),
-            "afterUrl": after_snap.get("url"),
-            "afterTitle": after_snap.get("title"),
-            "beforeScreenshotPath": before_snap.get("screenshotPath"),
-            "afterScreenshotPath": after_snap.get("screenshotPath"),
-            "screenshotPath": before_snap.get("screenshotPath"),
-            "pageUrl": after_snap.get("url"),
-            "pageTitle": after_snap.get("title"),
-            "elementMeta": meta,
-        }
-    )
-    emit(
-        {
-            "type": "grounding_update",
-            "pagesAppend": [page_entry(before_snap), page_entry(after_snap)],
-            "actionsAppend": [
-                {
-                    "step": step_index,
-                    "stepDescription": step_description,
-                    "op": action_type,
-                    "description": summary,
-                    "ok": True,
-                    "skipped": False,
-                    "error": None,
-                    "note": thought,
-                    "beforeUrl": before_snap.get("url"),
-                    "beforeTitle": before_snap.get("title"),
-                    "afterUrl": after_snap.get("url"),
-                    "afterTitle": after_snap.get("title"),
-                    "beforeScreenshotPath": before_snap.get("screenshotPath"),
-                    "afterScreenshotPath": after_snap.get("screenshotPath"),
-                    "locator": "list-record",
-                    "box": None,
-                }
-            ],
-            "activeIndex": step_index,
-            "status": "running",
-        }
-    )
-    return after_snap
-
-
-def deterministic_assertion_fix(page, step, step_index, job, description, reason, output_dir, state):
-    """Fix common list-state/cleanup prerequisites without depending on an LLM loop.
-
-    Returns (changed, latest_observation).
-    """
-    changed = False
-    latest = None
-    goal_text = substitute_text(job.get("caseGoal") or "", job)
-    cleanup_goal = bool(re.search(r"(cleanup|clean up|清理|删除|delete|remove)", goal_text, re.I))
-    absence_assertion = bool(
-        re.search(
-            r"(no longer listed|not listed|listed any more|no longer appears|does not appear|no records|not appear|"
-            r"no longer shown|not shown|is gone|不再列出|不再出现|不再显示|不在.*列表|已不在|已删除.*不再)",
-            description,
-            re.I,
-        )
-    )
-    explicit_archived = bool(re.search(r"(archived|deleted|归档|已删除)", description, re.I))
-    filter_mismatch = bool(
-        re.search(r"(lifecycle|archived|deleted|筛选|filter|状态列表)", reason or "", re.I)
-    )
-    wants_active = bool(re.search(r"(active|活跃)", description, re.I))
-    targets = extract_target_names(description)
-    if absence_assertion and cleanup_goal and not targets:
-        targets = case_prior_target_names(job, step_index)
-    # If an earlier step in this case intentionally switched the list to
-    # Archived (e.g. archive→assert listed→restore), don't reset the view
-    # while handling an unrelated assertion such as the restore success toast.
-    prior_steps = (job.get("steps") or [])[: max(0, step_index)]
-    intentional_archived = any(
-        re.search(r"(archived|归档|已删除|deleted)", substitute_text(item.get("description") or "", job), re.I)
-        for item in prior_steps
-    )
-    list_view_assertion = bool(
-        re.search(
-            r"(listed|row|record|filtered|filter|list|lifecycle|筛选|列表|记录|records)",
-            description,
-            re.I,
-        )
-    )
-
-    # 0) Restore assertion: filter to the case-created record and click its
-    # row Actions -> Restore (choosing among multiple archived rows by name).
-    if (
-        re.search(r"(restor|恢复)", description, re.I)
-        and is_list_page_url(page.url)
-        and find_filter_input(page) is not None
-    ):
-        before_restore = observe_page(
-            page,
-            output_dir,
-            "s%d-assert-restore-before" % (step_index + 1),
-            tag=False,
-        )
-        restored_name = restore_list_record(page, job, step_index)
-        if restored_name:
-            latest = record_macro_action(
-                page,
-                step,
-                step_index,
-                job,
-                output_dir,
-                state,
-                "按目标记录名称过滤列表，并通过该行 Actions 菜单执行 Restore",
-                "恢复列表记录 '%s'" % restored_name,
-                label=restored_name,
-                before_snap=before_restore,
-            )
-            changed = True
-
-    # 1) Shared persisted list filters (e.g. demo account remembers Archived):
-    # reset to Active when the assertion expects active rows/absence and the
-    # current step did not explicitly ask for Archived/Deleted.
-    if is_list_page_url(page.url) and lifecycle_control(page) is not None and not explicit_archived:
-        current_lifecycle = lifecycle_text(page)
-        if current_lifecycle and not re.match(
-            r"^Lifecycle\s*:\s*Active\s*$", current_lifecycle, re.I
-        ):
-            should_reset_active = (
-                wants_active
-                or (absence_assertion and cleanup_goal)
-                or ((filter_mismatch or list_view_assertion) and not intentional_archived)
-            )
-            if should_reset_active:
-                before = observe_page(
-                    page,
-                    output_dir,
-                    "s%d-assert-fix-before" % (step_index + 1),
-                    tag=False,
-                )
-                ok = ensure_lifecycle(page, "Active")
-                if ok:
-                    latest = record_macro_action(
-                        page,
-                        step,
-                        step_index,
-                        job,
-                        output_dir,
-                        state,
-                        "将列表 Lifecycle 状态筛选重置为 Active 后再验证断言",
-                        "列表状态筛选切换为 Active",
-                        label="Lifecycle: Active",
-                        before_snap=before,
-                    )
-                    changed = True
-
-    # 2) Cleanup assertion: goal asks to delete test data, assertion says the
-    # record must be gone. Delete the named record from its list deterministically.
-    if absence_assertion and cleanup_goal and targets:
-        if not is_list_page_url(page.url) or find_filter_input(page) is None:
-            # A detail/edit route has no list filter; go back to its parent
-            # list route first (e.g. /clients/<id> -> /clients).
-            try:
-                parsed = urlparse(page.url)
-                segments = [part for part in parsed.path.split("/") if part]
-                if len(segments) > 1:
-                    parent_path = "/" + segments[0]
-                    before_nav = observe_page(
-                        page,
-                        output_dir,
-                        "s%d-assert-list-before" % (step_index + 1),
-                        tag=False,
-                    )
-                    nav_link = None
-                    try:
-                        nav_link = _visibility_pick(page.locator("a[href='%s']" % parent_path))
-                    except Exception:
-                        nav_link = None
-                    if nav_link is None:
-                        try:
-                            nav_link = _visibility_pick(
-                                page.get_by_role(
-                                    "link",
-                                    name=re.compile(r"^\s*" + re.escape(segments[0]) + r"\s*$", re.I),
-                                )
-                            )
-                        except Exception:
-                            nav_link = None
-                    if nav_link is not None:
-                        try:
-                            nav_link.click(timeout=5000)
-                            settle_page(page, 1.4)
-                        except Exception:
-                            pass
-                    else:
-                        try:
-                            page.goto(parsed.scheme + "://" + parsed.netloc + parent_path, wait_until="domcontentloaded", timeout=20000)
-                            settle_page(page, 1.4)
-                        except Exception:
-                            pass
-                    latest = record_macro_action(
-                        page,
-                        step,
-                        step_index,
-                        job,
-                        output_dir,
-                        state,
-                        "返回对应实体列表页以执行清理断言并删除目标记录",
-                        "返回列表页 %s" % parent_path,
-                        label=parent_path,
-                        before_snap=before_nav,
-                    )
-                    changed = True
-            except Exception:
-                pass
-    if absence_assertion and cleanup_goal and targets and is_list_page_url(page.url) and find_filter_input(page) is not None:
-        for query in targets:
-            if lifecycle_control(page) is not None:
-                if ensure_lifecycle(page, "Active"):
-                    pass
-            before = observe_page(
-                page,
-                output_dir,
-                "s%d-assert-delete-before" % (step_index + 1),
-                tag=False,
-            )
-            if delete_list_record(page, query):
-                latest = record_macro_action(
-                    page,
-                    step,
-                    step_index,
-                    job,
-                    output_dir,
-                    state,
-                    "按断言目标记录名称过滤列表，并通过该行 Actions 菜单删除记录",
-                    "删除列表记录 '%s'" % query,
-                    label=query,
-                    before_snap=before,
-                )
-                changed = True
-                break
-
-    # 3) Assertion about a specific row failed with a stale/missing filter:
-    # re-apply the target name as the list filter and reset Active state.
-    if (
-        not changed
-        and targets
-        and is_list_page_url(page.url)
-        and find_filter_input(page) is not None
-        and filter_mismatch
-    ):
-        query = targets[0]
-        if current_filter_value(page) != query:
-            before = observe_page(
-                page,
-                output_dir,
-                "s%d-assert-filter-before" % (step_index + 1),
-                tag=False,
-            )
-            if set_filter_query(page, query):
-                latest = record_macro_action(
-                    page,
-                    step,
-                    step_index,
-                    job,
-                    output_dir,
-                    state,
-                    "重新将断言中的目标名称填入列表 Filter 并等待结果刷新",
-                    "筛选列表 '%s'" % query,
-                    label=query,
-                    before_snap=before,
-                )
-                changed = True
-    if latest is None and changed:
-        latest = observe_page(
-            page,
-            output_dir,
-            "s%d-assert-fix-after" % (step_index + 1),
-            tag=True,
-        )
-    return changed, latest
-
-
-def _normalize_field_value(value):
-    return re.sub(r"[\s,]", "", str(value or ""))
-
-
-def fill_text_robust(locator, text):
-    """Fill an input and self-correct numeric/currency widgets that mangle
-    programmatic fill (e.g. 75.25 -> 7.525) by retrying with key-by-key typing."""
-    locator.fill(text, timeout=6000)
-    if not text:
-        return
-    try:
-        actual = locator.input_value(timeout=1500)
-    except Exception:
-        return
-    expected = _normalize_field_value(text)
-    if _normalize_field_value(actual) == expected:
-        return
-    if not re.fullmatch(r"-?[0-9]+(?:\.?[0-9]+)?", str(text).strip()):
-        return
-    for _attempt in range(2):
-        try:
-            locator.click(timeout=3000)
-            locator.fill("", timeout=3000)
-            locator.press_sequentially(str(text), delay=45)
-            locator.page.wait_for_timeout(220)
-            actual = locator.input_value(timeout=1500)
-            if _normalize_field_value(actual) == expected:
-                return
-        except Exception:
-            try:
-                locator.fill("", timeout=2000)
-            except Exception:
-                pass
-
-
-def run_action_step(page, step, step_index, job, output_dir, state, max_actions_override=None, stop_on_navigation=False):
-    """Execute one planned action step with an observe/decide/act loop."""
-    max_actions = int(os.environ.get("RUNTIME_MAX_ACTIONS_PER_STEP") or 16)
-    desc = str(step.get("description") or "")
-    if any(token in desc for token in ("依次", "逐个", "逐一", "每个", "全部", "分别", "多个页面", "各页面")) or desc.count("、") >= 4:
-        max_actions = max(max_actions, 22)
-    max_actions = max(1, min(max_actions, 28))
-    if max_actions_override:
-        max_actions = max(1, min(int(max_actions_override), max_actions))
-    history = []
-    failures = []
-    consecutive_failures = 0
-    passed = False
-    error = None
-    step_actions = []
-    last_obs = None
-    previous_signature = None
-    repeat_count = 0
-    current_obs = None
-    decision_failures = 0
-    macro_tried = set()
-
-    for decision_index in range(max_actions + 1):
-        if decision_index >= max_actions:
-            # Allow one final decision after the last action so the Agent can
-            # report done when that action completed the step.
-            pass
-        if time.time() > state.get("deadline", float("inf")):
-            error = "用例运行超过运行时预算（%ss）" % os.environ.get("RUNTIME_CASE_TIMEOUT_SEC", "720")
-            break
-        if state["total_actions"] >= state["max_total_actions"]:
-            error = "超过本次用例的动作预算（%d）" % state["max_total_actions"]
-            break
-        if current_obs is not None:
-            obs = current_obs
-            current_obs = None
+            sig = expr_text + "\x00" + repr(result)
+        now = time.time()
+        for old_sig in [k for k, v in _JS_SEEN.items() if now - v[1] > 120]:
+            _JS_SEEN.pop(old_sig, None)
+        if sig in _JS_SEEN:
+            rec = _JS_SEEN[sig]
+            rec[0] += 1
         else:
-            obs = observe_page(
-                page,
-                output_dir,
-                "s%d-obs-%d" % (step_index + 1, decision_index + 1),
-                tag=True,
-                save_screenshot=VISION_ENABLED,
-            )
-        last_obs = obs
-        action_desc = substitute_text(desc, job)
-        # Deterministic Lifecycle filter switch for steps that explicitly ask
-        # to change the lifecycle filter (multi-select dropdowns need Reset +
-        # option + Apply; letting the model toggle options wastes actions).
-        if (
-            not step.get("engine_internal")
-            and is_list_page_url(page.url)
-            and find_filter_input(page) is not None
-            and re.search(r"(lifecycle|生命周期|状态筛选)", action_desc, re.I)
-        ):
-            desired_lifecycle = ""
-            for candidate in ("Active", "Archived", "Deleted"):
-                if re.search(r"\b" + candidate + r"\b", action_desc, re.I):
-                    desired_lifecycle = candidate
-                    break
-            if desired_lifecycle and lifecycle_control(page) is not None:
-                current_text = lifecycle_text(page)
-                if not re.match(
-                    r"^Lifecycle\s*:\s*" + desired_lifecycle + r"\s*$",
-                    current_text,
-                    re.I,
-                ):
-                    before_lifecycle = obs
-                    if ensure_lifecycle(page, desired_lifecycle):
-                        after_lifecycle = record_macro_action(
-                            page,
-                            step,
-                            step_index,
-                            job,
-                            output_dir,
-                            state,
-                            "将列表 Lifecycle 筛选切换为 %s 并点击 Apply 应用" % desired_lifecycle,
-                            "Lifecycle 筛选切换为 %s" % desired_lifecycle,
-                            label="Lifecycle: %s" % desired_lifecycle,
-                            before_snap=before_lifecycle,
-                        )
-                        current_obs = after_lifecycle
-                        last_obs = after_lifecycle
-                        step_actions.append("Lifecycle 筛选切换为 %s" % desired_lifecycle)
-                        history.append("切换 Lifecycle 筛选为 %s（完成）" % desired_lifecycle)
-                        passed = True
-                        break
-        # Generic deterministic fast-path for list cleanup steps: filter the
-        # target record and use its row Actions -> Delete menu instead of
-        # letting the model repeatedly toggle Lifecycle/Status filters.
-        target_page = explicit_target_page(action_desc)
-        if (
-            not step.get("engine_internal")
-            and re.search(r"(delete|remove|删除|移除)", action_desc, re.I)
-            and (not target_page or page_name_matches_url(target_page, page.url))
-            and is_list_page_url(page.url)
-            and find_filter_input(page) is not None
-        ):
-            queries = extract_target_names(action_desc)
-            if not queries:
-                current_query = current_filter_value(page)
-                if current_query:
-                    queries = [current_query]
-            deleted_now = False
-            base_url_key = page.url.split("?")[0]
-            for query in queries:
-                macro_key = (base_url_key, query)
-                if macro_key in macro_tried:
-                    continue
-                macro_tried.add(macro_key)
-                before_macro = obs
-                if delete_list_record(page, query):
-                    after_macro = record_macro_action(
-                        page,
-                        step,
-                        step_index,
-                        job,
-                        output_dir,
-                        state,
-                        "按目标记录名称过滤列表，并通过该行 Actions 菜单执行 Delete",
-                        "删除列表记录 '%s'" % query,
-                        label=query,
-                        before_snap=before_macro,
-                    )
-                    current_obs = after_macro
-                    last_obs = after_macro
-                    step_actions.append("删除列表记录 '%s'" % query)
-                    history.append("删除列表记录 '%s'（完成）" % query)
-                    deleted_now = True
-                    break
-            if deleted_now:
-                # Steps that say "delete X, then delete the Y from the ... page"
-                # need a second list cleanup after navigating to that page.
-                chained = re.search(
-                    r"(?:then|and then|,\s*then|然后|再)\s+(?:delete|remove|删除).*?"
-                    r"(?:from the\s+([A-Za-z][A-Za-z0-9 _-]{1,30})\s+page|"
-                    r"在\s*([A-Za-z\u4e00-\u9fff][A-Za-z0-9 _\u4e00-\u9fff-]{1,30})\s*页)",
-                    action_desc,
-                    re.I | re.S,
-                )
-                if chained:
-                    page_name = (chained.group(1) or chained.group(2) or "").strip()
-                    chain_targets = extract_target_names(action_desc)
-                    if page_name and chain_targets:
-                        nav_link = None
-                        try:
-                            nav_link = _visibility_pick(
-                                page.get_by_role(
-                                    "link",
-                                    name=re.compile(r"^\s*" + re.escape(page_name) + r"\s*$", re.I),
-                                )
-                            )
-                        except Exception:
-                            nav_link = None
-                        if nav_link is None:
-                            try:
-                                nav_link = _visibility_pick(
-                                    page.get_by_text(page_name, exact=True)
-                                )
-                            except Exception:
-                                nav_link = None
-                        if nav_link is not None:
-                            before_chain = observe_page(
-                                page,
-                                output_dir,
-                                "s%d-chain-before" % (step_index + 1),
-                                tag=False,
-                            )
-                            try:
-                                nav_link.click(timeout=6000)
-                                settle_page(page, 1.6)
-                                try:
-                                    page.wait_for_load_state("networkidle", timeout=2200)
-                                except Exception:
-                                    pass
-                            except Exception:
-                                pass
-                            chain_done = False
-                            for query in chain_targets:
-                                if delete_list_record(page, query):
-                                    after_chain = record_macro_action(
-                                        page,
-                                        step,
-                                        step_index,
-                                        job,
-                                        output_dir,
-                                        state,
-                                        "跳转到 %s 列表，过滤目标记录并通过 Actions 菜单删除" % page_name,
-                                        "在 %s 页面删除列表记录 '%s'" % (page_name, query),
-                                        label=query,
-                                        before_snap=before_chain,
-                                    )
-                                    current_obs = after_chain
-                                    last_obs = after_chain
-                                    step_actions.append("在 %s 页面删除客户 '%s'" % (page_name, query))
-                                    history.append("在 %s 页面删除列表记录 '%s'（完成）" % (page_name, query))
-                                    chain_done = True
-                                    break
-                            if chain_done:
-                                passed = True
-                                break
-                if state["total_actions"] >= state["max_total_actions"]:
-                    error = "超过本次用例的动作预算（%d）" % state["max_total_actions"]
-                    break
-                continue
-        prompt = build_action_prompt(job, step, step_index, obs, history, failures)
-        try:
-            decision = ask_json(
-                ACTION_SYSTEM,
-                prompt,
-                image_path=obs.get("screenshotPath"),
-                max_tokens=1200,
-            )
-        except Exception as exc:
-            decision_failures += 1
-            failures.append("运行时 Agent 决策失败，重新观察后重试：%s" % exc)
-            if decision_failures >= 3:
-                error = "运行时 Agent 决策失败：%s" % exc
-                break
-            time.sleep(0.8)
-            continue
-        decision_failures = 0
-        action = str(decision.get("action") or "").strip().lower()
-        thought = str(decision.get("thought") or "")
-        if action == "done":
-            passed = True
-            break
-        if decision_index >= max_actions:
-            error = "步骤在 %d 个动作后仍未完成" % max_actions
-            break
-        if action not in {"click", "fill", "select", "press", "scroll", "goto", "back", "reload", "wait"}:
-            failures.append("不支持的动作：%s" % action)
-            history.append("REJECTED unsupported action %s" % action)
-            consecutive_failures += 1
-            if consecutive_failures >= 3:
-                error = "Agent 连续给出不支持的动作：%s" % action
-                break
-            continue
-
-        state["total_actions"] += 1
-        action_seq = state["seq"] + 1
-        before_snap = None
-        after_snap = None
-        locator = None
-        target = {}
-        hint = {}
-        strategy = None
-        match_count = 0
-        box = None
-        retry_attempt = 0
-        ok = False
-        action_error = None
-        summary = action
-        raw_target = decision.get("target") if isinstance(decision.get("target"), dict) else {}
-        is_targeted = action in {"click", "fill", "select"} or (
-            action == "press"
-            and (
-                decision.get("elementIndex") is not None
-                or bool(raw_target.get("name") or raw_target.get("role") or raw_target.get("css"))
-                or bool(decision.get("elementName") or decision.get("elementRole"))
-            )
-        )
-
-        if is_targeted:
-            hint = find_hint(obs, decision)
-            target = build_target(decision, hint)
-            summary = action_summary(action, target, hint, decision, job)
-            # resolve + scroll + capture before snapshot
-            for attempt in range(2):
-                retry_attempt = attempt
-                current_obs = obs
-                if attempt > 0:
-                    current_obs = observe_page(
-                        page,
-                        output_dir,
-                        "s%d-retry-%d" % (step_index + 1, action_seq),
-                        tag=True,
-                        save_screenshot=VISION_ENABLED,
-                    )
-                    last_obs = current_obs
-                locator, strategy, match_count, target, hint = resolve_locator(
-                    page, decision, current_obs
-                )
-                if locator is None:
-                    action_error = "未能在当前页面找到目标元素：%s" % (
-                        target.get("name") or target.get("label") or decision.get("elementName") or ""
-                    )
-                    continue
+            rec = [1, now]
+            _JS_SEEN[sig] = rec
+        n, first = rec
+        _JS_READS[0] += 1
+        if _JS_READS[0] >= _JS_READ_LIMIT:
+            try:
+                reads_body_len = int(_ORIG_JS("document.body ? document.body.innerText.trim().length : 0") or 0)
+            except Exception:
+                reads_body_len = 0
+            if reads_body_len > 20:
                 try:
-                    locator.scroll_into_view_if_needed(timeout=3500)
+                    with open(_TRACE + ".loop", "w", encoding="utf-8") as f:
+                        f.write("reads:%d" % _JS_READS[0])
                 except Exception:
                     pass
-                before_snap = observe_page(
-                    page,
-                    output_dir,
-                    "s%d-a%d-%s-before" % (step_index + 1, action_seq, action),
-                    tag=False,
-                )
-                box = locator_box(locator)
-                try:
-                    if action == "click":
-                        try:
-                            locator.click(timeout=6000)
-                        except Exception:
-                            if attempt > 0:
-                                locator.click(timeout=4000, force=True)
-                            else:
-                                raise
-                    elif action == "fill":
-                        text = resolve_fill_text(
-                            substitute_text(str(decision.get("text") or ""), job), job
-                        )
-                        fill_text_robust(locator, text)
-                        try:
-                            actual_value = locator.input_value(timeout=2000)
-                            if text and not str(actual_value or "").strip():
-                                raise RuntimeError("fill 未生效：输入框仍为空")
-                        except RuntimeError:
-                            raise
-                        except Exception:
-                            pass
-                        field_name = str(hint.get("name") or "").lower()
-                        field_placeholder = str(hint.get("placeholder") or "").lower()
-                        if any(
-                            token in field_name or token in field_placeholder
-                            for token in ("filter", "search", "搜索", "过滤")
-                        ):
-                            page.wait_for_timeout(350)
-                            try:
-                                page.wait_for_load_state("networkidle", timeout=1500)
-                            except Exception:
-                                pass
-                            settle_page(page, 2.5)
-                            page.wait_for_timeout(250)
-                        # Autocomplete/combobox fields that pick an existing
-                        # record need an option click; pressing Enter alone
-                        # often leaves the value unselected.
-                        step_desc = str(step.get("description") or "").lower()
-                        hint_name = str(hint.get("name") or hint.get("label") or "").lower()
-                        selectable_field = any(
-                            token in hint_name
-                            for token in (
-                                "client",
-                                "customer",
-                                "vendor",
-                                "supplier",
-                                "tax",
-                                "payment",
-                                "currency",
-                                "country",
-                                "category",
-                                "account",
-                                "contact",
-                                "template",
-                                "status",
-                                "客户",
-                                "供应商",
-                                "税率",
-                                "支付",
-                                "币种",
-                                "分类",
-                            )
-                        )
-                        step_selects = any(
-                            token in step_desc
-                            for token in ("select", "choose", "选择", "选取", "pick")
-                        )
-                        option_match = False
-                        if text:
-                            for element in obs.get("elements") or []:
-                                if str(element.get("role") or "").lower() != "option":
-                                    continue
-                                element_name = str(
-                                    element.get("name") or element.get("label") or ""
-                                )
-                                if text.lower() in element_name.lower():
-                                    option_match = True
-                                    break
-                        if str(hint.get("role") or "").lower() == "combobox" and (
-                            step_selects or selectable_field or option_match
-                        ):
-                            try:
-                                settle_page(page, 1.0)
-                                pick_option(page, locator, text)
-                            except Exception:
-                                pass
-                    elif action == "select":
-                        option = str(
-                            decision.get("option")
-                            or decision.get("text")
-                            or decision.get("value")
-                            or ""
-                        )
-                        if not option:
-                            raise RuntimeError("select 动作缺少 option")
-                        selected = False
-                        if locator_tag_name(locator) == "select":
-                            try:
-                                locator.select_option(label=option, timeout=8000)
-                                selected = True
-                            except Exception:
-                                locator.select_option(value=option, timeout=8000)
-                                selected = True
-                        else:
-                            selected = pick_option(page, locator, option)
-                        if not selected:
-                            raise RuntimeError("select 未找到可点击的选项：%s" % option)
-                    elif action == "press":
-                        key = str(decision.get("key") or "Enter")
-                        if locator is not None:
-                            locator.press(key, timeout=8000)
-                        else:
-                            page.keyboard.press(key)
-                    ok = True
-                    action_error = None
-                    break
-                except Exception as exc:
-                    action_error = safe_text(str(exc), job)[:500]
-                    if attempt == 0:
-                        failures.append(
-                            "%s 失败，刷新页面观察后重试：%s" % (summary, action_error)
-                        )
-                        continue
-        else:
-            # Non-target actions: capture current snapshot before the action.
-            before_snap = observe_page(
-                page,
-                output_dir,
-                "s%d-a%d-%s-before" % (step_index + 1, action_seq, action),
-                tag=False,
-            )
+        if n >= 3 and now - first >= 6.0:
             try:
-                if action == "goto":
-                    url = resolve_goto_url(decision.get("url"), page.url, job)
-                    if not url:
-                        raise RuntimeError("goto 缺少 url")
-                    page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                    summary = "打开 %s" % url
-                elif action == "back":
-                    page.go_back(wait_until="domcontentloaded", timeout=15000)
-                elif action == "scroll":
-                    delta = 700
+                body_len = int(_ORIG_JS("document.body ? document.body.innerText.trim().length : 0") or 0)
+            except Exception:
+                body_len = 0
+            if body_len > 20:
+                try:
+                    with open(_TRACE + ".loop", "w", encoding="utf-8") as f:
+                        f.write(str(n))
+                except Exception:
+                    pass
+            elif now - _JS_RELOAD["last"] >= 10.0 and _JS_RELOAD["count"] < 2:
+                _JS_RELOAD["last"] = now
+                _JS_RELOAD["count"] += 1
+                try:
+                    _H.cdp("Page.reload")
+                except Exception:
                     try:
-                        raw = decision.get("value") or decision.get("text")
-                        if raw is not None:
-                            delta = int(float(str(raw)))
+                        _ORIG_JS("location.reload()")
                     except Exception:
                         pass
-                    page.mouse.wheel(0, delta)
-                elif action == "press":
-                    key = str(decision.get("key") or "Enter")
-                    page.keyboard.press(key)
-                    summary = "按键 %s" % key
-                elif action == "reload":
-                    page.reload(wait_until="domcontentloaded", timeout=20000)
-                    page.wait_for_timeout(1000)
-                    summary = "刷新页面"
-                elif action == "wait":
-                    page.wait_for_timeout(800)
-                ok = True
-            except Exception as exc:
-                action_error = safe_text(str(exc), job)[:500]
-            retry_attempt = 0
+                _JS_SEEN.clear()
+                _JS_READS[0] = 0
+                return (str(result) + "\n[平台提醒] 页面正文为空/仍在加载，已自动刷新页面；请等待真实内容出现后再继续操作，不要重复读取空白页面。") if isinstance(result, str) else result
+        if n >= 2:
+            note = ("\n[平台提醒] 相同的只读 js 查询已重复 %d 次且结果完全不变。禁止再次调用相同的只读查询；"
+                    "如果页面仍在加载请等待页面出现真实内容后再操作；否则请立即基于上面已有结果执行真实交互"
+                    "（click_at_xy/type_text/fill_input/press_key 等），如果当前步骤目标已达成或无法继续，"
+                    "立即调用 finish(result='中文说明', success=true/false)。" % n)
+            return (str(result) + note) if isinstance(result, str) else result
+    except Exception:
+        pass
+    return result
 
-        # Observe the resulting page (even for failed actions, to keep evidence).
-        try:
-            after_snap = observe_page(
-                page,
-                output_dir,
-                "s%d-a%d-after" % (step_index + 1, action_seq),
-                tag=True,
-            )
-            last_obs = after_snap
-            current_obs = after_snap
-        except Exception:
-            after_snap = before_snap or obs
-
-        if not before_snap:
-            before_snap = obs
-        try:
-            for alert_text in (after_snap.get("alerts") or []) + (before_snap.get("alerts") or []):
-                clean_alert = str(alert_text).strip()
-                if clean_alert and clean_alert not in state["alerts"]:
-                    state["alerts"].append(clean_alert)
-                    state["alerts"] = state["alerts"][-20:]
-        except Exception:
-            pass
-
-        before_url = before_snap.get("url")
-        before_title = before_snap.get("title")
-        after_url = after_snap.get("url")
-        after_title = after_snap.get("title")
-        signature = "%s|%s|%s" % (
-            action,
-            strategy or target.get("name") or target.get("href") or "",
-            decision.get("text") or "",
-        )
-        if signature == previous_signature:
-            repeat_count += 1
-        else:
-            repeat_count = 0
-        previous_signature = signature
-        if not ok:
-            failures.append("%s 失败：%s" % (summary, action_error or "未知错误"))
-            consecutive_failures += 1
-        else:
-            consecutive_failures = 0
-            success_note = "完成"
-            if action == "click" and after_url != before_url:
-                success_note = "已跳转到新页面"
-            history.append("%s（%s）" % (summary, success_note))
-            if action == "goto":
-                history.append("%s（%s）" % (summary, success_note))
-            if repeat_count >= 1:
-                failures.append(
-                    "注意：你刚刚重复执行了同一动作且页面没有推进（%s）。如果目标已达成请返回 done；否则请换一个动作。" % summary
-                )
-            if repeat_count >= 2:
-                error = "Agent 连续重复相同动作且页面未推进：%s" % summary
-
-        # Record the action and page snapshots for exploration trace + replay.
-        state["seq"] = action_seq
-        meta = {
-            "stepIndex": step_index,
-            "stepDescription": substitute_text(step.get("description") or "", job),
-            "stepType": step.get("type") or "action",
-            "actionType": action,
-            "phase": "action",
-            "thought": thought,
-            "locator": strategy or target.get("name") or "",
-            "label": target.get("name") or hint.get("name") or "",
-            "role": target.get("role") or hint.get("role") or "",
-            "tag": hint.get("tag") or "",
-            "name": target.get("name") or hint.get("name") or "",
-            "placeholder": target.get("placeholder") or hint.get("placeholder") or "",
-            "testId": target.get("testId") or hint.get("testId") or "",
-            "href": target.get("href") or hint.get("href") or "",
-            "matchCount": match_count,
-            "box": box,
-            "viewport": before_snap.get("viewport"),
-            "beforeUrl": before_url,
-            "beforeTitle": before_title,
-            "afterUrl": after_url,
-            "afterTitle": after_title,
-            "beforeScreenshotPath": before_snap.get("screenshotPath"),
-            "afterScreenshotPath": after_snap.get("screenshotPath"),
-            "screenshotPath": before_snap.get("screenshotPath"),
-            "status": "ok" if ok else "failed",
-            "error": action_error,
-            "retryAttempt": retry_attempt,
-        }
-        emit(
-            {
-                "type": "touch",
-                "seq": action_seq,
-                "stepIndex": step_index,
-                "stepDescription": meta["stepDescription"],
-                "stepType": meta["stepType"],
-                "action": summary,
-                "actionType": action,
-                "thought": thought,
-                "locator": strategy or target.get("name") or "",
-                "box": box,
-                "viewport": before_snap.get("viewport"),
-                "beforeUrl": before_url,
-                "beforeTitle": before_title,
-                "afterUrl": after_url,
-                "afterTitle": after_title,
-                "beforeScreenshotPath": before_snap.get("screenshotPath"),
-                "afterScreenshotPath": after_snap.get("screenshotPath"),
-                "screenshotPath": before_snap.get("screenshotPath"),
-                "pageUrl": after_url,
-                "pageTitle": after_title,
-                "elementMeta": meta,
-                "retryAttempt": retry_attempt,
-            }
-        )
-        grounding_action = {
-            "step": step_index,
-            "stepDescription": meta["stepDescription"],
-            "op": action,
-            "description": summary,
-            "ok": ok,
-            "skipped": False,
-            "error": action_error,
-            "note": thought,
-            "beforeUrl": before_url,
-            "beforeTitle": before_title,
-            "afterUrl": after_url,
-            "afterTitle": after_title,
-            "beforeScreenshotPath": before_snap.get("screenshotPath"),
-            "afterScreenshotPath": after_snap.get("screenshotPath"),
-            "locator": strategy or target.get("name") or "",
-            "box": box,
-        }
-        step_actions.append(summary if ok else "%s（失败）" % summary)
-        emit(
-            {
-                "type": "grounding_update",
-                "pagesAppend": [page_entry(before_snap), page_entry(after_snap)],
-                "actionsAppend": [grounding_action],
-                "activeIndex": step_index,
-                "status": "running",
-            }
-        )
-        if stop_on_navigation and ok and after_url != before_url:
-            passed = True
-            break
-        if error and "连续重复相同动作" in error:
-            break
-        if consecutive_failures >= 3:
-            error = "连续多个动作无法完成：%s" % (action_error or failures[-1] if failures else "")
-            break
-
-    if not passed and not error:
-        error = "步骤在 %d 个动作后仍未完成" % max_actions
-    return {
-        "passed": passed,
-        "error": error,
-        "actualAction": "；".join(step_actions)[:2000],
-        "obs": last_obs,
-        "actions": step_actions,
-    }
-
-
-def analyze_failure(job, step, step_index, error, obs, history):
+def _elem_info_from_js(expr):
     try:
-        prompt = "\n".join(
-            [
-                "CASE: %s" % (job.get("caseTitle") or job.get("caseKey") or ""),
-                "STEP %d: %s" % (step_index + 1, substitute_text(step.get("description") or "", job)),
-                "ERROR: %s" % error,
-                "RECENT ACTIONS: " + " | ".join(history[-8:]),
-                "",
-                observation_text(obs, element_limit=60) if obs else "",
-            ]
-        )
-        reply = ask_json(
-            ANALYZE_SYSTEM,
-            prompt,
-            image_path=(obs or {}).get("screenshotPath"),
-            max_tokens=900,
-        )
-        return {
-            "error": str(reply.get("error") or error)[:1500],
-            "cause": str(reply.get("cause") or "")[:1500],
-            "fix": str(reply.get("fix") or "")[:1500],
-            "classification": str(reply.get("classification") or "unknown"),
-        }
+        raw = _H.js(expr)
+        if isinstance(raw, str) and raw:
+            return json.loads(raw)
+        return raw if isinstance(raw, dict) else None
     except Exception:
         return None
 
+_ELEM_JS = """(el) => {
+  if (!el) return '';
+  const t = el.closest('button,a,input,select,textarea,[role="button"],[role="link"],[role="tab"],[role="option"],[role="checkbox"],[role="combobox"],[role="menuitem"]') || el;
+  const r = t.getBoundingClientRect();
+  const attrs = t.attributes || {};
+  let name = t.getAttribute('aria-label') || t.getAttribute('title') || t.getAttribute('placeholder') || '';
+  if (!name && t.labels && t.labels.length) name = t.labels[0].innerText || '';
+  if (!name) name = (t.innerText || t.value || '').trim();
+  const tagName = (t.tagName || '').toLowerCase();
+  const inputType = String(t.getAttribute('type') || '').toLowerCase();
+  const inferredRole = tagName === 'a' ? 'link' : tagName === 'button' ? 'button' : tagName === 'select' ? 'combobox' :
+    tagName === 'textarea' ? 'textbox' : tagName === 'input' ? (inputType === 'checkbox' ? 'checkbox' : inputType === 'radio' ? 'radio' : 'textbox') : '';
+  return JSON.stringify({
+    tag: tagName,
+    role: t.getAttribute('role') || inferredRole,
+    type: inputType,
+    name: String(name || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+    label: String(t.getAttribute('aria-label') || '').slice(0, 120),
+    placeholder: String(t.getAttribute('placeholder') || '').slice(0, 120),
+    testId: String(t.getAttribute('data-testid') || t.getAttribute('data-test-id') || '').slice(0, 120),
+    href: String(t.getAttribute('href') || '').slice(0, 240),
+    box: {x: r.x, y: r.y, width: r.width, height: r.height}
+  });
+}"""
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
+def _at_point(x, y):
+    expr = "(function(){const e=document.elementFromPoint(%s,%s);const f=%s;return f(e);})()" % (float(x), float(y), _ELEM_JS)
+    return _elem_info_from_js(expr)
 
-def main():
-    global AGENT_SOUL
+def _focused():
+    expr = "(function(){const f=%s;return f(document.activeElement);})()" % _ELEM_JS
+    return _elem_info_from_js(expr)
+
+def _by_selector(selector):
+    expr = "(function(){const e=document.querySelector(%s);const f=%s;return f(e);})()" % (json.dumps(selector), _ELEM_JS)
+    return _elem_info_from_js(expr)
+
+# Wrap helpers so each UI action is recorded once and runs in the real REPL.
+_orig_click = _H.click_at_xy
+def click_at_xy(x, y, button="left", clicks=1):
+    _JS_READS[0] = 0
+    _SUPPRESS[0] += 1
+    try:
+        info = _at_point(x, y)
+    finally:
+        _SUPPRESS[0] -= 1
+    _SUPPRESS[0] += 1
+    try:
+        result = _orig_click(x, y, button=button, clicks=clicks)
+    except Exception as exc:
+        _SUPPRESS[0] -= 1
+        _emit({"op": "click", "x": x, "y": y, "element": info, "ok": False, "error": str(exc)[:300], "ts": time.time()})
+        raise
+    finally:
+        if _SUPPRESS[0] > 1:
+            _SUPPRESS[0] -= 1
+    _SUPPRESS[0] -= 1
+    _emit({"op": "click", "x": x, "y": y, "element": info, "ok": True, "ts": time.time()})
+    return result
+_H.click_at_xy = click_at_xy
+
+_orig_type = _H.type_text
+def type_text(text):
+    _JS_READS[0] = 0
+    _SUPPRESS[0] += 1
+    try:
+        info = _focused()
+    finally:
+        _SUPPRESS[0] -= 1
+    _SUPPRESS[0] += 1
+    try:
+        result = _orig_type(text)
+    except Exception as exc:
+        _SUPPRESS[0] -= 1
+        _emit({"op": "input", "text": _safe_text(text), "text_len": len(str(text or "")), "element": info, "ok": False, "error": str(exc)[:300], "ts": time.time()})
+        raise
+    finally:
+        if _SUPPRESS[0] > 1:
+            _SUPPRESS[0] -= 1
+    _SUPPRESS[0] -= 1
+    _emit({"op": "input", "text": _safe_text(text), "text_len": len(str(text or "")), "element": info, "ok": True, "ts": time.time()})
+    return result
+_H.type_text = type_text
+
+_orig_fill = _H.fill_input
+def fill_input(selector, text, clear_first=True, timeout=0.0):
+    _JS_READS[0] = 0
+    _SUPPRESS[0] += 1
+    try:
+        info = _by_selector(selector)
+    finally:
+        _SUPPRESS[0] -= 1
+    _SUPPRESS[0] += 1
+    try:
+        result = _orig_fill(selector, text, clear_first=clear_first, timeout=timeout)
+    except Exception as exc:
+        _SUPPRESS[0] -= 1
+        _emit({"op": "input", "selector": selector, "text": _safe_text(text), "text_len": len(str(text or "")), "element": info, "ok": False, "error": str(exc)[:300], "ts": time.time()})
+        raise
+    finally:
+        if _SUPPRESS[0] > 1:
+            _SUPPRESS[0] -= 1
+    _SUPPRESS[0] -= 1
+    _emit({"op": "input", "selector": selector, "text": _safe_text(text), "text_len": len(str(text or "")), "element": info, "ok": True, "ts": time.time()})
+    return result
+_H.fill_input = fill_input
+
+_SAFE_KEYS = {"Enter","Tab","Escape","Backspace","Delete","ArrowLeft","ArrowUp","ArrowRight","ArrowDown","Home","End","PageUp","PageDown"," "}
+_orig_press = _H.press_key
+def press_key(key, modifiers=0):
+    _JS_READS[0] = 0
+    if _SUPPRESS[0] > 0:
+        return _orig_press(key, modifiers)
+    _SUPPRESS[0] += 1
+    try:
+        info = _focused()
+    finally:
+        _SUPPRESS[0] -= 1
+    _SUPPRESS[0] += 1
+    try:
+        result = _orig_press(key, modifiers)
+    except Exception as exc:
+        _SUPPRESS[0] -= 1
+        _emit({"op": "press", "key": key if key in _SAFE_KEYS else "字符键", "element": info, "ok": False, "error": str(exc)[:300], "ts": time.time()})
+        raise
+    finally:
+        if _SUPPRESS[0] > 1:
+            _SUPPRESS[0] -= 1
+    _SUPPRESS[0] -= 1
+    _emit({"op": "press", "key": key if key in _SAFE_KEYS else "字符键", "element": info, "ok": True, "ts": time.time()})
+    return result
+_H.press_key = press_key
+
+_orig_scroll = _H.scroll
+def scroll(x, y, dy=-300, dx=0):
+    _JS_READS[0] = 0
+    _SUPPRESS[0] += 1
+    try:
+        result = _orig_scroll(x, y, dy=dy, dx=dx)
+    finally:
+        _SUPPRESS[0] -= 1
+    _emit({"op": "scroll", "x": x, "y": y, "dy": dy, "dx": dx, "ok": True, "ts": time.time()})
+    return result
+_H.scroll = scroll
+
+_orig_goto = _H.goto_url
+def goto_url(url):
+    _JS_READS[0] = 0
+    _SUPPRESS[0] += 1
+    try:
+        result = _orig_goto(url)
+    except Exception as exc:
+        _SUPPRESS[0] -= 1
+        _emit({"op": "goto", "url": str(url), "ok": False, "error": str(exc)[:300], "ts": time.time()})
+        raise
+    finally:
+        if _SUPPRESS[0] > 1:
+            _SUPPRESS[0] -= 1
+    _SUPPRESS[0] -= 1
+    _emit({"op": "goto", "url": str(url), "ok": True, "ts": time.time()})
+    return result
+_H.goto_url = goto_url
+
+_orig_new_tab = _H.new_tab
+def _apply_viewport():
+    try:
+        _H.cdp("Emulation.setDeviceMetricsOverride", width=1920, height=1080, deviceScaleFactor=1, mobile=False)
+    except Exception:
+        pass
+
+def new_tab(*args, **kwargs):
+    _JS_READS[0] = 0
+    url = args[0] if args else kwargs.get("url", "about:blank")
+    _SUPPRESS[0] += 1
+    try:
+        result = _orig_new_tab(*args, **kwargs)
+        _apply_viewport()
+    except Exception as exc:
+        _SUPPRESS[0] -= 1
+        _emit({"op": "goto", "url": str(url), "new_tab": True, "ok": False, "error": str(exc)[:300], "ts": time.time()})
+        raise
+    finally:
+        if _SUPPRESS[0] > 1:
+            _SUPPRESS[0] -= 1
+    _SUPPRESS[0] -= 1
+    _emit({"op": "goto", "url": str(url), "new_tab": True, "ok": True, "ts": time.time()})
+    return result
+_H.new_tab = new_tab
+
+# Generic dropdown selector: find a visible control by its label text, click it
+# with real mouse events, then click the visible option with matching text.
+def choose_option(label_text, option_text):
+    import json as _json, time as _time
+    def _rect_js(expr):
+        try:
+            raw = _H.js(expr)
+            return _json.loads(raw) if isinstance(raw, str) and raw else None
+        except Exception:
+            return None
+    label_json = _json.dumps(str(label_text or ""), ensure_ascii=False)
+    option_json = _json.dumps(str(option_text or ""), ensure_ascii=False)
+    find_control_js = """(() => {
+      const label = %s;
+      const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
+        return r.width > 3 && r.height > 3 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.01 &&
+          r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+      const labs = [...document.querySelectorAll('label,span,div,p,th,dt')].filter(el => {
+        const t = norm(el.innerText || el.textContent);
+        return t === norm(label) && el.children.length === 0 && vis(el);
+      });
+      const controls = [...document.querySelectorAll('select,input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),[role="combobox"],button')].filter(vis);
+      let best = null;
+      for (const lab of labs) {
+        const lr = lab.getBoundingClientRect();
+        for (const c of controls) {
+          const r = c.getBoundingClientRect();
+          const cy = r.top + r.height / 2, ly = lr.top + lr.height / 2;
+          if (Math.abs(cy - ly) > 90) continue;
+          if (r.left < lr.left - 200 && r.top < lr.bottom) continue;
+          const dist = Math.abs(cy - ly) * 4 + Math.max(0, r.left - lr.right) + Math.max(0, lr.left - r.left);
+          if (!best || dist < best.dist) best = {dist, tag: c.tagName.toLowerCase(), x: r.left + r.width / 2, y: r.top + r.height / 2, id: c.id || ''};
+        }
+        for (const el of document.querySelectorAll('label')) {
+          if (el === lab && el.getAttribute('for')) {
+            const c = document.getElementById(el.getAttribute('for'));
+            if (c && vis(c)) { const r = c.getBoundingClientRect(); best = {dist: -1, tag: c.tagName.toLowerCase(), x: r.left + r.width / 2, y: r.top + r.height / 2, id: c.id || ''}; }
+          }
+        }
+      }
+      return JSON.stringify(best);
+    })()""" % label_json
+    control = _rect_js(find_control_js)
+    if not control:
+        return "choose_option: 未找到字段 %s 的可见控件" % label_text
+    if control.get("tag") == "select" and control.get("id"):
+        sel_js = """(() => { const el = document.getElementById(%s); if (!el) return 'missing';
+          const opt = [...el.options].find(o => String(o.textContent || '').trim().toLowerCase() === %s || String(o.value || '').toLowerCase() === %s);
+          if (!opt) return 'no-option'; el.value = opt.value; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return String(opt.textContent || '').trim(); })()""" % (_json.dumps(control["id"]), option_json, option_json)
+        try:
+            return "choose_option: select -> %s" % str(_ORIG_JS(sel_js))
+        except Exception as exc:
+            return "choose_option: select 失败 %s" % str(exc)[:120]
+    # Bring control into view if needed, then open with a real mouse click.
+    try:
+        if float(control.get("y", 0)) > 1000:
+            _H.scroll(float(control["x"]), float(control["y"]), dy=300)
+            _time.sleep(0.4)
+        click_at_xy(float(control["x"]), float(control["y"]))
+    except Exception as exc:
+        return "choose_option: 点击控件失败 %s" % str(exc)[:120]
+    _time.sleep(0.6)
+    find_option_js = """(() => {
+      const option = %s;
+      const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
+        return r.width > 3 && r.height > 3 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.01 &&
+          r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+      const nodes = [...document.querySelectorAll('[role="option"],[role="menuitem"],li,div,span')].filter(el => {
+        if (!vis(el)) return false; const t = norm(el.innerText || el.textContent);
+        if (t !== norm(option)) return false; const r = el.getBoundingClientRect();
+        return r.width < 900 && r.height < 120;
+      });
+      nodes.sort((a,b) => { const ar=a.getBoundingClientRect(), br=b.getBoundingClientRect(); return ar.width*ar.height - br.width*br.height; });
+      if (!nodes.length) return '';
+      const r = nodes[0].getBoundingClientRect();
+      return JSON.stringify({x: r.left + r.width/2, y: r.top + r.height/2});
+    })()""" % option_json
+    opt_pos = _rect_js(find_option_js)
+    if not opt_pos:
+        # Fallback: type into focused combobox and press Enter.
+        try:
+            type_text(str(option_text))
+            _time.sleep(0.4)
+            press_key("Enter")
+            _time.sleep(0.5)
+            return "choose_option: 无可见 option，已尝试输入并回车 %s" % option_text
+        except Exception as exc:
+            return "choose_option: 未找到选项 %s (%s)" % (option_text, str(exc)[:100])
+    try:
+        click_at_xy(float(opt_pos["x"]), float(opt_pos["y"]))
+        _time.sleep(0.5)
+        return "choose_option: 已选择 %s（字段 %s）" % (option_text, label_text)
+    except Exception as exc:
+        return "choose_option: 点击选项失败 %s" % str(exc)[:120]
+
+
+# Raw CDP fallback for direct model cdp() calls.
+_orig_send = _H._send
+def _safe_int(value):
+    try: return int(value)
+    except Exception: return 0
+
+def _traced_send(req, *args, **kwargs):
+    if _SUPPRESS[0] == 0 and isinstance(req, dict):
+        method = req.get("method")
+        params = req.get("params") or {}
+        if method == "Page.navigate":
+            _emit({"op": "goto", "url": str(params.get("url") or ""), "ok": True, "ts": time.time()})
+        elif method == "Page.reload":
+            _emit({"op": "reload", "ok": True, "ts": time.time()})
+        elif method == "Input.dispatchMouseEvent":
+            t = params.get("type")
+            if t in ("mousePressed", "mouseReleased", "mouseWheel"):
+                _emit({"op": "raw_mouse", "type": t, "x": params.get("x"), "y": params.get("y"), "button": params.get("button"), "clickCount": params.get("clickCount"), "deltaY": params.get("deltaY"), "ts": time.time()})
+        elif method == "Input.insertText":
+            _emit({"op": "raw_text", "text": _safe_text(params.get("text") or ""), "text_len": len(str(params.get("text") or "")), "ts": time.time()})
+        elif method == "Input.dispatchKeyEvent":
+            key = params.get("key")
+            if key in _SAFE_KEYS and params.get("type") in ("keyDown", "rawKeyDown"):
+                _emit({"op": "press", "key": key, "ok": True, "ts": time.time()})
+        elif method == "Runtime.evaluate":
+            expr = str(params.get("expression") or "")
+            if any(tok in expr for tok in (".click()", "dispatchEvent(new MouseEvent", "dispatchEvent(new PointerEvent")):
+                _emit({"op": "js_action", "kind": "click", "ts": time.time()})
+            elif (".value =" in expr or ".value=" in expr) and ("input" in expr.lower() or "change" in expr.lower() or "fill" in expr.lower()):
+                _emit({"op": "js_action", "kind": "fill", "ts": time.time()})
+    return _orig_send(req, *args, **kwargs)
+_H._send = _traced_send
+'''
+
+
+def write_agent_helpers(workspace: Path, trace_path: Path) -> None:
+    target = workspace / ".browser-use" / "agent-workspace" / "agent_helpers.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = AGENT_HELPERS_TEMPLATE.replace("__TRACE_PATH__", str(trace_path))
+    target.write_text(content, encoding="utf-8")
+
+
+class _TraceDomains(DomainRules):
+    def __bool__(self) -> bool:
+        return True
+
+    def blocked(self, url: str) -> str | None:
+        return None
+
+    def prompt(self, browser_blocks: bool = True) -> str:
+        return ""
+
+
+class ReintestBrowser(Browser):
+    """Browser Use Browser with a custom env trace path and after-cell CDP hook."""
+
+    def __init__(self, *args: Any, trace_path: Path, trace_callback: Any, redact_hashes: list[str] | None = None, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self._trace_path = str(trace_path)
+        self._redact_hashes = ",".join(redact_hashes or [])
+        self._empty_domains = self.domains
+        self._trace_domains = _TraceDomains()
+        self._trace_callback = trace_callback
+
+    async def start(self) -> dict[str, str]:
+        # Keep domain rules falsy during internal start (no host restrictions),
+        # then expose a truthy placeholder so browser-use passes after_cell to
+        # the persistent REPL.
+        self.domains = self._empty_domains
+        env = await super().start()
+        env["REINTEST_BU_TRACE"] = self._trace_path
+        if self._redact_hashes:
+            env["REINTEST_REDACT_HASHES"] = self._redact_hashes
+        self.domains = self._trace_domains
+        if self._trace_callback is not None:
+            self.after_cell = self._trace_callback
+        return env
+
+
+OBSERVE_JS = r"""(() => {
+  const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const visible = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const st = window.getComputedStyle(el);
+    if (r.width < 1 || r.height < 1) return false;
+    if (st.visibility === 'hidden' || st.display === 'none') return false;
+    if (parseFloat(st.opacity || '1') <= 0.01) return false;
+    return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+  };
+  const nameOf = (el) => {
+    let name = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder') || '';
+    if (!name && el.labels && el.labels.length) name = el.labels[0].innerText || '';
+    if (!name) {
+      const id = el.getAttribute('id');
+      if (id) {
+        const lab = document.querySelector('label[for="' + CSS.escape(id) + '"]');
+        if (lab) name = lab.innerText || '';
+      }
+    }
+    if (!name) name = el.getAttribute('alt') || el.innerText || el.value || '';
+    return clean(name).slice(0, 180);
+  };
+  const nodes = Array.from(document.querySelectorAll(
+    'a,button,input,select,textarea,summary,[role],[tabindex],[contenteditable="true"],[onclick]'
+  ));
+  const elements = [];
+  let idx = 0;
+  for (const el of nodes) {
+    try {
+      if (!visible(el)) continue;
+      const tag = (el.tagName || '').toLowerCase();
+      const type = String(el.getAttribute('type') || '').toLowerCase();
+      if (tag === 'input' && type === 'hidden') continue;
+      const role = el.getAttribute('role') || (
+        tag === 'a' ? 'link' : tag === 'button' ? 'button' : tag === 'select' ? 'combobox' :
+        tag === 'textarea' ? 'textbox' : tag === 'input' ? (type === 'checkbox' ? 'checkbox' : type === 'radio' ? 'radio' : 'textbox') : ''
+      );
+      const r = el.getBoundingClientRect();
+      if (r.width < 6 || r.height < 6) continue;
+      elements.push({
+        i: idx++,
+        tag,
+        role,
+        name: nameOf(el),
+        label: clean(el.getAttribute('aria-label') || '').slice(0, 160),
+        placeholder: clean(el.getAttribute('placeholder') || '').slice(0, 160),
+        testId: clean(el.getAttribute('data-testid') || el.getAttribute('data-test-id') || '').slice(0, 120),
+        dataTest: clean(el.getAttribute('data-test') || '').slice(0, 120),
+        type,
+        href: String(el.getAttribute('href') || '').slice(0, 300),
+        disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+        checked: !!el.checked || el.getAttribute('aria-checked') === 'true',
+        box: {x: Math.round(r.x * 10) / 10, y: Math.round(r.y * 10) / 10, width: Math.round(r.width * 10) / 10, height: Math.round(r.height * 10) / 10},
+        inViewport: true
+      });
+      if (elements.length >= 260) break;
+    } catch (e) {}
+  }
+  const alerts = [];
+  for (const el of document.querySelectorAll('[role="alert"],[role="status"],[aria-live="assertive"],[aria-live="polite"],[class*="toast" i],[class*="notification" i]')) {
+    const text = clean(el.innerText || el.textContent);
+    if (text && text.length >= 4 && !alerts.includes(text)) alerts.push(text.slice(0, 300));
+  }
+  const bodyText = clean(document.body ? document.body.innerText : '');
+  let spinner = false;
+  for (const el of document.querySelectorAll('[role="progressbar"],[aria-busy="true"],.animate-spin,[class*="animate-spin"],[class*="spinner"],[class*="Spinner"],[class*="loading" i]')) {
+    if (visible(el)) { spinner = true; break; }
+  }
+  return JSON.stringify({
+    url: String(location.href || '').split('#')[0],
+    title: document.title || '',
+    textLen: bodyText.length,
+    isLoading: spinner,
+    loadingText: /\bloading\b|加载中|正在加载|please wait/i.test(bodyText.slice(0, 400)),
+    alerts,
+    elements
+  });
+})()"""
+
+
+LINE_ITEM_DESC_JS = """(() => {
+  const names = __NAMES__;
+  const norm = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+  const visible = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const st = window.getComputedStyle(el);
+    return r.width > 2 && r.height > 2 && st.visibility !== 'hidden' && st.display !== 'none' &&
+      parseFloat(st.opacity || '1') > 0.01 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+  };
+  const fieldValue = (el) => norm(el.value !== undefined ? el.value : (el.innerText || el.textContent || ''));
+  const bodyText = norm(document.body ? document.body.innerText : '').toLowerCase();
+  const editable = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"]')).filter(visible);
+  const values = editable.map(fieldValue);
+  const lowered = names.map((n) => norm(n).toLowerCase()).filter(Boolean);
+  const itemShown = lowered.some((n) => bodyText.includes(n) || values.some((v) => v.toLowerCase().includes(n)));
+  if (!itemShown) return JSON.stringify({itemShown: false, fieldCount: 0, descriptionEmpty: false});
+  const headers = Array.from(document.querySelectorAll('th, [role="columnheader"], label, span, div, p'))
+    .filter((el) => el.children.length === 0 && /^(description|描述)$/i.test(norm(el.innerText || el.textContent)) && visible(el));
+  const fields = [];
+  for (const header of headers) {
+    const hb = header.getBoundingClientRect();
+    for (const field of editable) {
+      const r = field.getBoundingClientRect();
+      if (r.left >= hb.left - 40 && r.left <= hb.right + 80 && r.top >= hb.top - 12 && r.top <= hb.bottom + 180 && !fields.includes(field)) fields.push(field);
+    }
+  }
+  if (!fields.length) {
+    for (const field of editable) {
+      const meta = [field.getAttribute('aria-label'), field.getAttribute('placeholder'), field.getAttribute('name'), field.id].join(' ');
+      if (/description|描述/i.test(meta)) fields.push(field);
+    }
+  }
+  if (!fields.length) {
+    const textareas = editable.filter((field) => field.tagName === 'TEXTAREA');
+    if (textareas.length === 1 && /description|描述/i.test(bodyText)) fields.push(textareas[0]);
+  }
+  if (!fields.length) return JSON.stringify({itemShown: true, fieldCount: 0, descriptionEmpty: false});
+  return JSON.stringify({itemShown: true, fieldCount: fields.length, descriptionEmpty: fields.every((f) => !fieldValue(f))});
+})()"""
+
+
+def line_item_description_guard(browser: Any, description: str, debug_path: Path | None = None) -> str | None:
+    def _debug(payload: str) -> None:
+        if os.environ.get("RUNTIME_DEBUG_AGENT") == "1" and debug_path is not None:
+            try:
+                with open(debug_path, "a", encoding="utf-8") as fh:
+                    fh.write(payload + "\n")
+            except Exception:
+                pass
+    text = str(description or "")
+    _debug("guard text=%s" % text[:300])
+    if not re.search(r"line[\s-]*item", text, re.I):
+        return None
+    names = []
+    for value in quoted_values(text):
+        if re.fullmatch(r"[\d\s.,:$€¥%/-]+", value):
+            continue
+        if re.search(r"^(success|successfully|created|deleted|updated|approved|converted|saved)\b", value, re.I):
+            continue
+        if re.search(r"tax|vat|discount|amount|total|unit cost|quantity|description|描述|单价|数量|金额", value, re.I):
+            continue
+        names.append(value)
+    _debug("guard names=%s" % json.dumps(names, ensure_ascii=False))
+    if not names:
+        return None
+    try:
+        expression = LINE_ITEM_DESC_JS.replace("__NAMES__", json.dumps(names, ensure_ascii=False))
+        response = browser._cdp()("Runtime.evaluate", expression=expression, returnByValue=True)
+        raw = response.get("result", {}).get("value")
+        result = json.loads(raw) if isinstance(raw, str) and raw else {}
+        _debug("guard result=%s" % json.dumps(result, ensure_ascii=False)[:500])
+    except Exception as exc:
+        _debug("guard error=%r" % (exc,))
+        return None
+    if isinstance(result, dict) and result.get("itemShown") and result.get("fieldCount", 0) > 0 and result.get("descriptionEmpty"):
+        return (
+            "断言要求 line item 为 \"%s\"，但页面该行项目的 Description（描述）字段为空，仅 Item 字段显示了名称；行项目描述缺失，断言不成立。"
+            % names[0]
+        )
+    return None
+
+
+class EvidenceCollector:
+    def __init__(self, *, browser: Browser, output_dir: Path, job: dict[str, Any], step_index: int, trace_path: Path):
+        self.browser = browser
+        self.output_dir = output_dir
+        self.job = job
+        self.step_index = step_index
+        self.trace_path = trace_path
+        self.trace_offset = 0
+        self.last_page: dict[str, Any] | None = None
+        self.current_url = ""
+        self.current_title = ""
+        self.last_screenshot: str | None = None
+        self.cell_count = 0
+        self.alerts: list[str] = []
+        self.seq = 0
+        self.action_count = 0
+        self._lock = asyncio.Lock()
+
+    def cdp(self, method: str, **params: Any) -> dict[str, Any]:
+        return self.browser._cdp()(method, **params)
+
+    def _read_new_trace(self) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        if not self.trace_path.is_file():
+            return items
+        try:
+            with self.trace_path.open("r", encoding="utf-8") as handle:
+                handle.seek(self.trace_offset)
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        value = json.loads(line)
+                        if isinstance(value, dict):
+                            items.append(value)
+                    except Exception:
+                        continue
+                self.trace_offset = handle.tell()
+        except Exception:
+            pass
+        return items
+
+    def _wait_ready_sync(self, timeout: float = 20.0) -> dict[str, Any] | None:
+        deadline = time.time() + timeout
+        stable = 0
+        last_key = None
+        latest = None
+        seen_alerts: list[str] = []
+        while time.time() < deadline:
+            time.sleep(0.2)
+            try:
+                response = self.cdp(
+                    "Runtime.evaluate",
+                    expression=OBSERVE_JS,
+                    returnByValue=True,
+                    awaitPromise=True,
+                )
+                raw = response.get("result", {}).get("value")
+                data = json.loads(raw) if isinstance(raw, str) and raw else None
+            except Exception:
+                continue
+            if not data:
+                continue
+            for note in data.get("alerts") or []:
+                clean_note = str(note or "").strip()
+                if clean_note and clean_note not in seen_alerts:
+                    seen_alerts.append(clean_note)
+            if seen_alerts:
+                data["alerts"] = list(seen_alerts)
+            latest = data
+            url = str(data.get("url") or "")
+            if not url or "about:blank" in url:
+                continue
+            busy = bool(data.get("isLoading")) or (bool(data.get("loadingText")) and int(data.get("textLen") or 0) < 80)
+            text_len = int(data.get("textLen") or 0)
+            element_count = len(data.get("elements") or [])
+            ready = text_len > 20 and (element_count > 0 or text_len > 80) and not busy
+            key = (url, text_len > 20, element_count > 0, busy)
+            if ready and key == last_key:
+                stable += 1
+                if stable >= 2:
+                    return latest
+            else:
+                stable = 0
+            last_key = key
+        return latest
+
+    def capture_sync(self) -> dict[str, Any]:
+        data = self._wait_ready_sync(20.0) or {}
+        shot = None
+        try:
+            response = self.cdp("Page.captureScreenshot", format="jpeg", quality=70)
+            shot = save_b64_image(response.get("data"), self.output_dir / ("bu-s%d-c%d" % (self.step_index + 1, self.cell_count + 1)))
+            if shot:
+                _VIDEO_FRAMES.append(shot)
+        except Exception:
+            shot = None
+        for text in data.get("alerts") or []:
+            clean = str(text or "").strip()
+            if clean and clean not in self.alerts:
+                self.alerts.append(clean)
+        self.alerts[:] = self.alerts[-20:]
+        url = str(data.get("url") or self.current_url or "")
+        title = str(data.get("title") or self.current_title or "")
+        page = {
+            "url": url,
+            "title": title,
+            "status": None,
+            "screenshotPath": shot,
+            "error": None,
+            "at": now_iso(),
+            "elementCount": len(data.get("elements") or []),
+            "elements": data.get("elements") or [],
+            "viewport": VIEWPORT,
+        }
+        return {
+            "page": page,
+            "shot": shot,
+            "url": url,
+            "title": title,
+            "elements": data.get("elements") or [],
+        }
+
+    def _match_element(self, x: Any, y: Any, elements: list[dict[str, Any]]) -> dict[str, Any] | None:
+        try:
+            fx, fy = float(x), float(y)
+        except Exception:
+            return None
+        best = None
+        for element in elements:
+            box = element.get("box") or {}
+            try:
+                bx, by = float(box.get("x", 0)), float(box.get("y", 0))
+                bw, bh = float(box.get("width", 0)), float(box.get("height", 0))
+            except Exception:
+                continue
+            if bx - 2 <= fx <= bx + bw + 2 and by - 2 <= fy <= by + bh + 2:
+                area = max(1.0, bw * bh)
+                if best is None or area < best[0]:
+                    best = (area, element)
+        return best[1] if best else None
+
+    def _actions_from_trace(self, items: list[dict[str, Any]], after_state: dict[str, Any]) -> list[dict[str, Any]]:
+        actions: list[dict[str, Any]] = []
+        pending_mouse: dict[str, Any] | None = None
+        raw_typed_len = 0
+        semantic_clicks: list[tuple[float, float]] = []
+        for item in items:
+            if item.get("op") == "click":
+                try:
+                    semantic_clicks.append((float(item.get("x") or 0), float(item.get("y") or 0)))
+                except Exception:
+                    pass
+        seen_gotos: set[str] = set()
+        semantic_input_lens = [int(item.get("text_len") or 0) for item in items if item.get("op") == "input"]
+        for item in items:
+            op = str(item.get("op") or "")
+            if op == "click":
+                element = item.get("element")
+                if not isinstance(element, dict):
+                    element = self._match_element(item.get("x"), item.get("y"), after_state.get("elements") or [])
+                actions.append({"type": "click", "element": element or {}, "x": item.get("x"), "y": item.get("y"), "ok": item.get("ok", True)})
+            elif op == "input":
+                element = item.get("element")
+                if not isinstance(element, dict):
+                    element = {}
+                actions.append({"type": "fill", "element": element or {}, "text": str(item.get("text") or ""), "text_len": int(item.get("text_len") or 0), "selector": item.get("selector") or "", "ok": item.get("ok", True)})
+            elif op == "press":
+                actions.append({"type": "press", "key": item.get("key") or "", "element": item.get("element") or {}, "ok": item.get("ok", True)})
+            elif op == "scroll":
+                actions.append({"type": "scroll", "x": item.get("x"), "y": item.get("y"), "dy": item.get("dy"), "ok": item.get("ok", True)})
+            elif op == "goto":
+                url = str(item.get("url") or "")
+                if url and url in seen_gotos:
+                    continue
+                seen_gotos.add(url)
+                actions.append({"type": "goto", "url": url, "new_tab": bool(item.get("new_tab")), "ok": item.get("ok", True)})
+            elif op == "reload":
+                actions.append({"type": "reload", "ok": True})
+            elif op == "js_action":
+                actions.append({"type": str(item.get("kind") or "click"), "element": {}, "ok": True, "via": "js"})
+            elif op == "raw_mouse":
+                kind = item.get("type")
+                if kind == "mousePressed":
+                    pending_mouse = item
+                elif kind == "mouseReleased" and pending_mouse is not None:
+                    try:
+                        mx, my = float(pending_mouse.get("x") or 0), float(pending_mouse.get("y") or 0)
+                        duplicate = any(abs(mx - sx) <= 4 and abs(my - sy) <= 4 for sx, sy in semantic_clicks)
+                    except Exception:
+                        duplicate = False
+                    if not duplicate:
+                        actions.append({"type": "click", "x": pending_mouse.get("x"), "y": pending_mouse.get("y"), "element": {}, "ok": True})
+                    pending_mouse = None
+                elif kind == "mouseWheel":
+                    actions.append({"type": "scroll", "x": item.get("x"), "y": item.get("y"), "dy": item.get("deltaY"), "ok": True})
+            elif op == "raw_text":
+                length = int(item.get("text_len") or 0)
+                if length in semantic_input_lens:
+                    continue
+                raw_typed_len += length
+                if raw_typed_len > 0:
+                    actions.append({"type": "fill", "text": "", "text_len": raw_typed_len, "element": {}, "ok": True})
+                    raw_typed_len = 0
+        return actions
+
+    def _summarize(self, action: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+        kind = str(action.get("type") or "")
+        element = action.get("element") or {}
+        role = str(element.get("role") or "")
+        tag = str(element.get("tag") or "")
+        name = str(element.get("name") or "")
+        box = element.get("box") if isinstance(element.get("box"), dict) else None
+        if kind == "click":
+            label = "%s %s" % (role or tag or "元素", name)
+            summary = "点击 %s" % label.strip()
+            meta = {"role": role, "tag": tag, "name": name[:180], "label": element.get("label") or "", "placeholder": element.get("placeholder") or "", "testId": element.get("testId") or "", "href": element.get("href") or "", "box": box}
+            return summary.strip(), meta, box
+        if kind == "fill":
+            label = "%s %s" % (role or tag or "输入框", name)
+            length = int(action.get("text_len") or 0)
+            value_text = str(action.get("text") or "")
+            if value_text and value_text != "***":
+                summary = "填写 %s = %s" % (label.strip(), value_text[:160])
+                meta_text = value_text[:200]
+            else:
+                summary = "填写 %s（%d 个字符）" % (label.strip(), length)
+                meta_text = ""
+            meta = {"role": role, "tag": tag, "name": name[:180], "label": element.get("label") or "", "placeholder": element.get("placeholder") or "", "testId": element.get("testId") or "", "box": box, "textLength": length, "value": meta_text}
+            return summary, meta, box
+        if kind == "press":
+            return ("按键 %s" % (action.get("key") or "")).strip(), {"key": action.get("key") or ""}, box
+        if kind == "scroll":
+            return "滚动页面", {"dy": action.get("dy")}, None
+        if kind == "goto":
+            return ("打开 %s" % (action.get("url") or "")).strip(), {"url": action.get("url") or ""}, None
+        if kind == "reload":
+            return "刷新页面", {}, None
+        return kind or "操作", {}, box
+
+    async def after_cell(self) -> tuple[list[str], int]:
+        async with self._lock:
+            try:
+                await asyncio.to_thread(self._capture_once_sync)
+            except Exception as exc:
+                print("[browseruse] after_cell error: %s" % exc, file=sys.stderr, flush=True)
+            return [], 0
+
+    def _capture_once_sync(self) -> None:
+        self.cell_count += 1
+        state = self.capture_sync()
+        page = state["page"]
+        new_trace = self._read_new_trace()
+        actions = self._actions_from_trace(new_trace, state)
+        before_page = self.last_page or {
+            "url": "",
+            "title": "",
+            "screenshotPath": None,
+        }
+        before_url = before_page.get("url") or self.current_url or page.get("url") or ""
+        before_title = before_page.get("title") or self.current_title or page.get("title") or ""
+        before_shot = before_page.get("screenshotPath") or self.last_screenshot
+        after_url = page.get("url") or before_url
+        after_title = page.get("title") or before_title
+        after_shot = page.get("screenshotPath") or before_shot
+        emit({"type": "grounding_update", "pagesAppend": [page], "actionsAppend": [], "activeIndex": self.step_index, "status": "running"})
+        for action in actions:
+            if not action.get("ok", True):
+                continue
+            summary, meta, box = self._summarize(action)
+            self.seq += 1
+            self.action_count += 1
+            mapped = str(action.get("type") or "")
+            emit(
+                {
+                    "type": "touch",
+                    "seq": self.seq,
+                    "stepIndex": self.step_index,
+                    "stepDescription": self.job.get("_current_step_description") or "",
+                    "stepType": "action",
+                    "action": summary,
+                    "actionType": mapped,
+                    "thought": "Browser Use Agent 执行",
+                    "locator": meta.get("testId") or meta.get("name") or "",
+                    "box": box,
+                    "viewport": VIEWPORT,
+                    "beforeUrl": before_url,
+                    "beforeTitle": before_title,
+                    "afterUrl": after_url,
+                    "afterTitle": after_title,
+                    "beforeScreenshotPath": before_shot,
+                    "afterScreenshotPath": after_shot,
+                    "screenshotPath": after_shot or before_shot,
+                    "pageUrl": after_url,
+                    "pageTitle": after_title,
+                    "elementMeta": {
+                        "stepIndex": self.step_index,
+                        "stepDescription": self.job.get("_current_step_description") or "",
+                        "stepType": "action",
+                        "actionType": mapped,
+                        "phase": "action",
+                        "thought": "Browser Use Agent 执行",
+                        "locator": meta.get("testId") or meta.get("name") or "",
+                        "box": box,
+                        "viewport": VIEWPORT,
+                        "status": "ok",
+                        **meta,
+                    },
+                }
+            )
+            emit(
+                {
+                    "type": "grounding_update",
+                    "pagesAppend": [],
+                    "actionsAppend": [
+                        {
+                            "step": self.step_index,
+                            "stepDescription": self.job.get("_current_step_description") or "",
+                            "op": mapped,
+                            "description": summary,
+                            "ok": True,
+                            "skipped": False,
+                            "error": None,
+                            "note": "Browser Use Agent 动作",
+                            "beforeUrl": before_url,
+                            "beforeTitle": before_title,
+                            "afterUrl": after_url,
+                            "afterTitle": after_title,
+                            "beforeScreenshotPath": before_shot,
+                            "afterScreenshotPath": after_shot,
+                            "locator": meta.get("testId") or meta.get("name") or None,
+                            "box": box,
+                        }
+                    ],
+                    "activeIndex": self.step_index,
+                    "status": "running",
+                }
+            )
+        self.last_page = page
+        self.current_url = page.get("url") or self.current_url
+        self.current_title = page.get("title") or self.current_title
+        self.last_screenshot = page.get("screenshotPath") or self.last_screenshot
+
+
+async def main() -> None:
     job = json.load(sys.stdin)
-    AGENT_SOUL = str(job.get("runtimeAgentSoul") or "").strip()
     output_dir = Path(job.get("outputDir") or ".")
     output_dir.mkdir(parents=True, exist_ok=True)
+    video_dir = output_dir / "video"
+    video_dir.mkdir(parents=True, exist_ok=True)
+    workspace = output_dir / "bu_workspace"
+    workspace.mkdir(parents=True, exist_ok=True)
+    trace_path = output_dir / "bu_trace.jsonl"
+    loop_signal = Path(str(trace_path) + ".loop")
+    try:
+        trace_path.write_text("", encoding="utf-8")
+    except Exception:
+        pass
+    write_agent_helpers(workspace, trace_path)
+
     steps = job.get("steps") or []
     base_url = str(job.get("baseUrl") or "").strip()
     entry_url = str(job.get("entryUrl") or base_url).strip()
-    job["entryUrl"] = entry_url
-    run_settings = job.get("runSettings") or {}
-    device = str(run_settings.get("device") or "desktop").lower()
-    viewports = {
-        "desktop": {"width": 1920, "height": 1080},
-        "laptop": {"width": 1440, "height": 900},
-        "mobile": {"width": 390, "height": 844},
-    }
-    viewport = viewports.get(device, {"width": 1920, "height": 1080})
-    locale = os.environ.get("PAGE_LOCALE") or "zh-CN"
-    max_total_actions = int(os.environ.get("RUNTIME_MAX_TOTAL_ACTIONS") or 120)
-    max_total_actions = max(5, min(max_total_actions, 240))
-    case_timeout_sec = int(os.environ.get("RUNTIME_CASE_TIMEOUT_SEC") or 720)
+    max_steps_per_action = int(os.environ.get("RUNTIME_MAX_ACTIONS_PER_STEP") or 60)
+    case_timeout_sec = int(os.environ.get("RUNTIME_CASE_TIMEOUT_SEC") or 1700)
     started = time.time()
-    state = {
-        "seq": 0,
-        "total_actions": 0,
-        "max_total_actions": max_total_actions,
-        "deadline": started + max(30, case_timeout_sec),
-        "alerts": [],
-    }
+    deadline = started + max(60, case_timeout_sec)
     status = "passed"
     failure_signature = None
     failure_class = None
     failure_error = None
     failure_cause = None
     failure_fix = None
-    grounding_started = now_iso()
-    effective_base = base_url
-    grounding_initialized = False
-    video_dir = output_dir / "video"
-    video_dir.mkdir(parents=True, exist_ok=True)
     video_path = None
+    browser: ReintestBrowser | None = None
+    collector: EvidenceCollector | None = None
 
+    emit({"type": "phase", "phase": "browser", "label": "启动 Browser Use Agent", "stepTotal": len(steps), "pageUrl": entry_url or base_url or None})
+    emit({"type": "start", "executionId": job.get("executionId"), "caseResultId": job.get("caseResultId")})
     emit(
         {
-            "type": "phase",
-            "phase": "browser",
-            "label": "启动运行时浏览器 Agent",
-            "stepTotal": len(steps),
-            "pageUrl": entry_url or base_url or None,
+            "type": "grounding_init",
+            "title": job.get("caseTitle") or job.get("caseKey") or "",
+            "steps": [
+                {
+                    "index": i,
+                    "type": step.get("type") or "action",
+                    "description": substitute_text(step.get("description") or "", job),
+                }
+                for i, step in enumerate(steps)
+            ],
+            "status": "running",
+            "mode": "browser_use",
+            "startedAt": now_iso(),
+            "entryUrl": entry_url,
         }
     )
-    emit({"type": "start", "executionId": job.get("executionId"), "caseResultId": job.get("caseResultId")})
 
     try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(
-                headless=True,
-                args=[
-                    "--window-size=%d,%d" % (viewport["width"], viewport["height"]),
-                    "--disable-dev-shm-usage",
-                ],
-            )
-            context_kwargs = {
-                "viewport": viewport,
-                "screen": viewport,
-                "locale": locale,
-                "record_video_dir": str(video_dir),
-                "record_video_size": {
-                    "width": 1280,
-                    "height": 720,
-                },
-                "ignore_https_errors": True,
-                "accept_downloads": False,
-                "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 ReintestRuntimeAgent/1.0",
-            }
-            storage_state = job.get("storageStatePath")
-            if storage_state and Path(storage_state).is_file():
-                context_kwargs["storage_state"] = storage_state
-            context = browser.new_context(**context_kwargs)
-            context.add_init_script(INIT_ALERT_SCRIPT)
-            page = context.new_page()
-            page.set_default_timeout(15000)
+        current_step = {"index": 0}
+        redact_values = []
+        for val in (job.get("credentials") or {}).values():
+            if val:
+                redact_values.append(str(val))
+        for val in job.get("redactValues") or []:
+            if val:
+                redact_values.append(str(val))
+        redact_hashes = [hashlib.sha256(v.encode("utf-8")).hexdigest() for v in redact_values]
+        collector = EvidenceCollector(browser=None, output_dir=output_dir, job=job, step_index=0, trace_path=trace_path)  # type: ignore[arg-type]
+        browser = ReintestBrowser("chromium", headless=True, keep_alive=True, trace_path=trace_path, trace_callback=collector.after_cell, redact_hashes=redact_hashes)
+        collector.browser = browser
 
-            def handle_dialog(dialog):
-                try:
-                    message = str(dialog.message or "")
-                except Exception:
-                    message = ""
-                description = str(state.get("current_step_description") or "").lower()
-                dismiss = any(
-                    token in description
-                    for token in ("取消", "拒绝", "关闭弹窗", "dismiss", "cancel", "reject")
+        llm_kwargs: dict[str, Any] = {
+            "model": LLM_MODEL,
+            "base_url": LLM_BASE,
+            "api_key": LLM_KEY,
+            "temperature": 0,
+        }
+        if REASONING and REASONING != "default":
+            llm_kwargs["reasoning_effort"] = REASONING
+        llm = ChatOpenAI(**llm_kwargs)
+        sensitive_data: dict[str, str] = {}
+        creds = job.get("credentials") or {}
+        if creds.get("username"):
+            sensitive_data["TEST_USERNAME"] = str(creds["username"])
+        if creds.get("password"):
+            sensitive_data["TEST_PASSWORD"] = str(creds["password"])
+
+        agent: Agent | None = None
+        cumulative_max_steps = 1  # incremented below; max_steps is per run in 1.0
+
+        for step_index, step in enumerate(steps):
+            if time.time() > deadline:
+                status = "failed"
+                failure_signature = "用例运行超过运行时预算（%ss）" % case_timeout_sec
+                failure_class = "agent_error"
+                failure_error = failure_signature
+                break
+            planned_type = "assertion" if step.get("type") == "assertion" else "action"
+            description = substitute_text(step.get("description") or "", job)
+            job["_current_step_description"] = description
+            current_step["index"] = step_index
+            collector.step_index = step_index
+            step_started = time.time()
+            emit(
+                {
+                    "type": "step",
+                    "phase": "start",
+                    "stepIndex": step_index,
+                    "plannedType": planned_type,
+                    "description": description,
+                    "status": "running",
+                    "actualAction": description,
+                    "pageUrl": collector.current_url or entry_url,
+                }
+            )
+            goal = substitute_text(job.get("caseGoal") or "", job)
+            path_hint = ""
+            try:
+                from urllib.parse import urlparse
+
+                path_hint = urlparse(collector.current_url or entry_url or "").path or "/"
+            except Exception:
+                path_hint = ""
+
+            if planned_type == "assertion":
+                names = quoted_values(description) or quoted_values(goal)
+                target_name = ("“%s”" % names[0]) if names else "目标记录"
+                prep_hint = ""
+                lowered = description.lower()
+                combined = description + " " + goal
+                if re.search(r"restor|恢复", lowered):
+                    prep_hint = (
+                        "\n如果断言要求出现恢复成功提示但记录尚未恢复：先在列表（必要时用 Filter/Search 过滤）找到%s，打开该行 Actions 菜单点击 Restore/恢复并确认弹窗，等待提示出现后再判定。"
+                        % target_name
+                    )
+                elif re.search(r"(no longer listed|not listed|不再列出|不再显示|已删除)", lowered) and re.search(r"delete|remove|cleanup|清理|删除", combined, re.I):
+                    prep_hint = (
+                        "\n如果断言要求记录不再列出且用例包含清理删除：先确保处于 Active 列表（如当前筛选不是仅 Active，则打开 Lifecycle 筛选先点击 Reset，只勾选 Active，点击 Apply，确认筛选文本只显示 Active）；"
+                        "若%s仍在列表中，先用 Filter/Search 过滤到该记录，打开该记录行 Actions 菜单点击 Delete/删除并确认弹窗；若在 Active 列表中没有该记录则按事实判定。"
+                        % target_name
+                    )
+                elif re.search(r"(listed as an active|active client|active 客户|活跃客户|活跃列表|active list)", lowered):
+                    prep_hint = (
+                        "\n如果当前列表筛选不是仅 Active：打开 Lifecycle 筛选，先点击 Reset（或取消 Archived 等其他状态），只勾选 Active，点击 Apply，确认筛选文本只显示 Lifecycle: Active 后，再核对目标记录是否在列表中。"
+                    )
+                alerts = collector.alerts[-12:]
+                alerts_text = "\n".join("- " + a for a in alerts) or "(none)"
+                previous_context = ""
+                if step_index > 0:
+                    previous_context = "上一步骤：%s\n" % substitute_text(steps[step_index - 1].get("description") or "", job)
+                task = (
+                    "用例目标：%s\n当前页面路径：%s\n%s运行期捕获的通知/提示（可能已从页面消失）：\n%s\n"
+                    "请核验以下断言是否成立：%s%s\n"
+                    "完成后必须调用 finish(result='中文依据', success=true 或 false)。"
+                    % (goal, path_hint, previous_context, alerts_text, description, prep_hint)
                 )
+                step_extend = ASSERT_EXTEND
+                max_steps = 10
+                timeout_sec = min(160.0, max(30.0, deadline - time.time()))
+            else:
+                prefix = ""
+                if step_index == 0 and entry_url:
+                    prefix = "先打开入口地址 %s（使用 new_tab 或 goto_url），等待页面跳转稳定；然后在页面中" % entry_url
+                else:
+                    prefix = "在当前页面中"
+                task = (
+                    "用例目标（仅作背景，不要执行目标里的其他步骤）：%s\n当前页面路径：%s\n"
+                    "%s只完成当前这一步：%s\n"
+                    "严格边界：只执行上面『当前这一步』描述的动作；完成当前步骤（不需要完成整个用例）或无法完成时立刻调用 finish(result='中文说明', success=true/false)。"
+                    "绝对不要自行继续执行用例中的后续步骤（例如当前步骤未要求的归档/筛选/删除/保存/转换等）。"
+                    % (goal, path_hint, prefix, description)
+                )
+                step_extend = ACTION_EXTEND
+                max_steps = max(8, min(max_steps_per_action, 64))
+                timeout_sec = min(420.0, max(30.0, deadline - time.time()))
+
+            step_error = None
+            history = None
+            try:
+                if agent is None:
+                    agent = Agent(
+                        task=task,
+                        llm=llm,
+                        browser=browser,
+                        workspace=workspace,
+                        extend_system_message=ACTION_EXTEND + "\n\n" + ASSERT_EXTEND,
+                        sensitive_data=sensitive_data or None,
+                        use_vision=False,
+                        judge=False,
+                        highlight_actions=False,
+                        max_context_chars=120000,
+                    )
+                    history = await run_agent_with_loop_guard(agent, max_steps, timeout_sec, loop_signal, task)
+                else:
+                    agent.add_new_task(task)
+                    history = await run_agent_with_loop_guard(agent, max_steps, timeout_sec, loop_signal, task)
+            except asyncio.TimeoutError:
+                step_error = "步骤执行超时"
+            except Exception as exc:
+                step_error = safe_text(str(exc), job, 500)
+
+            if os.environ.get("RUNTIME_DEBUG_AGENT") == "1" and history is not None:
                 try:
-                    if dismiss:
-                        dialog.dismiss()
-                    else:
-                        dialog.accept()
+                    lines = [
+                        "status=%s success=%s steps=%s duration=%.1fs" % (
+                            history.status, history.is_successful(), history.number_of_steps(), history.total_duration_seconds()
+                        ),
+                        "error=%s" % (history.error,),
+                        "text=%s" % (history.text,),
+                    ]
+                    for msg in list(history.messages)[-12:]:
+                        lines.append("--- %s" % type(msg).__name__)
+                        for part in getattr(msg, "parts", [])[-8:]:
+                            kind = type(part).__name__
+                            content = getattr(part, "content", None)
+                            if content is None:
+                                content = getattr(part, "args", None) or getattr(part, "tool_name", "")
+                            lines.append("[%s] %s" % (kind, str(content)[:1800]))
+                    with open(Path(output_dir) / ("debug_s%d.txt" % step_index), "w", encoding="utf-8") as fh:
+                        fh.write("\n".join(lines))
                 except Exception:
                     pass
-                if message:
-                    alert_text = "DIALOG(%s): %s" % (getattr(dialog, "type", "alert"), message)
-                    if alert_text not in state["alerts"]:
-                        state["alerts"].append(alert_text)
-                        state["alerts"] = state["alerts"][-20:]
 
-            page.on("dialog", handle_dialog)
+            # Consume any trace/CSD evidence produced after the last cell.
+            try:
+                await to_thread_capture(collector)
+            except Exception:
+                pass
 
-            emit(
-                {
-                    "type": "grounding_init",
-                    "title": job.get("caseTitle") or job.get("caseKey") or "",
-                    "steps": [
-                        {
-                            "index": i,
-                            "type": step.get("type") or "action",
-                            "description": substitute_text(step.get("description") or "", job),
-                        }
-                        for i, step in enumerate(steps)
-                    ],
-                    "status": "running",
-                    "mode": "runtime",
-                    "startedAt": grounding_started,
-                    "finishedAt": None,
-                    "activeIndex": 0,
-                    "error": None,
-                    "entryUrl": entry_url,
-                    "effectiveBaseUrl": effective_base,
-                    "grounding": {
-                        "status": "running",
-                        "mode": "runtime",
-                        "title": job.get("caseTitle") or job.get("caseKey") or "",
-                        "steps": [
+            final_page = collector.last_page or {"url": collector.current_url, "title": collector.current_title, "screenshotPath": collector.last_screenshot}
+            current_url = final_page.get("url") or collector.current_url or entry_url
+            current_title = final_page.get("title") or collector.current_title or ""
+            last_shot = final_page.get("screenshotPath") or collector.last_screenshot
+
+            if planned_type == "assertion":
+                passed = bool(history is not None and history.is_successful() is True and not step_error)
+                reason = ""
+                if history is not None:
+                    reason = str(history.final_result() or "")
+                    if not reason and getattr(history, "text", None):
+                        reason = str(history.text)
+                if passed and browser is not None:
+                    guard_reason = line_item_description_guard(browser, description, output_dir / "guard_debug.txt")
+                    if guard_reason:
+                        passed = False
+                        reason = guard_reason
+                if step_error and not reason:
+                    reason = step_error
+                if not reason:
+                    reason = "断言未明确判定" if history is not None else (step_error or "断言未执行")
+                safe_reason = safe_text(reason, job, 700)
+                collector.seq += 1
+                summary = "断言%s：%s" % ("通过" if passed else "失败", safe_reason[:400])
+                emit(
+                    {
+                        "type": "touch",
+                        "seq": collector.seq,
+                        "stepIndex": step_index,
+                        "stepDescription": description,
+                        "stepType": "assertion",
+                        "action": summary,
+                        "actionType": "assert",
+                        "thought": safe_reason,
+                        "locator": "",
+                        "box": None,
+                        "viewport": VIEWPORT,
+                        "beforeUrl": current_url,
+                        "beforeTitle": current_title,
+                        "afterUrl": current_url,
+                        "afterTitle": current_title,
+                        "beforeScreenshotPath": last_shot,
+                        "afterScreenshotPath": last_shot,
+                        "screenshotPath": last_shot,
+                        "pageUrl": current_url,
+                        "pageTitle": current_title,
+                        "elementMeta": {
+                            "stepIndex": step_index,
+                            "stepDescription": description,
+                            "stepType": "assertion",
+                            "actionType": "assert",
+                            "phase": "assertion",
+                            "thought": safe_reason,
+                            "assertion": True,
+                            "status": "ok" if passed else "failed",
+                            "viewport": VIEWPORT,
+                            "box": None,
+                            "locator": "",
+                            "label": "",
+                            "beforeUrl": current_url,
+                            "beforeTitle": current_title,
+                            "afterUrl": current_url,
+                            "afterTitle": current_title,
+                            "beforeScreenshotPath": last_shot,
+                            "afterScreenshotPath": last_shot,
+                            "screenshotPath": last_shot,
+                        },
+                    }
+                )
+                emit(
+                    {
+                        "type": "grounding_update",
+                        "pagesAppend": [],
+                        "actionsAppend": [
                             {
-                                "index": i,
-                                "type": step.get("type") or "action",
-                                "description": substitute_text(step.get("description") or "", job),
+                                "step": step_index,
+                                "stepDescription": description,
+                                "op": "assert",
+                                "description": summary,
+                                "ok": passed,
+                                "skipped": False,
+                                "error": None if passed else safe_reason,
+                                "note": "Browser Use Agent 断言判定",
+                                "beforeUrl": current_url,
+                                "beforeTitle": current_title,
+                                "afterUrl": current_url,
+                                "afterTitle": current_title,
+                                "beforeScreenshotPath": last_shot,
+                                "afterScreenshotPath": last_shot,
+                                "locator": None,
+                                "box": None,
                             }
-                            for i, step in enumerate(steps)
                         ],
-                        "pages": [],
-                        "actions": [],
-                        "activeIndex": 0,
-                        "startedAt": grounding_started,
-                        "finishedAt": None,
-                        "error": None,
-                        "entryUrl": entry_url,
-                        "effectiveBaseUrl": effective_base,
-                    },
-                }
-            )
-
-            grounding_initialized = True
-            # Open the configured entry first (this may perform demo auto-login
-            # and redirect to the app route). Retry transient network errors.
-            if entry_url:
-                last_nav_error = None
-                for nav_attempt in range(3):
-                    try:
-                        page.goto(entry_url, wait_until="domcontentloaded", timeout=45000)
-                        last_nav_error = None
-                        break
-                    except Exception as nav_error:
-                        last_nav_error = nav_error
-                        time.sleep(1.0 + nav_attempt)
-                if last_nav_error is not None:
-                    raise last_nav_error
-                settle_page(page, 8.0)
-            effective_base = compute_effective_base(base_url, page.url)
-            initial_obs = observe_page(page, output_dir, "initial", tag=True)
-            state["alerts"] = list(initial_obs.get("alerts") or [])
-            initial_page = page_entry(initial_obs)
-            initial_action = {
-                "step": 0,
-                "stepDescription": "打开入口页面",
-                "op": "goto",
-                "description": "打开 %s" % (entry_url or base_url),
-                "ok": True,
-                "skipped": False,
-                "error": None,
-                "note": "初始导航；实际页面：%s" % initial_obs.get("url"),
-                "beforeUrl": entry_url,
-                "beforeTitle": initial_obs.get("title"),
-                "afterUrl": initial_obs.get("url"),
-                "afterTitle": initial_obs.get("title"),
-                "beforeScreenshotPath": initial_page.get("screenshotPath"),
-                "afterScreenshotPath": initial_page.get("screenshotPath"),
-                "locator": None,
-                "box": None,
-            }
-            state["seq"] = 1
-            emit(
-                {
-                    "type": "grounding_update",
-                    "pagesAppend": [initial_page],
-                    "actionsAppend": [initial_action],
-                    "activeIndex": 0,
-                    "status": "running",
-                    "effectiveBaseUrl": effective_base,
-                    "entryUrl": entry_url,
-                }
-            )
-            initial_meta = {
-                "stepIndex": None,
-                "stepDescription": "打开入口页面",
-                "stepType": "action",
-                "actionType": "goto",
-                "phase": "entry",
-                "thought": "打开入口页面",
-                "locator": "",
-                "label": "",
-                "box": None,
-                "viewport": initial_obs.get("viewport"),
-                "beforeUrl": entry_url,
-                "beforeTitle": initial_obs.get("title"),
-                "afterUrl": initial_obs.get("url"),
-                "afterTitle": initial_obs.get("title"),
-                "beforeScreenshotPath": initial_page.get("screenshotPath"),
-                "afterScreenshotPath": initial_page.get("screenshotPath"),
-                "screenshotPath": initial_page.get("screenshotPath"),
-                "status": "ok",
-                "error": None,
-            }
-            emit(
-                {
-                    "type": "touch",
-                    "seq": 1,
-                    "stepIndex": None,
-                    "stepDescription": "打开入口页面",
-                    "stepType": "action",
-                    "action": "打开入口页面",
-                    "actionType": "goto",
-                    "thought": "打开入口页面",
-                    "locator": "",
-                    "box": None,
-                    "viewport": initial_obs.get("viewport"),
-                    "beforeUrl": entry_url,
-                    "beforeTitle": initial_obs.get("title"),
-                    "afterUrl": initial_obs.get("url"),
-                    "afterTitle": initial_obs.get("title"),
-                    "beforeScreenshotPath": initial_page.get("screenshotPath"),
-                    "afterScreenshotPath": initial_page.get("screenshotPath"),
-                    "screenshotPath": initial_page.get("screenshotPath"),
-                    "pageUrl": initial_obs.get("url"),
-                    "pageTitle": initial_obs.get("title"),
-                    "elementMeta": initial_meta,
-                }
-            )
-            last_obs = initial_obs
-
-            for index, step in enumerate(steps):
-                planned_type = "assertion" if step.get("type") == "assertion" else "action"
-                description = substitute_text(step.get("description") or "", job)
-                step_started = time.time()
-                state["current_step_description"] = description
+                        "activeIndex": step_index,
+                        "status": "running",
+                    }
+                )
                 emit(
                     {
                         "type": "step",
-                        "phase": "start",
-                        "stepIndex": index,
-                        "plannedType": planned_type,
+                        "phase": "end",
+                        "stepIndex": step_index,
+                        "plannedType": "assertion",
                         "description": description,
-                        "status": "running",
-                        "actualAction": description,
-                        "pageUrl": last_obs.get("url") if last_obs else page.url,
+                        "status": "passed" if passed else "failed",
+                        "actualAction": summary,
+                        "durationMs": int((time.time() - step_started) * 1000),
+                        "pageUrl": current_url,
+                        "pageTitle": current_title,
+                        "screenshotPath": last_shot,
+                        "error": None if passed else safe_reason,
                     }
                 )
-                if planned_type == "assertion":
-                    passed, reason, obs = run_assertion(page, step, index, job, output_dir, state)
-                    if not passed:
-                        assertion_desc = substitute_text(
-                            step.get("description") or "", job
-                        )
-                        # Deterministic prerequisite fixes first: persisted
-                        # list filter state + cleanup deletes named records.
-                        fixed, fixed_obs = deterministic_assertion_fix(
-                            page,
-                            step,
-                            index,
-                            job,
-                            assertion_desc,
-                            reason,
-                            output_dir,
-                            state,
-                        )
-                        if fixed_obs is not None:
-                            obs = fixed_obs
-                        if fixed:
-                            passed, reason, obs = run_assertion(
-                                page, step, index, job, output_dir, state
-                            )
-                    if not passed:
-                        # TestSprite-style plans often express an expected
-                        # outcome without spelling out the UI step that
-                        # produces it ("A success message says the client was
-                        # restored" / "is listed as an active client"). Give
-                        # the runtime Agent one bounded preparation loop to
-                        # perform only the minimal UI operation needed to
-                        # reach the verification state.
-                        prep_step = {
-                            "type": "action",
-                            "description": (
-                                "为了验证断言『%s』（用例目标：%s），请根据当前页面判断是否还需要先完成"
-                                "最少量的准备操作：例如断言要求某操作的成功提示但该操作还没执行（Restore、"
-                                "Delete、Approve、Convert、Mark Paid），或需要切换列表过滤器/标签页/"
-                                "跳转到另一个页面才能看到断言对象，就执行必要的点击/选择/导航动作。"
-                                "如果断言是“成功提示说记录已被 restored/deleted/approved/converted/marked paid”"
-                                "但运行期通知里还没有这条提示，且当前页面还存在可执行该操作的入口，请打开记录行的 "
-                                "Actions 菜单点击对应操作（如 Restore/Approve/Delete），不能直接 done。"
-                                "如果断言要求记录出现在 Active/活跃 或其他状态的列表中，而当前 Lifecycle/状态筛选"
-                                "与断言不一致，请切换筛选到对应状态并点击 Apply/应用后再判定。"
-                                "如果断言说记录“不再列出 / not listed / no records”且用例目标包含 "
-                                "Cleanup/清理/删除/delete，而该记录仍在当前列表中，请先用列表顶部 Filter/Search "
-                                "输入框输入断言中的记录名称并等待过滤到目标行，再点击该目标行的 Actions "
-                                "菜单执行 Delete（出现确认弹窗要点 Yes/Confirm）后再判定；不要直接点击列表中"
-                                "第一条记录的 Actions 按钮。"
-                                "如果当前页面已经显示断言要检查的记录或字段（例如正在编辑该条费用/客户/发票详情），"
-                                "即使某字段为空也不要点击侧边栏导航、View/Edit 等链接离开当前页面；直接返回 done 让断言按当前真实页面判定失败。"
-                                "不要修改表单字段值来伪造断言要求的数据，不要重复已经完成的动作；"
-                                "如果列表/详情仍在加载或看起来为空，可以先等待或刷新页面后再判断；"
-                                "如果断言要求检查某条记录的行项目/税率/详情内容，而当前停留在列表页，"
-                                "请先点击该记录的编号/名称链接打开详情或编辑页（必要时先按断言中的客户名/名称过滤列表）后再判定。"
-                                "如果 Filter/Search 输入框已经填入了断言要求的关键字但列表还没显示结果，请先等待或刷新页面，"
-                                "不要点击 Clear input 清空筛选框；"
-                                "最多 6 个动作。如果当前页面已经处于可以验证的状态，立即返回 done。"
-                            )
-                            % (
-                                assertion_desc,
-                                substitute_text(job.get("caseGoal") or "", job),
-                            ),
-                        }
-                        prep_step["engine_internal"] = True
-                        prep = run_action_step(
-                            page,
-                            prep_step,
-                            index,
-                            job,
-                            output_dir,
-                            state,
-                            max_actions_override=6,
-                            stop_on_navigation=True,
-                        )
-                        if prep.get("obs"):
-                            last_obs = prep.get("obs")
-                        if prep.get("passed") or prep.get("actions"):
-                            passed, reason, obs = run_assertion(
-                                page, step, index, job, output_dir, state
-                            )
-                        if not passed:
-                            fixed2, fixed_obs2 = deterministic_assertion_fix(
-                                page,
-                                step,
-                                index,
-                                job,
-                                assertion_desc,
-                                reason,
-                                output_dir,
-                                state,
-                            )
-                            if fixed_obs2 is not None:
-                                obs = fixed_obs2
-                            if fixed2:
-                                passed, reason, obs = run_assertion(
-                                    page, step, index, job, output_dir, state
-                                )
-                    last_obs = obs
-                    action_seq = state["seq"] + 1
-                    state["seq"] = action_seq
-                    safe_reason = safe_text(reason, job)
-                    state["total_actions"] += 1
-                    summary = "断言%s：%s" % ("通过" if passed else "失败", safe_reason[:400])
-                    meta = {
-                        "stepIndex": index,
-                        "stepDescription": description,
-                        "stepType": "assertion",
-                        "actionType": "assert",
-                        "phase": "assertion",
-                        "thought": safe_reason,
-                        "assertion": True,
-                        "status": "ok" if passed else "failed",
-                        "viewport": obs.get("viewport"),
-                        "box": None,
-                        "locator": "",
-                        "label": "",
-                        "beforeUrl": obs.get("url"),
-                        "beforeTitle": obs.get("title"),
-                        "afterUrl": obs.get("url"),
-                        "afterTitle": obs.get("title"),
-                        "beforeScreenshotPath": obs.get("screenshotPath"),
-                        "afterScreenshotPath": obs.get("screenshotPath"),
-                        "screenshotPath": obs.get("screenshotPath"),
+                if not passed and status != "failed":
+                    status = "failed"
+                    failure_signature = "断言未通过：%s" % safe_reason[:200]
+                    failure_class = "test_fragility"
+                    analysis = simple_llm_json(ANALYZE_SYSTEM, "用例目标：%s\n失败步骤：%s\n断言判定依据：%s" % (goal, description, safe_reason))
+                    if analysis:
+                        failure_error = safe_text(analysis.get("error"), job)
+                        failure_cause = safe_text(analysis.get("cause"), job)
+                        failure_fix = safe_text(analysis.get("fix"), job)
+                        if analysis.get("classification") in {"product_defect", "test_fragility", "environment_issue", "agent_error"}:
+                            failure_class = analysis["classification"]
+                    else:
+                        failure_error = safe_reason
+            else:
+                passed = bool(history is not None and history.is_done() and history.is_successful() is not False and not step_error)
+                if history is not None and history.is_successful() is False:
+                    passed = False
+                    step_error = str(history.final_result() or "Browser Use Agent 报告步骤未完成")
+                if step_error and passed:
+                    passed = False
+                if not passed and not step_error:
+                    if history is not None and history.error:
+                        step_error = str(history.error)[:500]
+                    elif history is not None and history.status != "completed":
+                        step_error = "步骤未完成（%s，%d 个模型步骤）" % (history.status, max_steps)
+                    else:
+                        step_error = "步骤在 %d 个模型步骤后仍未完成" % max_steps
+                actual = description
+                if planned_type == "action" and step_error is None:
+                    actual = description
+                emit(
+                    {
+                        "type": "step",
+                        "phase": "end",
+                        "stepIndex": step_index,
+                        "plannedType": "action",
+                        "description": description,
+                        "status": "passed" if passed else "failed",
+                        "actualAction": safe_text(actual, job, 1200),
+                        "durationMs": int((time.time() - step_started) * 1000),
+                        "pageUrl": current_url,
+                        "pageTitle": current_title,
+                        "screenshotPath": last_shot,
+                        "error": None if passed else safe_text(step_error or "步骤未完成", job, 800),
                     }
-                    emit(
-                        {
-                            "type": "touch",
-                            "seq": action_seq,
-                            "stepIndex": index,
-                            "stepDescription": description,
-                            "stepType": "assertion",
-                            "action": summary,
-                            "actionType": "assert",
-                            "thought": safe_reason,
-                            "locator": "",
-                            "box": None,
-                            "viewport": obs.get("viewport"),
-                            "beforeUrl": obs.get("url"),
-                            "beforeTitle": obs.get("title"),
-                            "afterUrl": obs.get("url"),
-                            "afterTitle": obs.get("title"),
-                            "beforeScreenshotPath": obs.get("screenshotPath"),
-                            "afterScreenshotPath": obs.get("screenshotPath"),
-                            "screenshotPath": obs.get("screenshotPath"),
-                            "pageUrl": obs.get("url"),
-                            "pageTitle": obs.get("title"),
-                            "elementMeta": meta,
-                        }
-                    )
-                    assert_page = page_entry(obs)
-                    grounding_action = {
-                        "step": index,
-                        "stepDescription": description,
-                        "op": "assert",
-                        "description": summary,
-                        "ok": passed,
-                        "skipped": False,
-                        "error": None if passed else safe_reason,
-                        "note": "断言判定",
-                        "beforeUrl": obs.get("url"),
-                        "beforeTitle": obs.get("title"),
-                        "afterUrl": obs.get("url"),
-                        "afterTitle": obs.get("title"),
-                        "beforeScreenshotPath": obs.get("screenshotPath"),
-                        "afterScreenshotPath": obs.get("screenshotPath"),
-                        "locator": None,
-                        "box": None,
-                    }
-                    emit(
-                        {
-                            "type": "grounding_update",
-                            "pagesAppend": [assert_page],
-                            "actionsAppend": [grounding_action],
-                            "activeIndex": index,
-                            "status": "running",
-                        }
-                    )
-                    emit(
-                        {
-                            "type": "step",
-                            "phase": "end",
-                            "stepIndex": index,
-                            "plannedType": "assertion",
-                            "description": description,
-                            "status": "passed" if passed else "failed",
-                            "actualAction": summary,
-                            "durationMs": int((time.time() - step_started) * 1000),
-                            "pageUrl": obs.get("url"),
-                            "pageTitle": obs.get("title"),
-                            "screenshotPath": obs.get("screenshotPath"),
-                            "error": None if passed else safe_reason,
-                        }
-                    )
-                    if not passed:
-                        if status != "failed":
-                            status = "failed"
-                            failure_signature = "断言未通过：%s" % safe_reason[:200]
-                            failure_class = (
-                                "agent_error"
-                                if safe_reason.startswith("断言判定失败")
-                                else "test_fragility"
-                            )
-                            analysis = analyze_failure(job, step, index, safe_reason, obs, [safe_reason])
-                            if analysis:
-                                failure_error = safe_text(analysis["error"], job)
-                                failure_cause = safe_text(analysis["cause"], job)
-                                failure_fix = safe_text(analysis["fix"], job)
-                                if analysis.get("classification") in {
-                                    "product_defect",
-                                    "test_fragility",
-                                    "environment_issue",
-                                    "agent_error",
-                                }:
-                                    failure_class = analysis["classification"]
-                            else:
-                                failure_error = safe_reason
-                        # Continue remaining steps so post-failure cleanup
-                        # (delete client/expense/quote, etc.) still runs,
-                        # matching TestSprite run behavior. The case remains failed.
-                else:
-                    result = run_action_step(page, step, index, job, output_dir, state)
-                    last_obs = result.get("obs") or last_obs
-                    step_status = "passed" if result["passed"] else "failed"
-                    emit(
-                        {
-                            "type": "step",
-                            "phase": "end",
-                            "stepIndex": index,
-                            "plannedType": "action",
-                            "description": description,
-                            "status": step_status,
-                            "actualAction": result.get("actualAction") or description,
-                            "durationMs": int((time.time() - step_started) * 1000),
-                            "pageUrl": (last_obs or {}).get("url") if last_obs else page.url,
-                            "pageTitle": (last_obs or {}).get("title") if last_obs else page.title(),
-                            "screenshotPath": (last_obs or {}).get("screenshotPath") if last_obs else None,
-                            "error": result.get("error"),
-                        }
-                    )
-                    if not result["passed"]:
-                        if status != "failed":
-                            status = "failed"
-                            failure_signature = (result.get("error") or "步骤未完成")[:200]
-                            error_text = str(result.get("error") or "")
-                            lowered = error_text.lower()
-                            if any(
-                                token in lowered
-                                for token in ("net::err", "connection", "timeout during navigation", "err_name")
-                            ):
-                                failure_class = "environment_issue"
-                            else:
-                                failure_class = "agent_error"
-                            analysis = analyze_failure(
-                                job,
-                                step,
-                                index,
-                                error_text,
-                                last_obs,
-                                result.get("actions") or [],
-                            )
-                            if analysis:
-                                failure_error = safe_text(analysis["error"], job)
-                                failure_cause = safe_text(analysis["cause"], job)
-                                failure_fix = safe_text(analysis["fix"], job)
-                                if analysis.get("classification") in {
-                                    "product_defect",
-                                    "test_fragility",
-                                    "environment_issue",
-                                    "agent_error",
-                                }:
-                                    failure_class = analysis["classification"]
-                            else:
-                                failure_error = error_text[:1500]
+                )
+                if not passed and status != "failed":
+                    status = "failed"
+                    err_text = safe_text(step_error or "步骤未完成", job, 500)
+                    failure_signature = err_text[:200]
+                    failure_error = err_text
+                    lowered = err_text.lower()
+                    if any(t in lowered for t in ("net::err", "connection", "timeout during navigation", "err_name")):
+                        failure_class = "environment_issue"
+                    else:
+                        failure_class = "agent_error"
+                        analysis = simple_llm_json(ANALYZE_SYSTEM, "用例目标：%s\n失败步骤：%s\n失败信息：%s" % (goal, description, err_text))
+                        if analysis:
+                            failure_error = safe_text(analysis.get("error"), job)
+                            failure_cause = safe_text(analysis.get("cause"), job)
+                            failure_fix = safe_text(analysis.get("fix"), job)
+                            if analysis.get("classification") in {"product_defect", "test_fragility", "environment_issue", "agent_error"}:
+                                failure_class = analysis["classification"]
+                    if failure_class == "environment_issue":
                         break
-
-            emit(
-                {
-                    "type": "grounding_update",
-                    "pagesAppend": [],
-                    "actionsAppend": [],
-                    "activeIndex": max(0, len(steps) - 1),
-                    "status": "done" if status == "passed" else "error",
-                    "finishedAt": now_iso(),
-                    "error": failure_signature if status == "failed" else None,
-                }
-            )
+        if agent is not None:
             try:
-                page.screenshot(path=str(output_dir / "final.png"), type="png", full_page=False)
+                await agent.close()
             except Exception:
                 pass
-            context.close()
-            browser.close()
-            try:
-                candidates = sorted(
-                    video_dir.glob("*.webm"),
-                    key=lambda item: item.stat().st_size,
-                    reverse=True,
-                )
-                for candidate in candidates:
-                    if candidate.stat().st_size > 0:
-                        video_path = str(candidate)
-                        break
-            except Exception:
-                video_path = None
     except Exception as exc:
         status = "failed"
-        failure_signature = safe_text(str(exc), job)[:500]
-        failure_class = "environment_issue" if "net::err" in failure_signature.lower() else "agent_error"
+        failure_signature = safe_text(str(exc), job, 500)
         failure_error = failure_signature
-        if grounding_initialized:
-            emit(
-                {
-                    "type": "grounding_update",
-                    "pagesAppend": [],
-                    "actionsAppend": [],
-                    "activeIndex": 0,
-                    "status": "error",
-                    "finishedAt": now_iso(),
-                    "error": failure_signature,
-                }
-            )
+        failure_class = "environment_issue" if any(t in failure_signature.lower() for t in ("net::err", "connection", "timeout")) else "agent_error"
         traceback.print_exc(file=sys.stderr)
+    finally:
+        try:
+            if browser is not None:
+                await browser.stop()
+        except Exception:
+            pass
+        video_path = build_slideshow_video(video_dir, _VIDEO_FRAMES)
 
-    finish = {
-        "type": "finish",
-        "status": status,
-        "failureSignature": failure_signature,
-        "failureClass": failure_class if status == "failed" else None,
-        "failureError": failure_error if status == "failed" else None,
-        "failureCause": failure_cause if status == "failed" else None,
-        "failureFixPrompt": failure_fix if status == "failed" else None,
-        "durationMs": int((time.time() - started) * 1000),
-        "videoPath": video_path,
-    }
-    emit(finish)
+    emit(
+        {
+            "type": "grounding_update",
+            "pagesAppend": [],
+            "actionsAppend": [],
+            "activeIndex": max(0, len(steps) - 1),
+            "status": "done" if status == "passed" else "error",
+            "finishedAt": now_iso(),
+            "error": failure_signature if status == "failed" else None,
+        }
+    )
+    emit(
+        {
+            "type": "finish",
+            "status": status,
+            "failureSignature": failure_signature,
+            "failureClass": failure_class if status == "failed" else None,
+            "failureError": failure_error if status == "failed" else None,
+            "failureCause": failure_cause if status == "failed" else None,
+            "failureFixPrompt": failure_fix if status == "failed" else None,
+            "durationMs": int((time.time() - started) * 1000),
+            "videoPath": video_path,
+        }
+    )
 
 
-def compute_effective_base(configured, final_url):
-    configured = str(configured or "").strip()
-    if not configured:
-        return configured
+LOOP_FINALIZE_PROMPT = (
+    "系统检测到上一步执行出现重复只读循环并已中断。只根据当前浏览器真实页面状态判断『当前步骤』是否已经完成："
+    "如果目标已达成（例如已经跳转到目标页面或目标结果已出现），立即调用 finish(result='中文说明', success=true)；"
+    "如果尚未完成或无法确认，调用 finish(result='未完成原因', success=false)。不要执行任何新的页面动作。"
+)
+LOOP_RETRY_PROMPT = (
+    "系统检测到你在当前步骤中连续进行了过多只读查询并已中断。请继续完成下面的当前步骤，但禁止再次进行只读探查："
+    "不要再读取 HTML/元素列表/页面文本；必须立即使用真实交互工具执行剩余操作"
+    "（点击 click_at_xy、输入 type_text/fill_input、按键 press_key、滚动 scroll；需要选择自定义下拉时直接调用 choose_option('字段标签','选项文本')），"
+    "若所需字段、选项、开关已符合步骤要求，请立即点击 Save/提交按钮（不要再次读取历史或验证已完成的字段），保存成功或页面跳转后立即调用 finish(result='中文说明', success=true)；如果当前步骤已经完成也直接 finish。"
+)
+
+
+async def run_agent_with_loop_guard(agent: Any, max_steps: int, timeout_sec: float, loop_signal: Path, task: str = "") -> Any:
+    """Run Browser Use Agent with a deterministic loop breaker. On a repeated
+    read-only observation loop, cancel the run and retry the same step with an
+    explicit action-only instruction (up to 2 retries), then fall back to a
+    delivery-only turn carrying the current task text."""
+    step_marker = Path(str(loop_signal).rsplit(".loop", 1)[0] + ".step")
+    deadline = time.time() + timeout_sec + 20
+    for attempt in range(3):
+        try:
+            loop_signal.unlink()
+        except Exception:
+            pass
+        try:
+            step_marker.write_text("%s-%d" % (time.time(), attempt), encoding="utf-8")
+        except Exception:
+            pass
+        if attempt > 0:
+            prompt = LOOP_RETRY_PROMPT
+            if task:
+                prompt += "\n当前步骤：\n" + task
+            agent.add_new_task(prompt)
+        remaining = max(10.0, deadline - time.time())
+        run_timeout = min(timeout_sec, max(30.0, remaining))
+        task_obj = asyncio.create_task(
+            agent.run(max_steps=max_steps if attempt == 0 else min(max_steps, 24), timeout=run_timeout)
+        )
+        looped = False
+        while not task_obj.done():
+            if loop_signal.exists():
+                looped = True
+                task_obj.cancel()
+                try:
+                    await task_obj
+                except BaseException:
+                    pass
+                break
+            if time.time() > deadline:
+                task_obj.cancel()
+                raise asyncio.TimeoutError()
+            await asyncio.sleep(0.4)
+        if not looped:
+            return await task_obj
     try:
-        base = urlparse(configured)
-        final = urlparse(final_url)
-        base_path = base.path.rstrip("/")
-        if base_path and not final.path.startswith(base_path):
-            return final.scheme + "://" + final.netloc + "/"
-        return configured
+        loop_signal.unlink()
     except Exception:
-        return configured
+        pass
+    try:
+        step_marker.write_text("%s-final" % time.time(), encoding="utf-8")
+    except Exception:
+        pass
+    finalize_prompt = LOOP_FINALIZE_PROMPT
+    if task:
+        finalize_prompt += "\n当前步骤（必须依据它判断，对话历史中其他步骤的完成说明不适用于本步骤）：\n" + task
+    agent.add_new_task(finalize_prompt)
+    return await asyncio.wait_for(agent.run(max_steps=4, timeout=75), timeout=85)
+
+
+async def to_thread_capture(collector: EvidenceCollector) -> None:
+    await asyncio.to_thread(collector._capture_once_sync)
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

@@ -70,6 +70,8 @@ interface BrowserSession {
   pendingCreateFrom?: string;
   /** Inner HTML of the row whose Actions menu was just opened (for owned-row delete checks). */
   lastRowHtml?: string;
+  /** Set after clicking a convert/clone-style action until its navigation completes. */
+  conversionPending?: boolean;
 }
 
 const sessions = new Map<string, BrowserSession>();
@@ -88,12 +90,22 @@ const sessionOwnership = new Map<
 const SNAPSHOT_SCRIPT = `(() => {
   const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
   document.querySelectorAll("[data-brp-ref]").forEach((el) => el.removeAttribute("data-brp-ref"));
-  const interactive = Array.from(document.querySelectorAll(
+  const rawInteractive = Array.from(document.querySelectorAll(
     "a, button, input, select, textarea, label, [role='button'], [role='link'], [role='checkbox'], [role='tab'], [role='combobox'], [role='option'], [role='menuitem'], [role='radio'], [role='switch'], [role='listbox']"
   )).filter((el) => {
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
-  }).slice(0, 220);
+  });
+  const inOverlay = (el) =>
+    Boolean(el.closest("[role='menu'], [role='listbox'], [role='dialog'], [role='alertdialog'], .react-select__menu"));
+  // Keep elements in open menus/listboxes/dialogs within the model-visible
+  // window; otherwise long pages push freshly opened overlay options past the
+  // display cap and the model cannot select them.
+  const interactive = rawInteractive
+    .map((el, index) => ({ el, index, overlay: inOverlay(el) ? 1 : 0 }))
+    .sort((a, b) => b.overlay - a.overlay || a.index - b.index)
+    .slice(0, 260)
+    .map((item) => item.el);
   interactive.forEach((el, index) => el.setAttribute("data-brp-ref", String(index)));
   const elements = interactive.map((el, index) => ({
     ref: index,
@@ -185,6 +197,48 @@ function fillExpression(selector: string, value: string): string {
   })()`;
 }
 
+async function trustedFillSelector(
+  connection: CdpConnection,
+  target: CdpTarget,
+  selector: string,
+  value: string,
+): Promise<boolean> {
+  const focused = await evaluate<boolean>(
+    connection,
+    target,
+    `(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      el.focus();
+      if (typeof el.select === "function") { try { el.select(); } catch {} }
+      else if (el.isContentEditable) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      return true;
+    })()`,
+  );
+  if (!focused) return false;
+  try {
+    await connection.send("Input.insertText", { text: value }, target.sessionId);
+    await evaluate(
+      connection,
+      target,
+      `(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (el) { try { el.blur(); } catch {} }
+        return true;
+      })()`,
+    );
+    return true;
+  } catch {
+    return evaluate<boolean>(connection, target, fillExpression(selector, value));
+  }
+}
+
 async function authenticateContext(
   sessionId: string,
   connection: CdpConnection,
@@ -241,15 +295,12 @@ async function authenticateContext(
 
   try {
     await navigate(connection, target, loginUrl, 30_000);
-    await evaluate<boolean>(
+    await trustedFillSelector(connection, target, usernameSelector, username);
+    const passwordFilled = await trustedFillSelector(
       connection,
       target,
-      fillExpression(usernameSelector, username),
-    );
-    const passwordFilled = await evaluate<boolean>(
-      connection,
-      target,
-      fillExpression(passwordSelector, password),
+      passwordSelector,
+      password,
     );
     if (!passwordFilled) return false;
     const submitSelector =
@@ -435,7 +486,14 @@ export async function openBrowser(
     index,
   });
   try {
-    await navigate(session.connection, session.target, normalized, 45_000);
+    try {
+      await navigate(session.connection, session.target, normalized, 45_000);
+    } catch (firstError) {
+      const message = firstError instanceof Error ? firstError.message : String(firstError);
+      if (!/timed out|ERR_CONNECTION|ERR_TIMED_OUT/i.test(message)) throw firstError;
+      await sleep(1_200);
+      await navigate(session.connection, session.target, normalized, 30_000);
+    }
     await sleep(800);
     const pageSnapshot = await waitForRendered(session, 12_000);
     const screenshot = await capture(sessionId, session);
@@ -502,6 +560,20 @@ const OWNED_MARKER_HINT =
   /(timestamp|\$\{)|\d{4,}|[-_]\d|(?:disc|qa|rt|test|bench|tmp|auto)[-_]/i;
 const CREATE_ACTION_PATTERN =
   /^(save|save & (close|new|continue)|create|submit|add|保存|创建|提交|新增)$/i;
+const CONVERSION_ACTION_PATTERN =
+  /^(convert|convert to|clone|clone to|duplicate|copy|merge|umwandeln|umwandeln in|konvertieren|duplizieren|kopieren)/i;
+
+function resolvePendingCreatedUrl(session: BrowserSession, currentUrl?: string): void {
+  if (
+    session.pendingCreateFrom &&
+    currentUrl &&
+    currentUrl !== session.pendingCreateFrom &&
+    !/\/(create|new)(\/|$|\?)/i.test(currentUrl)
+  ) {
+    session.createdUrls.add(currentUrl);
+    session.pendingCreateFrom = undefined;
+  }
+}
 
 /**
  * Remember values that look like unique test data created in this run. Only
@@ -605,10 +677,14 @@ export async function clickBrowserRef(
   });
   try {
     if (!targetElement.ok) throw new Error(`没有找到元素 ref=${ref}，请先 snapshot。`);
+    resolvePendingCreatedUrl(session, before?.url);
     if (/^(actions|more|\.\.\.|…|操作|更多)$/i.test(label.trim())) {
       session.lastRowHtml = targetElement.rowHtml ?? "";
     }
     await assertOwnedDestructiveAction(session, targetElement, before?.url);
+    if (CONVERSION_ACTION_PATTERN.test(label.trim())) {
+      session.conversionPending = true;
+    }
     const clicked = await evaluate<{ ok: boolean }>(
       session.connection,
       session.target,
@@ -616,6 +692,20 @@ export async function clickBrowserRef(
         const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
         if (!el) return { ok: false };
         el.scrollIntoView({ block: "center", inline: "center" });
+        const isCombobox =
+          el.getAttribute("role") === "combobox" ||
+          /react-select/i.test(String(el.id || "")) ||
+          /react-select/i.test(String(el.className || ""));
+        if (isCombobox) {
+          // React-select/Headless UI controls typically open on pointer/focus
+          // events rather than a bare DOM click.
+          try { el.focus(); } catch {}
+          for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+            try {
+              el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0 }));
+            } catch {}
+          }
+        }
         el.click();
         return { ok: true };
       })()`,
@@ -630,6 +720,15 @@ export async function clickBrowserRef(
       } else if (/\/(create|new)(\/|$|\?)/i.test(before.url)) {
         session.pendingCreateFrom = before.url;
       }
+    }
+    if (
+      session.conversionPending &&
+      before?.url &&
+      pageSnapshot.url &&
+      pageSnapshot.url !== before.url
+    ) {
+      session.createdUrls.add(pageSnapshot.url);
+      session.conversionPending = false;
     }
     const screenshot = await capture(sessionId, session);
     await emitStep(sessionId, {
@@ -688,7 +787,8 @@ export async function typeBrowserRef(
   });
   try {
     if (!targetElement.ok) throw new Error(`没有找到元素 ref=${ref}，请先 snapshot。`);
-    const filled = await evaluate<{ ok: boolean; reason?: string }>(
+    resolvePendingCreatedUrl(session, before?.url);
+    const prepared = await evaluate<{ ok: boolean; reason?: string; kind?: string }>(
       session.connection,
       session.target,
       `(() => {
@@ -698,28 +798,80 @@ export async function typeBrowserRef(
         const editable =
           tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
         if (!editable) return { ok: false, reason: "not_editable:" + tag };
-        if (el.isContentEditable === true && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
-          el.textContent = ${JSON.stringify(text)};
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true }));
-          return { ok: true };
+        if (el.disabled || el.readOnly) return { ok: false, reason: "disabled_or_readonly:" + tag };
+        el.scrollIntoView({ block: "center", inline: "center" });
+        el.focus();
+        if (tag === "SELECT") return { ok: true, kind: "select" };
+        if (el.isContentEditable === true && tag !== "INPUT" && tag !== "TEXTAREA") {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return { ok: true, kind: "contenteditable" };
         }
-        const proto = tag === "TEXTAREA"
-          ? HTMLTextAreaElement.prototype
-          : tag === "SELECT"
-            ? HTMLSelectElement.prototype
-            : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-        if (setter) setter.call(el, ${JSON.stringify(text)});
-        else el.value = ${JSON.stringify(text)};
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-        return { ok: true };
+        try { if (typeof el.select === "function") el.select(); } catch {}
+        return { ok: true, kind: tag === "TEXTAREA" ? "textarea" : "input" };
       })()`,
     );
-    if (!filled.ok) {
+    if (!prepared.ok) {
       throw new Error(
-        `填写 ref=${ref} 失败（${filled.reason ?? "unknown"}）：目标 ${label} 不是可输入字段；要点击它请使用 action=click。`,
+        `填写 ref=${ref} 失败（${prepared.reason ?? "unknown"}）：目标 ${label} 不是可输入字段；要点击它请使用 action=click。`,
+      );
+    }
+    if (prepared.kind === "select") {
+      await evaluate(
+        session.connection,
+        session.target,
+        `(() => {
+          const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
+          if (!el) return false;
+          const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+          if (setter) setter.call(el, ${JSON.stringify(text)});
+          else el.value = ${JSON.stringify(text)};
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          el.blur();
+          return true;
+        })()`,
+      );
+    } else {
+      // Use trusted CDP text insertion so framework-controlled inputs
+      // (React/Vue controlled components listening for native input events)
+      // actually update their state. Fall back to a DOM setter only if the
+      // protocol call is unavailable.
+      let inserted = false;
+      try {
+        await session.connection.send(
+          "Input.insertText",
+          { text },
+          session.target.sessionId,
+        );
+        inserted = true;
+      } catch {
+        inserted = false;
+      }
+      await evaluate(
+        session.connection,
+        session.target,
+        `(() => {
+          const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
+          if (!el) return false;
+          if (!${inserted ? "true" : "false"}) {
+            if (el.isContentEditable === true && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") {
+              el.textContent = ${JSON.stringify(text)};
+            } else {
+              const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+              if (setter) setter.call(el, ${JSON.stringify(text)});
+              else el.value = ${JSON.stringify(text)};
+            }
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          try { el.blur(); } catch {}
+          return true;
+        })()`,
       );
     }
     rememberOwnedMarker(session, text);
@@ -794,15 +946,7 @@ export async function readBrowser(
     index,
   });
   const pageSnapshot = await waitForRendered(session, 4_000);
-  if (
-    session.pendingCreateFrom &&
-    pageSnapshot.url &&
-    pageSnapshot.url !== session.pendingCreateFrom &&
-    !/\/(create|new)(\/|$|\?)/i.test(pageSnapshot.url)
-  ) {
-    session.createdUrls.add(pageSnapshot.url);
-    session.pendingCreateFrom = undefined;
-  }
+  resolvePendingCreatedUrl(session, pageSnapshot.url);
   const screenshot = await capture(sessionId, session);
   await emitStep(sessionId, {
     id: stepId,
