@@ -1,7 +1,7 @@
-# Authoring Plane 对照竞品基线优化（TestSprite · Invoice Ninja Demo）
+# 测试生成链路 对照竞品基线优化（TestSprite · Invoice Ninja Demo）
 
 - 建立日期：2026-12-22
-- 背景：同一输入「帮我测试 https://react.invoicing.co/demo 这个示例项目」，竞品 TestSprite 经过 Agent 处理生成 10 条自然语言用例。本专项以此为验收基线，调整 Authoring Plane（orchestrator / discovery / planner / coverage-reviewer）的通用编排、Evidence Brief 契约与提示词/skill，使任何 Web 应用在同一冷启动输入下都能产出**同等质量、数量不少于竞品**的用例。
+- 背景：同一输入「帮我测试 https://react.invoicing.co/demo 这个示例项目」，竞品 TestSprite 经过 Agent 处理生成 10 条自然语言用例。本专项以此为验收基线，调整 测试生成链路（orchestrator / discovery / planner / coverage-reviewer）的通用编排、Evidence Brief 契约与提示词/skill，使任何 Web 应用在同一冷启动输入下都能产出**同等质量、数量不少于竞品**的用例。
 - 约束：不做任何针对 Invoice Ninja 或单个站点的专项提示词/Agent 特例；improvement 全部是可迁移到任意 Web 应用的通用机制（行为矩阵、安全写入验证、证据契约、覆盖审计回环）。
 
 ## 1. 竞品基线：10 条用例的共性特征
@@ -30,7 +30,7 @@
 7. **独立性与清理**：唯一数据前缀（`<timestamp>` / `${TIMESTAMP}`），清理步骤及清理后的断言。
 8. **优先级规范**：High/Medium/Low 三档，金额计算、支付、状态流转、破坏性操作为 High。
 
-## 2. 优化前 Reintest Authoring Plane（2026-12-21 invoice 验收）差距
+## 2. 优化前 Reintest 测试生成链路（2026-12-21 invoice 验收）差距
 
 对历史验收会话 `65423c58-7511-4296-bb2c-df845ab4d5be`（36 条生效用例、3 份 Brief）复盘：
 
@@ -55,7 +55,7 @@
 ## 4. 验收方法
 
 1. 在 Reintest 输入框输入与竞品相同的 prompt：`帮我测试 https://react.invoicing.co/demo 这个示例项目`（不附加项目专项提示词）。
-2. 等待 Authoring Plane 产出待审用例提案（不执行运行）。
+2. 等待 测试生成链路 产出待审用例提案（不执行运行）。
 3. 与第 1 节 10 条基线逐项对照：
    - 数量 ≥ 10；
    - 覆盖模块（Clients/Expenses/Invoices/Payments/Products/Quotes 及设置/搜索等）不少于竞品，且包含金额计算、状态流转、跨实体一致、持久化、清理；
@@ -65,7 +65,7 @@
 
 ## 5. 本地验证记录（2026-12-22）
 
-本地直连 Agent runtime，以用户原句 `帮我测试 https://react.invoicing.co/demo 这个示例项目` 跑通 Authoring Plane 全链路（本地默认模型 `DeepSeek-V4.1-Flash`，非竞品使用的模型）：
+本地直连 Agent runtime，以用户原句 `帮我测试 https://react.invoicing.co/demo 这个示例项目` 跑通 测试生成链路 全链路（本地默认模型 `DeepSeek-V4.1-Flash`，非竞品使用的模型）：
 
 - Discovery 首轮 + 1 次聚焦补探索后，Evidence Brief 产出 26 条 verified 事实、16 条 behaviors（10 verified / 3 partial / 3 missing），覆盖入口会话、Client 新建校验、Product 新建与回读、Invoice 新建/行项计算/保存回显/Mark Sent 状态流转/刷新持久化、Payment 表单预填、列表筛选等真实行为；未完成验证的 Quote 转换、Partial 支付提交被如实标记为 missing/partial。
 - 第二轮通用优化（不与具体项目绑定）：discovery 每会话上限放宽到 3 次（首次 + 最多两次聚焦补探索）、默认预算 900s/300 次探索调用；Brief 新增 `cleanup_behavior_not_recorded` 告警；Planner/Coverage Review 强化“写入类用例必须带清理步骤与清理后断言，没有安全清理路径不写写入用例”；浏览器安全保护支持按自建前缀/自建记录行上下文放行清理操作。
@@ -82,7 +82,7 @@
 
 ### 第三轮验收结果（2026-12-22，workspace Generic Bench b95669 / project 1ab4b1c6）
 
-- 同输入 `帮我测试 https://react.invoicing.co/demo 这个示例项目`，Authoring Plane 经 3 次 discovery 聚焦补探索（最终 Brief 60 条 verified 事实、43 条 behaviors：30 verified / 10 partial / 3 missing）后，Planner 产出 30 条待审用例（≥ 竞品 10 条），随后 coverage-reviewer 审计并回填。
+- 同输入 `帮我测试 https://react.invoicing.co/demo 这个示例项目`，测试生成链路 经 3 次 discovery 聚焦补探索（最终 Brief 60 条 verified 事实、43 条 behaviors：30 verified / 10 partial / 3 missing）后，Planner 产出 30 条待审用例（≥ 竞品 10 条），随后 coverage-reviewer 审计并回填。
 - 与竞品 10 条对照：已覆盖 Quote Mark Sent→Approve（含精确文案缺陷 “Successfully apporved quote”）与 Quote 删除清理、Invoice Mark Paid 自动生成 Payment 及删除 Payment 后的状态/余额回退、Invoice 行项金额/数量与状态流转、Clients 创建/搜索/删除、Products 创建/删除、Settings/Reports 结构等；仍缺 Expenses 写入、发票税额/折扣、部分支付、Product 带入发票行项、客户端 Archive/Restore、Quote→Invoice 转换的深度验证。
 - 清理：首轮 discovery 创建的自建数据（客户 0097/0098、产品、发票 #0049）全部 Delete/Purge 确认清理；第二轮发现软删客户 0099 在 Deleted 视图 Purge 不可达（站点行为差异），如实记录为 partial；在用例侧仍要求每条写入用例带清理步骤与清理后断言。
 
@@ -106,7 +106,7 @@
 
 ### 当前验收方式与状态（2026-12-23）
 
-- 后续验收录入改为通过 `browser-skill` 走 Reintest Web UI 端到端：打开 `http://172.30.2.108:36013` → 新建项目页输入原句 `帮我测试 https://react.invoicing.co/demo 这个示例项目` → 在 UI 中确认项目创建卡片 → 观察 Authoring Agent 的探索/规划/待审提案。
+- 后续验收录入改为通过 `browser-skill` 走 Reintest Web UI 端到端：打开 `http://172.30.2.108:36013` → 新建项目页输入原句 `帮我测试 https://react.invoicing.co/demo 这个示例项目` → 在 UI 中确认项目创建卡片 → 观察 测试生成 Agent 的探索/规划/待审提案。
 - 待该 UI 验收会话完成后，再对照竞品 10 条基线逐项核对并继续下一轮通用优化。
 
 ### Web UI 端到端验收（browser-skill，2026-12-23）
@@ -120,3 +120,33 @@
 ### 竞品“What counts as a pass”调研
 
 TestSprite 官方文档确认用例有顶层 `What counts as a pass` 字段（Edit Steps & Rerun）：运行判定以该字段为准而非步骤；步骤 action/assertion 只是证据，编辑步骤时必须同步更新 pass criterion。详见 `docs/optimization/testsprite-what-counts-as-a-pass.md`。
+
+## 竞品录屏逐帧逆向结论（2026-12-23，录屏2026-12-23-生成用例.mov，约 17 分钟）
+
+### 交互与界面
+- 单会话聊天（Claude Opus 5.5，底部显示 token/credits），没有多 Agent 切换/调度面板；右侧 Three tabs：Setup / Exploration / Plan。
+- 启动：用户输入“帮我测试 https://react.invoicing.co/demo 这个示例项目”后，Agent 先读取“项目 notes”，用 Ask 卡片一次问 4 个问题（登录方式 / 是否允许自建测试数据 / 优先覆盖模块 / 参考资料；均为推荐选项）；用户确认后右侧 Setup 页出现 Name/Type/Environment(Default URL)/Sources/Code/Docs 与 Create Project；顶部出现过 BrowserSkill 调试提示。
+- 创建项目后 Agent 先写探索笔记骨架（App / Sign-in / User conventions / What counts as correct / Flows explored / Open questions / Uncovered），保存到 `/brain/notes.md`，UI 右侧 Exploration 页下方实时渲染为 “Exploration Notes”，顶部统计 “N steps · M files read”。
+- 探索时右上方有带浏览器地址栏与 `Live` 标记的实时浏览器窗口（测试站点页面上可见），左侧聊天展示工具调用流：`Using the browser...`、`Running a command`、读取截图 `d10.png` 等；探索过程约 91 steps / 48 files read。
+- 探索使用 BrowserSkill（日志中出现 Playwright Python 堆栈、`pg.get_by_role(...)`、截图文件 d*.png 读取）；不是纯 API，Agent 自己看截图/页面并执行命令。
+- 探索中 Agent 频繁更新 `/brain/notes.md`（包含精确观察、编号后的 flows、缺陷候选、未覆盖/不确定预期）。
+- 探索结束：Agent 先在聊天输出“探索中发现的问题 / 用例清单（High/Medium/未覆盖/两个不确定预期）/ 需要你定一下…”，并向用户确认（例如产品默认数量是否算缺陷）。
+- 生成阶段：Agent 用工具逐个写 Markdown 文件 `/project/test-cases/<CASE-KEY>.md`（YAML frontmatter: priority、category；H1 标题；一段自然语言描述/验收标准含 Cleanup；编号 Steps 每步标 `action` 或 `assertion`），并出现 “Updating test case … / File created: …” 工具流；最后 “Saving test cases to TestSprite Waiting for your OK” 与“11 changes to the Test Plan”审核卡片（Reject / Apply Only / Apply and Run 11 Tests）。
+- 最终 Plan tab 按 use case 分组显示 11 条用例：Clients 1、Invoices 3、Payments 3、Products 2、Quotes 1、Reports 1；每条有优先级图标、标题、New 标记与步骤数；顶部 `Apply Only` / `Apply and Run 11 Tests`。
+
+### 最终 11 条用例
+1. Clients — Create a client and find it in the Clients list (9 steps)
+2. Invoices — Invoice totals with two line items and a percent discount (20)
+3. Invoices — Mark a draft invoice as sent (17)
+4. Invoices — Leaving an Invoice with unsaved changes warns before discarding (18)
+5. Payments — Deleting a payment restores the invoice balance (20)
+6. Payments — Paying the full balance marks the invoice paid (19)
+7. Payments — A partial payment updates the invoice, the payments list and the client balance (27)
+8. Products — Picking a product on an invoice fills in its details (14)
+9. Products — Create a product and find it in the Products list (7)
+10. Quotes — Convert a quote to an invoice (18)
+11. Reports — The invoice report shows a client's invoice with correct amounts (16)
+
+### 后台逻辑反推与 Reintest 对齐
+- 竞品是 **单 Agent + 工具 + skills/命令循环**：同一上下文持续探索/看截图/更新 notes/写用例文件，没有证据 Brief 多 Agent 交接；状态与产物是文件系统（notes.md、test-cases/*.md、code/docs sources），服务端再索引成 UI 的 Exploration/Plan 数据。
+- Reintest 已开始对齐：orchestrator 改为单一 测试生成 Agent（直接持有 browser、write_exploration_notes、save_evidence_brief、create/update_test_cases、get_coverage_snapshot 等工具，绑定 exploration/case/audit skills）；普通 turn 关闭 specialist delegation；探索面板新增实时 Exploration Notes 卡片与 CDP Page.startScreencast 直播帧/Live 标记/鼠标点击点；保留 Evidence Brief 作为结构化行为证据/覆盖闭环与安全写入清理校验。后续继续对齐用例文件导出、Per-case category/pass criteria 展示与 11 条用例质量。

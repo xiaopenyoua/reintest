@@ -1,8 +1,8 @@
-export type PiAuthKind = "bearer" | "none";
+export type LlmAuthKind = "bearer" | "none";
 
-export interface PiProviderConfig {
+export interface LlmProviderConfig {
   baseUrl: string;
-  auth: { kind: PiAuthKind; token: string | null };
+  auth: { kind: LlmAuthKind; token: string | null };
   defaultModel: string | null;
   /** Environment variable names that produced this config (no values). */
   envKeys: string[];
@@ -29,14 +29,12 @@ function value(env: Env, key: string): string | undefined {
 }
 
 /**
- * Pi's official configuration is models.json (baseUrl/apiKey/models) plus
- * settings.defaultModel, not environment variables. The project already uses
- * LLM_BASE_URL / LLM_API_KEY / LLM_MODEL; those are reused to generate the
- * official models.json at runtime.
+ * Resolve the shared LLM gateway configuration from LLM_BASE_URL /
+ * LLM_API_KEY / LLM_MODEL.
  */
-export function resolvePiProvider(
+export function resolveLlmProvider(
   env: Env = (globalThis as { process?: { env?: Env } }).process?.env ?? {},
-): PiProviderConfig {
+): LlmProviderConfig {
   const baseUrl = value(env, "LLM_BASE_URL") ?? "";
   const token = value(env, "LLM_API_KEY") ?? null;
   const defaultModel = value(env, "LLM_MODEL") ?? null;
@@ -48,11 +46,11 @@ export function resolvePiProvider(
   };
 }
 
-export function isProviderConfigured(provider: PiProviderConfig): boolean {
+export function isProviderConfigured(provider: LlmProviderConfig): boolean {
   return Boolean(provider.baseUrl && provider.auth.token);
 }
 
-function authHeaders(provider: PiProviderConfig): Record<string, string> {
+function authHeaders(provider: LlmProviderConfig): Record<string, string> {
   return provider.auth.token
     ? { Authorization: `Bearer ${provider.auth.token}` }
     : {};
@@ -117,7 +115,7 @@ export interface DiscoverModelsOptions {
  * the response is reduced to ids/names before reaching the UI.
  */
 export async function discoverModels(
-  provider: PiProviderConfig,
+  provider: LlmProviderConfig,
   options: DiscoverModelsOptions = {},
 ): Promise<ModelCatalog> {
   const ttlMs = options.ttlMs ?? 5 * 60_000;

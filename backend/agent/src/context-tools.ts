@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "./tool-types.js";
 import { eq } from "drizzle-orm";
 import { agentSessions } from "@reintest/db";
 import {

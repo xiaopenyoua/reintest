@@ -25,11 +25,17 @@ export const WRAP_UP_TOOLS = new Set([
   "delete_project_memory",
   "save_evidence_brief",
   "get_evidence_brief",
+  "record_inventory",
+  "record_behaviors",
+  "record_cleanup",
+  "get_test_design_status",
   "propose_project_memory",
   "update_test_cases",
   "create_test_cases",
   "save_test_code",
   "declare_evidence_gap",
+  "write_exploration_notes",
+  "read_exploration_notes",
 ]);
 
 const EXPLORATION_EXACT = new Set([
@@ -111,6 +117,7 @@ export function resolveBudgetConfig(
 ): BudgetConfig {
   const isHealer = agentKey === "healer";
   const isPlanner = agentKey === "planner";
+  const isOrchestrator = agentKey === "orchestrator";
   const isBuiltinExplorer = agentKey === "discovery" || agentKey === "planner";
   // Planner writes complete, evidence-backed coverage matrices; on rich apps a
   // single proposal with 20–40 cases takes several minutes to generate, so it
@@ -121,82 +128,108 @@ export function resolveBudgetConfig(
     agentKey === "coverage-reviewer" ||
     agentKey === "diagnostician" ||
     agentKey === "data-designer";
-  const timeoutMs = isHealer
-    ? parseEnvInt("AGENT_HEALER_TIMEOUT_MS", env.AGENT_HEALER_TIMEOUT_MS, 120_000)
-    : isPlanner
-      ? parseEnvInt("AGENT_PLANNER_TIMEOUT_MS", env.AGENT_PLANNER_TIMEOUT_MS, 420_000)
-      : isDiscovery
-        ? parseEnvInt(
-            "AGENT_SPECIALIST_TIMEOUT_MS",
-            env.AGENT_SPECIALIST_TIMEOUT_MS,
-            900_000,
-          )
-        : isQuickSpecialist
+  const timeoutMs = isOrchestrator
+    ? parseEnvInt(
+        "AGENT_ORCHESTRATOR_TIMEOUT_MS",
+        env.AGENT_ORCHESTRATOR_TIMEOUT_MS,
+        0,
+        { allowZero: true },
+      )
+    : isHealer
+      ? parseEnvInt("AGENT_HEALER_TIMEOUT_MS", env.AGENT_HEALER_TIMEOUT_MS, 120_000)
+      : isPlanner
+        ? parseEnvInt("AGENT_PLANNER_TIMEOUT_MS", env.AGENT_PLANNER_TIMEOUT_MS, 420_000)
+        : isDiscovery
           ? parseEnvInt(
               "AGENT_SPECIALIST_TIMEOUT_MS",
               env.AGENT_SPECIALIST_TIMEOUT_MS,
-              180_000,
+              0,
+              { allowZero: true },
             )
-          : parseEnvInt(
-              "AGENT_SPECIALIST_TIMEOUT_MS",
-              env.AGENT_SPECIALIST_TIMEOUT_MS,
-              300_000,
-            );
+          : isQuickSpecialist
+            ? parseEnvInt(
+                "AGENT_SPECIALIST_TIMEOUT_MS",
+                env.AGENT_SPECIALIST_TIMEOUT_MS,
+                180_000,
+              )
+            : parseEnvInt(
+                "AGENT_SPECIALIST_TIMEOUT_MS",
+                env.AGENT_SPECIALIST_TIMEOUT_MS,
+                300_000,
+              );
   // Discovery gets a longer wrap-up gap (90s) after its soft warning so it can
   // save/update the Evidence Brief and finish normally instead of being cut
   // off as a timeout (which makes the orchestrator delegate it again).
-  const defaultSoft = isDiscovery
+  const hasTimeLimit = timeoutMs > 0;
+  const defaultSoft = isDiscovery || isOrchestrator
     ? Math.max(0, timeoutMs - 90_000)
     : isBuiltinExplorer
       ? Math.max(0, timeoutMs - 60_000)
       : isHealer
         ? Math.max(0, timeoutMs - 24_000)
         : Math.max(0, Math.floor(timeoutMs * 0.8));
-  const softDeadlineMs = Math.min(
-    timeoutMs,
-    parseEnvInt("AGENT_BUDGET_SOFT_MS", env.AGENT_BUDGET_SOFT_MS, defaultSoft, {
-      allowZero: true,
-    }),
-  );
-  const defaultGrace = isBuiltinExplorer
-    ? 30_000
-    : isHealer
-      ? 12_000
-      : Math.min(15_000, Math.floor(timeoutMs * 0.1));
-  const summaryGraceMs = Math.min(
-    Math.max(0, timeoutMs - softDeadlineMs),
-    parseEnvInt(
-      "AGENT_BUDGET_SUMMARY_GRACE_MS",
-      env.AGENT_BUDGET_SUMMARY_GRACE_MS,
-      defaultGrace,
-      { allowZero: true },
-    ),
-  );
-  const maxExplorationCalls = isBuiltinExplorer
-    ? parseEnvInt(
-        "AGENT_BUDGET_MAX_EXPLORATION_CALLS",
-        env.AGENT_BUDGET_MAX_EXPLORATION_CALLS,
-        isDiscovery ? 300 : 90,
+  const softDeadlineMs = hasTimeLimit
+    ? Math.min(
+        timeoutMs,
+        parseEnvInt("AGENT_BUDGET_SOFT_MS", env.AGENT_BUDGET_SOFT_MS, defaultSoft, {
+          allowZero: true,
+        }),
       )
-    : isHealer
+    : 0;
+  const defaultGrace = isDiscovery || isOrchestrator
+    ? Math.min(30_000, Math.floor(timeoutMs * 0.1))
+    : isBuiltinExplorer
+      ? 30_000
+      : isHealer
+        ? 12_000
+        : Math.min(15_000, Math.floor(timeoutMs * 0.1));
+  const summaryGraceMs = hasTimeLimit
+    ? Math.min(
+        Math.max(0, timeoutMs - softDeadlineMs),
+        parseEnvInt(
+          "AGENT_BUDGET_SUMMARY_GRACE_MS",
+          env.AGENT_BUDGET_SUMMARY_GRACE_MS,
+          defaultGrace,
+          { allowZero: true },
+        ),
+      )
+    : 0;
+  const maxExplorationCalls = isOrchestrator
+    ? parseEnvInt(
+        "AGENT_BUDGET_MAX_EXPLORATION_CALLS_ORCHESTRATOR",
+        env.AGENT_BUDGET_MAX_EXPLORATION_CALLS_ORCHESTRATOR,
+        400,
+        { allowZero: true },
+      )
+    : isBuiltinExplorer
       ? parseEnvInt(
           "AGENT_BUDGET_MAX_EXPLORATION_CALLS",
           env.AGENT_BUDGET_MAX_EXPLORATION_CALLS,
-          20,
+          isDiscovery ? 300 : 90,
         )
-      : parseEnvInt(
-          "AGENT_BUDGET_MAX_EXPLORATION_CALLS_CUSTOM",
-          env.AGENT_BUDGET_MAX_EXPLORATION_CALLS_CUSTOM,
-          0,
-          { allowZero: true },
-        );
-  const warnExplorationCalls = isBuiltinExplorer
-    ? Math.floor(maxExplorationCalls * 0.66)
-    : isHealer
-      ? 15
-      : maxExplorationCalls > 0
-        ? Math.floor(maxExplorationCalls * 0.66)
-        : 0;
+      : isHealer
+        ? parseEnvInt(
+            "AGENT_BUDGET_MAX_EXPLORATION_CALLS",
+            env.AGENT_BUDGET_MAX_EXPLORATION_CALLS,
+            20,
+          )
+        : parseEnvInt(
+            "AGENT_BUDGET_MAX_EXPLORATION_CALLS_CUSTOM",
+            env.AGENT_BUDGET_MAX_EXPLORATION_CALLS_CUSTOM,
+            0,
+            { allowZero: true },
+          );
+  const warnExplorationCalls = isOrchestrator
+    ? maxExplorationCalls > 0
+      ? Math.floor(maxExplorationCalls * 0.66)
+      : 0
+    : isBuiltinExplorer
+      ? Math.floor(maxExplorationCalls * 0.66)
+      : isHealer
+        ? 15
+        : maxExplorationCalls > 0
+          ? Math.floor(maxExplorationCalls * 0.66)
+          : 0;
   return {
     agentKey,
     enabled: env.AGENT_BUDGET_DISABLED === "1" ? false : true,
@@ -206,8 +239,11 @@ export function resolveBudgetConfig(
     warnExplorationCalls,
     maxExplorationCalls,
     summaryGraceMs,
-    finalizeAtMs:
-      summaryGraceMs > 0 ? timeoutMs - summaryGraceMs : timeoutMs,
+    finalizeAtMs: hasTimeLimit
+      ? summaryGraceMs > 0
+        ? timeoutMs - summaryGraceMs
+        : timeoutMs
+      : 0,
   };
 }
 
@@ -250,6 +286,7 @@ export class BudgetTracker {
   }
 
   remainingMs(): number {
+    if (this.config.timeoutMs <= 0) return Number.POSITIVE_INFINITY;
     return Math.max(0, this.config.timeoutMs - this.elapsedMs());
   }
 
@@ -262,14 +299,14 @@ export class BudgetTracker {
     const timer = setTimeout(() => {
       if (this.softWarned || this.budgetHit !== "none") return;
       this.softWarned = true;
+      const remaining = this.remainingMs();
+      const remainingText = Number.isFinite(remaining)
+        ? `剩余约 ${Math.round(remaining / 1000)} 秒`
+        : "无固定时间上限";
       const message =
         this.agentKey === "discovery"
-          ? `探索时间预算提醒：已用约 ${Math.round(delay / 1000)} 秒，剩余约 ${Math.round(
-              this.remainingMs() / 1000,
-            )} 秒。请优先清理本轮创建的自建测试数据（先删依赖记录再删前置记录），然后立即保存 Evidence Brief / 写入关键项目记忆，并输出总结。`
-          : `探索时间预算提醒：已用约 ${Math.round(delay / 1000)} 秒，剩余约 ${Math.round(
-              this.remainingMs() / 1000,
-            )} 秒。请尽快保存 Evidence Brief / 写入关键项目记忆，并准备输出总结。`;
+          ? `探索时间预算提醒：已用约 ${Math.round(delay / 1000)} 秒，${remainingText}。请优先清理本轮创建的自建测试数据（先删依赖记录再删前置记录），然后立即保存 Evidence Brief / 写入关键项目记忆，并输出总结。`
+          : `探索时间预算提醒：已用约 ${Math.round(delay / 1000)} 秒，${remainingText}。请尽快保存 Evidence Brief / 写入关键项目记忆，并准备输出总结。`;
       void Promise.resolve(this.port.steer(message)).catch(() => undefined);
       this.port.emit("agent_budget_warn", {
         agentKey: this.agentKey,
@@ -290,7 +327,10 @@ export class BudgetTracker {
     if (!this.config.enabled) return undefined;
     if (toolName === "read") {
       const path = String((input as Record<string, unknown> | undefined)?.path ?? "");
-      if (path.toLowerCase().includes("skill.md")) this.skillReads += 1;
+      if (path.toLowerCase().includes("skill.md")) {
+        this.skillReads += 1;
+        return undefined;
+      }
     }
     this.totalToolCalls += 1;
     if (isWrapUpTool(toolName)) {
@@ -318,7 +358,7 @@ export class BudgetTracker {
           error: "exploration_budget_exhausted",
           message: `探索工具调用已达上限（${this.config.maxExplorationCalls} 次），不能再继续打开页面或读取文件。`,
           nextAction:
-            "停止探索：立即保存 Evidence Brief（save_evidence_brief）、写入关键项目记忆（write_project_memory），并输出已有事实、未验证项与总结。",
+            "停止探索：立即用 record_behaviors / record_cleanup / get_test_design_status 固化已有行为证据与清理状态（或保存 Evidence Brief），写入关键项目记忆（write_project_memory），并输出已有事实、未验证项与总结。",
           explorationCalls: this.explorationCalls,
         }),
       };

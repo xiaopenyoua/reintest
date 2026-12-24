@@ -16,10 +16,10 @@ function toDefinition(row: AgentRow): AgentSummary {
     id: row.id,
     workspaceId: row.workspaceId,
     key: row.key,
-    system: row.system === "execution" ? "execution" : "authoring",
+    system: row.system === "execution" ? "execution" : "generation",
     name: row.name,
     description: row.description,
-    runtime: "pi",
+    runtime: "codex",
     model: row.model,
     soul: row.soul,
     tools: Array.isArray(row.tools) ? row.tools : [],
@@ -62,7 +62,7 @@ export function fallbackAgents(workspaceId: string): AgentSummary[] {
 function sortAgents(rows: AgentSummary[]): AgentSummary[] {
   const order = new Map(DEFAULT_AGENTS.map((agent, index) => [agent.key, index]));
   return [...rows].sort((a, b) => {
-    if (a.system !== b.system) return a.system === "authoring" ? -1 : 1;
+    if (a.system !== b.system) return a.system === "generation" ? -1 : 1;
     if (a.isOrchestrator !== b.isOrchestrator) return a.isOrchestrator ? -1 : 1;
     const ai = order.get(a.key) ?? 100;
     const bi = order.get(b.key) ?? 100;
@@ -198,7 +198,7 @@ export async function loadWorkspaceAgents(workspaceId: string): Promise<AgentSum
 
 export function pickOrchestrator(
   list: AgentSummary[],
-  system: AgentSystem = "authoring",
+  system: AgentSystem = "generation",
 ): AgentSummary {
   const fallbackList = fallbackAgents(list[0]?.workspaceId ?? "");
   const fallback =

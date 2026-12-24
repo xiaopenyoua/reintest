@@ -10,16 +10,35 @@ interface PendingCall {
   reject: (error: Error) => void;
 }
 
-type EventHandler = (params: Record<string, unknown>, sessionId?: string) => void;
+export type CdpEventHandler = (params: Record<string, unknown>, sessionId?: string) => void;
+
+/**
+ * Minimal CDP transport contract used by browser.ts helpers. Both the native
+ * CdpConnection and the browser-use bridge adapter implement it.
+ */
+export interface CdpLike {
+  send<T = Record<string, unknown>>(
+    method: string,
+    params?: Record<string, unknown>,
+    sessionId?: string,
+  ): Promise<T>;
+  on(method: string, handler: CdpEventHandler): () => void;
+  waitFor(
+    method: string,
+    sessionId: string | undefined,
+    timeoutMs: number,
+  ): Promise<void>;
+  close(): void;
+}
 
 /**
  * Minimal Chrome DevTools Protocol client. One WebSocket to the browser,
  * flattened sessions per page target. No Playwright automation is used at
  * runtime; Playwright only supplies the Chromium executable path.
  */
-export class CdpConnection {
+export class CdpConnection implements CdpLike {
   private readonly pending = new Map<number, PendingCall>();
-  private readonly listeners = new Map<string, Set<EventHandler>>();
+  private readonly listeners = new Map<string, Set<CdpEventHandler>>();
   private nextId = 1;
   private closed = false;
 
@@ -123,7 +142,7 @@ export class CdpConnection {
     return promise;
   }
 
-  on(method: string, handler: EventHandler): () => void {
+  on(method: string, handler: CdpEventHandler): () => void {
     let handlers = this.listeners.get(method);
     if (!handlers) {
       handlers = new Set();
@@ -316,7 +335,7 @@ export async function createTarget(connection: CdpConnection): Promise<CdpTarget
 }
 
 export async function disposeTarget(
-  connection: CdpConnection,
+  connection: CdpLike,
   target: CdpTarget,
 ): Promise<void> {
   await connection
@@ -325,7 +344,7 @@ export async function disposeTarget(
 }
 
 export async function navigate(
-  connection: CdpConnection,
+  connection: CdpLike,
   target: CdpTarget,
   url: string,
   timeoutMs = 45_000,
@@ -341,7 +360,7 @@ export async function navigate(
 }
 
 export async function evaluate<T>(
-  connection: CdpConnection,
+  connection: CdpLike,
   target: CdpTarget,
   expression: string,
 ): Promise<T> {
@@ -364,7 +383,7 @@ export async function evaluate<T>(
 }
 
 export async function captureScreenshot(
-  connection: CdpConnection,
+  connection: CdpLike,
   target: CdpTarget,
   path: string,
   quality = 72,

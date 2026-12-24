@@ -241,3 +241,51 @@
 - 通用稳定性/速度机制：步骤任务强制“只完成当前步骤、完成后立即 finish”的边界；系统提示加入通用规则（原生/自定义下拉、开关状态确认、向导/Advanced Settings 先判断再填、无标签输入框回退定位、严格字段名匹配、清理删除只执行一次不进入 Deleted/Purge、页面已加载不重复 wait_for_load、完成即交付不做额外二次验证）；workspace `agent_helpers.py` 包装 `js()`，检测重复相同只读查询（含交替查询）且结果不变时在返回值追加平台提醒，确定性打破模型重复只读循环。以上均为通用 Web 自动化规则，不含特定项目业务提示。
 - 慢 SPA 与循环保护：after-cell 页面就绪等待上限提高到 15 秒（页面正文稳定后提前返回），避免慢应用首屏尚未渲染时模型误判空白页；`js()` 相同只读查询在重复 ≥3 次（允许与其他只读查询交替）、间隔 ≥6 秒且页面已渲染正文时写入 loop 信号文件，引擎 watcher 取消当前 Agent run 并要求模型基于当前页面做一次交付判定（空白页允许重载一次），避免模型死循环耗尽步骤预算；若重复只读时页面正文仍为空（慢 SPA 未渲染/临时空白），helper 自动触发最多 2 次页面刷新并等待真实内容，不提前中止当前步骤；引擎在每个步骤开始写入 step marker，helper 检测 marker 变化并重置只读查询/刷新计数，避免上一自然语言步骤的观察记录误触发下一步的循环中断。
 - 通用交互补充：`agent_helpers.py` 提供 `choose_option(label_text, option_text)` 通用下拉选择辅助（按字段标签定位控件、真实鼠标点击、可见 option 点击或无可见项时输入过滤并回车）；页面就绪判断要求正文与可交互元素同时就绪，避免把尚未渲染的 SPA 空壳当作已加载；`_wait_ready_sync` 在轮询期间累积短暂出现的 toast/alert，避免成功提示闪退造成断言误判；循环保护按步骤 marker 重置，finalize 提示附带当前步骤任务文本，避免取消后误用上一步历史交付；动作步骤明确只判动作是否完成（后续断言问题由断言步骤判定）。
+
+## 16. 运行页 Map View 与运行时稳定性对齐（2026-12-24）
+
+- Map View 复刻竞品视觉与交互：
+  - 固定屏幕点阵画布（`#fafbf6`、23px 间距），节点只框选页面截图缩略图（细青绿色描边 + 轻阴影），路径标签在截图上方、统计文字在截图下方，不再有外层白卡片；
+  - 节点尺寸/列间距/行距按录屏比例收紧，并对同一深度内过长的页面列自动拆分为相邻子列（每列最多 7 个节点），避免 37 个页面时总览被压成不可读的小点；
+  - 元素框按角色着色：链接蓝、表单输入/下拉/开关洋红、按钮/动作触发紫、其他青；运行中活动测试以白色小胶囊贴在节点右侧堆叠显示标题与耗时；
+  - 连线统一改为浅蓝平滑曲线，悬停/选中只加粗变深；空白画布点击取消选中并回到 Tests 面板；
+  - 右侧 Tests/页面检查面板改为贴右的 302px 白底栏（左边框分隔，不再悬浮阴影），与竞品运行页一致；
+  - 相机初始/恢复总览使用即时 `setViewport`（避免后台标签页/手动滚轮后动画被浏览器节流忽略），运行中聚焦当前活动页面后约 2.3 秒回到总览；滚轮缩放/拖拽画布会暂停自动相机并在缩放按钮右侧显示“跟随运行”，点击恢复；
+  - 过滤 `chrome-error://` 等失败导航页，避免地图出现 `null` 节点。
+- Runtime toast 取证：after-cell 的 `OBSERVE_JS` 现在合并页面注入的 `MutationObserver` 记录（`window.__reintest_seen_alerts`），即使成功提示在两次 after-cell 轮询之间闪现并消失，也能在后续断言中作为“运行期捕获通知”使用；断言提示词明确已捕获的成功提示不因页面刷新/筛选变化而否认。
+- 通用表单下拉规则补充：页面存在多个同类 combobox 时先按字段标签匹配；输入目标文本后出现 “No records found” 说明选错字段，立即关闭并尝试下一个标签匹配控件，禁止在同一错误控件上反复点击/输入。
+
+### 16.1 Code 页脚本格式对齐竞品（2026-12-24）
+
+- `backend/api/src/runtime-code-export.ts` 改为输出竞品同款“本次运行浏览器动作录制”的 `asyncio + playwright.async_api` 脚本：
+  - 头部说明：本次运行 ID、日期与用例状态，明确该脚本只重放动作、不做断言（“checks nothing”），下次运行步骤可能不同；
+  - 启动模板：headless Chromium、`new_context(viewport=1920x1080, screen=1920x1080, device_scale_factor=1.0, is_mobile=False, has_touch=False, user_agent=... TestSprite/1.0)`、`set_default_timeout(15000)`；
+  - 使用 `TESTSPRITE_URL` 环境变量 + 入口路径 `page.goto(os.environ["TESTSPRITE_URL"] + "/demo")`，刷新动作用 `# Navigate to $TESTSPRITE_URL/...` + `page.reload()`；
+  - 动作注释与竞品一致：`# Click 'Clients' link`、`# Click 'text' field`、`# Click 'Filter' text field`、`# Fill '...' into text field`、`# Fill '...' into Filter text field`；
+  - 定位器优先 `get_by_role(role, name=...)`、无 accessible name 时用 `page.locator("#id")` 或 `.first`；运行引擎 `_ELEM_JS` 补充采集 `id`、`nameAttr`、`ariaLabel`、`labelText`、`matchCount`，`matchCount > 1` 时导出 `.first`，与竞品重复链接/按钮的 `.first` 用法对齐；
+  - 只重放 action touches（过滤断言/等待），最后 `await browser.close()` + `asyncio.run(main())`。
+
+- Code 页加载竞态修复：用例详情 `load()` 刷新项目数据时不再清空已拉取的 `generatedCode`；切换 `caseKey/scopedRunId` 时统一重置，避免 Code 请求已 200 但页面被后续 `load()` 清回“还没有生成脚本”。
+
+### 17. What counts as a pass 判定对齐（2026-12-24）
+
+- 竞品文档语义（TestSprite docs `ui-rerun` / `managing-test-cases`）：
+  - 步骤分 Action / Assert（YAML 中普通步骤行是 Action，`assert: ...` 是 Assertion）；
+  - 整条用例通过与否只按用例顶部 “What counts as a pass”（description / pass criterion）判定；
+  - “The run is judged against the What counts as a pass field at the top, not the steps.”
+- Reintest 运行引擎调整（`backend/runner/engine/run_agent_case.py`）：
+  - 仍逐步执行 Action / Assertion 并记录步骤证据，但 Action 步骤 `finish(success=false)` 不再单独把整条用例判失败；
+  - 所有步骤结束后新增最终 pass criterion verdict：把通过标准（优先 `job.passCriterion`，回退 `job.caseGoal` / description）、各步骤结果与证据、运行期通知、最终页面信息交给判定器，按通过标准整体判定 passed/failed；
+  - 判定通过时清理此前 action 步骤误判导致的失败字段，并把被顶层通过标准覆盖的 failed 步骤状态回写为 passed；判定失败时保留/生成对应失败原因与分类；
+  - 判定器不可用时确定性兜底：有 Assertion 失败或提前中止则失败；否则全部 Assertion 通过即按通过标准通过，避免 Action 自述误判；
+  - 数据模型/生成用例侧的显式 pass criterion 字段、生成提示词与步骤 Action/Assert 类型由 test-generation/生成会话处理；字段约定为不新增 DB 字段，`test_cases.description` 即 pass criterion（统一以“通过标准（What counts as a pass）：”开头），steps 严格区分 `action | assertion`。runner 侧已兼容 `passCriterion` 字段（缺省回退 caseGoal/description）。
+
+### 17.1 运行速度保护（2026-12-24）
+
+- 4 条用例并发运行曾因 Browser Use 单动作步骤无界循环/多轮重试导致单个 Action 步骤 100–450s，最终触及 30 分钟引擎上限；已将默认预算收紧：
+  - `RUNTIME_MAX_ACTIONS_PER_STEP` 默认 8（上限 12）；
+  - 单 Action 步骤超时 60s，单 Assertion 步骤超时 30s / max_steps 5；
+  - 单用例运行预算 `RUNTIME_CASE_TIMEOUT_SEC` 默认 300s；
+  - `run_agent_with_loop_guard` 重试 2 次、重试 max_steps 8、最终收尾 35s（总 45s）；
+  - 页面就绪等待 12s；最终 pass criterion judge 仅在存在失败步骤/提前中止时调用，全绿用例直接通过；
+  - Runner worker 引擎超时改为 6–9 分钟（按步骤数估算），不再允许单用例拖到 30 分钟。

@@ -75,7 +75,7 @@ POST /v1/projects/:projectId/test-cases/run
 - `backend/runner/src/worker.ts`：
   - 运行时任务从工作区 `agents` 表读取 `executor` 的 soul/model（`loadRuntimeExecutor`），以 `runtimeAgentSoul` 与 `RUNTIME_AGENT_MODEL` 传入 `run_agent_case.py`；未配置时回退内置默认定义。
 - 工作区 `ensureWorkspaceAgents` 会将未定制的内置 Agent 滚动到 v37，并删除默认 roster 中已移除的旧内置 `generator` / `script-fixer` 行（用户定制行保留）。
-- 验收时确认 Agent 设置页展示 11 个定义：8 个 authoring + `executor` / `page-scout` / `code-exporter`；`executor` 详情显示运行时 Agent 中文 soul 与 17 个只读工具。
+- 验收时确认 Agent 设置页展示 11 个定义：8 个 test-generation + `executor` / `page-scout` / `code-exporter`；`executor` 详情显示运行时 Agent 中文 soul 与 17 个只读工具。
 - 重启后单用例冒烟（the-internet，复用既有自然语言用例）通过，记录 2 条 action touch 与 runtime grounding，确认新 runner 与 Agent 定义加载链路正常。
 
 ## 验收方式

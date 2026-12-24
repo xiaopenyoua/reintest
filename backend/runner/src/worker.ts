@@ -631,11 +631,11 @@ async function handleJob(
 
     const runtimeStepBudgetMs =
       environmentStepsCount > 0
-        ? environmentStepsCount * 120_000 + 240_000
+        ? environmentStepsCount * 12_000 + 120_000
         : 0;
     const engineTimeoutMs = Math.max(
-      15 * 60 * 1000,
-      Math.min(30 * 60 * 1000, runtimeStepBudgetMs),
+      7 * 60 * 1000,
+      Math.min(10 * 60 * 1000, runtimeStepBudgetMs),
     );
     const timeout = setTimeout(() => {
       console.error(`[runner] case ${job.caseKey} timed out, killing engine`);

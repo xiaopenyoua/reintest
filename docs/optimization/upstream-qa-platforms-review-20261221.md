@@ -170,7 +170,7 @@ Reintest 的核心模型——自然语言用例为唯一事实源 → 变更走
 | P2-8 | 审批/计划余项：pending 过期、审批只读聚合、版本保留 | 重构 | M | P2、P18 余项 |
 | P2-9 | 数据治理余项：定向 workspace_id、RLS、审计事务化、迁移基线 | 增量 | M/L | P17 余项 |
 | P2-10 | 结构化用例契约 Phase 2 + rubric/语义去重 | 重构 | L | P6 余项 |
-| P2-11 | CLI / bootstrap / repo-driven authoring / PR 预览生命周期 | 增量 | M/L | 次要未覆盖面 |
+| P2-11 | CLI / bootstrap / repo-driven test-generation / PR 预览生命周期 | 增量 | M/L | 次要未覆盖面 |
 
 ### P0 详情
 
@@ -259,8 +259,8 @@ Reintest 的核心模型——自然语言用例为唯一事实源 → 变更走
 - 迁移/验证：PR1 terminal/budget/abort/caps → PR2 围栏（伪造闭合标签/超长/JSON 形状/ID 保持/skill_loaded 仍记）→ PR3 config/事件；fake-session 单测入 `pnpm test`。
 
 **P1-2【增量】声明式 skills + action-scoped `save_test_code`（P4）**
-- 证据：`skillsForAgentKey` 硬编码、`agents` 无 skills 列、UI 只读；`save_test_code` 仅 `agentKey==='healer'` 才落 proposed → **自定义 authoring agent 直接写 applied 绕过提案/断言守卫**；`schema.ts` runtime 枚举含 `claude-code`；`check.ts` 有 prompt 子串契约（要保留）。核验：不做可编辑 `guards jsonb`（安全不变量不可配置）；不 blanket 要求 Planner 编辑也保断言数。
-- 改动：Step0 `agents.skills` jsonb（校验目录）+回填所有 built-in（含 customized 旧行）+runtime/UI/API 读定义+bump version+修 skill 目录描述；Step1 `save_test_code` 显式持久化模式/平面（authoring=proposal，execution/codegen=applied）由 factory/system 注入，authoring 必落 proposed 且无条件比 applied 断言锚点/await expect；`update_test_cases` 守卫限 repair 上下文；gap gate 按声明工具集/窄字段；codegen generator 显式能力/保留 key；预算按定义解析。
+- 证据：`skillsForAgentKey` 硬编码、`agents` 无 skills 列、UI 只读；`save_test_code` 仅 `agentKey==='healer'` 才落 proposed → **自定义 test-generation agent 直接写 applied 绕过提案/断言守卫**；`schema.ts` runtime 枚举含 `claude-code`；`check.ts` 有 prompt 子串契约（要保留）。核验：不做可编辑 `guards jsonb`（安全不变量不可配置）；不 blanket 要求 Planner 编辑也保断言数。
+- 改动：Step0 `agents.skills` jsonb（校验目录）+回填所有 built-in（含 customized 旧行）+runtime/UI/API 读定义+bump version+修 skill 目录描述；Step1 `save_test_code` 显式持久化模式/平面（test-generation=proposal，execution/codegen=applied）由 factory/system 注入，test-generation 必落 proposed 且无条件比 applied 断言锚点/await expect；`update_test_cases` 守卫限 repair 上下文；gap gate 按声明工具集/窄字段；codegen generator 显式能力/保留 key；预算按定义解析。
 - 收益：自定义专家可绑 skill；关闭直接改 applied 漏洞；减少 key 分支。
 - 风险：迁移回填谨慎；不给 custom 自动授权限；保留 prompt 合同。
 - 工作量：M（完整 L）。
@@ -360,7 +360,7 @@ Reintest 的核心模型——自然语言用例为唯一事实源 → 变更走
 
 **P2-10【重构】结构化用例契约 Phase2 + rubric/语义去重（P6 余项）**：仅在 warning lint 度量证明有必要时：可选 `expected`/`testData` 字段+确定性渲染+单源真相（不与 description 双写冲突）；明确 wire 到 script-writer/anchor/healer/UI/YAML 全路径；hash 条件兼容不整批失效；Evidence Brief coverage 稳定 area id 后做可选 LLM 覆盖/4 维 rubric（fail-open、非唯一阻断、用户 apply 仍是唯一闸门）；语义去重仅词法 near-miss advisory。工作量 L。验证：dry-run 指标（lint/coverage gap/重复提案/首验通过）后再 strict。
 
-**P2-11【增量】CLI / bootstrap / repo-driven authoring / PR 预览生命周期**：薄 CLI（`discover`/`run --json`/`agent install` 写 OWNED 指针块/skills）用 scoped key；repo/需求驱动 authoring（Waterfall 需求→模块→盘点、Autonoma planner KB/风险驱动/rubric）；PR 预览环境与分支 issue ledger 与当前 product 无对应（明确不做或单独立项）；前端事件契约判别联合/schema 测试、RunPanel 刷新/陈旧卡、ProjectPage 合理性（与 P0/P1 配套）；i18n 无关生成启发式；迁移/队列 parity 工具。工作量 M/L。验证：CLI 只读/装 SKILL/onboard JSON；contract tests。
+**P2-11【增量】CLI / bootstrap / repo-driven test-generation / PR 预览生命周期**：薄 CLI（`discover`/`run --json`/`agent install` 写 OWNED 指针块/skills）用 scoped key；repo/需求驱动 test-generation（Waterfall 需求→模块→盘点、Autonoma planner KB/风险驱动/rubric）；PR 预览环境与分支 issue ledger 与当前 product 无对应（明确不做或单独立项）；前端事件契约判别联合/schema 测试、RunPanel 刷新/陈旧卡、ProjectPage 合理性（与 P0/P1 配套）；i18n 无关生成启发式；迁移/队列 parity 工具。工作量 M/L。验证：CLI 只读/装 SKILL/onboard JSON；contract tests。
 
 ---
 
@@ -396,7 +396,7 @@ Reintest 的核心模型——自然语言用例为唯一事实源 → 变更走
 
 ## 6. 明确保留项（不要动）
 
-1. **双 Agent 平面与权限边界**：`authoring` / `execution` 每 system 唯一 orchestrator（唯一索引）；`resolveAvailableAgents` 同 system 动态发现；`MAX_DELEGATION_DEPTH=1`；`EXECUTION_FORBIDDEN_TOOLS` 运行时硬过滤；`list_agents`/`run_specialist` 自动注入不进目录。
+1. **双 Agent 平面与权限边界**：`test-generation` / `execution` 每 system 唯一 orchestrator（唯一索引）；`resolveAvailableAgents` 同 system 动态发现；`MAX_DELEGATION_DEPTH=1`；`EXECUTION_FORBIDDEN_TOOLS` 运行时硬过滤；`list_agents`/`run_specialist` 自动注入不进目录。
 2. **审批闸门不变量**：`pending_actions` 一会话一 `proposed` 部分唯一索引 + 事务插入 + `(session_id, tool_call_id)` 唯一 + `pending_result` 恢复协议；`request_secret` 密码只走安全卡、AES-GCM 落库、不进对话/事件/工具参数/模型上下文；`AskUserQuestion` 环境/密钥守卫；`create_project` 确认卡。
 3. **用例为源真相 + 变更即提案**：`create_test_cases/update_test_cases` 仅写 `plan_versions.status='proposed'` 并经用户 apply/reject；`caseSemanticHash` 复用契约（`TEST_CASE_HASH_VERSION` 改动需单独迁移）；原始语义（title/description/steps）是编译源。
 4. **独立 Playwright Python 脚本契约**：`async def run_test()`+`asyncio.run`、每步一个连续 `# @@ts-step` 锚点、assertion 锚点有 awaited `expect()`、禁 `wait_for_timeout/networkidle/sleep/sync_api/pytest/.or_()`/XPath、`BASE_URL/TEST_USERNAME/TEST_PASSWORD/STORAGE_STATE` env 契约、`finally` 清理；不换成 Gherkin/视觉脚本。
@@ -428,7 +428,7 @@ Reintest 的核心模型——自然语言用例为唯一事实源 → 变更走
   2. 沙箱在目标部署（自托管/内网）无法落地或绕过（Docker 不可用、内网目标无法 allowlist）；
   3. 产品明确要求 API/SQL/安全/原生移动**作为一等运行时**（则启动 P2-2 的 typed payload+runtime 分队列重写，而非在 Playwright 脚本中硬塞）；
   4. runner/codegen 的契约修补复发率或单次修复成本超阈值（如连续两月每 sprint 都要改 6 处契约/分类）。
-  触发后重写范围**仅限执行平面**（typed step payload + runtime/queue 路由），**绝不重写**审批闸门、authoring 平面、项目记忆、Pi runtime 服务/委托语义。
+  触发后重写范围**仅限执行平面**（typed step payload + runtime/queue 路由），**绝不重写**审批闸门、test-generation 平面、项目记忆、Pi runtime 服务/委托语义。
 
 ### Phase 2 — 1 季度及以后：平台化与扩展面
 - **交付**：P2-1 测试数据契约子集；P2-2 API/只读 SQL；P2-3 FlowTrace/recorder server/explore MVP/seeded bench；P2-4 持久执行进阶（attempts/fencing/sweeper/事件 hub/scheduler repair）；P2-5 eval 扩展（独立 oracle/负向/acceptance manifest）；P2-6 usage ledger/视频/retention（按需）；P2-7 只读 MCP/repo_connections/webhooks（有真实消费者）；P2-8 审批只读聚合/pending 过期（产品决策）；P2-9 数据治理余项；P2-10 结构化契约/rubric（仅度量支持）；P2-11 CLI/bootstrap 等。

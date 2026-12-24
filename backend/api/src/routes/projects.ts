@@ -1019,17 +1019,19 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       const queryRunId = (request.query as { runId?: string } | undefined)?.runId;
       let executionId: string | null = null;
       let executionAt: Date | null = null;
+      let executionStatus: string | null = null;
       if (queryRunId) {
         const [execution] = await db
-          .select({ id: executions.id, createdAt: executions.createdAt })
+          .select({ id: executions.id, createdAt: executions.createdAt, status: executions.status })
           .from(executions)
           .where(and(eq(executions.id, queryRunId), eq(executions.projectId, projectId)))
           .limit(1);
         executionId = execution?.id ?? null;
         executionAt = execution?.createdAt ?? null;
+        executionStatus = execution?.status ?? null;
       } else {
         const [latest] = await db
-          .select({ id: executions.id, createdAt: executions.createdAt })
+          .select({ id: executions.id, createdAt: executions.createdAt, status: executions.status })
           .from(executions)
           .innerJoin(
             executionCaseResults,
@@ -1045,6 +1047,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           .limit(1);
         executionId = latest?.id ?? null;
         executionAt = latest?.createdAt ?? null;
+        executionStatus = latest?.status ?? null;
       }
       if (!executionId) {
         return { code: null, generatedAt: null, source: null };
@@ -1074,11 +1077,25 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           .where(eq(executionTouches.caseResultId, caseResult.id))
           .orderBy(asc(executionTouches.seq)),
       ]);
+      const gotoUrl = caseTouches
+        .map((touch) => {
+          const meta = (touch.elementMeta as Record<string, unknown> | null) ?? {};
+          return typeof meta.url === "string" ? meta.url : "";
+        })
+        .find((url) => /^https?:\/\//i.test(url));
+      const entryUrl =
+        gotoUrl ||
+        caseTouches.find((touch) => /^https?:\/\//i.test(touch.pageUrl ?? ""))?.pageUrl ||
+        null;
       const code = buildRuntimePlaywrightCode({
         caseKey,
         title: testCase.title,
-        entryUrl:
-          caseTouches.find((touch) => touch.pageUrl)?.pageUrl ?? null,
+        entryUrl,
+        run: {
+          id: executionId,
+          createdAt: executionAt,
+          status: caseResult.status || executionStatus,
+        },
         steps: caseSteps.map((step) => ({
           stepIndex: step.stepIndex,
           plannedType: step.plannedType,

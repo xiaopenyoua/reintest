@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "../tool-types.js";
 import {
   createAskUserQuestionTool,
   createControlPanelTool,
@@ -20,7 +20,9 @@ import {
   echoTool,
 } from "../tools.js";
 import { createBrowserTool } from "../browser-tool.js";
+import { createRenderA2UITool } from "../a2ui.js";
 import { createWorkspaceSyncTool } from "../workspace-tools.js";
+import { createReadExplorationNotesTool, createWriteExplorationNotesTool } from "../notes-tools.js";
 import {
   createDeleteProjectMemoryTool,
   createListProjectMemoryTool,
@@ -32,6 +34,12 @@ import {
   createGetEvidenceBriefTool,
   createSaveEvidenceBriefTool,
 } from "../brief-tools.js";
+import {
+  createGetTestDesignStatusTool,
+  createRecordBehaviorsTool,
+  createRecordCleanupTool,
+  createRecordInventoryTool,
+} from "../test-design/tools.js";
 import {
   createDeclareEvidenceGapTool,
   createGetCoverageSnapshotTool,
@@ -68,6 +76,10 @@ export function createPlatformTools(
     createProposeProjectMemoryTool(sessionId, agentKey, agentRunId),
     createSaveEvidenceBriefTool(sessionId, agentRunId),
     createGetEvidenceBriefTool(sessionId),
+    createRecordInventoryTool(sessionId),
+    createRecordBehaviorsTool(sessionId),
+    createRecordCleanupTool(sessionId),
+    createGetTestDesignStatusTool(sessionId),
     createGetCoverageSnapshotTool(sessionId),
     createDeclareEvidenceGapTool(sessionId, agentRunId),
     createVerifyPageFactsTool(sessionId),
@@ -76,6 +88,9 @@ export function createPlatformTools(
     createRequestSecretTool(sessionId),
     createBrowserTool(sessionId, browserKey, agentKey),
     createWorkspaceSyncTool(sessionId),
+    createWriteExplorationNotesTool(sessionId),
+    createReadExplorationNotesTool(sessionId),
+    createRenderA2UITool(sessionId, agentKey),
   ];
   return new Map(tools.map((tool) => [tool.name, tool]));
 }

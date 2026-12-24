@@ -25,9 +25,9 @@ import {
 } from "@reintest/shared";
 import {
   discoverModels,
-  resolvePiProvider,
+  resolveLlmProvider,
   type ModelCatalog,
-  type PiProviderConfig,
+  type LlmProviderConfig,
 } from "@reintest/runtime-config";
 import { db } from "../db.js";
 import { logAudit } from "../audit.js";
@@ -41,7 +41,7 @@ const SubagentRefBody = Type.Object({
 const CreateAgentBody = Type.Object({
   key: Type.Optional(Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,60}$" })),
   system: Type.Optional(
-    Type.Union([Type.Literal("authoring"), Type.Literal("execution")]),
+    Type.Union([Type.Literal("generation"), Type.Literal("execution")]),
   ),
   name: Type.String({ minLength: 1, maxLength: 80 }),
   description: Type.Optional(Type.String({ maxLength: 400 })),
@@ -69,10 +69,10 @@ function toSummary(row: typeof agents.$inferSelect): AgentSummary {
     id: row.id,
     workspaceId: row.workspaceId,
     key: row.key,
-    system: row.system === "execution" ? "execution" : "authoring",
+    system: row.system === "execution" ? "execution" : "generation",
     name: row.name,
     description: row.description,
-    runtime: "pi",
+    runtime: "codex",
     model: row.model,
     soul: row.soul,
     tools: Array.isArray(row.tools) ? row.tools : [],
@@ -90,7 +90,7 @@ function toSummary(row: typeof agents.$inferSelect): AgentSummary {
 function sortAgents(rows: AgentSummary[]): AgentSummary[] {
   const order = new Map(DEFAULT_AGENTS.map((agent, index) => [agent.key, index]));
   return [...rows].sort((a, b) => {
-    if (a.system !== b.system) return a.system === "authoring" ? -1 : 1;
+    if (a.system !== b.system) return a.system === "generation" ? -1 : 1;
     if (a.isOrchestrator !== b.isOrchestrator) return a.isOrchestrator ? -1 : 1;
     const ai = order.get(a.key) ?? 100;
     const bi = order.get(b.key) ?? 100;
@@ -99,7 +99,7 @@ function sortAgents(rows: AgentSummary[]): AgentSummary[] {
   });
 }
 
-function fallbackPiModels(provider: PiProviderConfig): AgentModelOption[] {
+function fallbackLlmModels(provider: LlmProviderConfig): AgentModelOption[] {
   try {
     const path = fileURLToPath(
       new URL("../../../agent/config/models.json", import.meta.url),
@@ -135,7 +135,7 @@ function fallbackPiModels(provider: PiProviderConfig): AgentModelOption[] {
 }
 
 function buildModelCatalog(
-  provider: PiProviderConfig,
+  provider: LlmProviderConfig,
   catalog: ModelCatalog,
   fallback: AgentModelOption[],
 ): AgentModelCatalog {
@@ -180,9 +180,9 @@ function buildModelCatalog(
 }
 
 async function modelCatalog(refresh = false): Promise<AgentModelCatalog> {
-  const provider = resolvePiProvider();
+  const provider = resolveLlmProvider();
   const catalog = await discoverModels(provider, { refresh });
-  return buildModelCatalog(provider, catalog, fallbackPiModels(provider));
+  return buildModelCatalog(provider, catalog, fallbackLlmModels(provider));
 }
 
 function createsSubagentCycle(
@@ -229,7 +229,7 @@ function normalizeSubagents(
   selfKey: string,
   existing: Map<string, AgentSummary>,
   selfIsOrchestrator = false,
-  selfSystem: AgentSystem = "authoring",
+  selfSystem: AgentSystem = "generation",
 ): AgentSubagentRef[] | undefined {
   if (refs === undefined) return undefined;
   const seen = new Set<string>();
@@ -387,7 +387,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(409).send({ error: "reserved_key" });
       }
 
-      const system: AgentSystem = body.system ?? "authoring";
+      const system: AgentSystem = body.system ?? "generation";
       const tools =
         normalizeTools(body.tools) ??
         [...(system === "execution"
@@ -416,7 +416,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
           system,
           name: body.name.trim(),
           description: (body.description ?? "").trim(),
-          runtime: "pi",
+          runtime: "codex",
           model: body.model?.trim() || null,
           soul:
             body.soul?.trim() ||
@@ -482,7 +482,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
         row.key,
         othersByKey,
         row.isOrchestrator,
-        row.system === "execution" ? "execution" : "authoring",
+        row.system === "execution" ? "execution" : "generation",
       );
       if (
         subagents !== undefined &&
@@ -626,7 +626,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
           system: fallback.system,
           name: fallback.name,
           description: fallback.description,
-          runtime: "pi",
+          runtime: "codex",
           model: null,
           soul: fallback.soul,
           tools: fallback.tools,

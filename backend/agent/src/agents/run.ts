@@ -184,7 +184,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
   let plannerGate: PlannerGapGate | null = null;
   if (
     input.definition.key === "planner" &&
-    input.definition.system === "authoring"
+    input.definition.system === "generation"
   ) {
     plannerGate = new PlannerGapGate({
       agentRunId: runId,
@@ -247,7 +247,7 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     }
     if (
       input.definition.key === "planner" &&
-      input.definition.system === "authoring"
+      input.definition.system === "generation"
     ) {
       const digest = await coverageDigestForSession(input.sessionId).catch(
         () => "",
@@ -401,8 +401,13 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     }
   });
 
-  const overallDeadline = startedAt + budgetConfig.timeoutMs;
-  const finalizeDeadline = startedAt + budgetConfig.finalizeAtMs;
+  const hasTimeLimit = budgetConfig.timeoutMs > 0;
+  const overallDeadline = hasTimeLimit
+    ? startedAt + budgetConfig.timeoutMs
+    : Number.POSITIVE_INFINITY;
+  const finalizeDeadline = hasTimeLimit
+    ? startedAt + budgetConfig.finalizeAtMs
+    : Number.POSITIVE_INFINITY;
   let rejectOnAbort: ((error: Error) => void) | null = null;
   const abortPoll = setInterval(() => {
     void (async () => {
@@ -429,17 +434,19 @@ export async function runSubagent(input: RunSubagentInput): Promise<SubagentResu
     );
     const remaining = limit - Date.now();
     const tag = opts.timeoutTag ?? FINALIZE_TIMEOUT_TAG;
-    if (remaining <= 0) throw new Error(tag);
+    if (Number.isFinite(limit) && remaining <= 0) throw new Error(tag);
     const prompt = session.prompt(text);
     prompt.catch(() => undefined);
     let timer: NodeJS.Timeout | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
         rejectOnAbort = reject;
-        timer = setTimeout(() => {
-          void Promise.resolve(session.abort()).catch(() => undefined);
-          reject(new Error(tag));
-        }, remaining);
+        if (Number.isFinite(limit)) {
+          timer = setTimeout(() => {
+            void Promise.resolve(session.abort()).catch(() => undefined);
+            reject(new Error(tag));
+          }, remaining);
+        }
         prompt.then(
           () => resolve(),
           (error) => reject(error),

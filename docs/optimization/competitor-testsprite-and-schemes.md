@@ -193,16 +193,16 @@ TestSprite CLI 的结果证据契约也印证了“证据落盘”思路：`test
 
 | TestSprite 公开职责 | 对应 Reintest Agent | system | 说明 |
 |---|---|---|---|
-| Setup / 项目 / 环境 / 登录凭据 / 审批卡 | `orchestrator`（主 Agent） | authoring | 对话控制平面；创建项目、环境、凭据安全卡片、计划确认闸门 |
-| Exploration & Notes（探索、项目笔记、“什么算正确”） | `discovery` | authoring | 真实浏览器 + 代码仓勘察，Evidence Brief + 项目记忆 |
-| PRD / 文档规范化（Normalize requirements / what counts as correct） | `requirements-analyst`（新增） | authoring | 读取 PRD/产品/API 文档与代码仓，输出可验证验收标准、业务规则、待验证问题 |
-| Plan / Proposed Test Cases（按 use case 用例提案） | `planner` | authoring | 覆盖矩阵驱动，提交可审阅自然语言用例提案 |
-| Coverage / Plan Review（覆盖审计、add tests、避免重复） | `coverage-reviewer`（新增，只读） | authoring | 对照 Evidence Brief/覆盖快照审计覆盖缺口、重复与关系元数据 |
-| Test Data & Fixtures（确定性数据、清理、隔离、依赖链 fixture） | `data-designer`（新增，只读） | authoring | 输出去重前缀、create/cleanup/destructive、资源族与依赖链契约 |
+| Setup / 项目 / 环境 / 登录凭据 / 审批卡 | `orchestrator`（主 Agent） | test-generation | 对话控制平面；创建项目、环境、凭据安全卡片、计划确认闸门 |
+| Exploration & Notes（探索、项目笔记、“什么算正确”） | `discovery` | test-generation | 真实浏览器 + 代码仓勘察，Evidence Brief + 项目记忆 |
+| PRD / 文档规范化（Normalize requirements / what counts as correct） | `requirements-analyst`（新增） | test-generation | 读取 PRD/产品/API 文档与代码仓，输出可验证验收标准、业务规则、待验证问题 |
+| Plan / Proposed Test Cases（按 use case 用例提案） | `planner` | test-generation | 覆盖矩阵驱动，提交可审阅自然语言用例提案 |
+| Coverage / Plan Review（覆盖审计、add tests、避免重复） | `coverage-reviewer`（新增，只读） | test-generation | 对照 Evidence Brief/覆盖快照审计覆盖缺口、重复与关系元数据 |
+| Test Data & Fixtures（确定性数据、清理、隔离、依赖链 fixture） | `data-designer`（新增，只读） | test-generation | 输出去重前缀、create/cleanup/destructive、资源族与依赖链契约 |
 | Test Generation（用例→Playwright Python 脚本、生成后验证） | `generator` / `executor` | execution | 生成阶段直接 writer + Generator soul，实跑校验 harness |
-| Failure Analysis（Error/Cause/Fix，区分 app/test/environment/contract；flaky） | `diagnostician`（新增，只读） | authoring | 结合运行证据/页面现场/历史运行判定根因，不直接改用例或脚本 |
+| Failure Analysis（Error/Cause/Fix，区分 app/test/environment/contract；flaky） | `diagnostician`（新增，只读） | test-generation | 结合运行证据/页面现场/历史运行判定根因，不直接改用例或脚本 |
 | Auto-Heal（UI 漂移恢复、保留有效步骤、重跑验证） | `script-fixer`（新增） | execution | 代码生成修复轮优先使用其 soul/model；保留锚点与断言强度、重复签名熔断；保留 `healer` 负责用例/脚本提案修订与用户确认 |
-| Notify / Reporting / 回归监控 | orchestrator + 平台运行报告 | authoring | 运行结果、失败分类、验收报告 |
+| Notify / Reporting / 回归监控 | orchestrator + 平台运行报告 | test-generation | 运行结果、失败分类、验收报告 |
 
 新增 Agent 均遵循单一职责、最小工具白名单、中文 soul/skill、不跨 system 委派；`diagnostician` / `coverage-reviewer` / `data-designer` 只读不写；`script-fixer` 仅可保存脚本且受 `EXECUTION_FORBIDDEN_TOOLS` 过滤。新增中文 skill：`requirements-analysis`、`coverage-audit`、`test-failure-diagnosis`、`test-data-design`、`auto-heal-script-repair`。
 

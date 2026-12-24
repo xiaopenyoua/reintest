@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
-import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import { agentSessions } from "@reintest/db";
 import { db } from "./db.js";
 import { env } from "./env.js";
@@ -202,7 +201,7 @@ function quoteForShell(value: string): string {
  * only this session's workspace mounted. No host shell, no host environment,
  * no other session's files.
  */
-export class SandboxBashOperations implements BashOperations {
+export class SandboxBashOperations {
   constructor(private readonly sessionId: string) {}
 
   async exec(

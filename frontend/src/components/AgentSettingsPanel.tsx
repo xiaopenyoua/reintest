@@ -93,7 +93,7 @@ function orchestrationGraph(
   selectedKey: string,
 ): { nodes: Node<AgentNodeData>[]; edges: Edge[] } {
   const selectedAgent = agents.find((agent) => agent.key === selectedKey);
-  const system = selectedAgent?.system ?? "authoring";
+  const system = selectedAgent?.system ?? "generation";
   const systemAgents = agents.filter((agent) => agent.system === system);
   const orchestrator =
     systemAgents.find((agent) => agent.isOrchestrator) ??

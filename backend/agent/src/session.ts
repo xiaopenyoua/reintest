@@ -2,7 +2,7 @@ import type { AgentSummary } from "@reintest/shared";
 import { fallbackAgents, pickOrchestrator } from "./agents/registry.js";
 import { createRuntimeSession } from "./agents/create-session.js";
 import { runSubagent } from "./agents/run.js";
-import type { RuntimeSession } from "./agents/runtime.js";
+import type { CreateRuntimeInput, RuntimeSession } from "./agents/runtime.js";
 
 export type SpecialistRole = string;
 
@@ -19,6 +19,10 @@ export interface CreateSessionOptions {
   agents?: AgentSummary[];
   /** Correlation id for the current run (used for dispatch events). */
   agentRunId?: string;
+  /** Disable specialist delegation (single-agent test-generation turn). */
+  disableDelegation?: boolean;
+  /** Deterministic gate consulted before every tool call (orchestrator budget). */
+  toolCallGate?: CreateRuntimeInput["toolCallGate"];
   /**
    * Lets subagents recompute the L0 project-memory index when they start, so
    * memories written earlier in the same turn are visible to them. `parts` is
@@ -41,7 +45,7 @@ export async function createReintestSession(
 ): Promise<RuntimeSession> {
   const agents = options.agents ?? fallbackAgents("");
   const definition = options.definition ?? pickOrchestrator(agents);
-  // Authoring orchestration efficiency guard: repeated discovery loops can
+  // Test-generation orchestration efficiency guard: repeated discovery loops can
   // exhaust a whole turn while coverage is already sufficient. Allow one
   // initial exploration plus focused supplements for remaining core behaviors;
   // the coverage reviewer gets one audit plus one post-gap-fill re-check;
@@ -65,6 +69,8 @@ export async function createReintestSession(
     inMemory: options.inMemory,
     systemPromptSuffix: options.systemPromptSuffix,
     depth: 0,
+    disableDelegation: options.disableDelegation,
+    toolCallGate: options.toolCallGate,
     onDelegate: (child, task) => {
       const count = delegationCounts.get(child.key) ?? 0;
       const limit = delegationLimits[child.key];

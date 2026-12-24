@@ -225,6 +225,34 @@
       "when": 1797400305000,
       "tag": "0032_script_validation_state",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797400306000,
+      "tag": "0033_execution_case_groundings",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797400307000,
+      "tag": "0034_agent_runtime_codex",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797400308000,
+      "tag": "0035_agent_runtime_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797400309000,
+      "tag": "0036_agent_system_generation",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronLeft, Filter, Search, X } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronLeft, Crosshair, Filter, Search, X } from "lucide-react";
 import {
-  Background,
-  BackgroundVariant,
   BaseEdge,
   Controls,
   Handle,
@@ -188,12 +186,17 @@ function loadCachedScreenshot(cacheKey: string, url: string): Promise<string | n
 }
 
 function normalizePage(url: string): string {
+  const raw = String(url ?? "").trim();
+  // Headless Chrome emits chrome-error://... for failed navigations; do not
+  // surface it as a run page (its URL.origin stringifies to "null").
+  if (!raw || /^chrome-error:/i.test(raw)) return "";
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(raw);
     const path = parsed.pathname.replace(/\/$/, "");
-    return `${parsed.origin}${path}${parsed.search}`;
+    const origin = parsed.origin === "null" ? "" : parsed.origin;
+    return `${origin}${path}${parsed.search}`;
   } catch {
-    return url.replace(/[，。、；;,.]$/, "");
+    return raw.replace(/[，。、；;,.]$/, "");
   }
 }
 
@@ -211,7 +214,7 @@ function pagesOfCase(steps: ResultStep[] | undefined): string[] {
     for (const match of matches) {
       const cleaned = match.replace(/[，。、；;,.]$/, "");
       const normalized = normalizePage(cleaned);
-      if (!pages.includes(normalized)) pages.push(normalized);
+      if (normalized && !pages.includes(normalized)) pages.push(normalized);
     }
   }
   return pages;
@@ -238,6 +241,8 @@ type ElementBox = {
   actionType?: string | null;
   status?: string | null;
   kind?: "interactive" | "action";
+  role?: string | null;
+  tag?: string | null;
 };
 
 type GroundingPage = {
@@ -246,8 +251,20 @@ type GroundingPage = {
   elements?: Array<{
     box?: { x: number; y: number; width: number; height: number };
     inViewport?: boolean;
+    role?: string | null;
+    tag?: string | null;
   }>;
 };
+
+function elementRoleClass(role?: string | null, tag?: string | null): string {
+  const value = `${role ?? ""} ${tag ?? ""}`.toLowerCase();
+  if (/\blink\b|\ba\b/.test(value)) return "role-link";
+  if (/textbox|combobox|checkbox|radio|switch|slider|spinbutton|searchbox|textarea|select|input/.test(value)) {
+    return "role-input";
+  }
+  if (/button|menuitem|tab|option/.test(value)) return "role-button";
+  return "role-other";
+}
 
 function groundingPages(stats: Record<string, unknown> | null | undefined): GroundingPage[] {
   const raw = stats?.grounding;
@@ -281,7 +298,13 @@ function interactiveBoxesForStats(
       const key = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      boxes.push({ box, kind: "interactive", actionType: "interactive" });
+      boxes.push({
+        box,
+        kind: "interactive",
+        actionType: "interactive",
+        role: element.role ?? null,
+        tag: element.tag ?? null,
+      });
     }
   }
   return boxes;
@@ -289,7 +312,8 @@ function interactiveBoxesForStats(
 
 function touchActionPage(touch: ExecutionTouch): string | null {
   const source = touch.elementMeta?.beforeUrl ?? touch.pageUrl;
-  return source ? normalizePage(source) : null;
+  const page = source ? normalizePage(source) : "";
+  return page || null;
 }
 
 function mergePageBoxes(base: ElementBox[], touched: ElementBox[]): ElementBox[] {
@@ -358,18 +382,18 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
             {data.running && <span className="run-map-node-spinner" />}
           </span>
         )}
-        {data.activities.slice(0, 3).map((activity, index) => (
-          <span
-            key={activity.id}
-            className="run-activity-pill"
-            style={{ top: 26 + index * 26 }}
-            data-testid="activity-pill"
-          >
-            <i />
-            {activity.title} {activity.seconds}s
-          </span>
-        ))}
       </div>
+      {data.activities.slice(0, 4).map((activity, index) => (
+        <span
+          key={activity.id}
+          className="run-activity-pill"
+          style={{ top: 16 + index * 22 }}
+          data-testid="activity-pill"
+        >
+          <i />
+          {activity.title} {activity.seconds}s
+        </span>
+      ))}
       <div className="run-flow-text">
         <span>
           {data.failed > 0 && (
@@ -419,11 +443,15 @@ function AutoCamera({
   pages,
   running,
   activePage,
+  paused,
+  followKick,
   onState,
 }: {
   pages: string[];
   running: boolean;
   activePage: string | null;
+  paused: boolean;
+  followKick: number;
   onState: (state: "idle" | "focus" | "overview") => void;
 }) {
   const flow = useReactFlow();
@@ -431,23 +459,28 @@ function AutoCamera({
   pagesRef.current = pages;
   const activeRef = useRef(activePage);
   activeRef.current = activePage;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const timerRef = useRef<number | null>(null);
   const lastActive = useRef<string | null>(null);
   const lastFocusAt = useRef(0);
-  const pendingTarget = useRef<string | null>(null);
   const wasRunning = useRef(false);
   const hasCamera = useRef(false);
+  const lastKick = useRef(followKick);
   const key = pages.join("|");
 
+  const clearTimer = () => {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+  };
+
   const overview = (duration: number, attempt = 0) => {
+    if (pausedRef.current) return;
     const nodes = flow.getNodes();
     const container = document.querySelector(".run-map-flow .react-flow") as
       | HTMLElement
       | null;
     const rect = container?.getBoundingClientRect();
-    // React Flow may not have measured/registered nodes or the container yet
-    // on the first paint (or while switching from the loader to the live map).
-    // Never leave the viewport on an empty/off-screen transform: retry shortly.
     if (
       !nodes.length ||
       !rect ||
@@ -470,8 +503,8 @@ function AutoCamera({
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const node of nodes) {
-      const width = node.measured?.width ?? 240;
-      const height = node.measured?.height ?? 200;
+      const width = node.measured?.width ?? 160;
+      const height = node.measured?.height ?? 140;
       minX = Math.min(minX, node.position.x);
       minY = Math.min(minY, node.position.y);
       maxX = Math.max(maxX, node.position.x + width);
@@ -483,12 +516,12 @@ function AutoCamera({
     }
     const startMargin = 64;
     minX -= startMargin;
-    maxX += 16;
+    maxX += 20;
     const width = Math.max(1, maxX - minX);
     const height = Math.max(1, maxY - minY);
     const viewWidth = rect.width;
     const viewHeight = rect.height;
-    const padding = 0.035;
+    const padding = 0.055;
     const zoom = Math.max(
       0.2,
       Math.min(
@@ -501,17 +534,19 @@ function AutoCamera({
     );
     hasCamera.current = true;
     onState("overview");
-    void flow.setViewport(
-      {
-        x: (viewWidth - width * zoom) / 2 - minX * zoom,
-        y: (viewHeight - height * zoom) / 2 - minY * zoom,
-        zoom,
-      },
-      { duration },
-    );
+    const target = {
+      x: (viewWidth - width * zoom) / 2 - minX * zoom,
+      y: (viewHeight - height * zoom) / 2 - minY * zoom,
+      zoom,
+    };
+    // Apply immediately: a CSS/d3 transition started from a late timer can
+    // be ignored after a user wheel gesture, while a direct transform always
+    // brings the camera back to the run overview.
+    void flow.setViewport(target, { duration: 0 });
   };
 
   const focusNode = (page: string, duration: number) => {
+    if (pausedRef.current) return false;
     const node = flow.getNode(page);
     if (!node) return false;
     const container = document.querySelector(".run-map-flow .react-flow") as
@@ -520,29 +555,38 @@ function AutoCamera({
     const rect = container?.getBoundingClientRect();
     if (!rect || rect.width < 80 || rect.height < 80) return false;
     const viewWidth = rect.width;
-    const width = node.measured?.width ?? 240;
-    const height = node.measured?.height ?? 200;
-    // Glide to the page the runtime agent is currently working on, matching
-    // the reference run-map's smooth focus motion while keeping context in view.
-    const zoom = Math.min(1.6, Math.max(0.85, (viewWidth * 0.34) / width));
+    const width = node.measured?.width ?? 160;
+    const height = node.measured?.height ?? 140;
+    // Match the competitor run camera: zoom onto the page the runtime agent
+    // is working on, then drift back to the full-run overview so the viewer
+    // keeps global context while the run progresses.
+    const zoom = Math.min(1.8, Math.max(1.05, (viewWidth * 0.38) / width));
     onState("focus");
     void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
       zoom,
-      duration,
+      duration: 0,
     });
     return true;
   };
 
   useEffect(() => {
-    if (timerRef.current) window.clearTimeout(timerRef.current);
-    timerRef.current = null;
+    const kick = followKick !== lastKick.current;
+    lastKick.current = followKick;
+    clearTimer();
+    if (paused) {
+      return;
+    }
+    if (kick) {
+      lastActive.current = null;
+      hasCamera.current = false;
+    }
     const current = pagesRef.current;
     if (!current.length) {
       onState("idle");
       return;
     }
-    if (running) wasRunning.current = true;
     if (running) {
+      wasRunning.current = true;
       const target =
         activeRef.current && current.includes(activeRef.current)
           ? activeRef.current
@@ -552,7 +596,8 @@ function AutoCamera({
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       const elapsed = now - lastFocusAt.current;
       const runFocus = (page: string, attempt = 0) => {
-        if (!focusNode(page, 900)) {
+        if (pausedRef.current) return;
+        if (!focusNode(page, 850)) {
           if (attempt < 10) {
             timerRef.current = window.setTimeout(
               () => runFocus(page, attempt + 1),
@@ -568,36 +613,35 @@ function AutoCamera({
         lastFocusAt.current =
           typeof performance !== "undefined" ? performance.now() : Date.now();
         hasCamera.current = true;
-      };
-      if (elapsed >= 800) {
-        timerRef.current = window.setTimeout(() => runFocus(target), 60);
-      } else {
-        pendingTarget.current = target;
         timerRef.current = window.setTimeout(() => {
-          const next = pendingTarget.current;
-          if (next && pagesRef.current.includes(next)) runFocus(next);
-        }, Math.max(80, 800 - elapsed));
-      }
+          if (pausedRef.current) return;
+          if (activeRef.current && activeRef.current !== page) return;
+          overview(1100);
+        }, 2300);
+      };
+      const wait = Math.max(80, 260 - elapsed);
+      timerRef.current = window.setTimeout(() => {
+        if (!pausedRef.current) runFocus(target);
+      }, wait);
       return;
     }
     if (!hasCamera.current) {
       lastActive.current = null;
-      timerRef.current = window.setTimeout(() => overview(700), 220);
+      timerRef.current = window.setTimeout(() => {
+        if (!pausedRef.current) overview(700);
+      }, 220);
       return;
     }
     if (wasRunning.current) {
       wasRunning.current = false;
       lastActive.current = null;
-      timerRef.current = window.setTimeout(() => overview(900), 60);
+      timerRef.current = window.setTimeout(() => {
+        if (!pausedRef.current) overview(900);
+      }, 60);
     }
-  }, [flow, key, running, activePage, onState]);
+  }, [flow, key, running, activePage, onState, paused, followKick]);
 
-  useEffect(
-    () => () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
+  useEffect(() => () => clearTimer(), []);
   return null;
 }
 
@@ -609,6 +653,7 @@ export function RunMap({
   highlightElement,
   focusPage,
   onNodeClick,
+  onPaneClick,
   now = Date.now(),
   stats,
   executionStatus,
@@ -620,12 +665,15 @@ export function RunMap({
   highlightElement?: { page: string; action: string } | null;
   focusPage?: string | null;
   onNodeClick?: (page: string) => void;
+  onPaneClick?: () => void;
   now?: number;
   stats?: Record<string, unknown> | null;
   executionStatus?: string;
 }) {
   const [hoverPage, setHoverPage] = useState<string | null>(null);
   const hoverPageRef = useRef<string | null>(null);
+  const [followPaused, setFollowPaused] = useState(false);
+  const [followKick, setFollowKick] = useState(0);
   const groundingInfo = useMemo(() => {
     const entryByCase = new Map<string, string>();
     const interactiveByUrl = new Map<string, ElementBox[]>();
@@ -644,13 +692,19 @@ export function RunMap({
           elements?: Array<{
             box?: { x: number; y: number; width: number; height: number };
             inViewport?: boolean;
+            role?: string | null;
+            tag?: string | null;
           }>;
         }>;
       };
-      if (entry.entryUrl) entryByCase.set(caseKey, normalizePage(entry.entryUrl));
+      if (entry.entryUrl) {
+        const entryPage = normalizePage(entry.entryUrl);
+        if (entryPage) entryByCase.set(caseKey, entryPage);
+      }
       for (const page of entry.pages ?? []) {
         if (!page.url || !Array.isArray(page.elements)) continue;
         const url = normalizePage(page.url);
+        if (!url) continue;
         const boxes: ElementBox[] = [];
         const seen = new Set<string>();
         for (const element of page.elements) {
@@ -660,7 +714,13 @@ export function RunMap({
           const key = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          boxes.push({ box, kind: "interactive", actionType: "interactive" });
+          boxes.push({
+        box,
+        kind: "interactive",
+        actionType: "interactive",
+        role: element.role ?? null,
+        tag: element.tag ?? null,
+      });
         }
         if (boxes.length) {
           interactiveByUrl.set(url, boxes);
@@ -689,6 +749,7 @@ export function RunMap({
       for (const touch of item.touches ?? []) {
         if (!touch.pageUrl) continue;
         const page = normalizePage(touch.pageUrl);
+        if (!page) continue;
         const metaBox = touch.elementMeta?.box;
         const boxPage = touchActionPage(touch);
         if (metaBox && boxPage && metaBox.width > 0 && metaBox.height > 0) {
@@ -712,10 +773,11 @@ export function RunMap({
       }
       for (const step of item.steps ?? []) {
         if (!step.pageUrl || !step.screenshotPath) continue;
-        stepByPage.set(normalizePage(step.pageUrl), step);
+        const stepPage = normalizePage(step.pageUrl);
+        if (stepPage) stepByPage.set(stepPage, step);
       }
       const touchPages = (item.touches ?? [])
-        .map((touch) => (touch.pageUrl ? normalizePage(touch.pageUrl) : null))
+        .map((touch) => (touch.pageUrl ? normalizePage(touch.pageUrl) : ""))
         .filter((page): page is string => Boolean(page));
       const pages = pagesOfCase(item.steps);
       const rawPath = touchPages.length ? touchPages : pages;
@@ -829,8 +891,8 @@ export function RunMap({
     const timer = window.setTimeout(() => {
       const node = flowRef.current.getNode(highlightElement.page);
       if (node) {
-        const width = node.measured?.width ?? 240;
-        const height = node.measured?.height ?? 152;
+        const width = node.measured?.width ?? 160;
+        const height = node.measured?.height ?? 140;
         void flowRef.current.setCenter(
           node.position.x + width / 2,
           node.position.y + height / 2,
@@ -853,8 +915,8 @@ export function RunMap({
       let maxX = -Infinity;
       let maxY = -Infinity;
       for (const node of nodes) {
-        const width = node.measured?.width ?? 240;
-        const height = node.measured?.height ?? 200;
+        const width = node.measured?.width ?? 160;
+        const height = node.measured?.height ?? 140;
         minX = Math.min(minX, node.position.x);
         minY = Math.min(minY, node.position.y);
         maxX = Math.max(maxX, node.position.x + width);
@@ -896,8 +958,8 @@ export function RunMap({
     const timer = window.setTimeout(() => {
       const node = flowRef.current.getNode(focusPage);
       if (node) {
-        const width = node.measured?.width ?? 240;
-        const height = node.measured?.height ?? 152;
+        const width = node.measured?.width ?? 160;
+        const height = node.measured?.height ?? 140;
         void flowRef.current.setCenter(
           node.position.x + width / 2,
           node.position.y + height / 2,
@@ -910,8 +972,8 @@ export function RunMap({
   const centerNode = (node: any) => {
     const flow = flowRef.current;
     if (!flow) return;
-    const width = node.measured?.width ?? 240;
-    const height = node.measured?.height ?? 152;
+    const width = node.measured?.width ?? 160;
+    const height = node.measured?.height ?? 140;
     void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
       zoom: flow.getZoom(),
       duration: 550,
@@ -966,10 +1028,10 @@ export function RunMap({
     );
   }
 
-  const nodeWidth = 240;
-  const nodeHeight = 200;
-  const gapX = 72;
-  const gapY = 38;
+  const nodeWidth = 160;
+  const nodeHeight = 140;
+  const gapX = 96;
+  const gapY = 42;
   // Layered left-to-right layout (BFS depth columns), matching the reference
   // run map: every depth level is one column and columns continue horizontally
   // instead of wrapping into separate blocks. Within a column, nodes are
@@ -1028,8 +1090,11 @@ export function RunMap({
     bucket.push(from);
     predecessors.set(to, bucket);
   }
+  const maxRowsPerColumn = 7;
+  let layoutColumn = 0;
   for (let col = 0; col <= maxDepth; col += 1) {
     const pages = [...(columns.get(col) ?? [])];
+    if (!pages.length) continue;
     if (col > 0 && pages.length > 1) {
       const orderIndex = new Map(graph.order.map((page, index) => [page, index]));
       pages.sort((a, b) => {
@@ -1044,15 +1109,22 @@ export function RunMap({
         return (orderIndex.get(a) ?? 0) - (orderIndex.get(b) ?? 0);
       });
     }
-    const total = pages.length;
-    pages.forEach((page, row) => {
-      const y = (row - (total - 1) / 2) * (nodeHeight + gapY);
-      placedY.set(page, y);
-      positions.set(page, {
-        x: col * (nodeWidth + gapX),
-        y,
+    // Split overly dense depth levels into adjacent sub-columns so a single
+    // long chain of detail pages does not shrink the whole overview to dots.
+    for (let offset = 0; offset < pages.length; offset += maxRowsPerColumn) {
+      const chunk = pages.slice(offset, offset + maxRowsPerColumn);
+      const xIndex = layoutColumn;
+      layoutColumn += 1;
+      const total = chunk.length;
+      chunk.forEach((page, row) => {
+        const y = (row - (total - 1) / 2) * (nodeHeight + gapY);
+        placedY.set(page, y);
+        positions.set(page, {
+          x: xIndex * (nodeWidth + gapX),
+          y,
+        });
       });
-    });
+    }
   }
 
   const activePage = useMemo(() => {
@@ -1071,7 +1143,8 @@ export function RunMap({
         }
       }
     }
-    return latest?.pageUrl ? normalizePage(latest.pageUrl) : null;
+    const page = latest?.pageUrl ? normalizePage(latest.pageUrl) : "";
+    return page || null;
   }, [cases, running]);
 
   const entryPages = new Set(groundingInfo.entryByCase.values());
@@ -1160,9 +1233,6 @@ export function RunMap({
     const edgeStatuses = [...(graph.edgeCases.get(key) ?? [])].map(
       (caseKey) => graph.statusByCase.get(caseKey),
     );
-    const anyFailed = edgeStatuses.some((status) => status === "failed");
-    const allPassed =
-      edgeStatuses.length > 0 && edgeStatuses.every((status) => status === "passed");
     const edgeHovered = Boolean(
       hoverPage &&
         (from === hoverPage ||
@@ -1174,13 +1244,7 @@ export function RunMap({
             ))),
     );
     const highlighted = active || edgeHovered;
-    const color = highlighted
-      ? "var(--blue)"
-      : anyFailed
-        ? "var(--red)"
-        : allPassed
-          ? "var(--green)"
-          : "var(--border-strong)";
+    const color = highlighted ? "#4b8bb8" : "rgba(96, 150, 188, 0.66)";
     const dimmedByFocus = Boolean(focusPage) && !incident;
     const dimmedByHover = Boolean(hoverPages) && !edgeHovered;
     return {
@@ -1188,12 +1252,12 @@ export function RunMap({
       source: from!,
       target: to!,
       type: "runCurved",
-      className: highlighted ? "edge-active" : anyFailed ? "edge-failed" : "",
+      className: highlighted ? "edge-active" : "",
       style: {
         stroke: color,
-        strokeWidth: highlighted ? 2 : 1.2,
+        strokeWidth: highlighted ? 1.8 : 1.1,
         opacity:
-          dimmedByHover || dimmedByFocus || (activePages && !active) ? 0.14 : 1,
+          dimmedByHover || dimmedByFocus || (activePages && !active) ? 0.18 : 1,
       },
     };
   });
@@ -1202,7 +1266,19 @@ export function RunMap({
     <div
       className="run-map run-map-flow"
       data-camera-state={cameraState}
+      data-follow-paused={followPaused ? "true" : "false"}
       data-testid="run-map"
+      onWheelCapture={() => {
+        if (!followPaused) setFollowPaused(true);
+      }}
+      onPointerDownCapture={(event) => {
+        const target = event.target as HTMLElement | null;
+        if (!target) return;
+        if (target.closest(".run-flow-card")) return;
+        if (target.closest(".react-flow__pane")) {
+          setFollowPaused(true);
+        }
+      }}
       onMouseOver={(event) => {
         const target = event.target as HTMLElement | null;
         const card = target?.closest?.(".run-flow-card") as HTMLElement | null;
@@ -1235,25 +1311,37 @@ export function RunMap({
           centerNode(node);
           onNodeClick?.(node.id);
         }}
-        panOnScroll
+        onPaneClick={() => onPaneClick?.()}
+        panOnScroll={false}
         zoomOnScroll
+        zoomOnPinch
+        panOnDrag
+        selectionOnDrag={false}
         proOptions={{ hideAttribution: true }}
       >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={18}
-          size={1.5}
-          color="var(--border-strong)"
-        />
         <Controls showInteractive={false} position="top-left" />
         <FlowApiBridge onReady={(flow) => { flowRef.current = flow; }} />
         <AutoCamera
           pages={graph.order}
           running={running}
           activePage={activePage}
+          paused={followPaused}
+          followKick={followKick}
           onState={setCameraState}
         />
       </ReactFlow>
+      {followPaused && (
+        <button
+          type="button"
+          className="run-follow-button"
+          onClick={() => {
+            setFollowPaused(false);
+            setFollowKick((value) => value + 1);
+          }}
+        >
+          <Crosshair size={13} /> 跟随运行
+        </button>
+      )}
       {running && (
         <RunActivityBar
           cases={cases}
@@ -1341,7 +1429,15 @@ function TouchThumb({
           {overlayBoxes.map((entry, index) => {
             const elementBox = entry.box;
             const action =
-              entry.kind === "interactive" ? "interactive" : entry.actionType || "click";
+              entry.kind === "interactive"
+                ? elementRoleClass(entry.role, entry.tag)
+                : ["fill", "type", "select", "press"].includes(
+                      entry.actionType || "",
+                    )
+                  ? "role-input"
+                  : entry.actionType === "click"
+                    ? "role-button"
+                    : `action-${entry.actionType || "click"}`;
             return (
               <rect
                 key={`${index}-${elementBox.x}-${elementBox.y}`}
@@ -1349,8 +1445,8 @@ function TouchThumb({
                 y={elementBox.y}
                 width={elementBox.width}
                 height={elementBox.height}
-                rx={3}
-                className={`run-box action-${action}${
+                rx={2.5}
+                className={`run-box ${action}${
                   entry.status === "failed" ? " failed" : ""
                 }`}
               />

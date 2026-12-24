@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { PendingActionSummary } from "@reintest/shared";
+import { readA2UISurfaceBundle } from "@reintest/shared";
+import { PendingA2UIQuestions } from "./A2UI";
 import {
   pendingBaseUrl,
   pendingEnvironmentName,
@@ -155,6 +157,37 @@ function QuestionCard({
   useEffect(() => {
     onActiveQuestion?.(current.id);
   }, [current.id, onActiveQuestion]);
+
+  const a2uiBundle = readA2UISurfaceBundle(pending.display);
+  if (a2uiBundle) {
+    return (
+      <section className="pending-card question-card question-card-a2ui" aria-label="待确认操作">
+        <div className="pending-card-head">
+          <span className="pending-glyph" aria-hidden="true">◇</span>
+          <div className="pending-heading">
+            <strong className="pending-title">{pendingTitle(pending)}</strong>
+            <span className="pending-sub">
+              {proposed ? "等待你的回答 · A2UI" : statusLabel(pending.status)}
+            </span>
+          </div>
+          {!proposed && (
+            <span className={`pending-status pending-status-${pending.status}`}>
+              {statusLabel(pending.status)}
+            </span>
+          )}
+        </div>
+        {error && <div className="pending-error">{error}</div>}
+        <PendingA2UIQuestions
+          messages={a2uiBundle.messages}
+          surfaceId={a2uiBundle.surfaceId}
+          questions={questions}
+          busy={busy}
+          proposed={proposed}
+          onAnswer={onAnswer}
+        />
+      </section>
+    );
+  }
 
   const answered = (questionId: string): boolean => {
     const question = questions.find((item) => item.id === questionId);

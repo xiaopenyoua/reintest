@@ -28,6 +28,7 @@ import { runSubagent } from "./agents/run.js";
 import { appendAgentEvent } from "./pending.js";
 import { loadWorkspaceAgents, pickOrchestrator } from "./agents/registry.js";
 import { createSkillReadTracker } from "./agents/skills.js";
+import { BudgetTracker, resolveBudgetConfig } from "./agents/budget.js";
 import {
   generateScriptsForGroup,
   type CodegenGroupResult,
@@ -57,6 +58,10 @@ import {
   prepareHeal,
   type HealPreparedItem,
 } from "./heal.js";
+import {
+  gateTestDesignToolCall,
+  synthesizeBriefFromTestDesignState,
+} from "./test-design/tools.js";
 
 interface AgentRunJob {
   sessionId: string;
@@ -236,7 +241,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       agentKey: orchestrator.key,
       agentName: orchestrator.name,
       role: "orchestrator",
-      runtime: "pi",
+      runtime: "codex",
       model: orchestrator.model,
       version: orchestrator.version,
       tools: orchestrator.tools,
@@ -280,10 +285,24 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
     let unsubscribe: () => void = () => undefined;
     let abortPoll: NodeJS.Timeout | null = null;
     let abortRequested = false;
+    let steerOrchestrator: ((text: string) => void) | null = null;
+    const orchestratorBudget = new BudgetTracker(
+      resolveBudgetConfig(orchestrator.key),
+      {
+        steer: (text) => steerOrchestrator?.(text),
+        emit: (type, payload) => {
+          void appendEvent(job.sessionId, type, {
+            agentKey: orchestrator.key,
+            agentRunId,
+            ...payload,
+          });
+        },
+      },
+    );
 
     try {
       session = await createReintestSession({
-        sessionFile: row.session.piSessionFile ?? undefined,
+        runtimeSessionId: row.session.runtimeSessionId ?? undefined,
         systemPromptSuffix: suffix || undefined,
         memorySuffixRefresh: row.projectId
           ? { projectId: row.projectId, parts: baseSuffixParts }
@@ -292,8 +311,18 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         definition: orchestrator,
         agents,
         agentRunId,
+        disableDelegation: !job.text.startsWith(HEAL_REQUEST_MARKER),
+        toolCallGate: (toolName, toolInput) => {
+          const budgetGate = orchestratorBudget.gate(toolName, toolInput);
+          if (budgetGate) return budgetGate;
+          if (job.text.startsWith(HEAL_REQUEST_MARKER)) return undefined;
+          return gateTestDesignToolCall(job.sessionId, toolName, toolInput);
+        },
       });
       runningSessions.set(job.sessionId, session);
+      steerOrchestrator = (text) => {
+        void Promise.resolve(session?.steer?.(text)).catch(() => undefined);
+      };
 
       const skillReadTracker = createSkillReadTracker(orchestrator.key);
 
@@ -423,14 +452,23 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
                 .orderBy(desc(sessionEvents.seq))
                 .limit(1);
               const briefPayload = (latestBrief?.payload ?? null) as Record<string, unknown> | null;
-              const briefPath =
+              let briefPath =
                 typeof briefPayload?.path === "string" ? briefPayload.path : null;
-              const briefDigest =
+              let briefDigest =
                 typeof briefPayload?.digest === "string" ? briefPayload.digest : "";
+              if (!briefPath) {
+                const synthesized = await synthesizeBriefFromTestDesignState(
+                  job.sessionId,
+                ).catch(() => null);
+                if (synthesized) {
+                  briefPath = synthesized.path;
+                  briefDigest = synthesized.digest;
+                }
+              }
               const plannerDefinition = agents.find(
                 (agent) =>
                   agent.key === "planner" &&
-                  agent.system === "authoring" &&
+                  agent.system === "generation" &&
                   agent.enabled,
               );
               if (briefPath && plannerDefinition) {
@@ -445,7 +483,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
                   definition: plannerDefinition,
                   task: `用户目标：${job.text.startsWith(PENDING_RESULT_MARKER) ? "根据本会话最初的用户请求起草测试用例" : job.text}
 
-上一次编排在规划请求结束时没有提交任何待审用例提案。请立即基于最新 Evidence Brief（path: ${briefPath}${briefDigest ? `，digest: ${briefDigest}` : ""}）用 create_test_cases 提交一套待审阅的自然语言用例提案（可分批）；如果部分行为在 Brief 中仍为 partial/missing，请基于已 verified 的事实与 coverage 设计可判定用例，并在总结中明确列出未验证缺口，不要再次委派 discovery，也不要留空结束。`,
+上一次运行结束时没有提交任何待审用例提案。请立即基于最新 Evidence Brief（path: ${briefPath}${briefDigest ? `，digest: ${briefDigest}` : ""}）以及会话测试设计状态用 create_test_cases 提交一套待审阅的自然语言用例提案（可分批）。若会话已存在 .reintest/test-design-state.json，先调用 get_test_design_status 获取行为编号并让每条用例携带 behaviorRefs；每条 description 必须以「通过标准（What counts as a pass）：」开头，steps 同时包含 action 与 assertion，写入类用例使用 \${TIMESTAMP} 前缀并含清理 action 与清理后 assertion。如果部分行为仍为 partial/missing，请基于已 verified 的事实与 coverage 设计可判定用例，并在总结中明确列出未验证缺口，不要再次委派 discovery，也不要留空结束。`,
                   systemPromptSuffix: suffix || undefined,
                   memorySuffixRefresh: row.projectId
                     ? { projectId: row.projectId, parts: baseSuffixParts }
@@ -465,10 +503,9 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       const updates: Partial<typeof agentSessions.$inferInsert> = {
         status: "idle",
         stopReason: abortRequested ? "aborted" : "completed",
-        runtime: "pi",
+        runtime: "codex",
         runtimeSessionId,
-        piSessionId: runtimeSessionId,
-        ...(sessionFile ? { piSessionFile: sessionFile } : {}),
+        ...(sessionFile ? { runtimeSessionFile: sessionFile } : {}),
         agentSnapshot,
         updatedAt: new Date(),
       };

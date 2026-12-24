@@ -10,6 +10,7 @@ export * from "./account-policy.js";
 export * from "./runner-env.js";
 export * from "./eval.js";
 export * from "./heal.js";
+export * from "./a2ui.js";
 
 export type MembershipRole = "owner" | "admin" | "member" | "viewer";
 

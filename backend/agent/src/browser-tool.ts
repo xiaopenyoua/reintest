@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "./tool-types.js";
 import { eq } from "drizzle-orm";
 import { agentSessions, projects } from "@reintest/db";
 import { db } from "./db.js";
@@ -53,7 +53,11 @@ function formatSnapshot(snapshot: PageSnapshot): string {
   const elements = snapshot.elements
     .slice(0, 220)
     .map((element) => {
-      const kind = element.role ?? element.tag + (element.type ? `[${element.type}]` : "");
+      const kind =
+        element.role ??
+        (element.clickable
+          ? "clickable"
+          : element.tag + (element.type ? `[${element.type}]` : ""));
       const label = element.text || element.id || element.name || element.href || "";
       return `@${element.ref} ${kind} ${label}${element.checked ? " (checked)" : ""}`;
     })
@@ -83,32 +87,48 @@ export function createBrowserTool(
 ): ToolDefinition<typeof params> {
   return {
     name: "browser",
-    label: "Browser (CDP)",
+    label: "Browser",
     description:
-      "Drive the session's live browser over CDP. Actions: open(url), snapshot(), click(ref), type(ref, text, submit?), screenshot(). Snapshots return stable element refs; click/type must use those refs. Steps and screenshots stream to the Exploration panel.",
+      "Drive the session's live browser (Browser Use transport with CDP fallback). Actions: open(url), snapshot(), click(ref), type(ref, text, submit?), screenshot(). Snapshots return stable element refs; click/type must use those refs (numbers, not '@ref' strings). Steps and screenshots stream to the Exploration panel.",
     parameters: params,
     async execute(_toolCallId, input) {
       try {
+        const raw = input as Record<string, unknown>;
+        const rawAction = String(raw.action ?? "").trim();
+        const actionParts = rawAction.split(/\s+/);
+        const action = actionParts[0] ?? "";
+        if (raw.ref === undefined && actionParts[1]) raw.ref = actionParts[1];
+        if (raw.ref === undefined && typeof raw.target === "string") raw.ref = raw.target;
+        if (raw.ref === undefined && typeof raw.element === "string") raw.ref = raw.element;
+        const refValue =
+          typeof raw.ref === "number"
+            ? raw.ref
+            : typeof raw.ref === "string"
+              ? (() => {
+                  const match = raw.ref.match(/@?(\d+)/);
+                  return match ? Number(match[1]) : NaN;
+                })()
+              : NaN;
         let snapshot: PageSnapshot;
-        switch (input.action) {
+        switch (action) {
           case "open":
-            if (!input.url) throw new Error("action=open requires url");
+            if (typeof raw.url !== "string" || !raw.url) throw new Error("action=open requires url");
             await revealExplorationPanel(sessionId).catch(() => undefined);
-            snapshot = await openBrowser(sessionId, input.url, browserKey, agentKey);
+            snapshot = await openBrowser(sessionId, raw.url, browserKey, agentKey);
             break;
           case "click":
-            if (typeof input.ref !== "number") throw new Error("action=click requires ref");
-            snapshot = await clickBrowserRef(sessionId, input.ref, browserKey);
+            if (!Number.isFinite(refValue)) throw new Error("action=click requires ref (number, e.g. 43)");
+            snapshot = await clickBrowserRef(sessionId, refValue, browserKey);
             break;
           case "type":
-            if (typeof input.ref !== "number" || typeof input.text !== "string") {
-              throw new Error("action=type requires ref and text");
+            if (!Number.isFinite(refValue) || typeof raw.text !== "string") {
+              throw new Error("action=type requires ref (number) and text");
             }
             snapshot = await typeBrowserRef(
               sessionId,
-              input.ref,
-              input.text,
-              input.submit === true,
+              refValue,
+              raw.text,
+              raw.submit === true,
               browserKey,
             );
             break;
@@ -122,7 +142,7 @@ export function createBrowserTool(
           content: [{ type: "text", text: formatSnapshot(snapshot) }],
           details: {
             ok: true,
-            action: input.action,
+            action,
             url: snapshot.url,
             title: snapshot.title,
             elements: snapshot.elements.length,
@@ -133,7 +153,7 @@ export function createBrowserTool(
           content: [
             {
               type: "text",
-              text: `浏览器操作 ${input.action} 失败：${
+              text: `浏览器操作 ${String((input as { action?: unknown }).action ?? "")} 失败：${
                 error instanceof Error ? error.message : String(error)
               }`,
             },

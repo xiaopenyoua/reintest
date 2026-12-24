@@ -41,6 +41,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  A2UIActionEvent,
   GiteaRepoSummary,
   PendingActionSummary,
   ProjectDocumentRef,
@@ -63,6 +64,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { SLASH_COMMANDS } from "../commands";
 import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
+import { A2UIView } from "../components/A2UI";
 import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
 import { RunDispatchView } from "../components/RunDispatchView";
 import { ProjectContextPanel } from "../components/ProjectContextPanel";
@@ -1095,6 +1097,10 @@ function RunPanel({
               onNodeClick={(page) => {
                 setSelectedElement(null);
                 setSelectedPage(page);
+              }}
+              onPaneClick={() => {
+                setSelectedElement(null);
+                setSelectedPage(null);
               }}
             />
             {selectedPage ? (
@@ -2381,8 +2387,6 @@ function TestCasePanel({
           found.runSettings?.stepTimeoutMs ? String(found.runSettings.stepTimeoutMs) : "",
         );
         setDevice(found.runSettings?.device ?? "inherit");
-        setGeneratedCode(null);
-        setCodeSource(null);
         setCodeGeneratedAt(found.codeGeneratedAt ?? null);
         setSteps(
           (found.steps ?? []).map((step) => ({
@@ -2569,6 +2573,9 @@ function TestCasePanel({
   const codeHydrated = useRef(false);
   useEffect(() => {
     codeHydrated.current = false;
+    setGeneratedCode(null);
+    setCodeSource(null);
+    setCodeGeneratedAt(null);
   }, [caseKey, scopedRunId]);
   useEffect(() => {
     if (tab !== "code") codeHydrated.current = false;
@@ -6503,6 +6510,7 @@ interface BrowserStepView {
   error?: string;
   detail?: string;
   durationMs?: number;
+  point?: { x: number; y: number };
 }
 
 interface PageReadView {
@@ -6535,8 +6543,15 @@ function explorationData(events: SessionEvent[]) {
   const openedSeen = new Set<string>();
   let filesRead = 0;
   let filesWritten = 0;
+  let notes = "";
+  let notesUpdatedAt = "";
 
   for (const event of events) {
+    if (event.type === "exploration_notes") {
+      const payload = event.payload as Record<string, unknown>;
+      if (typeof payload.content === "string") notes = payload.content;
+      if (typeof payload.updatedAt === "string") notesUpdatedAt = payload.updatedAt;
+    }
     if (event.type === "browser_step") {
       const payload = event.payload as Record<string, unknown>;
       const id = String(payload.id ?? `step-${event.seq}`);
@@ -6552,6 +6567,15 @@ function explorationData(events: SessionEvent[]) {
         detail: typeof payload.detail === "string" ? payload.detail : previous?.detail,
         durationMs:
           typeof payload.durationMs === "number" ? payload.durationMs : previous?.durationMs,
+        point:
+          payload.point &&
+          typeof (payload.point as Record<string, unknown>).x === "number" &&
+          typeof (payload.point as Record<string, unknown>).y === "number"
+            ? {
+                x: Number((payload.point as Record<string, unknown>).x),
+                y: Number((payload.point as Record<string, unknown>).y),
+              }
+            : previous?.point,
       });
       if (typeof payload.pageUrl === "string" && !openedSeen.has(payload.pageUrl)) {
         openedSeen.add(payload.pageUrl);
@@ -6593,7 +6617,19 @@ function explorationData(events: SessionEvent[]) {
     [...steps].reverse().find((step) => step.pageUrl)?.pageUrl ??
     "";
   const screenshot = [...steps].reverse().find((step) => step.screenshot)?.screenshot;
-  return { steps, reads, opened, filesRead, filesWritten, active, current, currentUrl, screenshot };
+  return {
+    steps,
+    reads,
+    opened,
+    filesRead,
+    filesWritten,
+    active,
+    current,
+    currentUrl,
+    screenshot,
+    notes,
+    notesUpdatedAt,
+  };
 }
 
 function AuthImage({
@@ -6632,6 +6668,87 @@ function AuthImage({
     );
   }
   return <img className="browser-image" src={source} alt={alt} />;
+}
+
+function LiveBrowserFrame({
+  sessionId,
+  active,
+  file,
+  alt,
+}: {
+  sessionId?: string;
+  active: boolean;
+  file?: string;
+  alt: string;
+}) {
+  const [liveSource, setLiveSource] = useState<string | null>(null);
+  useEffect(() => {
+    if (!sessionId || !active) {
+      setLiveSource(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | undefined;
+    let currentUrl: string | null = null;
+    const tick = async () => {
+      try {
+        const response = await authFetch(
+          `/api/v1/sessions/${sessionId}/exploration/live.jpg?t=${Date.now()}`,
+          { cache: "no-store" },
+        );
+        if (response.ok && !cancelled) {
+          const blob = await response.blob();
+          if (blob.size > 0 && !cancelled) {
+            const nextUrl = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => {
+              if (cancelled) {
+                URL.revokeObjectURL(nextUrl);
+                return;
+              }
+              const previous = currentUrl;
+              currentUrl = nextUrl;
+              setLiveSource(nextUrl);
+              if (previous) URL.revokeObjectURL(previous);
+            };
+            img.onerror = () => URL.revokeObjectURL(nextUrl);
+            img.src = nextUrl;
+          }
+        }
+      } catch {
+        // keep the previous frame; static screenshots remain available
+      }
+      if (!cancelled) timer = window.setTimeout(() => void tick(), 140);
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+    };
+  }, [sessionId, active]);
+
+  if (active && liveSource) {
+    return <img className="browser-image browser-live-image" src={liveSource} alt={alt} />;
+  }
+  if (file && sessionId) {
+    return <AuthImage sessionId={sessionId} file={file} alt={alt} />;
+  }
+  if (active) {
+    return (
+      <div className="browser-skeleton" aria-label="正在打开页面">
+        <span className="skeleton-line long" />
+        <span className="skeleton-line" />
+        <span className="skeleton-line short" />
+        <div className="skeleton-cards">
+          <span />
+          <span />
+          <span />
+        </div>
+      </div>
+    );
+  }
+  return null;
 }
 
 function ExplorationPanel({
@@ -6685,28 +6802,30 @@ function ExplorationPanel({
               : "about:blank"}
           </span>
           <span className={`browser-state ${data.active ? "active" : ""}`}>
-            {data.active ? "运行中" : data.currentUrl ? "已关闭" : "未打开"}
+            {data.active ? "Live" : data.currentUrl ? "已关闭" : "未打开"}
           </span>
         </div>
         <div className="browser-canvas">
-          {data.screenshot && sessionId && !isPreview ? (
-            <AuthImage
-              sessionId={sessionId}
-              file={data.screenshot}
-              alt={data.current?.title ?? "浏览器截图"}
-            />
-          ) : data.active ? (
-            <div className="browser-skeleton" aria-label="正在打开页面">
-              <span className="skeleton-line long" />
-              <span className="skeleton-line" />
-              <span className="skeleton-line short" />
-              <div className="skeleton-cards">
-                <span />
-                <span />
-                <span />
-              </div>
-            </div>
-          ) : data.currentUrl ? (
+          {!isPreview && (data.active || data.screenshot) ? (
+            <>
+              <LiveBrowserFrame
+                sessionId={sessionId}
+                active={data.active}
+                file={data.screenshot}
+                alt={data.current?.title ?? "浏览器截图"}
+              />
+              {data.active && data.current?.point && (
+                <span
+                  key={`${data.current.id}-${data.current.status}`}
+                  className="browser-cursor-dot"
+                  style={{
+                    left: `${(data.current.point.x / 1440) * 100}%`,
+                    top: `${(data.current.point.y / 900) * 100}%`,
+                  }}
+                />
+              )}
+            </>
+          ) : !data.active && data.currentUrl ? (
             <div className="browser-empty">
               <span className="browser-closed-chip">
                 <ImageOff size={13} /> 浏览器已关闭
@@ -6736,6 +6855,18 @@ function ExplorationPanel({
           {data.active && <Loader2 size={13} className="spin muted-icon" />}
         </div>
       </div>
+
+      {data.notes && (
+        <section className="explore-section exploration-notes-section">
+          <div className="explore-section-head">
+            <h4>Exploration Notes</h4>
+            <span>{data.active ? "实时更新" : data.notesUpdatedAt ? "探索笔记" : ""}</span>
+          </div>
+          <div className="exploration-notes-card">
+            <MarkdownText text={data.notes} />
+          </div>
+        </section>
+      )}
 
       {data.opened.length > 0 && (
         <section className="explore-section">
@@ -7005,6 +7136,10 @@ const TOOL_TITLES: Record<string, string> = {
   propose_project_memory: "提交项目记忆提案",
   save_evidence_brief: "保存证据摘要",
   get_evidence_brief: "读取证据摘要",
+  record_inventory: "记录应用清单",
+  record_behaviors: "记录行为证据",
+  record_cleanup: "记录清理验证",
+  get_test_design_status: "读取测试设计进度",
   get_coverage_snapshot: "读取已有用例覆盖",
   declare_evidence_gap: "声明证据缺口",
   verify_page_facts: "核验页面事实",
@@ -7353,6 +7488,7 @@ function RealTranscript({
   optimistic,
   onRetry,
   onViewBrowser,
+  onA2UIAction,
 }: {
   events: SessionEvent[];
   pending: PendingActionSummary | null;
@@ -7361,10 +7497,22 @@ function RealTranscript({
   optimistic: OptimisticSend[];
   onRetry: (item: OptimisticSend) => void;
   onViewBrowser: () => void;
+  onA2UIAction?: (action: A2UIActionEvent) => void;
 }) {
   const navigate = useAppNavigate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const a2uiMessages = useMemo(
+    () =>
+      events.flatMap((event) =>
+        event.type === "a2ui" &&
+        event.payload &&
+        Array.isArray((event.payload as Record<string, unknown>).messages)
+          ? ((event.payload as Record<string, unknown>).messages as unknown[])
+          : [],
+      ),
+    [events],
+  );
 
   const scrollToBottom = (smooth = true) => {
     const node = scrollRef.current;
@@ -7627,6 +7775,15 @@ function RealTranscript({
         }
         return null;
       })}
+      {a2uiMessages.length > 0 && (
+        <div className="a2ui-chat-card">
+          <A2UIView
+            messages={a2uiMessages}
+            interactive={Boolean(onA2UIAction)}
+            onAction={(action) => onA2UIAction?.(action)}
+          />
+        </div>
+      )}
       {visibleOptimistic.map((item) => (
         <div key={item.id} className="msg msg-user">
           <div className="msg-role">
@@ -9042,6 +9199,19 @@ export function ProjectPage({
                   })
                 }
                 onViewBrowser={() => openPanel("exploration")}
+                onA2UIAction={(action) => {
+                  void submitMessage(
+                    `[A2UI action] ${JSON.stringify({
+                      name: action.name,
+                      surfaceId: action.surfaceId,
+                      sourceComponentId: action.sourceComponentId,
+                      userMessage: action.userMessage,
+                      context: action.context ?? {},
+                    })}`,
+                    [],
+                    null,
+                  );
+                }}
               />
             )}
             {activePlanProposal && (

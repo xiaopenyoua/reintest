@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -8,6 +8,7 @@ import { appendAgentEvent } from "./pending.js";
 import { db } from "./db.js";
 import { decryptSecret } from "./crypto.js";
 import { env } from "./env.js";
+import { connectBrowserUse } from "./browser-use.js";
 import {
   captureScreenshot,
   closeSharedBrowser,
@@ -16,7 +17,7 @@ import {
   evaluate,
   getBrowser,
   navigate,
-  type CdpConnection,
+  type CdpLike,
   type CdpTarget,
 } from "./cdp.js";
 
@@ -33,6 +34,7 @@ export interface PageElement {
   role: string | null;
   href: string | null;
   checked: boolean | null;
+  clickable?: boolean;
 }
 
 export interface PageSnapshot {
@@ -45,13 +47,16 @@ export interface PageSnapshot {
   buttons: string[];
   elements: PageElement[];
   textPreview: string;
+  loading?: boolean;
 }
 
 interface BrowserSession {
   sessionId: string;
   key: string;
-  connection: CdpConnection;
+  connection: CdpLike;
   target: CdpTarget;
+  bridgeMode?: boolean;
+  liveTimer?: NodeJS.Timeout;
   counter: number;
   timer: NodeJS.Timeout;
   authenticated: boolean;
@@ -72,6 +77,9 @@ interface BrowserSession {
   lastRowHtml?: string;
   /** Set after clicking a convert/clone-style action until its navigation completes. */
   conversionPending?: boolean;
+  liveScreencastStarted?: boolean;
+  liveFrameWriting?: boolean;
+  liveLastFrameAt?: number;
 }
 
 const sessions = new Map<string, BrowserSession>();
@@ -87,14 +95,44 @@ const sessionOwnership = new Map<
   { ownedMarkers: Set<string>; createdUrls: Set<string> }
 >();
 
+/** Read-only snapshot of records this session created in the live app. */
+export function getBrowserOwnedData(sessionId: string): {
+  markers: string[];
+  urls: string[];
+} {
+  const ownership = sessionOwnership.get(sessionId);
+  if (!ownership) return { markers: [], urls: [] };
+  return {
+    markers: [...ownership.ownedMarkers],
+    urls: [...ownership.createdUrls],
+  };
+}
+
 const SNAPSHOT_SCRIPT = `(() => {
   const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
   document.querySelectorAll("[data-brp-ref]").forEach((el) => el.removeAttribute("data-brp-ref"));
+  const baseInteractiveSelector = "a, button, input, select, textarea, label, [role='button'], [role='link'], [role='checkbox'], [role='tab'], [role='combobox'], [role='option'], [role='menuitem'], [role='radio'], [role='switch'], [role='listbox']";
+  // Custom dropdown/trigger controls are often plain divs with cursor:pointer
+  // and no semantic role (for example filter/lifecycle selectors). Expose the
+  // topmost pointer-cursor element as clickable so the model can operate them.
+  const isCustomClickable = (el) => {
+    if (el.children.length > 12) return false;
+    if (el.querySelector(baseInteractiveSelector)) return false;
+    const style = getComputedStyle(el);
+    const parentPointer = Boolean(el.parentElement && getComputedStyle(el.parentElement).cursor === "pointer");
+    if (parentPointer) return false;
+    const text = clean(el.innerText || el.getAttribute("aria-label") || el.getAttribute("title") || "");
+    if (!text || text.length > 120) return false;
+    const explicit = el.hasAttribute("aria-haspopup") || el.hasAttribute("aria-expanded") || el.getAttribute("tabindex") === "0";
+    return explicit || style.cursor === "pointer";
+  };
   const rawInteractive = Array.from(document.querySelectorAll(
-    "a, button, input, select, textarea, label, [role='button'], [role='link'], [role='checkbox'], [role='tab'], [role='combobox'], [role='option'], [role='menuitem'], [role='radio'], [role='switch'], [role='listbox']"
+    baseInteractiveSelector + ", div, span, summary, [aria-haspopup], [aria-expanded], [tabindex]"
   )).filter((el) => {
     const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    if (!(rect.width > 0 && rect.height > 0)) return false;
+    if (el.matches(baseInteractiveSelector)) return true;
+    return isCustomClickable(el);
   });
   const inOverlay = (el) =>
     Boolean(el.closest("[role='menu'], [role='listbox'], [role='dialog'], [role='alertdialog'], .react-select__menu"));
@@ -117,6 +155,7 @@ const SNAPSHOT_SCRIPT = `(() => {
     role: el.getAttribute("role"),
     href: el.getAttribute("href"),
     checked: typeof el.checked === "boolean" ? el.checked : null,
+    clickable: el.matches(baseInteractiveSelector) ? false : true,
   }));
   const links = Array.from(document.querySelectorAll("a"))
     .slice(0, 120)
@@ -149,9 +188,17 @@ const SNAPSHOT_SCRIPT = `(() => {
       /\\/(en|zh|cn)(\\/|$)/i.test(path)
     );
   });
+  const loadingNodes = Array.from(document.querySelectorAll(
+    "[aria-busy='true'], .animate-spin, [class*='spinner'], [class*='Spinner'], [class*='loading'], [class*='Loading']"
+  )).filter((el) => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 2 && rect.height > 2 && style.visibility !== "hidden" && style.display !== "none" && parseFloat(style.opacity || "1") > 0.01;
+  });
   return {
     url: location.href,
     title: document.title,
+    loading: loadingNodes.length > 0,
     h1,
     headings,
     links,
@@ -198,7 +245,7 @@ function fillExpression(selector: string, value: string): string {
 }
 
 async function trustedFillSelector(
-  connection: CdpConnection,
+  connection: CdpLike,
   target: CdpTarget,
   selector: string,
   value: string,
@@ -241,7 +288,7 @@ async function trustedFillSelector(
 
 async function authenticateContext(
   sessionId: string,
-  connection: CdpConnection,
+  connection: CdpLike,
   target: CdpTarget,
 ): Promise<boolean> {
   const [session] = await db
@@ -346,6 +393,92 @@ async function authenticateContext(
   }
 }
 
+function startLiveScreencast(sessionId: string, session: BrowserSession): void {
+  if (session.liveScreencastStarted) return;
+  session.liveScreencastStarted = true;
+  session.connection.on("Page.screencastFrame", (params, eventSession) => {
+    if (eventSession && eventSession !== session.target.sessionId) return;
+    const frameSessionId =
+      typeof params.sessionId === "number" ? params.sessionId : undefined;
+    if (frameSessionId !== undefined) {
+      void session.connection
+        .send(
+          "Page.screencastFrameAck",
+          { sessionId: frameSessionId },
+          session.target.sessionId,
+        )
+        .catch(() => undefined);
+    }
+    const data = typeof params.data === "string" ? params.data : "";
+    if (!data) return;
+    const now = Date.now();
+    if (session.liveFrameWriting || now - (session.liveLastFrameAt ?? 0) < 80) {
+      return;
+    }
+    session.liveLastFrameAt = now;
+    session.liveFrameWriting = true;
+    void (async () => {
+      try {
+        const dir = join(SCREENSHOT_ROOT, sessionId);
+        await mkdir(dir, { recursive: true });
+        const tmp = join(dir, "live.tmp.jpg");
+        await writeFile(tmp, Buffer.from(data, "base64"));
+        await rename(tmp, join(dir, "live.jpg"));
+      } catch {
+        // best-effort live stream; static screenshots remain available
+      } finally {
+        session.liveFrameWriting = false;
+      }
+    })();
+  });
+  void mkdir(join(SCREENSHOT_ROOT, sessionId), { recursive: true })
+    .then(() =>
+      session.connection.send(
+        "Page.startScreencast",
+        { format: "jpeg", quality: 55, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 },
+        session.target.sessionId,
+      ),
+    )
+    .catch(() => undefined);
+}
+
+
+function startBrowserUseLive(sessionId: string, session: BrowserSession): void {
+  if (session.liveScreencastStarted) return;
+  session.liveScreencastStarted = true;
+  void mkdir(join(SCREENSHOT_ROOT, sessionId), { recursive: true });
+  const tick = async () => {
+    if (!sessions.has(session.key)) return;
+    if (!session.liveFrameWriting) {
+      session.liveFrameWriting = true;
+      try {
+        const shot = await session.connection.send<{ data?: string }>(
+          "Page.captureScreenshot",
+          { format: "jpeg", quality: 40 },
+          session.target.sessionId,
+        );
+        if (shot.data) {
+          const dir = join(SCREENSHOT_ROOT, sessionId);
+          await mkdir(dir, { recursive: true });
+          const tmp = join(dir, "live.tmp.jpg");
+          await writeFile(tmp, Buffer.from(shot.data, "base64"));
+          await rename(tmp, join(dir, "live.jpg"));
+        }
+      } catch {
+        // best-effort live stream; static screenshots remain available
+      } finally {
+        session.liveFrameWriting = false;
+      }
+    }
+    if (sessions.has(session.key)) {
+      session.liveTimer = setTimeout(() => void tick(), 650);
+      session.liveTimer.unref?.();
+    }
+  };
+  session.liveTimer = setTimeout(() => void tick(), 300);
+  session.liveTimer.unref?.();
+}
+
 async function getSession(
   sessionId: string,
   key = sessionId,
@@ -357,12 +490,48 @@ async function getSession(
     scheduleIdleClose(sessionId, key);
     return existing;
   }
-  const browser = await getBrowser();
-  const target = await createTarget(browser.connection);
+  const configuredTransport =
+    process.env.REINTEST_EXPLORATION_BROWSER ?? "browser-use";
+  let connection: CdpLike | null = null;
+  let target: CdpTarget | null = null;
+  let bridgeMode = false;
+  if (configuredTransport !== "cdp") {
+    try {
+      connection = await connectBrowserUse();
+      target = {
+        contextId: "browser-use",
+        targetId: "browser-use",
+        sessionId: "browser-use",
+      };
+      bridgeMode = true;
+      await connection
+        .send(
+          "Emulation.setDeviceMetricsOverride",
+          { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
+          target.sessionId,
+        )
+        .catch(() => undefined);
+    } catch (error) {
+      console.warn(
+        "[agent] browser-use exploration bridge unavailable, falling back to CDP:",
+        error instanceof Error ? error.message : String(error),
+      );
+      connection = null;
+      target = null;
+      bridgeMode = false;
+    }
+  }
+  if (!connection || !target) {
+    const browser = await getBrowser();
+    connection = browser.connection;
+    target = await createTarget(browser.connection);
+  }
+  const activeConnection = connection;
+  const activeTarget = target;
   const authenticated = await authenticateContext(
     sessionId,
-    browser.connection,
-    target,
+    activeConnection,
+    activeTarget,
   ).catch(() => false);
   const timer = setTimeout(() => undefined, IDLE_MS);
   timer.unref();
@@ -374,8 +543,9 @@ async function getSession(
   const created: BrowserSession = {
     sessionId,
     key,
-    connection: browser.connection,
-    target,
+    connection: activeConnection,
+    target: activeTarget,
+    bridgeMode,
     counter: 0,
     timer,
     authenticated,
@@ -384,6 +554,11 @@ async function getSession(
     createdUrls: ownership.createdUrls,
   };
   sessions.set(key, created);
+  if (bridgeMode) {
+    startBrowserUseLive(sessionId, created);
+  } else {
+    startLiveScreencast(sessionId, created);
+  }
   scheduleIdleClose(sessionId, key);
   return created;
 }
@@ -419,11 +594,13 @@ async function waitForRendered(
   timeoutMs: number,
 ): Promise<PageSnapshot> {
   const deadline = Date.now() + timeoutMs;
+  const loadingDeadline = Date.now() + Math.min(timeoutMs, 5_000);
   let current = await snapshot(session).catch(() => null);
   while (
     Date.now() < deadline &&
     (!current ||
-      (current.textPreview.trim().length === 0 && current.elements.length === 0))
+      (current.textPreview.trim().length === 0 && current.elements.length === 0) ||
+      (current.loading === true && Date.now() < loadingDeadline))
   ) {
     await sleep(500);
     current = await snapshot(session).catch(() => null);
@@ -596,7 +773,12 @@ async function assertOwnedDestructiveAction(
   target: { text?: string; isMenu?: boolean },
   currentUrl?: string,
 ): Promise<void> {
-  if (session.agentKey !== "discovery") return;
+  if (
+    session.agentKey &&
+    !["discovery", "orchestrator", "planner"].includes(session.agentKey)
+  ) {
+    return;
+  }
   const label = (target.text ?? "").replace(/\s+/g, " ").trim();
   const destructive =
     DESTRUCTIVE_ACTION_PATTERN.test(label) ||
@@ -665,7 +847,11 @@ export async function clickBrowserRef(
   const stepId = randomUUID();
   const started = Date.now();
   const index = session.counter + 10;
-  const before = await snapshot(session).catch(() => null);
+  const before = await evaluate<{ url: string }>(
+    session.connection,
+    session.target,
+    "({ url: location.href, title: document.title })",
+  ).catch(() => null);
   const targetElement = await elementByRef(session, ref);
   const label = targetElement.text || `元素 ${ref}`;
   await emitStep(sessionId, {
@@ -685,32 +871,73 @@ export async function clickBrowserRef(
     if (CONVERSION_ACTION_PATTERN.test(label.trim())) {
       session.conversionPending = true;
     }
-    const clicked = await evaluate<{ ok: boolean }>(
+    const clicked = await evaluate<{ ok: boolean; x?: number; y?: number }>(
       session.connection,
       session.target,
       `(() => {
         const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
         if (!el) return { ok: false };
         el.scrollIntoView({ block: "center", inline: "center" });
-        const isCombobox =
-          el.getAttribute("role") === "combobox" ||
-          /react-select/i.test(String(el.id || "")) ||
-          /react-select/i.test(String(el.className || ""));
-        if (isCombobox) {
-          // React-select/Headless UI controls typically open on pointer/focus
-          // events rather than a bare DOM click.
-          try { el.focus(); } catch {}
-          for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
-            try {
-              el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0 }));
-            } catch {}
-          }
-        }
-        el.click();
-        return { ok: true };
+        const rect = el.getBoundingClientRect();
+        const x = Math.max(1, Math.min(window.innerWidth - 1, rect.left + rect.width / 2));
+        const y = Math.max(1, Math.min(window.innerHeight - 1, rect.top + rect.height / 2));
+        return { ok: true, x, y };
       })()`,
     );
     if (!clicked.ok) throw new Error(`点击 ref=${ref} 失败`);
+    const point =
+      typeof clicked.x === "number" && typeof clicked.y === "number"
+        ? { x: clicked.x, y: clicked.y }
+        : undefined;
+    if (point) {
+      // Real CDP mouse events trigger hover/focus/blur/pointer handlers and
+      // behave like a human click (menus, comboboxes, labels, links).
+      await session.connection
+        .send(
+          "Input.dispatchMouseEvent",
+          { type: "mouseMoved", x: point.x, y: point.y },
+          session.target.sessionId,
+        )
+        .catch(() => undefined);
+      await sleep(30);
+      await session.connection
+        .send(
+          "Input.dispatchMouseEvent",
+          {
+            type: "mousePressed",
+            x: point.x,
+            y: point.y,
+            button: "left",
+            clickCount: 1,
+          },
+          session.target.sessionId,
+        )
+        .catch(() => undefined);
+      await sleep(40);
+      await session.connection
+        .send(
+          "Input.dispatchMouseEvent",
+          {
+            type: "mouseReleased",
+            x: point.x,
+            y: point.y,
+            button: "left",
+            clickCount: 1,
+          },
+          session.target.sessionId,
+        )
+        .catch(() => undefined);
+    } else {
+      await evaluate(
+        session.connection,
+        session.target,
+        `(() => {
+          const el = document.querySelector('[data-brp-ref="${Math.trunc(ref)}"]');
+          if (el) el.click();
+          return true;
+        })()`,
+      );
+    }
     await sleep(1_200);
     const pageSnapshot = await waitForRendered(session, 6_000);
     if (CREATE_ACTION_PATTERN.test(label) && before?.url) {
@@ -740,6 +967,7 @@ export async function clickBrowserRef(
       detail: summarizeSnapshot(pageSnapshot),
       index,
       durationMs: Date.now() - started,
+      ...(point ? { point } : {}),
     });
     await appendAgentEvent(sessionId, "browser_page", {
       url: pageSnapshot.url,
@@ -775,7 +1003,11 @@ export async function typeBrowserRef(
   const stepId = randomUUID();
   const started = Date.now();
   const index = session.counter + 10;
-  const before = await snapshot(session).catch(() => null);
+  const before = await evaluate<{ url: string }>(
+    session.connection,
+    session.target,
+    "({ url: location.href, title: document.title })",
+  ).catch(() => null);
   const targetElement = await elementByRef(session, ref);
   const label = targetElement.text || `元素 ${ref}`;
   await emitStep(sessionId, {
@@ -971,6 +1203,14 @@ async function closeBrowserEntry(key: string): Promise<void> {
   if (!session) return;
   sessions.delete(key);
   clearTimeout(session.timer);
+  if (session.liveTimer) clearTimeout(session.liveTimer);
+  if (session.bridgeMode) {
+    session.connection.close();
+    return;
+  }
+  await session.connection
+    .send("Page.stopScreencast", {}, session.target.sessionId)
+    .catch(() => undefined);
   await disposeTarget(session.connection, session.target).catch(() => undefined);
 }
 
@@ -990,8 +1230,10 @@ export async function closeBrowser(
 
 /** Internal accessor for experiment harnesses; not exposed as a tool. */
 export function browserTargetForSession(sessionId: string, browserKey = sessionId): {
-  connection: CdpConnection;
+  connection: CdpLike;
   target: CdpTarget;
+  bridgeMode?: boolean;
+  liveTimer?: NodeJS.Timeout;
 } | null {
   const session = sessions.get(browserKey);
   return session ? { connection: session.connection, target: session.target } : null;

@@ -1,0 +1,818 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import readline from "node:readline";
+import { env } from "../env.js";
+import { ensureSessionWorkspace } from "../workspace.js";
+import {
+  buildSystemPrompt,
+  canDelegate,
+  resolveAvailableAgents,
+  type CreateRuntimeInput,
+  type RuntimeEvent,
+  type RuntimeListener,
+  type RuntimeSession,
+} from "./runtime.js";
+import {
+  buildRuntimeToolSet,
+  buildSkillCatalog,
+  type RuntimeToolSet,
+} from "./runtime-tools.js";
+import { startRuntimeMcpServer, type RuntimeMcpServer } from "./mcp-server.js";
+
+const CODEX_MCP_SERVER = "reintest";
+const CODEX_FEATURE_DISABLES = [
+  "shell_tool",
+  "unified_exec",
+  "shell_snapshot",
+  "view_image",
+  "multi_agent",
+  "computer_use",
+  "browser_use",
+  "browser_use_external",
+  "apps",
+  "plugins",
+];
+
+function resolveCodexBinary(): string {
+  const candidates = [
+    process.env.REINTEST_CODEX_BIN,
+    process.env.CODEX_BIN,
+    process.env.HOME
+      ? join(process.env.HOME, ".codex/plugins/.plugin-appserver/codex-cli/bin/codex")
+      : undefined,
+  ].filter((value): value is string => Boolean(value));
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return candidates[0] ?? "codex";
+}
+
+function tomlString(value: string): string {
+  return JSON.stringify(value);
+}
+
+function safeToolResultContent(item: Record<string, unknown>): Array<Record<string, unknown>> {
+  const result = item.result as { content?: unknown } | null | undefined;
+  const content = result && Array.isArray(result.content) ? result.content : [];
+  const mapped = content
+    .filter(
+      (part): part is Record<string, unknown> =>
+        Boolean(part) && typeof part === "object",
+    )
+    .map((part) => ({ ...part }));
+  if (mapped.length) return mapped;
+  const error = item.error as { message?: unknown } | null | undefined;
+  if (error && typeof error.message === "string" && error.message) {
+    return [{ type: "text", text: error.message }];
+  }
+  return [];
+}
+
+function errorTextFromTurnError(error: unknown): string {
+  if (!error) return "";
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error && "message" in error) {
+    return String((error as { message?: unknown }).message ?? "");
+  }
+  return JSON.stringify(error);
+}
+
+interface PendingRequest {
+  resolve: (value: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
+  method: string;
+  timer: NodeJS.Timeout;
+}
+
+class CodexAppServerProcess {
+  private readonly child: ChildProcessWithoutNullStreams;
+  private readonly lineReader: readline.Interface;
+  private readonly pending = new Map<number, PendingRequest>();
+  private nextId = 1;
+  private closed = false;
+  private lastExitCode: number | null = null;
+  private stderrBuffer = "";
+  notificationHandler: (method: string, params: Record<string, unknown>) => void =
+    () => undefined;
+  serverRequestHandler: (
+    method: string,
+    params: Record<string, unknown>,
+  ) => Promise<Record<string, unknown> | undefined> = async () => undefined;
+
+  constructor(binary: string, childEnv: Record<string, string>) {
+    this.child = spawn(binary, ["app-server", "--listen", "stdio://"], {
+      env: childEnv,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.lineReader = readline.createInterface({
+      input: this.child.stdout,
+      crlfDelay: Infinity,
+    });
+    this.lineReader.on("line", (line) => this.handleLine(line));
+    this.child.stderr.on("data", (chunk: Buffer) => {
+      this.stderrBuffer += chunk.toString("utf8");
+      if (this.stderrBuffer.length > 8000) {
+        this.stderrBuffer = this.stderrBuffer.slice(-8000);
+      }
+    });
+    this.child.on("exit", (code) => {
+      this.closed = true;
+      this.lastExitCode = code;
+      this.failPending(
+        new Error(
+          `Codex app-server exited (code=${code})${this.stderrBuffer.trim() ? `: ${this.stderrBuffer.trim().slice(-1200)}` : ""}`,
+        ),
+      );
+    });
+    this.child.on("error", (error) => {
+      this.closed = true;
+      this.failPending(new Error(`Codex app-server process error: ${error.message}`));
+    });
+  }
+
+  private failPending(error: Error) {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pending.clear();
+  }
+
+  private handleLine(line: string) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let message: Record<string, unknown>;
+    try {
+      message = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const hasId = message.id !== undefined && message.id !== null;
+    const hasMethod = typeof message.method === "string";
+    if (hasId && !hasMethod && ("result" in message || "error" in message)) {
+      const pending = this.pending.get(Number(message.id));
+      if (!pending) return;
+      this.pending.delete(Number(message.id));
+      clearTimeout(pending.timer);
+      if (message.error) {
+        const error = message.error as { message?: unknown; code?: unknown };
+        pending.reject(
+          new Error(
+            `Codex app-server ${pending.method} failed: ${
+              typeof error.message === "string"
+                ? error.message
+                : JSON.stringify(error)
+            }`,
+          ),
+        );
+      } else {
+        pending.resolve((message.result ?? {}) as Record<string, unknown>);
+      }
+      return;
+    }
+    if (hasId && hasMethod) {
+      const requestId = message.id as string | number;
+      const method = String(message.method);
+      const params = (message.params ?? {}) as Record<string, unknown>;
+      void (async () => {
+        try {
+          const result = await this.serverRequestHandler(method, params);
+          if (result !== undefined) {
+            this.writeLine({ id: requestId, result });
+            return;
+          }
+          if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
+            this.writeLine({ id: requestId, result: { decision: "decline" } });
+            return;
+          }
+          if (method === "mcpServer/elicitation/request") {
+            this.writeLine({
+              id: requestId,
+              result: { action: "cancel", content: null },
+            });
+            return;
+          }
+          this.writeLine({
+            id: requestId,
+            error: {
+              code: -32601,
+              message: `unsupported server request: ${method}`,
+            },
+          });
+        } catch (error) {
+          this.writeLine({
+            id: requestId,
+            error: {
+              code: -32603,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          });
+        }
+      })();
+      return;
+    }
+    if (hasMethod) {
+      const method = String(message.method);
+      const params = (message.params ?? {}) as Record<string, unknown>;
+      try {
+        this.notificationHandler(method, params);
+      } catch (error) {
+        console.error("[agent] codex notification handler failed", error);
+      }
+    }
+  }
+
+  private writeLine(value: unknown) {
+    if (this.closed) return;
+    this.child.stdin.write(`${JSON.stringify(value)}\n`);
+  }
+
+  notify(method: string, params: Record<string, unknown> = {}) {
+    this.writeLine({ method, params });
+  }
+
+  request(
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs = 30_000,
+  ): Promise<Record<string, unknown>> {
+    if (this.closed) {
+      return Promise.reject(
+        new Error(
+          `Codex app-server connection closed (exitCode=${this.lastExitCode})${this.stderrBuffer.trim() ? `: ${this.stderrBuffer.trim().slice(-800)}` : ""}`,
+        ),
+      );
+    }
+    const requestId = this.nextId++;
+    return new Promise((resolvePromise, rejectPromise) => {
+      const timer = setTimeout(() => {
+        if (!this.pending.has(requestId)) return;
+        this.pending.delete(requestId);
+        rejectPromise(new Error(`Codex app-server ${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      timer.unref?.();
+      this.pending.set(requestId, {
+        resolve: resolvePromise,
+        reject: rejectPromise,
+        method,
+        timer,
+      });
+      this.writeLine({ id: requestId, method, params });
+    });
+  }
+
+  async close() {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.child.stdin.end();
+    } catch {
+      // ignore
+    }
+    try {
+      this.child.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+    try {
+      this.lineReader.close();
+    } catch {
+      // ignore
+    }
+    // Give the process a moment to exit, then force kill.
+    await new Promise<void>((resolvePromise) => {
+      const timer = setTimeout(() => {
+        try {
+          this.child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        resolvePromise();
+      }, 1200);
+      timer.unref?.();
+      this.child.once("exit", () => {
+        clearTimeout(timer);
+        resolvePromise();
+      });
+    });
+    this.failPending(new Error("Codex app-server closed"));
+  }
+}
+
+export async function createCodexRuntimeSession(
+  input: CreateRuntimeInput,
+): Promise<RuntimeSession> {
+  const modelName = input.definition.model?.trim() || env.llmModel;
+  const baseUrl = (process.env.LLM_BASE_URL ?? "").replace(/\/+$/, "");
+  const apiKey = process.env.LLM_API_KEY ?? env.llmApiKey;
+  if (!baseUrl || !apiKey) {
+    throw new Error("LLM_BASE_URL / LLM_API_KEY are required for Codex runtime");
+  }
+
+  const workspaceDir = input.sessionId
+    ? await ensureSessionWorkspace(input.sessionId)
+    : process.cwd();
+  const sessionKey = input.sessionId || "ephemeral";
+  const runKey = input.agentRunId ?? "main";
+  const codexHome = input.inMemory
+    ? resolve(env.sessionDir, "codex", sessionKey, "runs", runKey)
+    : resolve(env.sessionDir, "codex", sessionKey);
+  await mkdir(codexHome, { recursive: true });
+
+  const children =
+    !input.disableDelegation && canDelegate(input)
+      ? resolveAvailableAgents({ definition: input.definition, agents: input.agents })
+      : [];
+  const systemPrompt = [
+    buildSystemPrompt({
+      definition: input.definition,
+      children,
+      systemPromptSuffix: input.systemPromptSuffix,
+      depth: input.depth ?? 0,
+    }),
+    buildSkillCatalog(input.definition.key),
+    "\n\n## Tool naming\nAll Reintest platform and workspace tools are exposed through the MCP server `reintest`. Use those MCP tools for every action; do not use shell commands or modify files outside the provided workspace tools. The short tool names used in these instructions (for example `read`, `browser`, `create_test_cases`) are the MCP tool names.",
+  ].join("");
+  const toolSet: RuntimeToolSet = buildRuntimeToolSet(input, workspaceDir, systemPrompt);
+
+  const listeners = new Set<RuntimeListener>();
+  const emit = (event: RuntimeEvent) => {
+    for (const listener of listeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error("[agent] codex runtime listener failed", error);
+      }
+    }
+  };
+
+  let app: CodexAppServerProcess | null = null;
+  let mcpServer: RuntimeMcpServer | null = null;
+  let threadId: string | null = input.runtimeSessionId ?? null;
+  let threadPath: string | null = null;
+  let lastAssistantText = "";
+  let latestUsage: Record<string, unknown> | undefined;
+  let disposed = false;
+  let aborted = false;
+  let initializing: Promise<void> | null = null;
+
+  interface ActiveTurn {
+    threadId: string;
+    turnId: string | null;
+    resolve: () => void;
+    reject: (error: Error) => void;
+    assistantText: string;
+    emittedMessage: boolean;
+    lastError: string;
+  }
+  let activeTurn: ActiveTurn | null = null;
+  const activeTools = new Map<
+    string,
+    { toolName: string; startedAt: number; args: unknown }
+  >();
+
+  const interruptActiveTurn = () => {
+    const turn = activeTurn;
+    if (!turn || !app || !turn.turnId) return;
+    void app
+      .request(
+        "turn/interrupt",
+        { threadId: turn.threadId, turnId: turn.turnId },
+        5000,
+      )
+      .catch(() => undefined);
+  };
+
+  const emitToolStart = (
+    toolCallId: string,
+    toolName: string,
+    args: unknown,
+  ) => {
+    if (activeTools.has(toolCallId)) return;
+    activeTools.set(toolCallId, { toolName, startedAt: Date.now(), args });
+    emit({
+      type: "tool_execution_start",
+      toolCallId,
+      toolName,
+      args,
+    });
+  };
+
+  const emitToolEnd = (
+    toolCallId: string,
+    toolName: string,
+    isError: boolean,
+    result: unknown,
+    durationMs?: number,
+  ) => {
+    const active = activeTools.get(toolCallId);
+    activeTools.delete(toolCallId);
+    emit({
+      type: "tool_execution_end",
+      toolCallId,
+      toolName: active?.toolName ?? toolName,
+      isError,
+      durationMs: durationMs ?? (active ? Date.now() - active.startedAt : undefined),
+      result,
+    });
+  };
+
+  const recordUsage = (params: Record<string, unknown>) => {
+    const tokenUsage = params.tokenUsage as Record<string, unknown> | undefined;
+    const picked =
+      (tokenUsage?.last as Record<string, unknown> | undefined) ??
+      (tokenUsage?.total as Record<string, unknown> | undefined);
+    if (!picked) return;
+    const num = (key: string) => {
+      const value = picked[key];
+      return typeof value === "number" && Number.isFinite(value) ? value : 0;
+    };
+    latestUsage = {
+      input: num("inputTokens"),
+      output: num("outputTokens"),
+      cacheRead: num("cachedInputTokens"),
+      reasoning: num("reasoningOutputTokens"),
+      total: num("totalTokens"),
+    };
+  };
+
+  const handleNotification = (
+    method: string,
+    params: Record<string, unknown>,
+  ) => {
+    if (method === "thread/tokenUsage/updated") {
+      recordUsage(params);
+      return;
+    }
+    if (method === "error") {
+      const error = errorTextFromTurnError(params.error);
+      if (activeTurn && error) activeTurn.lastError = error;
+      return;
+    }
+    if (method === "item/agentMessage/delta") {
+      const turn = activeTurn;
+      if (!turn) return;
+      if (params.threadId && String(params.threadId) !== turn.threadId) return;
+      if (params.delta) turn.assistantText += String(params.delta);
+      return;
+    }
+    if (method === "item/started" || method === "item/completed") {
+      const item = (params.item ?? {}) as Record<string, unknown>;
+      const turn = activeTurn;
+      if (turn && params.threadId && String(params.threadId) !== turn.threadId) {
+        return;
+      }
+      const itemId = String(item.id ?? "");
+      const itemType = String(item.type ?? "");
+      if (method === "item/started") {
+        if (itemType === "mcpToolCall" && item.server === CODEX_MCP_SERVER) {
+          emitToolStart(itemId, String(item.tool ?? ""), item.arguments);
+          return;
+        }
+        if (itemType === "commandExecution") {
+          emitToolStart(itemId, "bash", { command: item.command });
+          return;
+        }
+        if (itemType === "fileChange") {
+          emitToolStart(itemId, "apply_patch", { changes: item.changes });
+          return;
+        }
+        if (itemType === "dynamicToolCall") {
+          emitToolStart(itemId, String(item.tool ?? ""), item.arguments);
+          return;
+        }
+        if (itemType === "webSearch") {
+          emitToolStart(itemId, "web_search", item.query ?? item);
+          return;
+        }
+        return;
+      }
+      // item/completed
+      if (itemType === "mcpToolCall" && item.server === CODEX_MCP_SERVER) {
+        const status = String(item.status ?? "");
+        const isError = status === "failed" || Boolean(item.error);
+        emitToolEnd(
+          itemId,
+          String(item.tool ?? ""),
+          isError,
+          { content: safeToolResultContent(item), isError },
+          typeof item.durationMs === "number" ? item.durationMs : undefined,
+        );
+        return;
+      }
+      if (
+        itemType === "commandExecution" ||
+        itemType === "fileChange" ||
+        itemType === "dynamicToolCall" ||
+        itemType === "webSearch"
+      ) {
+        const text =
+          itemType === "commandExecution"
+            ? String(item.aggregatedOutput ?? `exit=${String(item.exitCode ?? "")}`)
+            : itemType === "webSearch"
+              ? JSON.stringify(item)
+              : JSON.stringify(item.changes ?? item.contentItems ?? item);
+        emitToolEnd(
+          itemId,
+          itemType === "commandExecution"
+            ? "bash"
+            : itemType === "fileChange"
+              ? "apply_patch"
+              : itemType === "webSearch"
+                ? "web_search"
+                : String(item.tool ?? ""),
+          itemType === "commandExecution" && item.status !== "completed",
+          { content: [{ type: "text", text }], isError: false },
+          typeof item.durationMs === "number" ? item.durationMs : undefined,
+        );
+        return;
+      }
+      if (itemType === "agentMessage") {
+        const text = String(item.text ?? "").trim();
+        if (!text) return;
+        lastAssistantText = text;
+        if (turn) {
+          turn.assistantText = text;
+          turn.emittedMessage = true;
+        }
+        emit({
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text }],
+            ...(latestUsage ? { usage: latestUsage } : {}),
+          },
+        });
+      }
+      return;
+    }
+    if (method === "turn/completed") {
+      const turn = activeTurn;
+      if (!turn) return;
+      if (params.threadId && String(params.threadId) !== turn.threadId) return;
+      const completedTurn = (params.turn ?? {}) as Record<string, unknown>;
+      const completedTurnId = String(completedTurn.id ?? "");
+      if (
+        turn.turnId &&
+        completedTurnId &&
+        completedTurnId !== turn.turnId
+      ) {
+        return;
+      }
+      const status = String(completedTurn.status ?? "");
+      const errorText =
+        errorTextFromTurnError(completedTurn.error) || turn.lastError;
+      if (!turn.emittedMessage && turn.assistantText.trim()) {
+        const text = turn.assistantText.trim();
+        lastAssistantText = text;
+        emit({
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text }],
+            ...(latestUsage ? { usage: latestUsage } : {}),
+          },
+        });
+      }
+      activeTools.clear();
+      activeTurn = null;
+      emit({
+        type: "agent_settled",
+        aborted: aborted || status === "interrupted",
+      });
+      if (aborted || status === "interrupted") {
+        turn.resolve();
+      } else if (status === "completed") {
+        turn.resolve();
+      } else {
+        turn.reject(
+          new Error(errorText || `Codex turn finished with status "${status || "unknown"}"`),
+        );
+      }
+    }
+  };
+
+  const ensureStarted = async () => {
+    if (initializing) return initializing;
+    initializing = (async () => {
+      mcpServer = await startRuntimeMcpServer(toolSet, {
+        gate: input.toolCallGate,
+        onTerminate: () => interruptActiveTurn(),
+      });
+      const config = [
+        `model = ${tomlString(modelName)}`,
+        `model_provider = "reintest"`,
+        ...(process.env.CODEX_REASONING_EFFORT
+          ? [`model_reasoning_effort = ${tomlString(process.env.CODEX_REASONING_EFFORT)}`]
+          : [`model_reasoning_effort = "low"`]),
+        `model_context_window = 1000000`,
+        `model_auto_compact_token_limit = ${Number(process.env.CODEX_AUTO_COMPACT_TOKENS) || 140000}`,
+        `approval_policy = "never"`,
+        `sandbox_mode = "read-only"`,
+        `web_search = "disabled"`,
+        `project_doc_max_bytes = 0`,
+        `[model_providers.reintest]`,
+        `name = "reintest"`,
+        `base_url = ${tomlString(baseUrl)}`,
+        `wire_api = "responses"`,
+        `env_key = "LLM_API_KEY"`,
+        `requires_openai_auth = false`,
+        `[mcp_servers.${CODEX_MCP_SERVER}]`,
+        `url = ${tomlString(mcpServer.url)}`,
+        `startup_timeout_sec = 30`,
+        `tool_timeout_sec = 600`,
+        `default_tools_approval_mode = "approve"`,
+        `[analytics]`,
+        `enabled = false`,
+        `[features]`,
+        ...CODEX_FEATURE_DISABLES.map((feature) => `${feature} = false`),
+      ].join("\n");
+      await writeFile(join(codexHome, "config.toml"), `${config}\n`, "utf8");
+      const childEnv: Record<string, string> = {
+        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+        HOME: process.env.HOME ?? "",
+        USER: process.env.USER ?? "",
+        SHELL: process.env.SHELL ?? "/bin/sh",
+        LANG: process.env.LANG ?? "en_US.UTF-8",
+        TMPDIR: process.env.TMPDIR ?? "/tmp",
+        CODEX_HOME: codexHome,
+        LLM_API_KEY: apiKey,
+        NO_COLOR: "1",
+      };
+      app = new CodexAppServerProcess(resolveCodexBinary(), childEnv);
+      app.notificationHandler = handleNotification;
+      app.serverRequestHandler = async (method) => {
+        if (method === "item/tool/requestUserInput") {
+          return { answers: [] };
+        }
+        return undefined;
+      };
+      await app.request(
+        "initialize",
+        {
+          clientInfo: {
+            name: "reintest_agent",
+            title: "Reintest Agent",
+            version: "1.0.0",
+          },
+          capabilities: { experimentalApi: true },
+        },
+        20_000,
+      );
+      app.notify("initialized", {});
+      const threadParams = {
+        model: modelName,
+        modelProvider: "reintest",
+        cwd: workspaceDir,
+        approvalPolicy: "never",
+        sandbox: "read-only",
+        baseInstructions: systemPrompt,
+      };
+      if (threadId) {
+        try {
+          const resumed = await app.request(
+            "thread/resume",
+            { ...threadParams, threadId },
+            30_000,
+          );
+          const thread = resumed.thread as Record<string, unknown> | undefined;
+          threadPath = typeof thread?.path === "string" ? thread.path : threadPath;
+          return;
+        } catch (error) {
+          console.warn(
+            "[agent] codex thread resume failed, starting new thread",
+            error instanceof Error ? error.message : String(error),
+          );
+          threadId = null;
+        }
+      }
+      const started = await app.request(
+        "thread/start",
+        {
+          ...threadParams,
+          ephemeral: input.inMemory === true,
+        },
+        30_000,
+      );
+      const thread = started.thread as Record<string, unknown> | undefined;
+      if (!thread || typeof thread.id !== "string") {
+        throw new Error("Codex thread/start did not return a thread id");
+      }
+      threadId = thread.id;
+      threadPath = typeof thread.path === "string" ? thread.path : null;
+    })();
+    try {
+      await initializing;
+    } catch (error) {
+      initializing = null;
+      if (mcpServer) {
+        await mcpServer.close().catch(() => undefined);
+        mcpServer = null;
+      }
+      if (app) {
+        await app.close().catch(() => undefined);
+        app = null;
+      }
+      throw error;
+    }
+  };
+
+  const session: RuntimeSession = {
+    prompt: async (text: string) => {
+      if (disposed) throw new Error("Codex runtime session disposed");
+      await ensureStarted();
+      if (!app || !threadId) throw new Error("Codex app-server is not ready");
+      if (activeTurn) {
+        throw new Error("Codex turn already in progress");
+      }
+      return new Promise<void>((resolvePromise, rejectPromise) => {
+        const turn: ActiveTurn = {
+          threadId: threadId!,
+          turnId: null,
+          resolve: resolvePromise,
+          reject: rejectPromise,
+          assistantText: "",
+          emittedMessage: false,
+          lastError: "",
+        };
+        activeTurn = turn;
+        void (async () => {
+          try {
+            const started = await app!.request(
+              "turn/start",
+              {
+                threadId: threadId!,
+                input: [{ type: "text", text, text_elements: [] }],
+              },
+              30_000,
+            );
+            const startedTurn = started.turn as { id?: unknown } | undefined;
+            if (!turn.turnId && typeof startedTurn?.id === "string") {
+              turn.turnId = startedTurn.id;
+            }
+          } catch (error) {
+            if (activeTurn === turn) activeTurn = null;
+            activeTools.clear();
+            rejectPromise(
+              error instanceof Error ? error : new Error(String(error)),
+            );
+          }
+        })();
+      });
+    },
+    subscribe: (listener: RuntimeListener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    abort: async () => {
+      aborted = true;
+      const turn = activeTurn;
+      if (turn && app && turn.turnId) {
+        await app
+          .request(
+            "turn/interrupt",
+            { threadId: turn.threadId, turnId: turn.turnId },
+            3000,
+          )
+          .catch(() => undefined);
+      }
+      if (activeTurn) {
+        activeTurn.resolve();
+        activeTurn = null;
+      }
+    },
+    steer: (text: string) => {
+      const turn = activeTurn;
+      if (!turn || !turn.turnId || !app) return;
+      void app
+        .request(
+          "turn/steer",
+          {
+            threadId: turn.threadId,
+            expectedTurnId: turn.turnId,
+            input: [{ type: "text", text, text_elements: [] }],
+          },
+          10_000,
+        )
+        .catch(() => undefined);
+    },
+    getLastAssistantText: () => lastAssistantText,
+    getRuntimeSessionId: () => threadId,
+    getSessionFile: () => threadPath,
+    dispose: async () => {
+      if (disposed) return;
+      disposed = true;
+      if (app) {
+        await app.close().catch(() => undefined);
+        app = null;
+      }
+      if (mcpServer) {
+        await mcpServer.close().catch(() => undefined);
+        mcpServer = null;
+      }
+    },
+  };
+  return session;
+}

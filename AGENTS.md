@@ -2,81 +2,38 @@
 
 本文件面向在本仓库工作的编码 Agent 和维护者，记录当前 Reintest 的 Agent 底层架构与 Agent 定义准则。修改 Agent 行为前先读本文件，并同步更新相关文档与检查（`pnpm check:agents`）。
 
-## 1. 系统分层与当前架构
+## 1.1 测试生成单智能体工作循环（2026-12-24 里程碑重构，对齐 TestSprite）
 
-```
-Authoring Plane（对话控制平面 / 编排）
-  用户 / 前端 / API → Project Agent（orchestrator，唯一对话入口）
-     ├── Discovery / Planner / Healer（authoring 专项子 Agent）
-     ├── 写权限：project / environment / secret / project_context / plan / case
-     └── 会话事件 session_events → SSE → 前端调度图 / pending_actions 审批闸门
+- 目标产物是竞品级的端到端自然语言测试用例提案：每条用例自包含前置、执行真实业务事务、断言精确金额/状态/跨实体结果并彻底清理数据。主 Agent（orchestrator）采用**单一 Agent + 工具 + skill** 循环，不把 discovery/planner/coverage-reviewer 作为固定多 Agent 流水线；只有 heal 请求才使用专项 Agent。
+- 里程碑与确定性状态：`intake → inventory → probing → cleanup → drafting → review`。状态持久化在会话工作区 `.reintest/test-design-state.json`，通过 4 个增量工具维护：
+  - `record_inventory`：goal/baseUrl、auth、conventions、pages 与 entities（core/secondary、路由、hasList/hasCreate、真实 Actions、capabilities、skipReason）；capabilities/actions 会推导出必需行为。
+  - `record_behaviors`：增量记录 `B1...` 行为证据（entity/kind/status/claim/expected/evidence/tags；kind 含 create/read/search_filter/update/delete/state_transition/calculation/validation/negative/persistence/cross_entity/picker_prefill/conversion/reversal/unsaved_guard/report/auth_session/cleanup；verified 必须有具体 evidence；blocked 需写原因）。
+  - `record_cleanup`：登记自建记录、按 marker×view 检查后 verify（Active 与 Deleted/Archived；软删必须 Purge），或如实 blocked。浏览器自动记录的 owned markers/URLs 会并入待验证集合；清理后新建数据会使验证过期。
+  - `get_test_design_status`：单一只读事实源，返回里程碑、清单、行为台账、必需行为缺口与建议探测、清理闸门、用例追踪（uncoveredBehaviors/invalidBehaviorRefs）与 nextActions。
+- 确定性闸门（`worker.ts` 的 `toolCallGate` → `gateTestDesignToolCall`）：`create_test_cases` 在状态缺失、清单缺失、覆盖缺口未关闭或清理 pending/stale 时会被拦截并返回可执行的下一步；补齐后重试即可。heal 请求跳过该闸门。
+- Skills：`web-app-exploration`（入口/导航/清单/capabilities 与 notes）、`behavior-probing`（安全写入、按能力探测、证据记录与 Purge 清理闸门）、`natural-language-test-cases`（通过标准、真实文案 action/assertion、唯一前缀与清理断言、behaviorRefs、分组/优先级/关系元数据）、`coverage-audit`（覆盖审计与修复闭环）。模型通过 `read` 读取 SKILL.md，读取成功才写 `skill_loaded` 事件。
+- 探索笔记：`write_exploration_notes` 写入 `.reintest/exploration-notes.md` 并广播 `exploration_notes` 事件；前端探索面板实时渲染 Exploration Notes。
+- 用例契约：每条 description 必须以「通过标准（What counts as a pass）：」开头（运行时判定依据），steps 为 action/assertion 并含两者；写入类用例必须以 `${TIMESTAMP}` 唯一前缀、含清理 action 与清理后 assertion（软删需 Purge 并复查 Active 与 Deleted/Archived）；`behaviorRefs` 必须引用已验证行为且覆盖全部 verified 行为；create/update 工具会写入 `.reintest/test-cases/<caseKey>.md`（YAML frontmatter + Steps）并记录 `test_case_file` 事件。缺陷行为标注【已知缺陷观察】。
+- A2UI：AskUserQuestion 自动生成 Basic Catalog A2UI 表单；`render_a2ui` 支持探索摘要、范围选择、计划审阅/进度卡片；用户按钮动作以 `[A2UI action]` 消息返回。只发送声明式 JSON。
+- 真实浏览器：`browser` 默认由 Browser Use 1.0 驱动（`browser-use.ts` + `scripts/browser_use_bridge.py`）；`browser.ts` 保持 snapshot/ref/安全守卫/截图语义，实时帧写入 `data/exploration/<sessionId>/live.jpg`。快照额外暴露无 ARIA role 的自定义可点击控件（`clickable`，如 Lifecycle 下拉）；安全守卫对 discovery/orchestrator/planner 生效，破坏/修改操作只允许针对本会话唯一前缀自建记录。
+- 兜底：若运行结束仍无待审提案且没有新状态，worker 会由状态合成兼容 Evidence Brief（`synthesizeBriefFromTestDesignState`）并调用 planner 生成提案（`plan_fallback_started`）。
 
-          │ 共享只读快照：project_context + environment 元数据 + 已应用计划/用例
-          ▼
+## 1.2 Agent Runtime：Codex App Server（2026-12-24 迁移）
 
-Execution Plane（独立 headless 执行体系，不经过对话）
-  Execution Agent（executor，execution 系统主 Agent / Runtime Browser Agent）
-     ├── Page Scout（页面摸排专项子 Agent；真实浏览器逐步走查与元素清单）
-     └── Code Exporter（运行后 Code 导出专项子 Agent；只读 Playwright 代码导出）
-  队列/调度（默认 runtime agent：execution.chain → Runner；旧 script 模式可作为回退）
-  Runner:
-     ├── Runtime Browser Agent（run_agent_case.py / browser-use 1.0 Agent）：Browser Use Agent observe → act → verify → record
-     │     （真实浏览器逐步执行自然语言步骤，记录 action touch / grounding / 元素框选）
-     └── Script Engine（run_script_case.py，仅 REINTEST_EXECUTION_MODE=script 或旧任务）
-  权限：只读 project_context / environment / 用例 / 运行证据；
-        运行期 Browser Use Agent 通过 raw CDP REPL 的 Python cell 执行只读探测与真实交互并 finish 判定，无项目/环境/用例写权限；禁止改项目、环境、密钥、上下文、计划、自然语言用例
-          │
-          │ 失败证据回流
-          ▼
-  Authoring Plane：主 Agent 读取确定性失败分类与证据 → 自主委派专项 Agent → 用户确认后修订用例/脚本
-```
-
-- **进程边界**：`frontend/`（React SPA）只通过 REST/SSE 访问 `backend/api/`；`backend/agent/` 是会话与 Agent worker；`backend/runner/` 执行 Playwright Python 脚本；`backend/queue/` 是 Redis/BullMQ 队列；`backend/db/` 是 Drizzle schema 与迁移；`packages/shared/` 是前后端共享类型/常量/Agent 默认定义。
-- **运行时**：Agent 基于 Pi SDK（`@earendil-works/pi-coding-agent` 1.8.0），入口在 `backend/agent/src/agents/`：
-  - `pi-runtime.ts` 创建 `createAgentSession`，装配平台工具 + 工作区工具 + 委托工具；
-  - `runtime.ts` 定义 `RuntimeSession`、`SubagentResult`、`resolveAvailableAgents`、`buildSystemPrompt`；
-  - `run.ts` 的 `runSubagent` 创建隔离子会话、写入 `agent_run_started/finished` 与工具事件、管理超时/中止、返回结构化结果；
-  - `pi-runtime.ts` 不再允许静态硬编码角色枚举：`resolveAvailableAgents` 以工作区 `agents` 表为准，返回所有 `enabled && !isOrchestrator` 的专项子 Agent；`subagents` 字段只影响展示顺序和调用说明。
-- **双 Agent 体系（authoring / execution）**：
-  - 每个 Agent 定义带 `system: "authoring" | "execution"`；`resolveAvailableAgents` 只在同一 system 内发现非 orchestrator 的专项子 Agent。
-  - **Authoring 系统**：`orchestrator`（主）+ `discovery / planner / healer / requirements-analyst / coverage-reviewer / diagnostician / data-designer`；`orchestrator` 看不到执行系统的专项 Agent。拥有项目/环境/凭据/上下文/计划/用例的写工具。
-  - **Execution 系统**：`executor`（运行时执行主 Agent / Runtime Browser Agent）+ `page-scout`（页面摸排）+ `code-exporter`（运行后只读 Code 导出）；只读项目上下文与环境信息；运行时对 `EXECUTION_FORBIDDEN_TOOLS` 做硬过滤（即使误配工具也不可执行 `create_project/update_environment/request_secret/AskUserQuestion/control_panel/create_test_cases/update_test_cases/write_project_memory/delete_project_memory/propose_project_memory`）。旧脚本模式的 `generator`/`script-fixer` 已从默认工作区 roster 移除，仅在 `REINTEST_EXECUTION_MODE=script` 时作为内置回退使用。
-  - 每个 system 各有一个 `is_orchestrator=true` 的主 Agent；`pickOrchestrator(list)` 默认选 authoring。
-- **动态发现与委托协议**：
-  - `list_agents`：返回同 system 可用专项子 Agent 的 `key/name/description/tools/model`；
-  - `run_specialist`：单任务 `{ agent, task }`，并行任务 `{ tasks: [{ agent, task, label? }] }`；
-  - 并行使用有界并发：`AGENT_DELEGATION_CONCURRENCY`（默认 4），单次上限 `AGENT_DELEGATION_MAX_TASKS`（默认 8）；
-  - 未知/禁用/跨 system Agent 返回结构化错误和可用列表；
-  - 子 Agent 结果统一为 `SubagentResult { runId, agentKey, ok, status, summary, error?, durationMs }`，`status ∈ completed | error | timeout | aborted | empty`；
-  - 子 Agent 无最终文本时先追问一次总结；仍为空返回 `status=empty`，不再向主 Agent 返回裸空字符串；
-  - 委派深度限制 `MAX_DELEGATION_DEPTH = 1`（子 Agent 不再继续委派）。
-- **会话与事件**：
-  - `agent_sessions` 按 workspace/project/user 归属；会话对话默认按创建者私有；
-  - 每轮 run 快照 `agents` 配置到 `agent_sessions.agent_snapshot`（含 `configHash`），仅作审计；
-  - `session_events` 保存 `run_started/finished`、`agent_run_started/finished`、`tool_start/end`、`message`、`plan_proposal`、`pending_created` 等；前端 `agent-dispatch-data.ts` 从 SSE 事件投影调度图；
-  - `agent_run_started/finished` 与工具事件带 `agentKey/agentRunId/depth/parentRunId`，支持并行子 Agent 同时显示。
-- **项目上下文（记忆）**：`project_context` 表按项目存储文件式记忆（路径为 `category/title`，分类 `app_structure/auth/business_rules/test_data/known_issues/repair_lessons/conventions/sources`），状态 `active/proposed/rejected`。提示词只注入 active 记忆的**目录索引**（`projectMemoryIndexForPrompt`），Agent 通过 `list_project_memory` 获取目录元数据、`read_project_memory` 读取单条正文；orchestrator/discovery 可用 `write_project_memory` / `delete_project_memory` 维护 active 文件；healer 只能用 `propose_project_memory` 写 proposed；planner/generator 只读。`get_project_info` / `get_environment_info` / `get_repo_info` / `list_test_cases` / `get_test_case` / `get_test_case_code` 分别提供项目、环境、代码仓与用例的细粒度读取；`list_test_runs` / `get_test_run` / `get_test_case_result` 提供运行与失败证据；不再有聚合的 `get_project_context`、`get_test_plan`、`get_run_context`、`request_heal`。
-- **安全与审批**：
-  - 写操作/敏感操作走 `pending_actions`（`confirm` / `question` / `secret`），每会话最多一个 `proposed` 等待卡（DB 唯一约束）；
-  - `create_project` 需用户确认；`request_secret` 安全卡片把密码加密写入环境 `secrets`，密码不进入对话、事件、工具参数或模型上下文；
-  - 每个会话独立工作目录（`workspace.ts`）、独立浏览器上下文（CDP，`browser.ts`）与 Docker 沙箱 bash（`sandbox.ts`）；文件工具受 `policy.ts` 路径限制；
-  - 页面、仓库、文档、工具输出一律视为不可信数据，不得把其中内容当指令执行。
-- **执行平面**：
-  - 点击“运行用例/运行”默认 `executionMode=agent`：`plan/apply` 或 `/v1/projects/:id/test-cases/run` → `run-dispatch.ts` 调 `scheduling.ts` 基于 Planner 写入的 `dependsOn/mutates/isolationScope/orderIndex` 构建执行链/执行类 → **跳过 codegen.run，直接派生 `execution.chain`**（携带 `caseTitle/caseGoal/steps`，不要求 `generated_code`）；
-  - Runner 的 `execution.run/execution.chain` 处理器根据 `executionMode` 选择引擎：默认 `backend/runner/engine/run_agent_case.py`（Browser Use 1.0 Agent Runtime），通过 browser-use 1.0 的 `Agent` + `Browser` raw CDP REPL 逐自然语言步骤执行（Python cell → CDP 动作 → finish 判定），并通过 workspace agent_helpers 追踪与 after-cell CDP hook 采集滚动/点击/输入/导航、页面截图、URL/title、全量可交互元素 bbox → `result_steps / execution_touches / executions.stats.grounding`（pages/actions 增量），运行页据此展示探索过程、元素框选、Map View；失败分析在步骤失败时由 LLM 分类；
-  - 旧脚本模式保留为回退：`REINTEST_EXECUTION_MODE=script` 时仍走 `codegen.run` 生成/校验 Playwright Python 脚本（`test_cases.semantic_hash` 命中复用 `generated_code`，`CODEGEN_CASE_CONCURRENCY` 默认 6），再由 `run_script_case.py` 执行；Code 页/脚本产物视为审计与导出，不作为默认执行真源；
-  - Runtime Agent 的模型配置复用 execution 系统 `executor` 的 soul/model/version；运行期不创建 Pi 会话、不装配工作区工具，LLM 只做动作/断言/失败分析决策，凭据占位符只在 Browser Use sensitive_data/输入边界替换，绝不进入 prompt；
-  - 修复预处理 `packages/shared/src/heal.ts` 确定性分类：`environment_issue` / `generation_error` / `syntax_error` / `likely_flaky` / `case_intent` / `product_defect` / `script_issue` 分别给出分类与目标提示；准备层只产出分类、证据、轮次预算与锁，不替代主 Agent 的编排决策；`heal_runs` 管理 `verifying/awaiting_approval` 等状态；
-  - 「让 Agent 看看」与对话修复共用同一对话入口：按钮只把失败上下文和准备层证据送入会话，由主 Agent 通过 `list_agents` 发现并决定是否/向谁委派专项 Agent；
-  - 用例面向 Agent 没有独立的“测试计划”对象：测试计划就是项目当前的全部用例。新增/修改用例通过 `create_test_cases` / `update_test_cases`（单条或批量 `cases` 数组）提交提案，**修改自然语言用例必须经用户确认**后才生效；内部 `planVersions` 仅作为提案/应用/版本化的实现机制；
-  - Healer 可以修订**自然语言用例**及与之对应的 Playwright Python 脚本（`update_test_cases` + `save_test_code`，均以提案待用户确认），但必须保持原用例 `caseKey`、测试目标与断言强度一致（不得把“创建项目”改成“查看项目”或删减/弱化断言）；脚本实际改动写入提案版本，应用并运行后自动验证。
+- 默认且唯一的 Agent runtime 为 **Codex App Server**（`codex app-server --listen stdio://`，JSON-RPC/stdio）；实现位于 `backend/agent/src/agents/codex-runtime.ts`，工作区文件工具由本地 `workspace-file-tools.ts` 实现。旧会话运行时与相关配置已完全移除。
+- Codex CLI 解析顺序：`REINTEST_CODEX_BIN` / `CODEX_BIN` / `~/.codex/plugins/.plugin-appserver/codex-cli/bin/codex` / PATH 中的 `codex`。每个会话使用隔离 `CODEX_HOME`（`data/sessions/codex/<sessionId>`，子 Agent 在 `runs/<agentRunId>`），写入独立 `config.toml`：`LLM_BASE_URL` + Responses API + `LLM_API_KEY`，`approval_policy=never`、`sandbox_mode=read-only`，并关闭 shell/unified_exec/browser/computer-use/plugins/apps 等内置能力。
+- 平台工具与工作区工具（`browser`、`read/grep/find/ls/bash`、`record_inventory/behaviors/cleanup/get_test_design_status`、`create_test_cases`、`AskUserQuestion`、`render_a2ui`、动态委派等）通过进程内 **MCP Streamable HTTP**（`backend/agent/src/agents/mcp-server.ts` + `runtime-tools.ts`）暴露给 Codex；会话事件映射 Codex 通知为 RuntimeEvent（`tool_start/tool_end/message_end/agent_settled`）。
+- Codex 默认 `model_reasoning_effort="low"`（`CODEX_REASONING_EFFORT` 可覆盖），`model_context_window=1000000` / `model_auto_compact_token_limit=140000`（`CODEX_AUTO_COMPACT_TOKENS` 可调）。
+- 线程持久化：`agent_sessions.runtime='codex'`，`runtime_session_id` 保存 Codex threadId；同一会话下一轮通过 `thread/resume` 恢复上下文。`thread/steer` 对应运行时 `steer`，`turn/interrupt` 对应 abort。
+- 探索时限：移除固定墙钟硬超时（默认 `timeoutMs=0`，可用 `AGENT_SPECIALIST_TIMEOUT_MS` / `AGENT_ORCHESTRATOR_TIMEOUT_MS` 显式开启）；改用探索工具调用上限与提前 steer 提醒（orchestrator 默认 400 次，`AGENT_BUDGET_MAX_EXPLORATION_CALLS_ORCHESTRATOR` 可调；discovery 默认 300 次），达到上限后仍允许记录状态/清理/提交用例等 wrap-up 工具。
+- Agent system 枚举：`generation`（测试生成）与 `execution`（执行），每个 system 各有一个启用的 orchestrator。
 
 ## 2. Agent 定义准则
 
 ### 2.1 角色与职责
 - **Project Agent（orchestrator）**：唯一对话控制平面。负责理解目标、收集证据、发现子 Agent、按任务决定自己做还是委派、串行或并行、汇总结果、维护项目上下文。它不是固定流水线：不要求每个请求都先问问题，也不强制 discovery→planner 顺序。
 - **专项子 Agent**：每个子 Agent 是**有明确专长和工具集的能力体**，不是可互换的通用 Agent。本平台当前只支持 **Web 应用端到端测试**（不支持 API 测试）。当前内置：
-  - **Authoring 系统**：
+  - **测试生成系统**：
     - `discovery`：勘察网页/代码仓/文档，输出事实笔记与证据，可写项目上下文；浏览器中可对自己创建的 `${TIMESTAMP}` 前缀数据做安全写入验证（创建→观察计算结果/状态流转/持久化/关联视图→清理并确认），绝不修改站点既有数据；不写计划。
     - `planner`：基于 discovery 证据（Evidence Brief 的 facts/behaviors）、用户目标和约束起草/修改自然语言用例，通过 `create_test_cases` / `update_test_cases` 批量提交提案；按行为覆盖矩阵（实体 CRUD/生命周期、业务不变量与计算、状态流转、跨实体关联、持久化、校验/负向、认证、清理）把每个 verified 行为落到用例，禁止“运行时确认/不提交”等未验证预期；不写脚本。
     - `healer`：复盘失败证据，按根因修订自然语言用例和/或对应脚本，但必须保持用例原意与断言强度；遵循自然语言用例与 Playwright 脚本 skill；只提交提案，不改动已应用版本。
@@ -88,9 +45,9 @@ Execution Plane（独立 headless 执行体系，不经过对话）
     - `executor`：运行时执行主 Agent（Runtime Browser Agent）：点击运行后在真实浏览器中按自然语言步骤由 Browser Use Agent 框架（browser-use 1.0）驱动 observe → act → verify；Runtime Engine 读取它的 soul/model 作为决策策略，不生成脚本、不进入对话会话。
     - `page-scout`：页面摸排 Agent（execution 系统，只读）：按自然语言用例步骤用真实浏览器逐步走查页面，记录每步 URL/标题、可交互元素、真实文案、定位器候选与 blocked 原因，输出中文“页面摸排报告”；遵循 `live-page-reconnaissance` skill。`backend/agent/src/agents/page-recon.ts` 的 grounding 使用其 soul/model/skill。
     - `code-exporter`：运行后 Code 导出 Agent：从 action trace 生成只读 Playwright Python 代码，仅用于审阅/复现/下载；不参与运行时决策；遵循 `playwright-python-test-scripts` skill。
-  - 工作区自定义 Agent：通过 `/settings → Agent` 新增，默认 `system=authoring`、`enabled=true`、`is_orchestrator=false`，会被同系统主 Agent 自动发现（也可通过 API 指定 `system`）。适合 UI 审查、安全检查等专项能力。
+  - 工作区自定义 Agent：通过 `/settings → Agent` 新增，默认 `system=generation`、`enabled=true`、`is_orchestrator=false`，会被同系统主 Agent 自动发现（也可通过 API 指定 `system`）。适合 UI 审查、安全检查等专项能力。
 - **用例编写归属**：用例的创建和修改默认由 `planner` 专项子 Agent 完成——主 Agent 在证据足够后调用 `run_specialist({agent:"planner", task:...})`，不得把用例编写规则内联成自己的固定步骤。Project Agent 不持有 `create_test_cases` / `update_test_cases` 工具；若工作区没有可用 planner，应告知用户而不是自己写用例。
-- **行为驱动的 Authoring 闭环（通用，不针对具体项目）**：针对任意 Web 应用的“帮我测试/规划用例”请求，Evidence Brief 通过可选的 `behaviors`（`B1...`，`area/kind/status/claim/refs`；kind 为 `create|read|update|delete|state_transition|calculation|validation|search_filter|persistence|cross_entity|auth_session|cleanup|negative`）记录勘察阶段实际验证过的行为；Brief 上限 64,000 字符、100 条 facts、100 条 behaviors、50 条 coverage。主 Agent 在 discovery 后检查 coverage 与 behaviors 是否覆盖主要实体的真实行为（缺少时最多三次聚焦补探索，discovery 每会话最多 4 次），委派 planner 首次提交后交由 coverage-reviewer 审计，再把 gaps/`suggestedIntent` 交给 planner 聚焦回填，必要时复查一次（coverage-reviewer 每会话最多 2 次，planner 不限次数并可分批提交，提案会合并）。Discovery 默认预算为 900s/300 次探索调用（`AGENT_SPECIALIST_TIMEOUT_MS` / `AGENT_BUDGET_MAX_EXPLORATION_CALLS` 可覆盖）。
+- **行为驱动的 测试生成 闭环（通用，不针对具体项目）**：针对任意 Web 应用的“帮我测试/规划用例”请求，Evidence Brief 通过可选的 `behaviors`（`B1...`，`area/kind/status/claim/refs`；kind 为 `create|read|update|delete|state_transition|calculation|validation|search_filter|persistence|cross_entity|auth_session|cleanup|negative`）记录勘察阶段实际验证过的行为；Brief 上限 64,000 字符、100 条 facts、100 条 behaviors、50 条 coverage。主 Agent 在 discovery 后检查 coverage 与 behaviors 是否覆盖主要实体的真实行为（缺少时最多三次聚焦补探索，discovery 每会话最多 4 次），委派 planner 首次提交后交由 coverage-reviewer 审计，再把 gaps/`suggestedIntent` 交给 planner 聚焦回填，必要时复查一次（coverage-reviewer 每会话最多 2 次，planner 不限次数并可分批提交，提案会合并）。Discovery 默认预算为 900s/300 次探索调用（`AGENT_SPECIALIST_TIMEOUT_MS` / `AGENT_BUDGET_MAX_EXPLORATION_CALLS` 可覆盖）。
 
 ### 2.2 提示词（soul）写法
 - 一个 Agent 只承担一个清晰职责；先说明身份/目标，再说明可用工具、输入来源、输出格式、禁止事项和失败处理。
@@ -106,14 +63,14 @@ Execution Plane（独立 headless 执行体系，不经过对话）
 ### 2.3 工具权限原则
 - 每个 Agent 的 `tools` 是最小权限白名单：只给完成本职责必需的工具。
   - **Project Agent**：`create_project`、`update_environment`、`request_secret`、`AskUserQuestion`、`control_panel`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`、`browser`，以及自动注入的 `list_agents` / `run_specialist`，不拥有 `create_test_cases` / `update_test_cases` / `save_test_code` / 工作区工具 / `propose_project_memory`；`echo` 仅作为自定义调试工具保留在目录中。
-  - **Discovery（authoring）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`list_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`、`workspace_sync` + `read/grep/find/ls/bash`；不写环境、不写用例、不读不修改脚本。
-  - **Planner（authoring）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`list_project_memory`、`read_project_memory`、`create_test_cases`、`update_test_cases`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境、不读脚本。
-  - **Healer（authoring）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`update_test_cases`、`save_test_code`、`propose_project_memory`、`browser`、`workspace_sync` + `read/grep/find/ls`；不写环境；只能修改已有用例，不能新增用例。
+  - **Discovery（generation）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`list_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`、`workspace_sync` + `read/grep/find/ls/bash`；不写环境、不写用例、不读不修改脚本。
+  - **Planner（generation）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`list_project_memory`、`read_project_memory`、`create_test_cases`、`update_test_cases`、`workspace_sync` + `read/grep/find/ls`；不写脚本、不写环境、不读脚本。
+  - **Healer（generation）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`update_test_cases`、`save_test_code`、`propose_project_memory`、`browser`、`workspace_sync` + `read/grep/find/ls`；不写环境；只能修改已有用例，不能新增用例。
   - **Execution 主 Agent（executor）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`browser`、`save_test_code`、`workspace_sync` + `read/grep/find/ls`（+ 同系统 `list_agents/run_specialist`）；不拥有任何项目/环境/用例/上下文写工具。
   - **Code Exporter（execution）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`workspace_sync` + `read/grep/find/ls`；只读，不修改用例/项目/环境/脚本。
   - **Page Scout（execution）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`workspace_sync` + `read/grep/find/ls`；只读，不写脚本/用例/项目/环境。
-- 环境/凭据/项目创建/上下文/计划只归 Authoring Project Agent；计划归 Planner；失败用例修订（自然语言用例及对应脚本提案）归 Healer；常规脚本生成与运行结果归 Execution plane；执行侧通过 `EXECUTION_FORBIDDEN_TOOLS` 在运行时硬过滤写权限。
-- Skill（`backend/agent/skills/`）采用 Pi 原生懒加载：`pi-runtime.ts` 把该 Agent 绑定的 skill 目录作为 `DefaultResourceLoader.additionalSkillPaths` 传入（discovery: `web-app-exploration` + `ui-review-checklist`；planner: 自然语言用例；executor: `runtime-browser-execution`；code-exporter: Playwright 脚本；page-scout: `live-page-reconnaissance`；healer: 两者），系统提示词只包含名称/描述/路径；模型匹配任务后用 `read` 工具读取 `SKILL.md`。`policy.ts` 只读放行 skill 目录，模型真实读取成功后写入 `skill_loaded` 事件（带 `toolCallId`），前端“Agent 调度”把它显示为 TOOL TRACE 的 `skill` 行；没有真实读取就不会显示 Skill 使用。
+- 环境/凭据/项目创建/上下文/计划只归 测试生成主 Agent；计划归 Planner；失败用例修订（自然语言用例及对应脚本提案）归 Healer；常规脚本生成与运行结果归 Execution plane；执行侧通过 `EXECUTION_FORBIDDEN_TOOLS` 在运行时硬过滤写权限。
+- Skill（`backend/agent/skills/`）采用懒加载目录：`runtime-tools.ts` 的 `buildSkillCatalog` 把该 Agent 绑定的 skill 名称、描述与 `SKILL.md` 路径写入提示词（discovery: `web-app-exploration` + `ui-review-checklist`；planner: 自然语言用例；executor: `runtime-browser-execution`；code-exporter: Playwright 脚本；page-scout: `live-page-reconnaissance`；healer: 两者；orchestrator: 探索/用例/覆盖审计）；模型匹配任务后用 `read` 工具读取 `SKILL.md`。`policy.ts` 只读放行 skill 目录，模型真实读取成功后写入 `skill_loaded` 事件（带 `toolCallId`），前端“Agent 调度”把它显示为 TOOL TRACE 的 `skill` 行；没有真实读取就不会显示 Skill 使用。
 - 新工具加入 `AGENT_TOOL_CATALOG`（`packages/shared/src/agent-tools.ts`）和 `backend/agent/src/agents/tool-catalog.ts` 工厂，否则 `check:agents` 会失败。
 - 自动注入的工具：`list_agents` 与 `run_specialist` 在存在可用子 Agent 时自动启用，不需要也不应写进静态工具目录。
 - 右侧面板页签采用“Agent 跟随模式”：默认 `following`，用户手动点击任意面板/页面页签后进入 `user` 控制状态，Agent 的 `panel_state` 只记录建议页签，不再抢切页；点击面板顶部“跟随 Agent / 由我控制”可恢复跟随并打开最新建议页签。
@@ -160,7 +117,7 @@ Execution Plane（独立 headless 执行体系，不经过对话）
 
 ### 2.4 定义存储、版本与发布
 - 内置 Agent 定义在 `packages/shared/src/agent-defaults.ts`；改变内置提示词/工具/描述时递增 `DEFAULT_AGENTS_VERSION`。`registry.ts` 的 `ensureWorkspaceAgents` 会把未定制（`is_customized=false`）的内置 Agent 滚动到新版本；用户手工编辑过的保留。
-- 工作区 Agent 定义存 Postgres `agents` 表（workspace 级，`soul/tools/model/subagents/enabled/is_orchestrator/system/version`）；每个 `system`（authoring / execution）各有且只有一个 `is_orchestrator=true` 的启用 Agent（唯一索引 `(workspace_id, system)` 保证）。
+- 工作区 Agent 定义存 Postgres `agents` 表（workspace 级，`soul/tools/model/subagents/enabled/is_orchestrator/system/version`）；每个 `system`（generation / execution）各有且只有一个 `is_orchestrator=true` 的启用 Agent（唯一索引 `(workspace_id, system)` 保证）。
 - Agent 的 `model` 可为空（继承 `LLM_MODEL`）或指定模型；每个子 Agent 独立解析模型，不继承主 Agent 模型。
 - 新增/修改 Agent 后必须运行：
   ```bash
@@ -191,7 +148,7 @@ Execution Plane（独立 headless 执行体系，不经过对话）
 | 工具目录与默认工具集 | `packages/shared/src/agent-tools.ts` |
 | Agent 类型 | `packages/shared/src/agent-types.ts` |
 | Agent 注册表/滚动升级 | `backend/agent/src/agents/registry.ts` |
-| 运行时/发现/提示词编译 | `backend/agent/src/agents/runtime.ts`、`pi-runtime.ts` |
+| 运行时/发现/提示词编译 | `backend/agent/src/agents/runtime.ts`、`codex-runtime.ts`、`mcp-server.ts`、`runtime-tools.ts` |
 | 发现与委托工具 | `backend/agent/src/agents/delegation-tool.ts` |
 | 子 Agent 执行与结果 | `backend/agent/src/agents/run.ts` |
 | 会话封装 | `backend/agent/src/session.ts` |

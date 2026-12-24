@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "../tool-types.js";
 import type { AgentSummary } from "@reintest/shared";
 import type { SubagentResult } from "./runtime.js";
 

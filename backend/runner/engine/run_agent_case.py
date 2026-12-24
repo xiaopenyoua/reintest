@@ -161,7 +161,7 @@ def simple_llm_json(system: str, prompt: str, max_tokens: int = 600) -> dict[str
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + LLM_KEY},
         )
-        with urllib.request.urlopen(request, timeout=35) as response:
+        with urllib.request.urlopen(request, timeout=20) as response:
             data = json.load(response)
         content = data["choices"][0]["message"].get("content") or ""
         match = re.search(r"\{.*\}", content, re.S)
@@ -185,6 +185,18 @@ def quoted_values(text: str) -> list[str]:
 ANALYZE_SYSTEM = """你分析一次运行时浏览器测试失败。只返回 JSON：
 {"error":"发生了什么", "cause":"根因分析", "fix":"给修复者的具体建议", "classification":"product_defect|test_fragility|environment_issue|agent_error|unknown"}。
 用简体中文，每项不超过 400 字。"""
+
+VERDICT_SYSTEM = """你是端到端 Web 测试的最终判定器。判定规则：
+整条用例是否通过，只依据用例顶部的“通过标准（What counts as a pass）”（passCriterion），而不是逐个步骤的执行自述。
+输入包含：passCriterion、用例标题、按顺序执行的步骤（Action / Assertion）及其步骤结果/证据说明、运行期捕获的通知/提示、最终页面 URL/标题、是否异常中止。
+判定要求：
+1. 只有 passCriterion 中的全部要求（包括金额、状态、持久化、列表可见性、清理结果等）都被实际证据证明满足，才可 passed=true。
+2. Action 步骤的 success=false/步骤未完成仅表示该动作步骤自述未确认，不自动等于整条用例失败；如果后续页面状态、捕获通知、后续操作或 Assertion 结果证明该动作效果和通过标准已达成，必须 passed=true。
+3. Assertion 步骤的具体不满足是重要证据；如果它表明 passCriterion 的某项要求没有满足，应 passed=false（例如要求默认数量 2/总额 $50，但实际数量 1/总额 $25）。
+4. 环境阻塞、未执行完必要验证、清理未完成或无法证明通过标准满足时，passed=false。
+只返回 JSON：
+{"passed":true|false,"reason":"中文判定依据","error":"失败时发生了什么","cause":"失败根因","fix":"给修复者的具体建议","classification":"product_defect|test_fragility|environment_issue|agent_error|unknown"}
+每项不超过 300 字。"""
 
 ACTION_EXTEND = """你正在执行一条端到端 Web 测试步骤。只完成当前这一步，完成或无法完成时都必须调用 finish(result='中文说明', success=true/false) 交付。
 规则：
@@ -211,6 +223,7 @@ ACTION_EXTEND = """你正在执行一条端到端 Web 测试步骤。只完成�
 5.13 付款/收款表单同时存在“额外/总收款金额（Amount received / Overpayment）”字段与发票行内“已收（Received）”输入框时，如果步骤要求把某张具体发票的已收金额设为指定数值，应填写该发票行内的 Received/已收输入框并保持行勾选，不要填写上方的额外金额字段；填写后确认该行金额与 Total 已更新。
 5.14 表单所有要求的字段、下拉、开关都设置完成后，立即点击 Save/提交按钮；不要为了确认而反复读取 DOM、开关的父元素或页面文本。若一次读取已经显示字段值、选中项和开关状态符合步骤要求，下一步直接点击保存并等待成功提示/页面跳转后 finish(success=true)。
 5.12 自定义下拉（react-select / headlessui combobox 等）选择选项：优先直接调用通用辅助函数 choose_option('字段标签', '选项文本')（它内部用真实鼠标点击控件、点击匹配 option 或输入过滤后回车，并记录动作证据），无需先反复读取 HTML。若手动操作：先确保控件在视口内；点击控件打开选项列表后读取 option 真实位置并点击与目标文本精确匹配的选项；选项在视口下方时在已聚焦输入框 type_text(目标文本) 过滤后按 Enter。选择后必须读取控件显示文本确认已生效，再继续下一个字段/保存；不要只读取 DOM 后跳过操作或直接保存。若下拉选项较多、目标选项在视口下方（y 超出 1080）或无法看到，可在已聚焦的 combobox 输入框 type_text(选项文本) 过滤后按 Enter，或先滚动页面/选项列表再点击选项。若多次尝试仍无法展开/选择自定义下拉，可直接调用通用辅助函数 choose_option('字段标签', '选项文本')（内部用真实鼠标点击并记录证据，必要时自动输入过滤并回车），然后读取页面确认选中值。
+5.15 页面上存在多个下拉/combobox（例如 Vendor 与 Client、Customer 与 Vendor 等）时，先根据字段标签/placeholder/相邻文字确认当前控件就是步骤要求的字段。如果输入目标文本后出现 "No records found"/无匹配选项，说明选错了字段：最多尝试一次，随后立即关闭该下拉（Escape 或点击空白）并尝试下一个标签匹配的控件，禁止在同一个错误控件上反复点击、输入、再点击超过 2 次；严禁把 Client/Customer 名称填进 Vendor 等不相关字段。
 6. 多选筛选（如 Lifecycle：Active/Archived）如果步骤要求只看某个状态，必须先 Reset 或取消其他状态，只保留目标状态后点击 Apply，确认筛选文本只显示目标状态。
 6.1 请尽量在同一个 Python cell 中批量完成“读取页面→执行动作→确认结果”，减少仅做页面探查的单独轮次；不要用多个 cell 重复打印同一页面文本/元素列表；每次读取后直接执行下一步动作。但要保证每次真实动作发生在正确页面状态上。
 6.2 如果步骤要求操作主列表的筛选/搜索/菜单，而当前位于某条记录的详情或编辑页（URL 形如 /clients/<id>、/invoices/<id>/edit 等），请先点击侧边栏进入对应主列表页，再操作主列表上的筛选控件；不要误用详情页内嵌子列表的筛选器。
@@ -225,7 +238,7 @@ ASSERT_EXTEND = """你正在核验一条端到端 Web 测试断言。先只读�
 严格基于页面实际可见内容：
 - 引号中的文案/金额/拼写必须逐字核对，页面拼写错误判 false；
 - 断言要求 line item "X" 时，必须确认 X 出现在行项目 Description/描述字段或详情描述列中；仅 Item/产品字段显示 X 而 Description 为空判 false；
-- 列表/状态断言必须核对当前筛选/生命周期/状态是否与断言一致；成功提示类断言若运行期捕获到通知也要核对；
+- 列表/状态断言必须核对当前筛选/生命周期/状态是否与断言一致；成功提示类断言必须先核对运行期捕获的通知/提示（即使 toast 已从页面消失），只要捕获文本包含成功语义与目标操作/对象（如 "Successfully restored client"），且对应操作已执行或记录已进入预期状态，就判 true；不要因为提示已消失或页面筛选已变化而否认已捕获的成功提示，也不要为了找提示反复切换筛选超过必要次数；
 - 核对列表/记录是否列出时若当前在详情页，先点击侧边栏进入对应主列表页（必要时切换筛选为断言要求的列表状态）再判定；
 - 如果页面显示暂时性服务器/网络错误提示（Server not reachable / An error occurred / 连接失败），先等待几秒/刷新或重试读取，再判定；
 - 不要修改无关数据，不要伪造提示，无把握时不要判 true。"""
@@ -373,14 +386,47 @@ _ELEM_JS = """(el) => {
   const inputType = String(t.getAttribute('type') || '').toLowerCase();
   const inferredRole = tagName === 'a' ? 'link' : tagName === 'button' ? 'button' : tagName === 'select' ? 'combobox' :
     tagName === 'textarea' ? 'textbox' : tagName === 'input' ? (inputType === 'checkbox' ? 'checkbox' : inputType === 'radio' ? 'radio' : 'textbox') : '';
+  const roleResolved = t.getAttribute('role') || inferredRole;
+  const normName = String(name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const sameNamed = (el) => {
+    try {
+      const en = (el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder') || '').trim() ||
+        (el.labels && el.labels.length ? (el.labels[0].innerText || '').trim() : '') ||
+        ((el.innerText || el.value || '')).replace(/\s+/g, ' ').trim();
+      return en.toLowerCase() === normName;
+    } catch (e) { return false; }
+  };
+  let matchCount = 1;
+  try {
+    if (normName) {
+      const elRole = (el) => {
+        const et = (el.tagName || '').toLowerCase();
+        const etype = String(el.getAttribute('type') || '').toLowerCase();
+        return el.getAttribute('role') || (et === 'a' ? 'link' : et === 'button' ? 'button' : et === 'select' ? 'combobox' :
+          et === 'textarea' ? 'textbox' : et === 'input' ? (etype === 'checkbox' ? 'checkbox' : etype === 'radio' ? 'radio' : 'textbox') : '');
+      };
+      matchCount = Array.from(document.querySelectorAll('a,button,input,select,textarea,[role]')).filter((el) => {
+        if (elRole(el) !== roleResolved) return false;
+        const er = el.getBoundingClientRect();
+        const st = window.getComputedStyle(el);
+        if (er.width < 1 || er.height < 1 || st.display === 'none' || st.visibility === 'hidden') return false;
+        return sameNamed(el);
+      }).length || 1;
+    }
+  } catch (e) {}
   return JSON.stringify({
     tag: tagName,
-    role: t.getAttribute('role') || inferredRole,
+    role: roleResolved,
     type: inputType,
+    matchCount,
     name: String(name || '').replace(/\s+/g, ' ').trim().slice(0, 160),
     label: String(t.getAttribute('aria-label') || '').slice(0, 120),
+    ariaLabel: String(t.getAttribute('aria-label') || '').slice(0, 120),
+    labelText: String(t.labels && t.labels.length ? (t.labels[0].innerText || '') : '').replace(/\s+/g, ' ').trim().slice(0, 120),
     placeholder: String(t.getAttribute('placeholder') || '').slice(0, 120),
     testId: String(t.getAttribute('data-testid') || t.getAttribute('data-test-id') || '').slice(0, 120),
+    id: String(t.id || '').slice(0, 120),
+    nameAttr: String(t.getAttribute('name') || '').slice(0, 120),
     href: String(t.getAttribute('href') || '').slice(0, 240),
     box: {x: r.x, y: r.y, width: r.width, height: r.height}
   });
@@ -433,6 +479,16 @@ def type_text(text):
     _SUPPRESS[0] += 1
     try:
         result = _orig_type(text)
+        try:
+            # Focus may only settle after the click dispatch; capture the real
+            # focused input for accurate replay locators when the pre-check
+            # still saw body/document.
+            if not info or not info.get("role") or info.get("tag") == "body":
+                after_info = _focused()
+                if after_info and after_info.get("role") and after_info.get("tag") != "body":
+                    info = after_info
+        except Exception:
+            pass
     except Exception as exc:
         _SUPPRESS[0] -= 1
         _emit({"op": "input", "text": _safe_text(text), "text_len": len(str(text or "")), "element": info, "ok": False, "error": str(exc)[:300], "ts": time.time()})
@@ -727,6 +783,45 @@ class ReintestBrowser(Browser):
         return env
 
 
+ALERT_JS = r"""(() => {
+  if (window.__reintestAlertObserver) return;
+  const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const SEL = '[role="alert"],[role="status"],[aria-live="assertive"],[aria-live="polite"],[class*="toast" i],[class*="notification" i]';
+  const seen = Array.isArray(window.__reintest_seen_alerts) ? window.__reintest_seen_alerts : [];
+  window.__reintest_seen_alerts = seen;
+  const record = (el) => {
+    try {
+      if (!el || !el.matches) return;
+      const text = clean(el.innerText || el.textContent);
+      if (!text || text.length < 4 || text.length > 500) return;
+      if (!seen.includes(text)) {
+        seen.push(text);
+        if (seen.length > 30) seen.splice(0, seen.length - 30);
+      }
+    } catch (e) {}
+  };
+  const scan = (node) => {
+    try {
+      if (!node || node.nodeType !== 1) return;
+      if (node.matches && node.matches(SEL)) record(node);
+      if (node.querySelectorAll) node.querySelectorAll(SEL).forEach(record);
+    } catch (e) {}
+  };
+  const observer = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.type === 'childList') {
+        mutation.addedNodes.forEach(scan);
+      } else if (mutation.type === 'characterData' && mutation.target.parentElement) {
+        scan(mutation.target.parentElement);
+      }
+    }
+  });
+  observer.observe(document.documentElement || document, { subtree: true, childList: true, characterData: true });
+  scan(document.body);
+  window.__reintestAlertObserver = observer;
+})()"""
+
+
 OBSERVE_JS = r"""(() => {
   const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
   const visible = (el) => {
@@ -777,6 +872,8 @@ OBSERVE_JS = r"""(() => {
         placeholder: clean(el.getAttribute('placeholder') || '').slice(0, 160),
         testId: clean(el.getAttribute('data-testid') || el.getAttribute('data-test-id') || '').slice(0, 120),
         dataTest: clean(el.getAttribute('data-test') || '').slice(0, 120),
+        id: clean(el.id || '').slice(0, 120),
+        nameAttr: clean(el.getAttribute('name') || '').slice(0, 120),
         type,
         href: String(el.getAttribute('href') || '').slice(0, 300),
         disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
@@ -788,13 +885,17 @@ OBSERVE_JS = r"""(() => {
     } catch (e) {}
   }
   const alerts = [];
+  for (const text of (Array.isArray(window.__reintest_seen_alerts) ? window.__reintest_seen_alerts : [])) {
+    const cleanText = clean(text);
+    if (cleanText && cleanText.length >= 4 && !alerts.includes(cleanText)) alerts.push(cleanText.slice(0, 300));
+  }
   for (const el of document.querySelectorAll('[role="alert"],[role="status"],[aria-live="assertive"],[aria-live="polite"],[class*="toast" i],[class*="notification" i]')) {
     const text = clean(el.innerText || el.textContent);
     if (text && text.length >= 4 && !alerts.includes(text)) alerts.push(text.slice(0, 300));
   }
   const bodyText = clean(document.body ? document.body.innerText : '');
   let spinner = false;
-  for (const el of document.querySelectorAll('[role="progressbar"],[aria-busy="true"],.animate-spin,[class*="animate-spin"],[class*="spinner"],[class*="Spinner"],[class*="loading" i]')) {
+  for (const el of document.querySelectorAll('[role="progressbar"],[aria-busy="true"],.animate-spin,[class*="animate-spin"],[class*="spinner"],[class*="Spinner"]')) {
     if (visible(el)) { spinner = true; break; }
   }
   return JSON.stringify({
@@ -935,7 +1036,7 @@ class EvidenceCollector:
             pass
         return items
 
-    def _wait_ready_sync(self, timeout: float = 20.0) -> dict[str, Any] | None:
+    def _wait_ready_sync(self, timeout: float = 8.0) -> dict[str, Any] | None:
         deadline = time.time() + timeout
         stable = 0
         last_key = None
@@ -944,6 +1045,12 @@ class EvidenceCollector:
         while time.time() < deadline:
             time.sleep(0.2)
             try:
+                self.cdp(
+                    "Runtime.evaluate",
+                    expression=ALERT_JS,
+                    returnByValue=True,
+                    awaitPromise=True,
+                )
                 response = self.cdp(
                     "Runtime.evaluate",
                     expression=OBSERVE_JS,
@@ -981,7 +1088,7 @@ class EvidenceCollector:
         return latest
 
     def capture_sync(self) -> dict[str, Any]:
-        data = self._wait_ready_sync(20.0) or {}
+        data = self._wait_ready_sync(8.0) or {}
         shot = None
         try:
             response = self.cdp("Page.captureScreenshot", format="jpeg", quality=70)
@@ -1109,7 +1216,7 @@ class EvidenceCollector:
         if kind == "click":
             label = "%s %s" % (role or tag or "元素", name)
             summary = "点击 %s" % label.strip()
-            meta = {"role": role, "tag": tag, "name": name[:180], "label": element.get("label") or "", "placeholder": element.get("placeholder") or "", "testId": element.get("testId") or "", "href": element.get("href") or "", "box": box}
+            meta = {"role": role, "tag": tag, "name": name[:180], "label": element.get("label") or "", "ariaLabel": element.get("ariaLabel") or "", "labelText": element.get("labelText") or "", "placeholder": element.get("placeholder") or "", "testId": element.get("testId") or "", "href": element.get("href") or "", "id": element.get("id") or "", "nameAttr": element.get("nameAttr") or "", "inputType": element.get("type") or "", "matchCount": element.get("matchCount") or 1, "box": box}
             return summary.strip(), meta, box
         if kind == "fill":
             label = "%s %s" % (role or tag or "输入框", name)
@@ -1121,7 +1228,7 @@ class EvidenceCollector:
             else:
                 summary = "填写 %s（%d 个字符）" % (label.strip(), length)
                 meta_text = ""
-            meta = {"role": role, "tag": tag, "name": name[:180], "label": element.get("label") or "", "placeholder": element.get("placeholder") or "", "testId": element.get("testId") or "", "box": box, "textLength": length, "value": meta_text}
+            meta = {"role": role, "tag": tag, "name": name[:180], "label": element.get("label") or "", "ariaLabel": element.get("ariaLabel") or "", "labelText": element.get("labelText") or "", "placeholder": element.get("placeholder") or "", "testId": element.get("testId") or "", "id": element.get("id") or "", "nameAttr": element.get("nameAttr") or "", "inputType": element.get("type") or "", "matchCount": element.get("matchCount") or 1, "box": box, "textLength": length, "value": meta_text}
             return summary, meta, box
         if kind == "press":
             return ("按键 %s" % (action.get("key") or "")).strip(), {"key": action.get("key") or ""}, box
@@ -1256,8 +1363,8 @@ async def main() -> None:
     steps = job.get("steps") or []
     base_url = str(job.get("baseUrl") or "").strip()
     entry_url = str(job.get("entryUrl") or base_url).strip()
-    max_steps_per_action = int(os.environ.get("RUNTIME_MAX_ACTIONS_PER_STEP") or 60)
-    case_timeout_sec = int(os.environ.get("RUNTIME_CASE_TIMEOUT_SEC") or 1700)
+    max_steps_per_action = int(os.environ.get("RUNTIME_MAX_ACTIONS_PER_STEP") or 16)
+    case_timeout_sec = int(os.environ.get("RUNTIME_CASE_TIMEOUT_SEC") or 360)
     started = time.time()
     deadline = started + max(60, case_timeout_sec)
     status = "passed"
@@ -1323,6 +1430,8 @@ async def main() -> None:
 
         agent: Agent | None = None
         cumulative_max_steps = 1  # incremented below; max_steps is per run in 1.0
+        step_outcomes: list[dict[str, Any]] = []
+        hard_abort = False
 
         for step_index, step in enumerate(steps):
             if time.time() > deadline:
@@ -1330,6 +1439,7 @@ async def main() -> None:
                 failure_signature = "用例运行超过运行时预算（%ss）" % case_timeout_sec
                 failure_class = "agent_error"
                 failure_error = failure_signature
+                hard_abort = True
                 break
             planned_type = "assertion" if step.get("type") == "assertion" else "action"
             description = substitute_text(step.get("description") or "", job)
@@ -1391,8 +1501,8 @@ async def main() -> None:
                     % (goal, path_hint, previous_context, alerts_text, description, prep_hint)
                 )
                 step_extend = ASSERT_EXTEND
-                max_steps = 10
-                timeout_sec = min(160.0, max(30.0, deadline - time.time()))
+                max_steps = 6
+                timeout_sec = min(40.0, max(15.0, deadline - time.time()))
             else:
                 prefix = ""
                 if step_index == 0 and entry_url:
@@ -1407,8 +1517,8 @@ async def main() -> None:
                     % (goal, path_hint, prefix, description)
                 )
                 step_extend = ACTION_EXTEND
-                max_steps = max(8, min(max_steps_per_action, 64))
-                timeout_sec = min(420.0, max(30.0, deadline - time.time()))
+                max_steps = max(6, min(max_steps_per_action, 20))
+                timeout_sec = min(90.0, max(15.0, deadline - time.time()))
 
             step_error = None
             history = None
@@ -1576,6 +1686,18 @@ async def main() -> None:
                         "error": None if passed else safe_reason,
                     }
                 )
+                step_outcomes.append({
+                    "index": step_index,
+                    "type": "assertion",
+                    "description": description,
+                    "status": "passed" if passed else "failed",
+                    "detail": safe_reason,
+                    "actualAction": summary,
+                    "durationMs": int((time.time() - step_started) * 1000),
+                    "pageUrl": current_url,
+                    "pageTitle": current_title,
+                    "screenshotPath": last_shot,
+                })
                 if not passed and status != "failed":
                     status = "failed"
                     failure_signature = "断言未通过：%s" % safe_reason[:200]
@@ -1622,6 +1744,18 @@ async def main() -> None:
                         "error": None if passed else safe_text(step_error or "步骤未完成", job, 800),
                     }
                 )
+                step_outcomes.append({
+                    "index": step_index,
+                    "type": "action",
+                    "description": description,
+                    "status": "passed" if passed else "failed",
+                    "detail": safe_text(step_error or "", job, 500),
+                    "actualAction": safe_text(actual, job, 1200),
+                    "durationMs": int((time.time() - step_started) * 1000),
+                    "pageUrl": current_url,
+                    "pageTitle": current_title,
+                    "screenshotPath": last_shot,
+                })
                 if not passed and status != "failed":
                     status = "failed"
                     err_text = safe_text(step_error or "步骤未完成", job, 500)
@@ -1640,6 +1774,7 @@ async def main() -> None:
                             if analysis.get("classification") in {"product_defect", "test_fragility", "environment_issue", "agent_error"}:
                                 failure_class = analysis["classification"]
                     if failure_class == "environment_issue":
+                        hard_abort = True
                         break
         if agent is not None:
             try:
@@ -1647,6 +1782,7 @@ async def main() -> None:
             except Exception:
                 pass
     except Exception as exc:
+        hard_abort = True
         status = "failed"
         failure_signature = safe_text(str(exc), job, 500)
         failure_error = failure_signature
@@ -1659,6 +1795,123 @@ async def main() -> None:
         except Exception:
             pass
         video_path = build_slideshow_video(video_dir, _VIDEO_FRAMES)
+
+    # Final verdict: judge the whole case against the top-level pass criterion
+    # ("What counts as a pass"), not against each step's self-reported finish.
+    pass_criterion = substitute_text(job.get("passCriterion") or job.get("caseGoal") or "", job)
+    final_url = collector.current_url if collector else (entry_url or "")
+    final_title = collector.current_title if collector else ""
+    captured_alerts = list(collector.alerts[-20:]) if collector else []
+    has_step_failure = any(item.get("status") == "failed" for item in step_outcomes)
+    verdict: dict[str, Any] | None = None
+    if hard_abort or status != "passed" or has_step_failure:
+        judge_input = json.dumps(
+            {
+                "passCriterion": pass_criterion,
+                "caseTitle": job.get("caseTitle") or job.get("caseKey") or "",
+                "steps": [
+                    {
+                        "index": int(item.get("index", 0)) + 1,
+                        "type": item.get("type"),
+                        "description": item.get("description"),
+                        "stepResult": item.get("status"),
+                        "evidence": item.get("detail") or item.get("actualAction") or "",
+                    }
+                    for item in step_outcomes
+                ],
+                "capturedAlerts": captured_alerts,
+                "finalPage": {"url": final_url, "title": final_title},
+                "abortedEarly": hard_abort,
+            },
+            ensure_ascii=False,
+        )
+        verdict = simple_llm_json(VERDICT_SYSTEM, judge_input, max_tokens=450)
+    verdict_passed: bool | None = None
+    if isinstance(verdict, dict) and isinstance(verdict.get("passed"), bool):
+        verdict_passed = bool(verdict["passed"])
+    else:
+        assertion_failed = any(
+            item.get("type") == "assertion" and item.get("status") == "failed"
+            for item in step_outcomes
+        )
+        action_failed = any(
+            item.get("type") == "action" and item.get("status") == "failed"
+            for item in step_outcomes
+        )
+        assertion_count = sum(1 for item in step_outcomes if item.get("type") == "assertion")
+        if hard_abort:
+            verdict_passed = False
+        elif assertion_failed:
+            verdict_passed = False
+        elif assertion_count > 0:
+            verdict_passed = True
+        elif action_failed:
+            verdict_passed = False
+        else:
+            verdict_passed = status == "passed"
+    if verdict_passed:
+        status = "passed"
+        failure_signature = None
+        failure_class = None
+        failure_error = None
+        failure_cause = None
+        failure_fix = None
+        # Reconcile step rows: a step self-reported failure that was overruled
+        # by the top-level pass criterion should not leave a red failed step on
+        # a passed case.
+        for item in step_outcomes:
+            if item.get("status") != "failed":
+                continue
+            emit(
+                {
+                    "type": "step",
+                    "phase": "end",
+                    "stepIndex": item.get("index"),
+                    "plannedType": item.get("type"),
+                    "description": item.get("description"),
+                    "status": "passed",
+                    "actualAction": item.get("actualAction") or item.get("description"),
+                    "durationMs": item.get("durationMs"),
+                    "pageUrl": item.get("pageUrl"),
+                    "pageTitle": item.get("pageTitle"),
+                    "screenshotPath": item.get("screenshotPath"),
+                    "error": None,
+                }
+            )
+        print("[verdict] passed against pass criterion: %s" % (job.get("caseKey") or ""), file=sys.stderr, flush=True)
+    else:
+        status = "failed"
+        v_reason = ""
+        if isinstance(verdict, dict):
+            v_reason = safe_text(verdict.get("reason") or verdict.get("error") or "", job, 600)
+            v_error = safe_text(verdict.get("error") or v_reason, job, 600)
+            v_cause = safe_text(verdict.get("cause") or "", job, 600)
+            v_fix = safe_text(verdict.get("fix") or "", job, 600)
+            v_class = verdict.get("classification")
+            if not failure_signature:
+                failure_signature = ("通过标准未满足：%s" % (v_reason or "未满足用例通过标准"))[:500]
+            failure_error = v_error or failure_error or failure_signature
+            failure_cause = v_cause or failure_cause or ""
+            failure_fix = v_fix or failure_fix or ""
+            if v_class in {"product_defect", "test_fragility", "environment_issue", "agent_error"}:
+                failure_class = v_class
+            elif not failure_class:
+                failure_class = "test_fragility"
+        elif not failure_signature:
+            failed_step = next(
+                (item for item in step_outcomes if item.get("status") == "failed"),
+                None,
+            )
+            if failed_step:
+                detail = failed_step.get("detail") or "步骤未完成"
+                failure_signature = ("未满足通过标准：%s" % detail)[:500]
+                failure_error = detail
+            else:
+                failure_signature = "未满足用例通过标准"
+                failure_error = failure_signature
+            if not failure_class:
+                failure_class = "agent_error"
+        print("[verdict] failed against pass criterion: %s (%s)" % (job.get("caseKey") or "", failure_signature or ""), file=sys.stderr, flush=True)
 
     emit(
         {
@@ -1705,8 +1958,8 @@ async def run_agent_with_loop_guard(agent: Any, max_steps: int, timeout_sec: flo
     explicit action-only instruction (up to 2 retries), then fall back to a
     delivery-only turn carrying the current task text."""
     step_marker = Path(str(loop_signal).rsplit(".loop", 1)[0] + ".step")
-    deadline = time.time() + timeout_sec + 20
-    for attempt in range(3):
+    deadline = time.time() + timeout_sec + 10
+    for attempt in range(2):
         try:
             loop_signal.unlink()
         except Exception:
@@ -1720,10 +1973,10 @@ async def run_agent_with_loop_guard(agent: Any, max_steps: int, timeout_sec: flo
             if task:
                 prompt += "\n当前步骤：\n" + task
             agent.add_new_task(prompt)
-        remaining = max(10.0, deadline - time.time())
-        run_timeout = min(timeout_sec, max(30.0, remaining))
+        remaining = max(8.0, deadline - time.time())
+        run_timeout = min(timeout_sec, max(20.0, remaining))
         task_obj = asyncio.create_task(
-            agent.run(max_steps=max_steps if attempt == 0 else min(max_steps, 24), timeout=run_timeout)
+            agent.run(max_steps=max_steps if attempt == 0 else min(max_steps, 8), timeout=run_timeout)
         )
         looped = False
         while not task_obj.done():
@@ -1753,7 +2006,7 @@ async def run_agent_with_loop_guard(agent: Any, max_steps: int, timeout_sec: flo
     if task:
         finalize_prompt += "\n当前步骤（必须依据它判断，对话历史中其他步骤的完成说明不适用于本步骤）：\n" + task
     agent.add_new_task(finalize_prompt)
-    return await asyncio.wait_for(agent.run(max_steps=4, timeout=75), timeout=85)
+    return await asyncio.wait_for(agent.run(max_steps=3, timeout=35), timeout=45)
 
 
 async def to_thread_capture(collector: EvidenceCollector) -> None:

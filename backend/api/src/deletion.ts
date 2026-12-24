@@ -18,7 +18,7 @@ import { sendAgentControl } from "./queue.js";
 export interface CleanupSession {
   id: string;
   status: string;
-  piSessionFile: string | null;
+  runtimeSessionFile: string | null;
 }
 
 export interface DeletionCleanup {
@@ -159,7 +159,7 @@ export async function deleteProjectRows(
     .select({
       id: agentSessions.id,
       status: agentSessions.status,
-      piSessionFile: agentSessions.piSessionFile,
+      runtimeSessionFile: agentSessions.runtimeSessionFile,
     })
     .from(agentSessions)
     .where(eq(agentSessions.projectId, projectId));
@@ -239,7 +239,7 @@ export async function deleteWorkspaceRows(
     .select({
       id: agentSessions.id,
       status: agentSessions.status,
-      piSessionFile: agentSessions.piSessionFile,
+      runtimeSessionFile: agentSessions.runtimeSessionFile,
     })
     .from(agentSessions)
     .where(eq(agentSessions.workspaceId, workspaceId));
@@ -273,8 +273,8 @@ export async function finalizeDeletionCleanup(cleanup: DeletionCleanup): Promise
       ),
     );
 
-    if (session.piSessionFile && isInside(roots.sessions, session.piSessionFile)) {
-      tasks.push(rm(resolve(session.piSessionFile), { force: true }).catch(() => undefined));
+    if (session.runtimeSessionFile && isInside(roots.sessions, session.runtimeSessionFile)) {
+      tasks.push(rm(resolve(session.runtimeSessionFile), { force: true }).catch(() => undefined));
     }
     if (isUuid(session.id)) {
       tasks.push(

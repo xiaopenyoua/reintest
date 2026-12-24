@@ -3,7 +3,7 @@
  *
  * Discovery records verified facts, coverage, unverified gaps, suggested
  * relations and data conventions in one small JSON document. The JSON is
- * validated server-side and handed to the case-authoring stage as an artifact
+ * validated server-side and handed to the case-generation stage as an artifact
  * (workspace file + session event), never mixed into long-term memory.
  */
 
@@ -58,7 +58,7 @@ export interface UnverifiedItem {
  * A generic, evidence-backed behavior observation: what the app does for an
  * entity or workflow (create/update/delete, state transition, calculation,
  * validation, cross-entity linkage, persistence, cleanup, ...). Discovery
- * records what it actually exercised, and the case-authoring/audit stages use
+ * records what it actually exercised, and the case-generation/audit stages use
  * this matrix to make sure every verified behavior has a covering test case.
  */
 export interface BriefBehavior {

@@ -15,15 +15,10 @@
     "smoke:browser": "tsx src/smoke-browser.ts",
     "smoke:browser-agent": "tsx src/smoke-browser-agent.ts",
     "smoke:flow": "tsx src/smoke-flow.ts",
-    "bench:engine": "tsx experiments/cdp-vs-playwright/engine-bench.ts",
-    "bench:screenshot": "tsx experiments/cdp-vs-playwright/screenshot-bench.ts",
-    "bench:video": "tsx experiments/cdp-vs-playwright/video-bench.ts",
-    "bench:tool-ab": "tsx experiments/cdp-vs-playwright/tool-ab.ts",
     "check:agents": "tsx src/agents/check.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0",
     "@reintest/db": "workspace:*",
     "@reintest/queue": "workspace:*",
     "@reintest/runtime-config": "workspace:*",

@@ -86,6 +86,8 @@ export interface CreateRuntimeInput {
   systemPromptSuffix?: string;
   /** 0 = orchestrator, 1 = specialist; specialists cannot delegate further. */
   depth?: number;
+  /** Disable specialist delegation injection for single-agent test-generation turns. */
+  disableDelegation?: boolean;
   /** Deterministic gate consulted before every tool call (budget / gap rules). */
   toolCallGate?: (
     toolName: string,

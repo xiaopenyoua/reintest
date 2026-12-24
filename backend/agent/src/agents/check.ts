@@ -10,6 +10,7 @@ import {
   NATURAL_LANGUAGE_TEST_CASES,
   PLAYWRIGHT_PYTHON_TEST_SCRIPTS,
   WEB_APP_EXPLORATION,
+  BEHAVIOR_PROBING,
   UI_REVIEW_CHECKLIST,
   REQUIREMENTS_ANALYSIS,
   COVERAGE_AUDIT,
@@ -21,15 +22,11 @@ import {
   skillsForAgentKey,
   type AgentSummary,
 } from "@reintest/shared";
-import {
-  DefaultResourceLoader,
-  SettingsManager,
-} from "@earendil-works/pi-coding-agent";
 import { createPlatformTools } from "./tool-catalog.js";
 import { createDelegationTool, createListAgentsTool } from "./delegation-tool.js";
 import { buildSystemPrompt, resolveAvailableAgents } from "./runtime.js";
 import { loadSkillText, skillPathsForAgentKey } from "./skills.js";
-import { modelListUrls, resolvePiProvider } from "@reintest/runtime-config";
+import { modelListUrls, resolveLlmProvider } from "@reintest/runtime-config";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -41,14 +38,14 @@ function fail(message: string): never {
 
 const seen = new Set<string>();
 let orchestrators = 0;
-let authoringOrchestrators = 0;
+let generationOrchestrators = 0;
 let executionOrchestrators = 0;
 for (const agent of DEFAULT_AGENTS) {
   assert(!seen.has(agent.key), `duplicate agent key: ${agent.key}`);
   seen.add(agent.key);
   if (agent.isOrchestrator) {
     orchestrators += 1;
-    if (agent.system === "authoring") authoringOrchestrators += 1;
+    if (agent.system === "generation") generationOrchestrators += 1;
     else executionOrchestrators += 1;
   }
   assert(agent.soul.trim().length > 0, `agent ${agent.key} has an empty soul`);
@@ -68,7 +65,7 @@ for (const agent of DEFAULT_AGENTS) {
 }
 assert(
   orchestrators === 2 &&
-    authoringOrchestrators === 1 &&
+    generationOrchestrators === 1 &&
     executionOrchestrators === 1,
   `expected one orchestrator per system, got ${orchestrators}`,
 );
@@ -97,7 +94,7 @@ const summaries: AgentSummary[] = DEFAULT_AGENTS.map((agent) => ({
   updatedAt: epoch,
 }));
 const defaultOrchestrator = summaries.find(
-  (agent) => agent.isOrchestrator && agent.system === "authoring",
+  (agent) => agent.isOrchestrator && agent.system === "generation",
 )!;
 const defaultChildren = resolveAvailableAgents({
   definition: defaultOrchestrator,
@@ -127,19 +124,27 @@ assert(
   "orchestrator soul still contains the hardcoded URL flow",
 );
 assert(
-  defaultOrchestrator.soul.includes("list_agents") &&
-    defaultOrchestrator.soul.includes("run_specialist({tasks"),
-  "orchestrator soul is missing dynamic discovery/parallel delegation guidance",
+  defaultOrchestrator.soul.includes("单 Agent") &&
+    defaultOrchestrator.soul.includes("write_exploration_notes") &&
+    defaultOrchestrator.soul.includes("record_inventory") &&
+    defaultOrchestrator.soul.includes("record_behaviors") &&
+    defaultOrchestrator.soul.includes("record_cleanup") &&
+    defaultOrchestrator.soul.includes("get_test_design_status") &&
+    defaultOrchestrator.soul.includes("通过标准（What counts as a pass）") &&
+    defaultOrchestrator.soul.includes("create_test_cases"),
+  "orchestrator soul must describe the milestone-driven exploration + case-generation loop",
 );
 assert(
-  defaultOrchestrator.soul.includes('run_specialist({agent:"planner"'),
-  "orchestrator soul must delegate plan authoring to the planner specialist",
-);
-assert(
-  !defaultOrchestrator.tools.includes("create_test_cases") &&
-    !defaultOrchestrator.tools.includes("update_test_cases") &&
+  defaultOrchestrator.tools.includes("create_test_cases") &&
+    defaultOrchestrator.tools.includes("update_test_cases") &&
+    defaultOrchestrator.tools.includes("record_inventory") &&
+    defaultOrchestrator.tools.includes("record_behaviors") &&
+    defaultOrchestrator.tools.includes("record_cleanup") &&
+    defaultOrchestrator.tools.includes("get_test_design_status") &&
+    defaultOrchestrator.tools.includes("write_exploration_notes") &&
+    defaultOrchestrator.tools.includes("read_exploration_notes") &&
     !defaultOrchestrator.tools.includes("save_test_code"),
-  "orchestrator must not own case/script authoring tools",
+  "single-agent orchestrator must own case, test-design state and notes tools but not script generation",
 );
 assert(
   !defaultOrchestrator.soul.includes('run_specialist({agent:"healer"'),
@@ -168,10 +173,12 @@ assert(
   "planner must own brief/coverage/gap/verify tools",
 );
 assert(
-  !defaultOrchestrator.tools.includes("save_evidence_brief") &&
-    !defaultOrchestrator.tools.includes("declare_evidence_gap") &&
-    !defaultOrchestrator.tools.includes("get_coverage_snapshot"),
-  "orchestrator must not own brief/gap authoring tools",
+  defaultOrchestrator.tools.includes("get_coverage_snapshot") &&
+    defaultOrchestrator.tools.includes("record_inventory") &&
+    defaultOrchestrator.tools.includes("record_behaviors") &&
+    defaultOrchestrator.tools.includes("record_cleanup") &&
+    defaultOrchestrator.tools.includes("get_test_design_status"),
+  "single-agent orchestrator must own test-design state and coverage tools",
 );
 const splitContextTools = [
   "get_project_info",
@@ -255,7 +262,7 @@ for (const specialist of defaultChildren) {
 }
 assert(
   !defaultChildren.some((child) => child.key === "generator"),
-  "authoring orchestrator must not discover execution generator",
+  "test-generation orchestrator must not discover execution generator",
 );
 const executionOrchestrator = summaries.find(
   (agent) => agent.isOrchestrator && agent.system === "execution",
@@ -294,8 +301,8 @@ assert(
     executionOrchestrator.soul.includes("不要输出 Playwright 脚本"),
   "execution orchestrator soul must describe runtime browser execution",
 );
-// Authoring specialist roster completeness (TestSprite public responsibilities).
-const authoringKeys = defaultChildren.map((child) => child.key);
+// Test-generation specialist roster completeness (TestSprite public responsibilities).
+const generationKeys = defaultChildren.map((child) => child.key);
 for (const key of [
   "discovery",
   "planner",
@@ -305,11 +312,11 @@ for (const key of [
   "diagnostician",
   "data-designer",
 ]) {
-  assert(authoringKeys.includes(key), `authoring orchestrator missing specialist ${key}`);
+  assert(generationKeys.includes(key), `test-generation orchestrator missing specialist ${key}`);
 }
 assert(
-  !authoringKeys.includes("script-fixer"),
-  "script-fixer belongs to the execution system, not authoring",
+  !generationKeys.includes("script-fixer"),
+  "script-fixer belongs to the execution system, not test generation",
 );
 // New specialists must not own forbidden execution write tools.
 for (const key of [
@@ -350,9 +357,10 @@ assert(
   "coverage-reviewer soul must audit behavior coverage with actionable suggestions",
 );
 assert(
-  !defaultOrchestrator.soul.includes("行为覆盖矩阵") &&
-    defaultOrchestrator.soul.includes("behaviors"),
-  "orchestrator soul must check behaviors without hardcoding case authoring rules",
+  defaultOrchestrator.soul.includes("behaviors") &&
+    defaultOrchestrator.soul.includes("通过标准（What counts as a pass）") &&
+    defaultOrchestrator.soul.includes("已知缺陷观察"),
+  "orchestrator soul must carry behavior coverage and deterministic pass criteria rules",
 );
 
 assert(
@@ -364,19 +372,27 @@ assert(
   "playwright-python-test-scripts skill failed to load",
 );
 assert(
-  loadSkillText(WEB_APP_EXPLORATION)!.includes("Behavior verification") &&
-    loadSkillText(WEB_APP_EXPLORATION)!.includes("behaviors"),
-  "exploration skill must document safe-write behavior verification and behaviors",
+  loadSkillText(WEB_APP_EXPLORATION)!.includes("record_inventory") &&
+    loadSkillText(WEB_APP_EXPLORATION)!.includes("capabilities"),
+  "exploration skill must document inventory and capability discovery",
 );
 assert(
-  loadSkillText(NATURAL_LANGUAGE_TEST_CASES)!.includes("行为覆盖矩阵") &&
+  loadSkillText(BEHAVIOR_PROBING)!.includes("record_behaviors") &&
+    loadSkillText(BEHAVIOR_PROBING)!.includes("cleanup") &&
+    loadSkillText(BEHAVIOR_PROBING)!.includes("Purge"),
+  "behavior-probing skill must document evidence and cleanup gate",
+);
+assert(
+  loadSkillText(NATURAL_LANGUAGE_TEST_CASES)!.includes("通过标准（What counts as a pass）") &&
+    loadSkillText(NATURAL_LANGUAGE_TEST_CASES)!.includes("behaviorRefs") &&
     loadSkillText(NATURAL_LANGUAGE_TEST_CASES)!.includes("清理"),
-  "natural-language test case skill must carry the behavior coverage matrix",
+  "natural-language test case skill must carry pass criterion, traceability and cleanup contracts",
 );
 assert(
-  loadSkillText(COVERAGE_AUDIT)!.includes("behaviorCoverage") &&
-    loadSkillText(COVERAGE_AUDIT)!.includes("suggestedIntent"),
-  "coverage-audit skill must audit behavior coverage with actionable suggestions",
+  loadSkillText(COVERAGE_AUDIT)!.includes("get_test_design_status") &&
+    loadSkillText(COVERAGE_AUDIT)!.includes("uncoveredBehaviors") &&
+    loadSkillText(COVERAGE_AUDIT)!.includes("通过标准（What counts as a pass）"),
+  "coverage-audit skill must audit behavior coverage and pass criteria",
 );
 
 assert(
@@ -402,6 +418,8 @@ const ALL_SKILL_KEYS = [
   NATURAL_LANGUAGE_TEST_CASES,
   PLAYWRIGHT_PYTHON_TEST_SCRIPTS,
   WEB_APP_EXPLORATION,
+  BEHAVIOR_PROBING,
+  BEHAVIOR_PROBING,
   UI_REVIEW_CHECKLIST,
   REQUIREMENTS_ANALYSIS,
   COVERAGE_AUDIT,
@@ -420,7 +438,7 @@ for (const key of ALL_SKILL_KEYS) {
 }
 for (const key of ALL_SKILL_KEYS) {
   assert(
-    !/(create_test_cases|update_test_cases|list_test_cases|get_test_case|get_project_info|get_environment_info|list_test_runs|get_test_run|list_project_memory|read_project_memory|write_project_memory|delete_project_memory|propose_project_memory|run_specialist|browser\(\{action)/.test(
+    !/(list_test_runs|get_test_run|list_project_memory|read_project_memory|write_project_memory|delete_project_memory|propose_project_memory|run_specialist)/.test(
       loadSkillText(key)!,
     ),
     `skill ${key} must not depend on platform tools`,
@@ -428,14 +446,22 @@ for (const key of ALL_SKILL_KEYS) {
 }
 assert(
   skillsForAgentKey("discovery").includes(WEB_APP_EXPLORATION) &&
+    skillsForAgentKey("discovery").includes(BEHAVIOR_PROBING) &&
     skillsForAgentKey("discovery").includes(UI_REVIEW_CHECKLIST),
-  "discovery is missing exploration/UI review skills",
+  "discovery is missing exploration/behavior-probing/UI review skills",
 );
 assert(
-  skillPathsForAgentKey("discovery").length === 2 &&
-    skillPathsForAgentKey("planner").length === 1 &&
+  skillsForAgentKey("orchestrator").includes(WEB_APP_EXPLORATION) &&
+    skillsForAgentKey("orchestrator").includes(BEHAVIOR_PROBING) &&
+    skillsForAgentKey("orchestrator").includes(NATURAL_LANGUAGE_TEST_CASES) &&
+    skillsForAgentKey("orchestrator").includes(COVERAGE_AUDIT),
+  "single-agent orchestrator is missing exploration/probing/case/audit skills",
+);
+assert(
+  skillPathsForAgentKey("discovery").length === 3 &&
+    skillPathsForAgentKey("planner").length === 2 &&
     skillPathsForAgentKey("healer").length === 2 &&
-    skillPathsForAgentKey("orchestrator").length === 0 &&
+    skillPathsForAgentKey("orchestrator").length === 4 &&
     skillPathsForAgentKey("executor").length === 1 &&
     skillPathsForAgentKey("code-exporter").length === 1 &&
     skillPathsForAgentKey("page-scout").length === 1 &&
@@ -455,33 +481,18 @@ assert(
     skillsForAgentKey("page-scout").includes(LIVE_PAGE_RECONNAISSANCE),
   "specialist skill bindings drifted",
 );
-const skillLoader = new DefaultResourceLoader({
-  cwd: process.cwd(),
-  agentDir: process.env.AGENT_DIR ?? "./config/pi-agent",
-  settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
-  noExtensions: true,
-  noSkills: true,
-  additionalSkillPaths: skillPathsForAgentKey("planner"),
-  noPromptTemplates: true,
-  noThemes: true,
-  noContextFiles: true,
-  systemPromptOverride: () => "check",
-  appendSystemPromptOverride: () => [],
-});
-await skillLoader.reload();
 assert(
-  skillLoader.getSkills().skills.some(
-    (skill) => skill.name === "natural-language-test-cases",
-  ),
-  "Pi lazy skill loader did not discover planner skill",
+  skillsForAgentKey("planner").includes(NATURAL_LANGUAGE_TEST_CASES) &&
+    skillsForAgentKey("planner").includes(COVERAGE_AUDIT),
+  "planner must expose test-case and coverage-audit skills",
 );
 assert(
-  skillLoader.getSkills().skills.length === 1,
-  "planner must only expose its bound skill",
+  (loadSkillText(NATURAL_LANGUAGE_TEST_CASES) ?? "").trim().length > 0,
+  "planner skill catalog could not load natural-language-test-cases SKILL.md",
 );
 assert(
   skillsForAgentKey("planner").includes(NATURAL_LANGUAGE_TEST_CASES),
-  "planner is missing the case-authoring skill",
+  "planner is missing the test-case skill",
 );
 assert(
   skillsForAgentKey("code-exporter").includes(PLAYWRIGHT_PYTHON_TEST_SCRIPTS),
@@ -537,10 +548,10 @@ const fakeChild: AgentSummary = {
   id: "check",
   workspaceId: "check",
   key: "planner",
-  system: "authoring",
+  system: "generation",
   name: "Planner",
   description: "check",
-  runtime: "pi",
+  runtime: "codex",
   model: null,
   soul: "check",
   tools: [],
@@ -655,7 +666,7 @@ assert(
   "unknown agent error must list available agents",
 );
 
-const provider = resolvePiProvider();
+const provider = resolveLlmProvider();
 assert(provider.envKeys.includes("LLM_BASE_URL"), "provider env keys");
 assert(
   modelListUrls("http://gateway.example/v1")[0] ===

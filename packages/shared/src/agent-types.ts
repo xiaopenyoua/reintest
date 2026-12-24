@@ -1,7 +1,7 @@
 import type { AgentSkillInfo } from "./agent-skills.js";
 
-export type AgentRuntimeId = "pi";
-export type AgentSystem = "authoring" | "execution";
+export type AgentRuntimeId = "codex";
+export type AgentSystem = "generation" | "execution";
 
 export type AgentToolCategory = "platform" | "web" | "code" | "system";
 

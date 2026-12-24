@@ -222,7 +222,7 @@ function normalizeBriefInput(raw: unknown): unknown {
  * A supplemental discovery pass that times out can produce a tiny Brief that
  * would otherwise replace the richer earlier Brief of the same session. When
  * the incoming Brief is strictly smaller (fewer facts/behaviors), merge the
- * previous verified observations back in so downstream authoring keeps the
+ * previous verified observations back in so downstream case generation keeps the
  * complete evidence picture. Full (larger) Briefs replace as before.
  */
 async function mergeWithPreviousBrief(

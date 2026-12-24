@@ -1,0 +1,444 @@
+import {
+  TEST_DESIGN_BEHAVIOR_KINDS,
+  type TestDesignBehavior,
+  type TestDesignBehaviorKind,
+  type TestDesignCapability,
+  type TestDesignEntity,
+  type TestDesignGap,
+  type TestDesignMilestone,
+  type TestDesignRequirementStatus,
+  type TestDesignState,
+  type TestDesignStatus,
+} from "./types.js";
+
+const CAPABILITY_TO_KIND: Record<TestDesignCapability, TestDesignBehaviorKind> = {
+  create: "create",
+  list: "read",
+  update: "update",
+  delete: "delete",
+  calculation: "calculation",
+  state_transition: "state_transition",
+  cross_entity: "cross_entity",
+  picker: "picker_prefill",
+  conversion: "conversion",
+  reversal: "reversal",
+  validation: "validation",
+  negative: "negative",
+  search_filter: "search_filter",
+  persistence: "persistence",
+  unsaved_guard: "unsaved_guard",
+  report: "report",
+  auth_session: "auth_session",
+};
+
+const ACCEPTED_KINDS: Record<TestDesignBehaviorKind, TestDesignBehaviorKind[]> = {
+  create: ["create"],
+  read: ["read"],
+  search_filter: ["search_filter"],
+  update: ["update"],
+  delete: ["delete"],
+  state_transition: ["state_transition"],
+  calculation: ["calculation"],
+  validation: ["validation", "negative"],
+  negative: ["negative", "validation"],
+  persistence: ["persistence"],
+  cross_entity: ["cross_entity"],
+  picker_prefill: ["picker_prefill", "cross_entity"],
+  conversion: ["conversion", "cross_entity"],
+  reversal: ["reversal", "cross_entity"],
+  unsaved_guard: ["unsaved_guard"],
+  report: ["report"],
+  auth_session: ["auth_session"],
+  cleanup: ["cleanup"],
+};
+
+const PROBE_HINTS: Record<TestDesignBehaviorKind, string> = {
+  create:
+    "用唯一前缀（如 RT-${TIMESTAMP}-）创建一条记录并保存，记录精确 toast、跳转、编号与回显字段。",
+  read: "打开列表/详情，记录表头、数据行/计数、空态与关键字段格式。",
+  search_filter: "输入关键字执行 Filter/Search，记录结果计数与无结果空态，并清理自建记录。",
+  update: "编辑自建记录的字段并保存，验证精确 toast 与重新加载后的回显。",
+  delete: "对自建记录执行 Delete/Archive/Remove，记录提示文案、状态/视图变化。",
+  state_transition:
+    "对自建记录执行页面上的状态动作（如 Mark Sent/Approve/Convert/Archive→Restore），记录精确前后状态与 toast。",
+  calculation:
+    "用具体数值验证计算（数量×单价、多行项目、固定与百分比折扣、税、合计/余额），并验证保存/刷新后稳定。",
+  validation:
+    "提交空或非法输入（不留下垃圾记录），记录精确校验文案与阻止保存行为。",
+  negative: "验证非法/越权/重复等负向场景的精确阻止结果与提示。",
+  persistence: "保存记录后刷新页面或重新进入详情，验证值/状态持久保留。",
+  cross_entity:
+    "验证跨实体联动：父详情/关联列表/余额/状态/汇总与操作结果一致。",
+  picker_prefill:
+    "在行项目或关联选择器中点选本次自建的前置实体（不要只打字新建），验证自动带出名称/单价/描述/数量与合计重算。",
+  conversion:
+    "对自建记录执行 Convert/Clone/Duplicate 等动作，验证目标实体生成、预填字段、状态变化与清理链。",
+  reversal:
+    "删除/撤销改变父实体余额或状态的子记录（如付款/退款/扣减），验证父实体余额/状态恢复。",
+  unsaved_guard:
+    "在创建/编辑表单填入未保存值后尝试离开页面，记录是否出现未保存离开提醒（确认后安全离开）。",
+  report: "用本次自建记录核对报表/Dashboard/汇总页显示的精确数值或行项。",
+  auth_session:
+    "验证入口跳转/自动登录、登录、退出、未登录访问受保护页等会话行为（凭据只走安全卡片）。",
+  cleanup:
+    "彻底清理本次自建数据（依赖反序；软删需 Purge），并复查 Active 与 Deleted/Archived 视图均无残留。",
+};
+
+function inferKindsFromActions(actions: string[] | undefined): TestDesignBehaviorKind[] {
+  const result = new Set<TestDesignBehaviorKind>();
+  for (const raw of actions ?? []) {
+    const action = raw.trim().toLowerCase();
+    if (!action) continue;
+    if (/\b(edit|update)\b|编辑|修改/.test(action)) result.add("update");
+    if (/\b(delete|purge|archive|remove|destroy|trash|void)\b|删除|归档|作废/.test(action)) {
+      result.add("delete");
+    }
+    if (/\b(convert|clone|duplicate|merge|copy)\b|转换|克隆|复制|合并/.test(action)) {
+      result.add("conversion");
+    }
+    if (
+      /\b(approve|mark|sent|send|paid|pay|cancel|refund|restore|publish|schedule|activate|deactivate)\b|审批|标记|发送|撤回|退款|恢复|发布|停用|启用/.test(
+        action,
+      )
+    ) {
+      result.add("state_transition");
+    }
+  }
+  return [...result];
+}
+
+function requiredKindsForEntity(entity: TestDesignEntity): TestDesignBehaviorKind[] {
+  if (entity.priority === "secondary") {
+    if (entity.skipReason?.trim()) return [];
+    const kinds = new Set<TestDesignBehaviorKind>();
+    if (entity.hasList || entity.listRoute) kinds.add("read");
+    if (kinds.size === 0) kinds.add("read");
+    return [...kinds];
+  }
+  const kinds = new Set<TestDesignBehaviorKind>();
+  if (entity.hasCreate !== false && (entity.hasCreate || entity.createRoute)) {
+    kinds.add("create");
+  }
+  if (entity.hasList !== false && (entity.hasList || entity.listRoute)) {
+    kinds.add("read");
+  }
+  for (const capability of entity.capabilities ?? []) {
+    const kind = CAPABILITY_TO_KIND[capability];
+    if (kind) kinds.add(kind);
+  }
+  for (const kind of inferKindsFromActions(entity.actions)) kinds.add(kind);
+  // An entity with a create flow almost always exposes validation semantics;
+  // probe it once (or record why it is not applicable/blocked).
+  if (kinds.has("create")) kinds.add("validation");
+  return [...kinds];
+}
+
+function behaviorMatchesEntity(behavior: TestDesignBehavior, entity: TestDesignEntity): boolean {
+  const entityName = entity.name.trim().toLowerCase();
+  const area = behavior.entity.trim().toLowerCase();
+  if (area === entityName) return true;
+  if (entityName && (area.includes(entityName) || entityName.includes(area))) return true;
+  return false;
+}
+
+function requirementFor(
+  entity: TestDesignEntity,
+  kind: TestDesignBehaviorKind,
+  behaviors: TestDesignBehavior[],
+): TestDesignRequirementStatus {
+  const accepted = ACCEPTED_KINDS[kind];
+  const matching = behaviors.filter(
+    (behavior) =>
+      behaviorMatchesEntity(behavior, entity) &&
+      accepted.includes(behavior.kind),
+  );
+  const verified = matching.filter((b) => b.status === "verified");
+  if (verified.length > 0) {
+    return { entity: entity.name, kind, status: "covered", behaviors: verified.map((b) => b.id) };
+  }
+  const blocked = matching.filter((b) => b.status === "blocked");
+  if (blocked.length > 0) {
+    return {
+      entity: entity.name,
+      kind,
+      status: "blocked",
+      behaviors: blocked.map((b) => b.id),
+      reason: blocked[blocked.length - 1]?.claim,
+    };
+  }
+  const partial = matching.filter((b) => b.status === "partial");
+  if (partial.length > 0) {
+    return {
+      entity: entity.name,
+      kind,
+      status: "partial",
+      behaviors: partial.map((b) => b.id),
+      reason: partial[partial.length - 1]?.claim,
+    };
+  }
+  return { entity: entity.name, kind, status: "missing", behaviors: [] };
+}
+
+export function computeTestDesignStatus(
+  state: TestDesignState,
+  owned: { markers: string[]; urls: string[] },
+): TestDesignStatus {
+  const requirements: TestDesignRequirementStatus[] = [];
+  for (const entity of state.entities) {
+    for (const kind of requiredKindsForEntity(entity)) {
+      requirements.push(requirementFor(entity, kind, state.behaviors));
+    }
+  }
+  const gaps: TestDesignGap[] = requirements
+    .filter((requirement) => requirement.status === "missing" || requirement.status === "partial")
+    .map((requirement) => ({
+      entity: requirement.entity,
+      kind: requirement.kind,
+      reason:
+        requirement.status === "partial"
+          ? `仅 partial：${requirement.reason ?? "证据不完整"}`
+          : "缺少已验证的行为证据",
+      suggestedProbe: PROBE_HINTS[requirement.kind],
+    }));
+
+  const recordMarkers = state.cleanup.records.map((record) => record.marker);
+  const ownedMarkers = owned.markers.map((marker) => marker.toLowerCase());
+  const effectiveMarkers = [
+    ...new Set([...recordMarkers, ...ownedMarkers].map((marker) => marker.trim()).filter(Boolean)),
+  ];
+  const hasWriteProof = state.behaviors.some(
+    (behavior) =>
+      behavior.status === "verified" &&
+      ["create", "update", "delete", "state_transition", "conversion", "reversal"].includes(
+        behavior.kind,
+      ),
+  );
+  const verifiedMarkers = new Set(state.cleanup.verifiedMarkers ?? []);
+  const pendingMarkers = effectiveMarkers.filter(
+    (marker) => state.cleanup.status !== "verified" || !verifiedMarkers.has(marker),
+  );
+  let cleanupStatus: TestDesignStatus["cleanup"]["status"];
+  if (state.cleanup.status === "blocked") {
+    cleanupStatus = "blocked";
+  } else if (
+    state.cleanup.status === "verified" &&
+    pendingMarkers.length === 0 &&
+    (state.cleanup.checks.length > 0 || effectiveMarkers.length === 0)
+  ) {
+    cleanupStatus = "verified";
+  } else if (
+    effectiveMarkers.length === 0 &&
+    recordMarkers.length === 0 &&
+    !hasWriteProof
+  ) {
+    cleanupStatus = "not_required";
+  } else {
+    cleanupStatus = "pending";
+  }
+  const stale = state.cleanup.status === "verified" && pendingMarkers.length > 0;
+
+  const behaviorIds = new Set(state.behaviors.map((behavior) => behavior.id));
+  const referenced = new Set<string>();
+  const invalidBehaviorRefs: Array<{ caseKey: string; behaviorRef: string }> = [];
+  for (const item of state.cases) {
+    for (const ref of item.behaviorRefs ?? []) {
+      if (!behaviorIds.has(ref)) {
+        invalidBehaviorRefs.push({ caseKey: item.caseKey, behaviorRef: ref });
+      } else {
+        referenced.add(ref);
+      }
+    }
+  }
+  const verifiedBehaviors = state.behaviors
+    .filter((behavior) => behavior.status === "verified")
+    .map((behavior) => behavior.id);
+  const coveredBehaviors = verifiedBehaviors.filter((id) => referenced.has(id));
+  const uncoveredBehaviors = verifiedBehaviors.filter((id) => !referenced.has(id));
+
+  const milestones: TestDesignMilestone[] = [
+    {
+      id: "intake",
+      status:
+        state.goal.request.trim() || state.pages.length > 0 || state.entities.length > 0
+          ? "passed"
+          : "pending",
+      reason: "理解用户目标、项目环境与阻塞假设",
+    },
+    {
+      id: "inventory",
+      status: state.entities.length > 0 ? "passed" : "pending",
+      reason:
+        state.entities.length > 0
+          ? `已记录 ${state.entities.length} 个实体/模块`
+          : "尚未记录主要页面与实体清单",
+    },
+    {
+      id: "probing",
+      status: gaps.length === 0 && state.behaviors.length > 0 ? "passed" : "pending",
+      reason:
+        gaps.length > 0
+          ? `还有 ${gaps.length} 个必需行为缺口`
+          : state.behaviors.length > 0
+            ? `已记录 ${state.behaviors.length} 条行为证据`
+            : "尚未记录任何行为证据",
+    },
+    {
+      id: "cleanup",
+      status:
+        cleanupStatus === "verified" || cleanupStatus === "not_required"
+          ? "passed"
+          : cleanupStatus === "blocked"
+            ? "blocked"
+            : "pending",
+      reason:
+        cleanupStatus === "verified"
+          ? "自建探索数据已清理并验证消失"
+          : cleanupStatus === "not_required"
+            ? "无需清理（未创建数据）"
+            : cleanupStatus === "blocked"
+              ? state.cleanup.notes || "清理被阻塞"
+              : `仍有 ${pendingMarkers.length || effectiveMarkers.length} 个自建记录待验证清理`,
+    },
+    {
+      id: "drafting",
+      status: state.cases.length > 0 ? "passed" : "pending",
+      reason:
+        state.cases.length > 0
+          ? `已提交 ${state.cases.length} 条用例`
+          : "尚未提交待审用例提案",
+    },
+    {
+      id: "review",
+      status:
+        state.cases.length > 0 &&
+        uncoveredBehaviors.length === 0 &&
+        invalidBehaviorRefs.length === 0
+          ? "passed"
+          : "pending",
+      reason:
+        state.cases.length === 0
+          ? "等待用例提案"
+          : uncoveredBehaviors.length > 0
+            ? `${uncoveredBehaviors.length} 条 verified 行为尚未被用例引用`
+            : invalidBehaviorRefs.length > 0
+              ? `${invalidBehaviorRefs.length} 个 behaviorRefs 不存在`
+              : "覆盖追踪完整，可做最终审阅",
+    },
+  ];
+
+  const nextActions: string[] = [];
+  if (state.goal.request.trim() === "") {
+    nextActions.push("在 record_inventory 中填写 goal.request/baseUrl，记录本次探索目标与范围。");
+  }
+  if (state.entities.length === 0) {
+    nextActions.push(
+      "先用 browser 打开入口与主要导航，读取页面/表单/Actions，再调用 record_inventory 记录 pages、core/secondary 实体、actions 与 capabilities。",
+    );
+  }
+  if (gaps.length > 0) {
+    for (const gap of gaps.slice(0, 8)) {
+      nextActions.push(
+        `探测 ${gap.entity} 的 ${gap.kind}：${gap.suggestedProbe} 完成后用 record_behaviors 记录（无法验证则记录 status=blocked 并说明原因）。`,
+      );
+    }
+    if (gaps.length > 8) nextActions.push(`另有 ${gaps.length - 8} 个行为缺口，见 gaps 数组。`);
+  }
+  if (cleanupStatus === "pending") {
+    const markers = (pendingMarkers.length ? pendingMarkers : effectiveMarkers).slice(0, 6);
+    nextActions.push(
+      `清理闸门未通过：清理所有本次自建数据（含软删后的 Purge 与 Deleted/Archived 视图复查）后调用 record_cleanup(action:"verify", checks:[...])；${markers.length ? `当前待验证标记/记录：${markers.join(", ")}。` : "如未创建数据，可记录 views 复查与 checks 声明。"}`,
+    );
+  } else if (cleanupStatus === "blocked") {
+    nextActions.push(
+      `清理当前标记为 blocked（${state.cleanup.notes ?? "未说明原因"}）；如找到 Purge/Lifecycle 入口请继续清理并改回 verified，否则在最终总结与用例清理说明中明确遗留。`,
+    );
+  }
+  if (state.cases.length === 0 && state.entities.length > 0) {
+    nextActions.push(
+      "证据与清理闸门通过后，读取 natural-language-test-cases skill，用 create_test_cases 提交带 behaviorRefs 的用例提案。",
+    );
+  }
+  if (state.cases.length > 0 && uncoveredBehaviors.length > 0) {
+    nextActions.push(
+      `用 update_test_cases/create_test_cases 为未覆盖的 verified 行为补充或更新用例：${uncoveredBehaviors.slice(0, 10).join(", ")}${uncoveredBehaviors.length > 10 ? " …" : ""}。`,
+    );
+  }
+  if (state.cases.length > 0 && invalidBehaviorRefs.length > 0) {
+    nextActions.push(
+      `修正无效的 behaviorRefs：${invalidBehaviorRefs
+        .slice(0, 6)
+        .map((item) => `${item.caseKey}->${item.behaviorRef}`)
+        .join(", ")}。`,
+    );
+  }
+  if (milestones.every((milestone) => milestone.status === "passed")) {
+    nextActions.push("所有里程碑已完成：读取 coverage-audit skill 做最终自查并用 render_a2ui 呈现审阅摘要。");
+  }
+
+  return {
+    state,
+    milestones,
+    requirements,
+    gaps,
+    cleanup: {
+      status: cleanupStatus,
+      ownedMarkers,
+      ownedUrls: owned.urls,
+      pendingMarkers,
+      stale,
+      views: state.cleanup.views ?? [],
+      ...(state.cleanup.notes ? { notes: state.cleanup.notes } : {}),
+    },
+    caseCoverage: {
+      total: state.cases.length,
+      verifiedBehaviors: verifiedBehaviors.length,
+      coveredBehaviors,
+      uncoveredBehaviors,
+      invalidBehaviorRefs,
+    },
+    nextActions,
+  };
+}
+
+export function compactTestDesignStatus(status: TestDesignStatus) {
+  return {
+    milestones: status.milestones,
+    entities: status.state.entities.map((entity) => ({
+      name: entity.name,
+      priority: entity.priority,
+      hasCreate: entity.hasCreate ?? Boolean(entity.createRoute),
+      hasList: entity.hasList ?? Boolean(entity.listRoute),
+      capabilities: entity.capabilities ?? [],
+      actions: entity.actions ?? [],
+      ...(entity.skipReason ? { skipReason: entity.skipReason } : {}),
+    })),
+    counts: {
+      pages: status.state.pages.length,
+      entities: status.state.entities.length,
+      behaviors: status.state.behaviors.length,
+      verifiedBehaviors: status.state.behaviors.filter((b) => b.status === "verified").length,
+      gaps: status.gaps.length,
+      cases: status.caseCoverage.total,
+    },
+    behaviors: status.state.behaviors.map((behavior) => ({
+      id: behavior.id,
+      entity: behavior.entity,
+      kind: behavior.kind,
+      status: behavior.status,
+      claim: behavior.claim.slice(0, 180),
+    })),
+    requirements: status.requirements,
+    gaps: status.gaps,
+    cleanup: status.cleanup,
+    caseCoverage: status.caseCoverage,
+    nextActions: status.nextActions,
+    path: ".reintest/test-design-state.json",
+  };
+}
+
+export function validateBehaviorKind(value: unknown): value is TestDesignBehaviorKind {
+  return (
+    typeof value === "string" &&
+    (TEST_DESIGN_BEHAVIOR_KINDS as readonly string[]).includes(value)
+  );
+}

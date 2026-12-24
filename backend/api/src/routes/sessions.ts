@@ -119,7 +119,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           and(
             eq(agents.workspaceId, workspaceId),
             eq(agents.isOrchestrator, true),
-            eq(agents.system, "authoring"),
+            eq(agents.system, "generation"),
           ),
         )
         .limit(1);
@@ -279,7 +279,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       await sendAgentControl({ sessionId, action: "cleanup" }).catch(() => undefined);
     }
 
-    const piSessionFile = session.piSessionFile;
+    const runtimeSessionFile = session.runtimeSessionFile;
     // Delete DB rows first. session_events and pending_actions cascade.
     await db.delete(agentSessions).where(eq(agentSessions.id, sessionId));
 
@@ -287,8 +287,8 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     // inside the agent data directory are touched.
     const backendRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
     const sessionRoot = resolve(backendRoot, "agent", "data", "sessions") + sep;
-    if (piSessionFile && resolve(piSessionFile).startsWith(sessionRoot)) {
-      await rm(resolve(piSessionFile), { force: true }).catch(() => undefined);
+    if (runtimeSessionFile && resolve(runtimeSessionFile).startsWith(sessionRoot)) {
+      await rm(resolve(runtimeSessionFile), { force: true }).catch(() => undefined);
     }
     await rm(resolve(backendRoot, "agent", "data", "exploration", sessionId), {
       recursive: true,
@@ -573,7 +573,10 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       } catch {
         return reply.code(404).send({ error: "not_found" });
       }
-      reply.header("cache-control", "private, max-age=300");
+      reply.header(
+        "cache-control",
+        fileName.startsWith("live") ? "no-store" : "private, max-age=300",
+      );
       return reply
         .type(fileName.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg")
         .send(createReadStream(filePath));

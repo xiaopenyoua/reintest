@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "./tool-types.js";
 import { and, desc, eq, inArray, lt, ne } from "drizzle-orm";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
@@ -38,6 +38,12 @@ import {
   type OverlapCase,
   type OverlapWarning,
 } from "./agents/test-case-overlap.js";
+import { buildQuestionA2UI } from "./a2ui.js";
+import {
+  recordSubmittedCases,
+  validateCaseContract,
+  writeTestCaseArtifacts,
+} from "./test-design/tools.js";
 
 const echoParams = Type.Object({
   text: Type.String(),
@@ -598,13 +604,33 @@ export function createAskUserQuestionTool(
           ...(allowFreeText === undefined ? {} : { allowFreeText }),
         };
       });
+      const surfaceId = `ask_${String(toolCallId).replace(/[^A-Za-z0-9_]/g, "_").slice(0, 48)}`;
+      const a2ui = buildQuestionA2UI(
+        surfaceId,
+        questions as Array<{
+          id: string;
+          header?: string;
+          question?: string;
+          options?: Array<{ label: string; description?: string; recommended?: boolean }>;
+          multiSelect?: boolean;
+          sensitive?: boolean;
+          allowFreeText?: boolean;
+        }>,
+      );
       const result = await insertPendingAction({
         sessionId,
         toolCallId,
         toolName: "AskUserQuestion",
         kind: "question",
         args: { questions },
-        display: { questions },
+        display: {
+          questions,
+          a2ui: {
+            surfaceId: a2ui.surfaceId,
+            catalogId: a2ui.catalogId,
+            messages: a2ui.messages,
+          },
+        },
       });
       if (result.blockedBy) return blockedResult(result.blockedBy);
       return {
@@ -1493,10 +1519,12 @@ const caseStepSchema = Type.Object({
 
 const createCaseSchema = Type.Object({
   key: Type.Optional(Type.String({ minLength: 1 })),
+  caseKey: Type.Optional(Type.String({ minLength: 1 })),
   category: Type.Optional(Type.String({ minLength: 1 })),
   title: Type.String({ minLength: 1 }),
   priority: Type.Optional(Type.String()),
   description: Type.Optional(Type.String()),
+  behaviorRefs: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
   dependsOn: Type.Optional(Type.Array(Type.String())),
   mutates: Type.Optional(Type.Array(Type.String())),
   isolationScope: Type.Optional(Type.String()),
@@ -1513,6 +1541,7 @@ const updateCaseSchema = Type.Object({
   title: Type.Optional(Type.String({ minLength: 1 })),
   priority: Type.Optional(Type.String()),
   description: Type.Optional(Type.String()),
+  behaviorRefs: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
   dependsOn: Type.Optional(Type.Array(Type.String())),
   mutates: Type.Optional(Type.Array(Type.String())),
   isolationScope: Type.Optional(Type.String()),
@@ -1534,6 +1563,7 @@ interface CreateCaseInput {
   title: string;
   priority?: string;
   description?: string;
+  behaviorRefs?: string[];
   dependsOn?: string[];
   mutates?: string[];
   isolationScope?: string;
@@ -1546,6 +1576,7 @@ interface UpdateCaseInput {
   title?: string;
   priority?: string;
   description?: string;
+  behaviorRefs?: string[];
   dependsOn?: string[];
   mutates?: string[];
   isolationScope?: string;
@@ -1560,6 +1591,7 @@ interface ProposedCaseItem {
   priority: string;
   steps: Array<{ type: string; description: string }>;
   semanticHash: string;
+  behaviorRefs: string[];
   dependsOn: string[];
   mutates: string[];
   isolationScope: string | null;
@@ -1767,6 +1799,7 @@ async function submitCaseProposal(input: {
             description,
             steps,
           }),
+          behaviorRefs: item.behaviorRefs ?? [],
           dependsOn: item.dependsOn ?? [],
           mutates: item.mutates ?? [],
           isolationScope: item.isolationScope ?? null,
@@ -1854,6 +1887,11 @@ async function submitCaseProposal(input: {
           typeof oldSettings.orderIndex === "number"
             ? oldSettings.orderIndex
             : 0;
+        const behaviorRefs =
+          item.behaviorRefs ??
+          (Array.isArray(oldSettings.behaviorRefs)
+            ? oldSettings.behaviorRefs.map(String)
+            : []);
         const semanticHash = caseSemanticHash({
           title,
           description,
@@ -1868,6 +1906,7 @@ async function submitCaseProposal(input: {
           priority,
           steps,
           semanticHash,
+          behaviorRefs,
           dependsOn,
           mutates,
           isolationScope,
@@ -2046,6 +2085,12 @@ async function submitCaseProposal(input: {
         priority: row.priority ?? "Medium",
         steps: activeStepsByCase.get(row.id) ?? [],
         semanticHash: row.semanticHash,
+        behaviorRefs: Array.isArray(
+          ((row.runSettings ?? {}) as Record<string, unknown>).behaviorRefs,
+        )
+          ? (((row.runSettings ?? {}) as Record<string, unknown>)
+              .behaviorRefs as unknown[]).map(String)
+          : [],
         generatedCode: row.generatedCode,
         codeGeneratedAt: row.codeGeneratedAt,
         runSettings: row.runSettings,
@@ -2199,6 +2244,7 @@ async function submitCaseProposal(input: {
           generatedCode: reused?.generatedCode ?? null,
           codeGeneratedAt: reused?.codeGeneratedAt ?? null,
           runSettings: {
+            behaviorRefs: item.behaviorRefs,
             dependsOn: item.dependsOn,
             mutates: item.mutates,
             isolationScope: item.isolationScope,
@@ -2255,7 +2301,28 @@ async function submitCaseProposal(input: {
         ...preservedCases.map((item) => item.caseKey),
       ],
       changedCaseKeys: changedItems.map((item) => item.caseKey),
+      changedCases: changedItems.map((item) => ({
+        caseKey: item.caseKey,
+        title: item.title,
+        category: item.categorySlug,
+        priority: item.priority,
+        description: item.description,
+        behaviorRefs: item.behaviorRefs,
+        mutates: item.mutates,
+        steps: item.steps,
+      })),
     };
+  });
+
+  await recordSubmittedCases(input.sessionId, result.changedCases).catch((error) => {
+    console.error("[test-design] failed to record case trace", error);
+  });
+  const caseFiles = await writeTestCaseArtifacts(
+    input.sessionId,
+    result.changedCases,
+  ).catch((error) => {
+    console.error("[test-design] failed to write case artifacts", error);
+    return [] as string[];
   });
 
   await appendAgentEvent(input.sessionId, "panel_state", {
@@ -2315,7 +2382,7 @@ async function submitCaseProposal(input: {
     content: [
       {
         type: "text" as const,
-        text: `已提出${verb} ${result.changedCount} 条用例（${result.changedCaseKeys.join(", ")}），保留现有 ${result.preservedCount} 条，共 ${total} 条。修改/新增用例需用户确认：请在右侧“计划”面板审阅并应用；尚未生效或运行。${warningNote}`,
+        text: `已提出${verb} ${result.changedCount} 条用例（${result.changedCaseKeys.join(", ")}），保留现有 ${result.preservedCount} 条，共 ${total} 条。修改/新增用例需用户确认：请在右侧“计划”面板审阅并应用；尚未生效或运行。${caseFiles.length ? `用例文件已写入：${caseFiles.slice(0, 6).join(", ")}${caseFiles.length > 6 ? " …" : ""}。` : ""}${warningNote}`,
       },
     ],
     details: {
@@ -2326,6 +2393,7 @@ async function submitCaseProposal(input: {
       changes: result.changedCount,
       preserved: result.preservedCount,
       changedCaseKeys: result.changedCaseKeys,
+      ...(caseFiles.length ? { caseFiles } : {}),
       ...(overlapWarnings.length
         ? { overlapWarnings }
         : {}),
@@ -2334,6 +2402,115 @@ async function submitCaseProposal(input: {
         : {}),
     },
   };
+}
+
+
+const PASS_CRITERION_PATTERN = /^\s*(?:\*\*)?\s*通过标准[（(]What counts as a pass[）)]\s*[:：]/;
+
+function normalizeBehaviorRefs(raw: Record<string, unknown>, index: number): string[] | undefined {
+  const value = raw.behaviorRefs ?? raw.behaviors;
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) {
+    throw new Error(`cases[${index}].behaviorRefs must be an array of behavior ids such as ["B1","B2"]`);
+  }
+  return [
+    ...new Set(
+      value
+        .map((item) => String(item ?? "").trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+function normalizeCreateCaseInputs(rawCases: unknown, agentKey = ""): CreateCaseInput[] {
+  if (!Array.isArray(rawCases) || rawCases.length === 0) {
+    throw new Error("cases must be a non-empty array");
+  }
+  const strict = agentKey === "orchestrator" || agentKey === "planner";
+  return rawCases.map((rawItem, index) => {
+    const raw = (rawItem ?? {}) as Record<string, unknown>;
+    const keyRaw = raw.key ?? raw.caseKey;
+    const key = typeof keyRaw === "string" && keyRaw.trim() ? keyRaw.trim() : undefined;
+    const title = typeof raw.title === "string" ? raw.title.trim() : "";
+    if (!title) {
+      throw new Error(
+        `cases[${index}].title is required (a concise sentence stating the behavior and expected result${key ? `; case key=${key}` : ""}). Do not omit title; retry with title on every case.`,
+      );
+    }
+    const description = typeof raw.description === "string" ? raw.description.trim() : "";
+    if (strict && !PASS_CRITERION_PATTERN.test(description)) {
+      throw new Error(
+        `cases[${index}].description is required and must start with 通过标准（What counts as a pass）： followed by 1–3 sentences stating the final observable pass condition${key ? ` (case key=${key})` : ""}. Do not omit the pass criterion.`,
+      );
+    }
+    if (!Array.isArray(raw.steps) || raw.steps.length === 0) {
+      throw new Error(`cases[${index}].steps must contain at least one action/assertion step`);
+    }
+    const steps = raw.steps.map((stepRaw, stepIndex) => {
+      const step = (stepRaw ?? {}) as Record<string, unknown>;
+      const type = String(step.type ?? "").trim();
+      if (type !== "action" && type !== "assertion") {
+        throw new Error(`cases[${index}].steps[${stepIndex}].type must be "action" or "assertion"`);
+      }
+      const description = String(step.description ?? step.text ?? "").trim();
+      if (!description) {
+        throw new Error(`cases[${index}].steps[${stepIndex}].description is required`);
+      }
+      return { type: type as "action" | "assertion", description };
+    });
+    if (strict) {
+      const hasAction = steps.some((step) => step.type === "action");
+      const hasAssertion = steps.some((step) => step.type === "assertion");
+      if (!hasAction || !hasAssertion) {
+        throw new Error(
+          `cases[${index}].steps must include both action steps and assertion steps${key ? ` (case key=${key})` : ""}; use type:"action" for operations and type:"assertion" for observable checks.`,
+        );
+      }
+    }
+    const behaviorRefs = normalizeBehaviorRefs(raw, index);
+    return {
+      ...(raw as unknown as CreateCaseInput),
+      ...(key ? { key } : {}),
+      ...(description ? { description } : {}),
+      ...(behaviorRefs !== undefined ? { behaviorRefs } : {}),
+      title,
+      steps,
+    };
+  });
+}
+
+function normalizeUpdateCaseInputs(rawCases: unknown): UpdateCaseInput[] {
+  if (!Array.isArray(rawCases) || rawCases.length === 0) {
+    throw new Error("cases must be a non-empty array");
+  }
+  return rawCases.map((rawItem, index) => {
+    const raw = (rawItem ?? {}) as Record<string, unknown>;
+    const keyRaw = raw.caseKey ?? raw.key;
+    const caseKey = typeof keyRaw === "string" ? keyRaw.trim() : "";
+    if (!caseKey) throw new Error(`cases[${index}].caseKey is required`);
+    const item: UpdateCaseInput = {
+      ...(raw as unknown as UpdateCaseInput),
+      caseKey,
+    };
+    if (typeof raw.title === "string") item.title = raw.title.trim();
+    if (typeof raw.description === "string") item.description = raw.description;
+    const behaviorRefs = normalizeBehaviorRefs(raw, index);
+    if (behaviorRefs !== undefined) item.behaviorRefs = behaviorRefs;
+    if (raw.steps !== undefined) {
+      if (!Array.isArray(raw.steps)) throw new Error(`cases[${index}].steps must be an array`);
+      item.steps = raw.steps.map((stepRaw, stepIndex) => {
+        const step = (stepRaw ?? {}) as Record<string, unknown>;
+        const type = String(step.type ?? "").trim();
+        if (type !== "action" && type !== "assertion") {
+          throw new Error(`cases[${index}].steps[${stepIndex}].type must be "action" or "assertion"`);
+        }
+        const description = String(step.description ?? step.text ?? "").trim();
+        if (!description) throw new Error(`cases[${index}].steps[${stepIndex}].description is required`);
+        return { type: type as "action" | "assertion", description };
+      });
+    }
+    return item;
+  });
 }
 
 export function createCreateTestCasesTool(
@@ -2355,12 +2532,20 @@ export function createCreateTestCasesTool(
       const projectId = session?.projectId;
       if (!projectId) return toolError("No project is attached to this session.");
       try {
+        const createCases = normalizeCreateCaseInputs(params.cases, agentKey);
+        const contractError = await validateCaseContract({
+          sessionId,
+          agentKey,
+          mode: "create",
+          cases: createCases,
+        });
+        if (contractError) return toolError(contractError);
         return await submitCaseProposal({
           sessionId,
           projectId,
           agentKey,
           mode: "create",
-          createCases: params.cases as CreateCaseInput[],
+          createCases,
         });
       } catch (error) {
         return toolError(
@@ -2392,12 +2577,23 @@ export function createUpdateTestCasesTool(
       const projectId = session?.projectId;
       if (!projectId) return toolError("No project is attached to this session.");
       try {
+        const updateCases = normalizeUpdateCaseInputs(params.cases);
+        const contractError = await validateCaseContract({
+          sessionId,
+          agentKey,
+          mode: "update",
+          cases: updateCases.map((item) => ({
+            ...item,
+            behaviorRefs: item.behaviorRefs,
+          })),
+        });
+        if (contractError) return toolError(contractError);
         return await submitCaseProposal({
           sessionId,
           projectId,
           agentKey,
           mode: "update",
-          updateCases: params.cases as UpdateCaseInput[],
+          updateCases,
         });
       } catch (error) {
         return toolError(

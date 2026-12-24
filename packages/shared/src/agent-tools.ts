@@ -140,6 +140,34 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
+    name: "record_inventory",
+    label: "记录应用清单",
+    description:
+      "测试设计清单里程碑：记录目标、认证、约定、页面与实体（core/secondary、路由、创建/列表入口、观察到的 Actions 与 capabilities），返回行为缺口与下一步。",
+    category: "platform",
+  },
+  {
+    name: "record_behaviors",
+    label: "记录行为证据",
+    description:
+      "测试设计探测里程碑：增量记录已执行/受阻的行为证据（entity/kind/status/claim/evidence），返回编号、剩余缺口、清理状态与下一步。",
+    category: "platform",
+  },
+  {
+    name: "record_cleanup",
+    label: "记录清理验证",
+    description:
+      "测试设计清理闸门：登记自建记录、逐视图检查后 verify（含 Active/Deleted/Archived 与 Purge），或如实标记 blocked。",
+    category: "platform",
+  },
+  {
+    name: "get_test_design_status",
+    label: "读取测试设计进度",
+    description:
+      "测试设计状态源：返回里程碑、应用清单、行为证据、覆盖缺口、清理闸门、用例追踪与 nextActions。",
+    category: "platform",
+  },
+  {
     name: "save_evidence_brief",
     label: "保存证据简报",
     description:
@@ -202,6 +230,19 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     category: "platform",
   },
   {
+    name: "write_exploration_notes",
+    label: "更新探索笔记",
+    description:
+      "写入/追加项目探索笔记 Markdown（应用结构、登录、约定、What counts as correct、已探索流程、未覆盖与待确认问题）；探索面板实时展示。",
+    category: "platform",
+  },
+  {
+    name: "read_exploration_notes",
+    label: "读取探索笔记",
+    description: "读取当前项目探索笔记 Markdown。",
+    category: "platform",
+  },
+  {
     name: "browser",
     label: "浏览器（CDP）",
     description:
@@ -245,6 +286,12 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     description: "在会话专属沙箱容器内执行 shell 命令，只能访问本会话的工作目录。",
     category: "code",
   },
+  {
+    name: "render_a2ui",
+    label: "渲染 A2UI 交互界面",
+    description: "用 Google A2UI v1.0 声明式协议向当前会话渲染/更新交互界面（卡片、选项、表单、进度），增强生成用例阶段与用户的沟通体验。",
+    category: "system",
+  },
 ];
 
 export const AGENT_TOOL_NAMES = AGENT_TOOL_CATALOG.map((tool) => tool.name);
@@ -287,9 +334,9 @@ const RUN_READ_TOOLS = [
 const MEMORY_READ_TOOLS = ["list_project_memory", "read_project_memory"];
 
 /**
- * Authoring control plane (conversational entry). It owns project, environment
+ * Test-generation control plane (conversational entry). It owns project, environment
  * and credential writes plus active project-memory curation, and reads all
- * platform evidence, but delegates case authoring and script authoring to
+ * platform evidence, but delegates case generation and script generation to
  * specialists. `echo` remains an opt-in debug tool for workspace custom agents.
  */
 export const DEFAULT_ORCHESTRATOR_TOOLS = [
@@ -306,6 +353,17 @@ export const DEFAULT_ORCHESTRATOR_TOOLS = [
   "write_project_memory",
   "delete_project_memory",
   "browser",
+  "write_exploration_notes",
+  "read_exploration_notes",
+  "record_inventory",
+  "record_behaviors",
+  "record_cleanup",
+  "get_test_design_status",
+  "get_coverage_snapshot",
+  "create_test_cases",
+  "update_test_cases",
+  "render_a2ui",
+  ...WORKSPACE_READ_TOOLS,
 ];
 
 /**
@@ -366,9 +424,11 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
     "create_test_cases",
     "update_test_cases",
     "get_evidence_brief",
+    "get_test_design_status",
     "get_coverage_snapshot",
     "declare_evidence_gap",
     "verify_page_facts",
+    "render_a2ui",
     ...WORKSPACE_READ_TOOLS,
   ],
   generator: [
