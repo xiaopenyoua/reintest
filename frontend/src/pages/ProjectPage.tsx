@@ -7287,6 +7287,11 @@ function AgentStepsCard({
       /^(gitea_|get_repo_summary|read_file|read|grep|find|ls)$/.test(step.name) &&
       step.status === "done",
   ).length;
+  const filesWritten = steps.filter(
+    (step) =>
+      /^(write|write_file|edit|write_exploration_notes)$/.test(step.name) &&
+      step.status === "done",
+  ).length;
   const planUpdates = steps.filter(
     (step) =>
       (step.name === "create_test_cases" || step.name === "update_test_cases") &&
@@ -7337,32 +7342,18 @@ function AgentStepsCard({
 
       {open && (
         <div className="agent-steps-body">
-          {steps.length > 0 && (
-            <details className="agent-group" open>
-              <summary>
-                <span className="agent-group-label">{steps.length} 个其他步骤</span>
-                <ChevronDown size={13} />
-              </summary>
-              <div className="agent-step-list">
-                {steps.map((step) => (
-                  <StepRow
-                    key={step.id}
-                    status={step.status}
-                    title={step.title}
-                    meta={step.args}
-                    detail={step.detail}
-                    note={step.status === "error" ? "未成功，Agent 继续执行" : undefined}
-                  />
-                ))}
-              </div>
-            </details>
-          )}
-
+          <div className="agent-steps-summary">
+            {browserSteps.length > 0 && <span>{browserSteps.length} 个浏览器步骤</span>}
+            {filesRead > 0 && <span>{filesRead} 个文件读取</span>}
+            {filesWritten > 0 && <span>{filesWritten} 个文件写入</span>}
+            {planUpdates > 0 && <span>{planUpdates} 次计划生成</span>}
+            {pagesRead > 0 && <span>{pagesRead} 个页面读取</span>}
+          </div>
           {browserSteps.length > 0 && (
             <details className="agent-group" open>
               <summary>
                 <span className="agent-group-label">
-                  浏览器 · {browserSteps.length} 个浏览器步骤
+                  使用浏览器 · {browserSteps.length} 个浏览器步骤
                 </span>
                 <ChevronDown size={13} />
               </summary>
@@ -7382,6 +7373,27 @@ function AgentStepsCard({
                     />
                   );
                 })}
+              </div>
+            </details>
+          )}
+
+          {steps.length > 0 && (
+            <details className="agent-group" open={browserSteps.length === 0}>
+              <summary>
+                <span className="agent-group-label">{steps.length} 个其他步骤</span>
+                <ChevronDown size={13} />
+              </summary>
+              <div className="agent-step-list">
+                {steps.map((step) => (
+                  <StepRow
+                    key={step.id}
+                    status={step.status}
+                    title={step.title}
+                    meta={step.args}
+                    detail={step.detail}
+                    note={step.status === "error" ? "未成功，Agent 继续执行" : undefined}
+                  />
+                ))}
               </div>
             </details>
           )}

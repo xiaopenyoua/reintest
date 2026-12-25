@@ -1182,6 +1182,11 @@ body.resizing-columns, body.resizing-columns * {
 .agent-steps-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-right: 4px; }
 .agent-steps-tools .text-button { font-size: 12px; color: var(--text-soft); }
 .agent-steps-body { margin: 4px 0 8px 4px; min-width: 0; }
+.agent-steps-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  padding: 4px 2px 6px; color: var(--text-soft); font-size: 12px;
+}
+.agent-steps-summary span + span::before { content: "·"; margin-right: 12px; color: var(--text-faint); }
 .agent-group { margin-top: 2px; min-width: 0; }
 .agent-group > summary {
   display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none;
