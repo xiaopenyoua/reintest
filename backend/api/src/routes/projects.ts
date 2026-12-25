@@ -1655,6 +1655,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       version: selected.version,
       status: selected.status,
       strategy: selected.strategy,
+      hasAppliedBaseline: Boolean(active),
       diff,
       cases: resultCases,
     };

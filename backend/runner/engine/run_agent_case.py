@@ -3103,6 +3103,19 @@ async def main() -> None:
             except Exception:
                 path_hint = ""
 
+            # 会话失效自动恢复：若页面被重定向到登录/认证页且当前步骤与登录/退出无关，
+            # 自动重新打开入口地址以恢复已有登录态，避免模型在登录页猜测或反复跳转。
+            try:
+                _goal_now = substitute_text(job.get("caseGoal") or "", job)
+                if entry_url and not re.search(r"\b(login|sign in|signin|log in|logout|log out)\b|登录|退出", (description + " " + _goal_now), re.I):
+                    _path_now = str(path_hint or "").lower()
+                    if re.search(r"/(login|signin|sign-in|auth)(/|$)", _path_now):
+                        collector.cdp("Page.navigate", url=entry_url)
+                        await asyncio.to_thread(collector._wait_ready_sync, 12.0)
+                        path_hint = urlparse(collector.current_url or entry_url or "").path or "/"
+            except Exception:
+                pass
+
             if planned_type == "assertion":
                 names = quoted_values(description) or quoted_values(goal)
                 target_name = ("“%s”" % names[0]) if names else "目标记录"
@@ -3152,15 +3165,15 @@ async def main() -> None:
                 if step_index > 0:
                     previous_context = "上一步骤：%s\n" % substitute_text(steps[step_index - 1].get("description") or "", job)
                 task = (
-                    "用例目标：%s\n当前页面路径：%s\n%s运行期捕获的通知/提示（可能已从页面消失）：\n%s\n"
+                    "用例目标：%s\n当前页面路径：%s\n入口地址（会话失效时可用 reopen_entry() 重新打开恢复）：%s\n%s运行期捕获的通知/提示（可能已从页面消失）：\n%s\n"
                     "请核验以下断言是否成立：%s%s\n"
                     "如果页面弹出未保存更改警告框（Please save or cancel your changes / Discard Changes / Continue Editing 等），按当前用例步骤意图处理（需要放弃时点击 Discard Changes/放弃更改；需要继续编辑时点击 Continue Editing/继续编辑），确认对话框已关闭后再核验。"
                     "核验删除/清理结果时，如果运行期已捕获删除成功提示但当前列表仍显示目标行，请先刷新页面（reload）并重新应用 Filter 后再判定。"
                     "完成后必须调用 finish(result='中文依据', success=true 或 false)。"
-                    % (goal, path_hint, previous_context, alerts_text, description, prep_hint)
+                    % (goal, path_hint, entry_url or "", previous_context, alerts_text, description, prep_hint)
                 )
                 step_extend = ASSERT_EXTEND
-                max_steps = 8
+                max_steps = 12
                 timeout_sec = min(150.0, max(5.0, deadline - time.time()))
             else:
                 prefix = ""
@@ -3175,8 +3188,12 @@ async def main() -> None:
                     cleanup_hint += "\n列表准备：如果当前页面是主列表页且存在状态/视图等筛选条件，先检查并重置为步骤要求的范围，再输入 Filter/Search 或操作目标行。"
                 if re.search(r"(lifecycle|生命周期|filter|筛选)", description, re.I) and re.search(r"(archiv|归档|deleted|已删除|active|活跃|status|状态)", description, re.I):
                     cleanup_hint += "\n列表筛选规则：如果当前位于记录详情页，先点击侧边栏进入对应主列表页，再操作页面筛选/Filter；打开筛选后点击 Reset 清空（或按步骤只选中目标状态并取消其他状态），点击 Apply，确认页面筛选文本与列表结果已更新后再 finish；不要停留在记录详情页或未 Apply 的筛选面板。\n"
+                if re.search(r"free text|自由文本|do not create a new product|不创建.{0,4}(新产品|产品)", description, re.I):
+                    cleanup_hint += "\n自由文本行项目：在行项目名称/项目列输入文本并确认自由值后，如果同一行存在描述/说明文本域或 Description 列且为空，请把相同文本也填入该描述列（保留行项目名称）；不要创建新产品，也不要填到 Tags/备注/其他字段。\n"
+                if re.search(r"\b(delete|remove|purge|cleanup)\b|删除|清理", description, re.I) and re.search(r"(\bthen\b|, then|之后|然后|并且|并删除|and delete)", description, re.I):
+                    cleanup_hint = "\n注意：本步骤包含多个清理/删除动作——完成第一个对象的删除后必须继续完成后续对象的删除（例如从侧边栏进入第二个对象所在列表页并执行 Delete），全部目标完成后才能调用 finish，不要在完成第一个删除后就结束本步骤。\n" + cleanup_hint
                 task = (
-                    "当前步骤（唯一任务，必须全部完成）：%s\n当前页面地址：%s\n当前页面路径：%s\n"
+                    "当前步骤（唯一任务，必须全部完成）：%s\n当前页面地址：%s\n当前页面路径：%s\n入口地址（会话失效时可用 reopen_entry() 重新打开恢复）：%s\n"
                     "%s用例目标（仅作背景，不要执行目标里的其他步骤）：%s\n"
                     "规则：只要当前页面 URL 包含 /guided 或出现分步向导（只显示少量步骤与 Continue/Next 按钮），或存在 Advanced Settings / 高级设置 / 显示全部字段 开关，必须在执行任何选择/填写/Add Item 操作之前先调用 enable_advanced_settings()（或点击该开关控件本身，不要只点文字标签）切换到完整表单，确认出现完整字段/行项目表格后再操作（除非当前步骤明确要求留在向导内操作）；切换会重置已填字段，禁止先填写再切换。"
                     "如果本步骤描述指向某个具体发票/条目/行/记录的字段（例如 for this invoice/item/row/record），必须定位并填写表格行内对应列的输入框（优先 fill_field('列头',值,index=行号)），不要填写表格外的全局/汇总区同名字段；如果保存后提示金额不平衡、行未更新或找不到目标，先清空误填的表格外字段，确认目标行已选中，再只填写行内列。"
@@ -3185,7 +3202,7 @@ async def main() -> None:
                     "目标行未出现时先点击 Add/添加/新建 展开；行项目要选择已有记录时，应在目标列输入名称并从下拉建议中选择匹配项，不要点击无关的导航/标签（除非步骤明确要求打开对应页面）；完成前逐个核对本步骤明确给出的每个字段值都已写入（多行时每行都要填全）；修改已有数值的输入框先三击选中旧值再输入新值并核对页面金额变化，不能保留默认值；表格行内字段按列头定位，不要填写顶部同名/额外字段；如果当前步骤明确要求保存，完成所有下拉/开关/金额设置后使用 click_text('Save') 点击保存（不要猜测坐标或提前结束），点击 Save 后页面无变化不要连续重复点击，先补齐缺失字段/行项目再保存；若当前步骤未要求点击保存（仅是设置字段/行项目/折扣/开关，后续步骤单独 Save），完成本步骤字段设置并核对后立即 finish，不要提前点击 Save；需要打开 Save 旁菜单（Mark Sent/Enter Payment/Convert To/Delete 等）时优先调用 save_menu_action('菜单文本')，或先 open_save_menu() 再 click_text('菜单文本')，不要猜坐标点主 Save 按钮；列表过滤只操作 Filter/Search 输入框（先全选清空再输入，不要按空格），除非步骤明确要求否则不要改动 Status/状态/视图等筛选；报告/预览类步骤：确认步骤要求关闭的开关为 off（用 fill_field(开关标签,'off')，不要误点其他无关开关）；筛选/配置字段只选择一次并确认已显示目标值（标签式 combobox 选中后显示标签即已选好，不要再次点击控件或在已选值上重新输入导致丢选；若需重选先清空再输入完整名称并点击精确选项）；触发预览/生成按钮只点击一次并等待 5-30 秒让结果生成，不要连续重复点击；完成后立即 finish。\n"
                     "打开实体查看详情（如客户/发票/报价详情）时点击记录名称或 View 链接，不要点击 Edit/编辑链接（编辑页表单可能没有统计字段或关联列表）；需要修改时才进入 Edit。若弹出未保存更改/离开确认框（如 Please save or cancel your changes / Unsaved changes / Discard Changes / Continue Editing），按当前步骤要求点击 Discard Changes/放弃更改 或 Continue Editing/继续编辑，不要停在确认框；步骤明确要求放弃更改时点击 Discard Changes/放弃更改并等待离开。%s严格边界：只执行『当前这一步』，不要执行后续步骤；完成或无法完成时立刻调用 finish(result='中文说明', success=true/false)。"
                     "绝对不要自行执行用例中的后续步骤。\n"
-                    % (description, collector.current_url or entry_url or "", path_hint, prefix, goal, cleanup_hint)
+                    % (description, collector.current_url or entry_url or "", path_hint, entry_url or "", prefix, goal, cleanup_hint)
                 )
                 step_extend = ACTION_EXTEND
                 max_steps = max(6, min(max_steps_per_action, 28))
@@ -3413,7 +3430,7 @@ async def main() -> None:
                                 "[系统自动重试] 上一步骤尚未完成：%s%s\n"
                                 "当前页面地址：%s\n"
                                 "如果当前已经在目标表单/页面，不要重复导航或重新打开，只补齐缺失字段/选项/开关。"
-                                "填写字段用 fill_fields/fill_field，下拉用 choose_option，开关用 fill_field('标签','on/off')，点击按钮用 click_text；若缺少步骤要求的字段/列/控件，先检查页面上的显示选项或设置页的功能开关是否启用，保存后返回表单重试；若步骤指向具体行/记录，优先填写表格行内对应列而不是表格外字段；若步骤包含 Save/保存/提交，必须点击并确认保存成功；核对所有明确值后立即 finish。\n"
+                                "填写字段用 fill_fields/fill_field，下拉用 choose_option，开关用 fill_field('标签','on/off')，点击按钮用 click_text；若缺少步骤要求的字段/列/控件，先检查页面上的显示选项或设置页的功能开关是否启用，保存后返回表单重试；若步骤指向具体行/记录，优先填写表格行内对应列而不是表格外字段；如果本步骤还包含后续删除/清理目标或第二个操作，必须继续完成剩余目标后再 finish；若步骤包含 Save/保存/提交，必须点击并确认保存成功；核对所有明确值后立即 finish。\n"
                                 "当前步骤：%s"
                                 % (
                                     str(step_error or "步骤未完成")[:300],

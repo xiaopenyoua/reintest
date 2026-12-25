@@ -12,3 +12,5 @@ data/
 artifacts/
 sessions/
 coverage/
+.claude/
+**/__pycache__/**
