@@ -792,6 +792,7 @@ async function elementByRef(
 ): Promise<{
   ok: boolean;
   text?: string;
+  label?: string;
   tag?: string;
   isMenu?: boolean;
   rowHtml?: string;
@@ -800,6 +801,7 @@ async function elementByRef(
   return evaluate<{
     ok: boolean;
     text?: string;
+    label?: string;
     tag?: string;
     isMenu?: boolean;
     rowHtml?: string;
@@ -817,6 +819,7 @@ async function elementByRef(
         ok: true,
         tag: el.tagName.toLowerCase(),
         text: (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 120),
+        label: (el.innerText || el.value || el.getAttribute("aria-label") || el.getAttribute("placeholder") || (el.labels && el.labels[0] ? el.labels[0].innerText : "") || el.getAttribute("name") || el.id || el.getAttribute("title") || "").replace(/\\s+/g, " ").trim().slice(0, 80),
         fieldHint: [
           el.getAttribute("name"),
           el.id,
@@ -990,10 +993,10 @@ export async function clickBrowserRef(
     "({ url: location.href, title: document.title })",
   ).catch(() => null);
   const targetElement = await elementByRef(session, ref);
-  const label = targetElement.text || `元素 ${ref}`;
+  const label = targetElement.label || targetElement.text || `元素 ${ref}`;
   await emitStep(sessionId, {
     id: stepId,
-    title: `点击 @${ref} ${label}`,
+    title: `点击 ${label}`,
     status: "running",
     pageUrl: before?.url,
     index,
@@ -1112,7 +1115,7 @@ export async function clickBrowserRef(
     const screenshot = await capture(sessionId, session);
     await emitStep(sessionId, {
       id: stepId,
-      title: `点击 @${ref} ${label}`,
+      title: `点击 ${label}`,
       status: "done",
       pageUrl: pageSnapshot.url,
       screenshot,
@@ -1131,7 +1134,7 @@ export async function clickBrowserRef(
     const message = error instanceof Error ? error.message : String(error);
     await emitStep(sessionId, {
       id: stepId,
-      title: `点击 @${ref} ${label}`,
+      title: `点击 ${label}`,
       status: "error",
       pageUrl: before?.url,
       error: message,
@@ -1161,10 +1164,10 @@ export async function typeBrowserRef(
     "({ url: location.href, title: document.title })",
   ).catch(() => null);
   const targetElement = await elementByRef(session, ref);
-  const label = targetElement.text || `元素 ${ref}`;
+  const label = targetElement.label || targetElement.text || `元素 ${ref}`;
   await emitStep(sessionId, {
     id: stepId,
-    title: `填写 @${ref} ${label}`,
+    title: `填写 ${label}`,
     status: "running",
     pageUrl: before?.url,
     index,
@@ -1331,7 +1334,7 @@ export async function typeBrowserRef(
     const pageSnapshot = await snapshot(session);
     await emitStep(sessionId, {
       id: stepId,
-      title: `填写 @${ref} ${label}`,
+      title: `填写 ${label}`,
       status: "done",
       pageUrl: pageSnapshot.url,
       screenshot,
@@ -1349,7 +1352,7 @@ export async function typeBrowserRef(
     const message = error instanceof Error ? error.message : String(error);
     await emitStep(sessionId, {
       id: stepId,
-      title: `填写 @${ref} ${label}`,
+      title: `填写 ${label}`,
       status: "error",
       pageUrl: before?.url,
       error: message,
