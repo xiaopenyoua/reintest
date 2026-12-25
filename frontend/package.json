@@ -7,7 +7,6 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check:dispatch": "node scripts/check-dispatch.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

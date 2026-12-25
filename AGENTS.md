@@ -25,7 +25,7 @@
 - 平台工具与工作区工具（`browser`、`read/grep/find/ls/bash`、`record_inventory/behaviors/cleanup/get_test_design_status`、`create_test_cases`、`AskUserQuestion`、`render_a2ui`、动态委派等）通过进程内 **MCP Streamable HTTP**（`backend/agent/src/agents/mcp-server.ts` + `runtime-tools.ts`）暴露给 Codex；会话事件映射 Codex 通知为 RuntimeEvent（`tool_start/tool_end/message_end/agent_settled`）。
 - Codex 默认 `model_reasoning_effort="low"`（`CODEX_REASONING_EFFORT` 可覆盖），`model_context_window=1000000` / `model_auto_compact_token_limit=100000`（`CODEX_AUTO_COMPACT_TOKENS` 可调；提前压缩上下文，行为证据与笔记已持久化在状态/文件中）；Codex 通过本机回环 LLM 输出代理访问网关，未指定时注入 `max_output_tokens`（默认 16384，`CODEX_MAX_OUTPUT_TOKENS` 可调），避免网关默认 4096 导致推理+工具调用被截断。
 - 线程持久化：`agent_sessions.runtime='codex'`，`runtime_session_id` 保存 Codex threadId；同一会话下一轮通过 `thread/resume` 恢复上下文。`thread/steer` 对应运行时 `steer`，`turn/interrupt` 对应 abort。
-- 探索时限：移除固定墙钟硬超时（默认 `timeoutMs=0`，可用 `AGENT_SPECIALIST_TIMEOUT_MS` / `AGENT_ORCHESTRATOR_TIMEOUT_MS` 显式开启）；改用探索工具调用上限与提前 steer 提醒（orchestrator 默认 400 次，`AGENT_BUDGET_MAX_EXPLORATION_CALLS_ORCHESTRATOR` 可调；discovery 默认 300 次），达到上限后仍允许记录状态/清理/提交用例等 wrap-up 工具。
+- 探索时限：移除固定墙钟硬超时（默认 `timeoutMs=0`，可用 `AGENT_SPECIALIST_TIMEOUT_MS` / `AGENT_ORCHESTRATOR_TIMEOUT_MS` 显式开启）；改用探索工具调用上限与提前 steer 提醒（orchestrator 默认 400 次，`AGENT_BUDGET_MAX_EXPLORATION_CALLS_ORCHESTRATOR` 可调；discovery 默认 300 次），达到上限后仍允许记录状态/清理/提交用例等 wrap-up 工具。另有**无活动看门狗**：整轮 10 分钟没有任何模型/工具/流式事件（`AGENT_STALL_MS` 可调）时自动中断并把会话置为 error；用户点击停止时若本副本没有内存中的运行（worker 重启/崩溃遗留的 running 行），控制任务会在确认无人持有会话 advisory lock 后把孤儿会话收敛为 idle/aborted 并写入 `run_finished`。
 - Agent system 枚举：`generation`（测试生成）与 `execution`（执行），每个 system 各有一个启用的 orchestrator。
 
 ## 2. Agent 定义准则
@@ -70,7 +70,7 @@
   - **Code Exporter（execution）**：`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`workspace_sync` + `read/grep/find/ls`；只读，不修改用例/项目/环境/脚本。
   - **Page Scout（execution）**：`browser`、`get_project_info`、`get_environment_info`、`get_repo_info`、`list_test_cases`、`get_test_case`、`get_test_case_code`、`list_test_runs`、`get_test_run`、`get_test_case_result`、`list_project_memory`、`read_project_memory`、`workspace_sync` + `read/grep/find/ls`；只读，不写脚本/用例/项目/环境。
 - 环境/凭据/项目创建/上下文/测试设计状态与常规用例提案归测试生成主 Agent（兜底时可用 Planner）；失败用例修订（自然语言用例及对应脚本提案）归 Healer；常规脚本生成与运行结果归 Execution plane；执行侧通过 `EXECUTION_FORBIDDEN_TOOLS` 在运行时硬过滤写权限。
-- Skill（`backend/agent/skills/`）采用懒加载目录：`runtime-tools.ts` 的 `buildSkillCatalog` 把该 Agent 绑定的 skill 名称、描述与 `SKILL.md` 路径写入提示词（discovery: `web-app-exploration` + `behavior-probing` + `ui-review-checklist`；planner: 用例 + 覆盖审计；executor: `runtime-browser-execution`；code-exporter: Playwright 脚本；page-scout: `live-page-reconnaissance`；healer: 两者；orchestrator: `web-app-exploration` + `behavior-probing` + `natural-language-test-cases` + `coverage-audit`）；模型匹配任务后用 `read` 工具读取 `SKILL.md`。`policy.ts` 只读放行 skill 目录，模型真实读取成功后写入 `skill_loaded` 事件（带 `toolCallId`），前端“Agent 调度”把它显示为 TOOL TRACE 的 `skill` 行；没有真实读取就不会显示 Skill 使用。
+- Skill（`backend/agent/skills/`）采用懒加载目录：`runtime-tools.ts` 的 `buildSkillCatalog` 把该 Agent 绑定的 skill 名称、描述与 `SKILL.md` 路径写入提示词（discovery: `web-app-exploration` + `behavior-probing` + `ui-review-checklist`；planner: 用例 + 覆盖审计；executor: `runtime-browser-execution`；code-exporter: Playwright 脚本；page-scout: `live-page-reconnaissance`；healer: 两者；orchestrator: `web-app-exploration` + `behavior-probing` + `natural-language-test-cases` + `coverage-audit`）；模型匹配任务后用 `read` 工具读取 `SKILL.md`。`policy.ts` 只读放行 skill 目录，模型真实读取成功后写入 `skill_loaded` 事件（带 `toolCallId`），前端对话步骤轨迹把它显示为 `读取 Skill · …` 步骤；没有真实读取就不会显示 Skill 使用。
 - 新工具加入 `AGENT_TOOL_CATALOG`（`packages/shared/src/agent-tools.ts`）和 `backend/agent/src/agents/tool-catalog.ts` 工厂，否则 `check:agents` 会失败。
 - 自动注入的工具：`list_agents` 与 `run_specialist` 在存在可用子 Agent 时自动启用，不需要也不应写进静态工具目录。
 - 右侧面板页签采用“Agent 跟随模式”：默认 `following`，用户手动点击任意面板/页面页签后进入 `user` 控制状态，Agent 的 `panel_state` 只记录建议页签，不再抢切页；点击面板顶部“跟随 Agent / 由我控制”可恢复跟随并打开最新建议页签。
@@ -123,10 +123,9 @@
   ```bash
   pnpm -r typecheck
   pnpm check:agents
-  pnpm check:dispatch
   pnpm test
   ```
-- 需要真实行为验证时，使用 `browser-skill` 打开 Reintest UI，检查调度图、计划确认卡、代码生成/执行结果与修复状态；至少覆盖：明确 URL 探索不强制固定提问、自定义专项 Agent 动态发现、并行 `tasks`、计划 apply、脚本生成/执行、失败分类与修复路由。
+- 需要真实行为验证时，使用 `browser-skill` 打开 Reintest UI，检查对话步骤轨迹与 Agent 运行状态、计划确认卡、代码生成/执行结果与修复状态；至少覆盖：明确 URL 探索不强制固定提问、自定义专项 Agent 动态发现、并行 `tasks`、计划 apply、脚本生成/执行、失败分类与修复路由。
 
 ### 2.5 测试与稳定性约定
 - 子 Agent 单次任务 brief 要限定范围（页面/文件/步骤/期望输出），避免开放式勘察耗尽 300s 超时（`AGENT_SPECIALIST_TIMEOUT_MS`，Healer 默认 120s）；超时/失败必须以结构化结果返回由主 Agent 决策。
@@ -166,3 +165,47 @@
 ## 4. 测试目标项目数据集
 
 用于平台功能测试/回归的 Web 项目数据集位于 `docs/test-datasets/`：机器可读数据 `web-projects.json`，说明与选型见 `README.md`。
+
+## 5. 测试用例生成质量验收标准（Quality Bar v1，对标 TestSprite）
+
+任何“帮我测试某 Web 应用/某几个功能模块”的生成结果，都按以下标准验收；验收只使用真实项目会话记录与 `pnpm`/数据库可复核证据，不以口头总结或单次演示作为通过依据。标准必须保持**应用无关**，禁止为某个具体站点写专用规则或临时调参。
+
+### 5.1 验收方法（可复核）
+1. 在同一工作区创建一个**全新项目 + 全新会话**，输入用户原始通用提示词；通过真实浏览器 UI（`browser-skill`）观察并操作确认卡片，不篡改 Agent 提示词、skill、工具白名单或模型参数。
+2. 校验证据源：`.reintest/test-design-state.json`（inventory/behaviors/cleanup/cases）、`plan_versions` 与 `test_cases` 中应用版本的真实行数、`.reintest/test-cases/*.md` 文件数、`session_events` 中的工具/清理记录；报告任何一项不一致即视为未通过。
+3. 记录基线：对同一应用/同一原始提示词，统计竞品（参考 TestSprite 生成用例录屏/现有基线文档）生成的用例数、覆盖模块与断言深度；示例基线：Invoice Ninja Demo 为 11 条用例。若任务限定模块或要求倍数 $K$（例如用户指定 5×），数量门槛为 $\max(N_{comp}\times K,\ \text{模块覆盖下限})$。
+4. 生成验收记录（应用、提示词、竞品基线、行为数、用例数、清理状态、红线、各项得分、总分、结论、遗留缺口），建议写入 `docs/optimization/acceptance-<YYYYMMDD>/`。
+
+### 5.2 数量门槛
+- 默认：不少于竞品同范围用例数；用户要求倍数时按指定倍数执行（模块化任务同时满足每个目标模块至少 1 条完整交易用例，且目标模块合计达到门槛）。
+- **禁止凑数**：同一规则/同一路径的近义变体必须合并；每条用例必须证明一个独立行为或风险，且能映射到已验证行为/明确缺陷观察。拆碎用例、重复断言、只写页面检查会被数量质量双扣分。
+
+### 5.3 质量评分（100 分，低于 80 分不得交付）
+| 维度 | 分值 | 满分要求 |
+|---|---|---|
+| 1. 行为覆盖完整性 | 25 | 所有 `verified` 行为均被至少一条用例实际断言（`uncoveredBehaviors=[]`），无无效引用；core 实体具备 create/read/update/delete/计算/状态流转等能力推导出的必需行为；跨实体同步、选择器预填、转换/冲销、未保存守卫、校验/负向、搜索过滤、报表/聚合、认证会话等全局行为按证据覆盖；secondary 有轻量读或明确 skipReason。 |
+| 2. 业务深度与断言强度 | 25 | 用例是自包含真实业务事务：自建前置 → 执行业务操作 → 精确断言金额/状态/跨页面/跨实体结果；`description` 以「通过标准（What counts as a pass）：」开头且给出可判定的终态；steps 同时含 action 与 assertion，文案/路由/金额/状态为探测到的真实值；无“运行时确认/可能/若出现…”等不可判定占位；对同一规则覆盖关键变体（如固定+百分比折扣、部分+全额付款、状态流转+回滚）。 |
+| 3. 证据真实性与可追溯 | 15 | `behaviorRefs` 全部指向 `verified` 行为且对应断言真的证明该行为；不虚构 UI 文案、金额、清理动作或实际未探测的能力；blocked/gap 如实保留原因；缺陷行为标注【已知缺陷观察】且断言仍按合理业务预期书写（不把缺陷写成期望）。 |
+| 4. 数据隔离与清理闭环 | 15 | 写用例全部使用 `${TIMESTAMP}` 唯一前缀并自包含创建前置；清理步骤按依赖逆序、只使用实际观察到的清理能力（有 Purge 才写 Purge，软删无 Purge 时如实标注 Deleted 残留）；有清理 action 与清理后 assertion；`mutates`/`dependsOn`/`isolationScope` 准确且无自依赖/环；清理后证据状态为 verified 或有具体 blocked 说明。 |
+| 5. 可执行与可交付性 | 10 | 步骤可被另一个执行 Agent/人员无歧义复现；路由、字段名、按钮/菜单文案、选项与状态值均来自真实观察；不依赖隐藏上下文、临时浏览器 ref 或网站特定假设；16:9 常规桌面视口下可操作；case md 工件与计划版本一致。 |
+| 6. 缺陷、风险与未覆盖透明度 | 10 | 明确列出未验证/blocked 行为、已知缺陷及清理限制、依赖或环境假设；不夸大覆盖；对不确定预期给出可验证问题而不是猜测断言。 |
+
+### 5.4 红线（任一触发即验收失败）
+- 伪造探索证据、行为记录、用例数量、测试文件或清理结果；口头声称与数据库/状态文件不一致。
+- 写入未观察到的清理动作（例如 UI 无 Purge 却写 Purge）、虚构金额/状态/页面文案，或断言依赖“运行时确认/可能/待确认”。
+- `behaviorRefs` 缺失、引用未验证行为或出现 `invalidBehaviorRefs`；存在 `uncoveredBehaviors` 却宣称通过。
+- 写用例缺少唯一前缀、清理 action/assertion，或清理处于 pending/stale 仍通过。
+- 用重复/拆碎用例凑数量；用静态“页面有某列/按钮”主导计划。
+- 将密码、Token 等凭据写入提示词、笔记、事件或工具参数；或用站点专属硬编码/临时修改 Agent 设定换取特定验收通过。
+
+### 5.5 等级与竞品对比结论
+- **A+**：≥90 分，达到数量门槛（含倍数要求），零红线，且相对竞品无遗漏覆盖并至少在深度/数量上明确优于竞品。
+- **A**：≥80 分，达到默认数量门槛，零红线，覆盖完整、断言可判定。
+- **B（需改进）**：70–79 分或数量达到但深度/清理/证据存在可修复缺口。
+- **Fail**：<70 分或触发任一红线。
+- 与竞品对比必须输出覆盖矩阵（实体/模块 × 行为类型）、精确断言对比、数量、已知缺陷与清理状态；不得只比较总数。
+
+### 5.6 标准演进（用标准提升质量）
+- 标准版本化（当前 **Quality Bar v1**）；每一轮验收后复盘最大失分项与竞品差距，将新发现的质量要求沉淀为本文件的更高门槛（例如新增必测行为族、提高断言/清理/独立性要求、提高倍数或每个模块最低用例数），再应用到所有后续测试数据集。
+- 任何标准调整必须是通用的、可复核的，并同步记录版本与理由；不得为单一测试数据做专项规则或绕过红线。
+

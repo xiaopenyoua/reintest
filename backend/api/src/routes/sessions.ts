@@ -533,7 +533,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       }
     };
 
-    const poll = setInterval(() => void flush(), 1000);
+    const poll = setInterval(() => void flush(), 400);
     const heartbeat = setInterval(() => {
       if (!closed) reply.raw.write(": ping\n\n");
     }, 15_000);

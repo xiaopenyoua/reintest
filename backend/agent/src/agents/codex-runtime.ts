@@ -80,6 +80,26 @@ function errorTextFromTurnError(error: unknown): string {
   return JSON.stringify(error);
 }
 
+function reasoningTextFromItem(item: Record<string, unknown>): string {
+  const collect = (value: unknown): string => {
+    if (typeof value === "string") return value;
+    if (!Array.isArray(value)) return "";
+    return value
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object") {
+          const text = (part as Record<string, unknown>).text;
+          return typeof text === "string" ? text : "";
+        }
+        return "";
+      })
+      .join("");
+  };
+  const summary = collect(item.summary);
+  if (summary.trim()) return summary;
+  return collect(item.content);
+}
+
 interface PendingRequest {
   resolve: (value: Record<string, unknown>) => void;
   reject: (error: Error) => void;
@@ -374,6 +394,104 @@ export async function createCodexRuntimeSession(
     string,
     { toolName: string; startedAt: number; args: unknown }
   >();
+  const reasoningItems = new Map<
+    string,
+    {
+      startedAt: number;
+      hasSummary: boolean;
+      forwarded: boolean;
+      summaryText: string;
+      rawText: string;
+    }
+  >();
+  let activeReasoningId: string | null = null;
+  let reasoningFallbackId = 0;
+
+  const startReasoning = (itemId: string) => {
+    if (reasoningItems.has(itemId)) return;
+    reasoningItems.set(itemId, {
+      startedAt: Date.now(),
+      hasSummary: false,
+      forwarded: false,
+      summaryText: "",
+      rawText: "",
+    });
+    activeReasoningId = itemId;
+    emit({ type: "activity", activity: "thinking", phase: "start", id: itemId });
+  };
+
+  const reasoningDelta = (
+    itemId: string,
+    delta: string,
+    kind: "summary" | "raw",
+  ) => {
+    if (!itemId || !delta) return;
+    if (!reasoningItems.has(itemId)) startReasoning(itemId);
+    const state = reasoningItems.get(itemId)!;
+    if (kind === "summary") {
+      state.hasSummary = true;
+      state.summaryText += delta;
+      state.forwarded = true;
+      emit({
+        type: "activity",
+        activity: "thinking",
+        phase: "delta",
+        id: itemId,
+        delta,
+      });
+      return;
+    }
+    // Prefer structured summaries; raw reasoning is a fallback when the
+    // provider does not stream summaries.
+    if (state.hasSummary) return;
+    state.rawText += delta;
+    state.forwarded = true;
+    emit({
+      type: "activity",
+      activity: "thinking",
+      phase: "delta",
+      id: itemId,
+      delta,
+    });
+  };
+
+  const endReasoning = (itemId: string, item?: Record<string, unknown>) => {
+    const existing = reasoningItems.get(itemId);
+    const finalText = item
+      ? reasoningTextFromItem(item)
+      : existing
+        ? existing.summaryText || existing.rawText
+        : "";
+    if (!existing) {
+      if (!finalText) return;
+      emit({ type: "activity", activity: "thinking", phase: "start", id: itemId });
+    }
+    const state = existing ?? {
+      startedAt: Date.now(),
+      hasSummary: false,
+      forwarded: false,
+      summaryText: "",
+      rawText: "",
+    };
+    reasoningItems.delete(itemId);
+    if (activeReasoningId === itemId) activeReasoningId = null;
+    if (!state.forwarded && finalText) {
+      emit({
+        type: "activity",
+        activity: "thinking",
+        phase: "delta",
+        id: itemId,
+        delta: finalText,
+      });
+    }
+    emit({
+      type: "activity",
+      activity: "thinking",
+      phase: "end",
+      id: itemId,
+      durationMs: Date.now() - state.startedAt,
+    });
+  };
 
   const interruptActiveTurn = () => {
     const turn = activeTurn;
@@ -457,7 +575,33 @@ export async function createCodexRuntimeSession(
       const turn = activeTurn;
       if (!turn) return;
       if (params.threadId && String(params.threadId) !== turn.threadId) return;
-      if (params.delta) turn.assistantText += String(params.delta);
+      if (params.delta) {
+        const delta = String(params.delta);
+        turn.assistantText += delta;
+        emit({ type: "message_delta", delta });
+      }
+      return;
+    }
+    if (
+      method === "item/reasoning/summaryTextDelta" ||
+      method === "item/reasoning/textDelta"
+    ) {
+      const turn = activeTurn;
+      if (!turn) return;
+      if (params.threadId && String(params.threadId) !== turn.threadId) return;
+      const itemId =
+        String(params.itemId ?? "") || activeReasoningId || "";
+      if (!itemId) return;
+      reasoningDelta(
+        itemId,
+        String(params.delta ?? ""),
+        method === "item/reasoning/summaryTextDelta" ? "summary" : "raw",
+      );
+      return;
+    }
+    if (method === "turn/started") {
+      reasoningItems.clear();
+      activeReasoningId = null;
       return;
     }
     if (method === "item/started" || method === "item/completed") {
@@ -489,9 +633,21 @@ export async function createCodexRuntimeSession(
           emitToolStart(itemId, "web_search", item.query ?? item);
           return;
         }
+        if (itemType === "reasoning") {
+          const reasoningId =
+            itemId || `reasoning-${++reasoningFallbackId}`;
+          startReasoning(reasoningId);
+          return;
+        }
         return;
       }
       // item/completed
+      if (itemType === "reasoning") {
+        const reasoningId =
+          itemId || activeReasoningId || `reasoning-${++reasoningFallbackId}`;
+        endReasoning(reasoningId, item);
+        return;
+      }
       if (itemType === "mcpToolCall" && item.server === CODEX_MCP_SERVER) {
         const status = String(item.status ?? "");
         const isError = status === "failed" || Boolean(item.error);
@@ -579,6 +735,10 @@ export async function createCodexRuntimeSession(
         });
       }
       activeTools.clear();
+      for (const reasoningId of [...reasoningItems.keys()]) {
+        endReasoning(reasoningId);
+      }
+      activeReasoningId = null;
       activeTurn = null;
       emit({
         type: "agent_settled",

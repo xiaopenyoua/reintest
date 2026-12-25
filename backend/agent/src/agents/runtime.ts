@@ -9,6 +9,16 @@ export type RuntimeListener = (event: RuntimeEvent) => void;
  */
 export type RuntimeEvent =
   | { type: "message_end"; message: unknown }
+  | { type: "message_delta"; delta: string }
+  | {
+      type: "activity";
+      activity: "thinking";
+      phase: "start" | "delta" | "end";
+      id: string;
+      delta?: string;
+      text?: string;
+      durationMs?: number;
+    }
   | {
       type: "message_update";
       assistantMessageEvent?: { type?: string; delta?: string };

@@ -14,7 +14,7 @@
   - 关闭 shell/unified_exec/shell_snapshot/view_image/multi_agent/computer_use/browser_use/apps/plugins 等内置能力，避免绕过平台最小权限工具；
   - `[mcp_servers.reintest]` 指向进程内 MCP Streamable HTTP 服务，`default_tools_approval_mode="approve"`。
 - 工具桥接：`runtime-tools.ts` 组装平台工具 + 工作区工具（read/grep/find/ls/bash）+ 委派工具；`mcp-server.ts` 暴露 `initialize` / `tools/list` / `tools/call`。工具执行沿用 `toolCallGate`（预算/缺口闸门）、路径白名单、凭据脱敏。
-- 协议映射：`thread/start`（或 `thread/resume` 续接 `runtimeSessionId`）→ `turn/start`；`item/started`/`item/completed` 的 `mcpToolCall` 映射为 `tool_execution_start/end`（保留真实 toolCallId、参数、耗时、错误与结果内容）；`item/agentMessage/delta` + `item/completed` 生成 `message_end`；`turn/completed` 生成 `agent_settled` 并结束 `prompt()`；`turn/steer` → `steer`，`turn/interrupt` → `abort`。
+- 协议映射：`thread/start`（或 `thread/resume` 续接 `runtimeSessionId`）→ `turn/start`；`item/started`/`item/completed` 的 `mcpToolCall` 映射为 `tool_execution_start/end`（保留真实 toolCallId、参数、耗时、错误与结果内容）；`item/agentMessage/delta` + `item/completed` 生成 `message_delta`（节流持久化）与 `message_end`；`item/reasoning/*`（`summaryTextDelta` / `textDelta` / `reasoning` item）映射为 `activity` thinking 事件（start/delta/end），前端在对话栏实时展示当前活动、思考过程与已用时间；`turn/completed` 生成 `agent_settled` 并结束 `prompt()`；`turn/steer` → `steer`，`turn/interrupt` → `abort`。
 - 持久化：`agent_sessions.runtime='codex'`，`runtime_session_id` 存 Codex threadId；数据库约束迁移 `0034_agent_runtime_codex.sql` 允许 `pi/codex/claude-code`（保留旧值兼容滚动升级）。
 
 ## 探索时间约束

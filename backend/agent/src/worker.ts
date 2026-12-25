@@ -283,8 +283,12 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
 
     let session: Awaited<ReturnType<typeof createReintestSession>> | null = null;
     let unsubscribe: () => void = () => undefined;
+    let flushStreamedDeltas: (() => Promise<void>) | null = null;
     let abortPoll: NodeJS.Timeout | null = null;
+    let stallTimer: NodeJS.Timeout | null = null;
     let abortRequested = false;
+    let stallMessage: string | null = null;
+    let lastActivityAt = Date.now();
     let steerOrchestrator: ((text: string) => void) | null = null;
     const orchestratorBudget = new BudgetTracker(
       resolveBudgetConfig(orchestrator.key),
@@ -355,10 +359,176 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       }, 1_000);
       abortPoll.unref();
 
+      // A model gateway or runtime can occasionally stop emitting events while
+      // a turn stays open. Abort after a period of complete inactivity so the
+      // session never remains "running" forever.
+      stallTimer = setInterval(() => {
+        if (abortRequested || stallMessage) return;
+        if (Date.now() - lastActivityAt < env.agentStallMs) return;
+        const minutes = Math.max(1, Math.round(env.agentStallMs / 60_000));
+        stallMessage = `Agent 已有 ${minutes} 分钟没有任何活动（模型/运行时无响应），已自动停止本次运行。可重试或继续发送消息。`;
+        abortRequested = true;
+        void Promise.resolve(session?.abort()).catch((error: unknown) => {
+          console.error("[agent] stall abort failed", error);
+        });
+      }, 15_000);
+      stallTimer.unref();
+
+      // Streamed model reasoning/answer deltas are throttled into durable
+      // session events so the chat can show live progress without a DB row
+      // per token.
+      const DELTA_FLUSH_MS = 500;
+      const MAX_STREAM_CHARS = 12_000;
+      let messageDeltaBuffer = "";
+      let messageDeltaChars = 0;
+      let messageDeltaTimer: NodeJS.Timeout | null = null;
+      let messageDeltaPending: Promise<unknown> = Promise.resolve();
+      const flushMessageDelta = (): Promise<unknown> => {
+        if (messageDeltaTimer) {
+          clearTimeout(messageDeltaTimer);
+          messageDeltaTimer = null;
+        }
+        const delta = messageDeltaBuffer;
+        messageDeltaBuffer = "";
+        if (!delta) return messageDeltaPending;
+        messageDeltaPending = appendEvent(job.sessionId, "message_delta", {
+          delta,
+          agentKey: orchestrator.key,
+          agentRunId,
+        }).catch(() => undefined);
+        return messageDeltaPending;
+      };
+      const queueMessageDelta = (delta: string) => {
+        if (!delta || messageDeltaChars >= MAX_STREAM_CHARS) return;
+        const room = MAX_STREAM_CHARS - messageDeltaChars;
+        const chunk = delta.length > room ? delta.slice(0, room) : delta;
+        messageDeltaChars += chunk.length;
+        messageDeltaBuffer += chunk;
+        if (messageDeltaBuffer.length >= 160) {
+          void flushMessageDelta();
+          return;
+        }
+        if (!messageDeltaTimer) {
+          messageDeltaTimer = setTimeout(() => {
+            messageDeltaTimer = null;
+            void flushMessageDelta();
+          }, DELTA_FLUSH_MS);
+          messageDeltaTimer.unref?.();
+        }
+      };
+
+      let thinkingId: string | null = null;
+      let thinkingStartedAt = 0;
+      let thinkingChars = 0;
+      let thinkingBuffer = "";
+      let thinkingTimer: NodeJS.Timeout | null = null;
+      let thinkingPending: Promise<unknown> = Promise.resolve();
+      const flushThinkingDelta = (): Promise<unknown> => {
+        if (thinkingTimer) {
+          clearTimeout(thinkingTimer);
+          thinkingTimer = null;
+        }
+        const delta = thinkingBuffer;
+        const id = thinkingId;
+        thinkingBuffer = "";
+        if (!delta || !id) return thinkingPending;
+        thinkingPending = appendEvent(job.sessionId, "agent_activity", {
+          activity: "thinking",
+          phase: "delta",
+          id,
+          delta,
+          agentKey: orchestrator.key,
+          agentRunId,
+        }).catch(() => undefined);
+        return thinkingPending;
+      };
+      const startThinking = (id: string) => {
+        if (!id || thinkingId === id) return;
+        if (thinkingId) endThinking(thinkingId);
+        thinkingId = id;
+        thinkingStartedAt = Date.now();
+        thinkingChars = 0;
+        thinkingBuffer = "";
+        thinkingPending = appendEvent(job.sessionId, "agent_activity", {
+          activity: "thinking",
+          phase: "start",
+          id,
+          agentKey: orchestrator.key,
+          agentRunId,
+        }).catch(() => undefined);
+      };
+      const queueThinkingDelta = (id: string, delta: string) => {
+        if (!id || !delta) return;
+        if (thinkingId !== id) startThinking(id);
+        if (thinkingChars >= MAX_STREAM_CHARS) return;
+        const room = MAX_STREAM_CHARS - thinkingChars;
+        const chunk = delta.length > room ? delta.slice(0, room) : delta;
+        thinkingChars += chunk.length;
+        thinkingBuffer += chunk;
+        if (thinkingBuffer.length >= 160) {
+          void flushThinkingDelta();
+          return;
+        }
+        if (!thinkingTimer) {
+          thinkingTimer = setTimeout(() => {
+            thinkingTimer = null;
+            void flushThinkingDelta();
+          }, DELTA_FLUSH_MS);
+          thinkingTimer.unref?.();
+        }
+      };
+      const endThinking = (id: string) => {
+        if (!id || thinkingId !== id) return;
+        flushThinkingDelta();
+        const durationMs = Math.max(0, Date.now() - thinkingStartedAt);
+        thinkingPending = appendEvent(job.sessionId, "agent_activity", {
+          activity: "thinking",
+          phase: "end",
+          id,
+          durationMs,
+          agentKey: orchestrator.key,
+          agentRunId,
+        }).catch(() => undefined);
+        thinkingId = null;
+        thinkingStartedAt = 0;
+        thinkingChars = 0;
+      };
+      flushStreamedDeltas = async () => {
+        if (messageDeltaTimer) {
+          clearTimeout(messageDeltaTimer);
+          messageDeltaTimer = null;
+        }
+        if (thinkingTimer) {
+          clearTimeout(thinkingTimer);
+          thinkingTimer = null;
+        }
+        if (thinkingId) endThinking(thinkingId);
+        await Promise.all([
+          flushMessageDelta(),
+          flushThinkingDelta(),
+          thinkingPending,
+        ]).catch(() => undefined);
+      };
+
       unsubscribe = session.subscribe(async (event) => {
+        lastActivityAt = Date.now();
         try {
           switch (event.type) {
+            case "message_delta":
+              queueMessageDelta(event.delta);
+              break;
+            case "activity":
+              if (event.activity === "thinking") {
+                if (event.phase === "start") startThinking(event.id);
+                else if (event.phase === "delta") {
+                  queueThinkingDelta(event.id, event.delta ?? "");
+                } else endThinking(event.id);
+              }
+              break;
             case "message_end":
+              if (thinkingId) endThinking(thinkingId);
+              await flushMessageDelta();
+              messageDeltaChars = 0;
               await appendEvent(job.sessionId, "message", {
                 message: summarizeMessage(event.message),
                 agentKey: orchestrator.key,
@@ -416,6 +586,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       });
 
       await session.prompt(job.text);
+      if (stallMessage) throw new Error(stallMessage);
       // Deterministic safety net: a test-planning request must not end with
       // no plan proposal when discovery already produced an Evidence Brief
       // (for example, the orchestrator stops because later browser probes are
@@ -498,6 +669,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
           console.error("[agent] deterministic plan fallback failed", error);
         }
       }
+      await flushStreamedDeltas?.();
       const runtimeSessionId = session.getRuntimeSessionId();
       const sessionFile = session.getSessionFile();
       const updates: Partial<typeof agentSessions.$inferInsert> = {
@@ -567,6 +739,31 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      await flushStreamedDeltas?.();
+      if (stallMessage) {
+        await db
+          .update(agentSessions)
+          .set({ status: "error", stopReason: stallMessage, updatedAt: new Date() })
+          .where(eq(agentSessions.id, job.sessionId));
+        await appendEvent(job.sessionId, "agent_run_finished", {
+          runId: agentRunId,
+          agentKey: orchestrator.key,
+          status: "error",
+          durationMs: Date.now() - agentRunStartedAt,
+          error: stallMessage,
+        });
+        await appendEvent(job.sessionId, "run_finished", {
+          stopReason: "error",
+          error: stallMessage,
+        });
+        await finalizeHealRunsForSession(
+          job.sessionId,
+          "failed",
+          stallMessage,
+          jobHealRunIds(job),
+        );
+        return;
+      }
       if (abortRequested) {
         await db
           .update(agentSessions)
@@ -603,6 +800,8 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       throw error;
     } finally {
       if (abortPoll) clearInterval(abortPoll);
+      if (stallTimer) clearInterval(stallTimer);
+      if (flushStreamedDeltas) await flushStreamedDeltas();
       runningSessions.delete(job.sessionId);
       unsubscribe();
       if (session) await session.dispose();
@@ -1119,7 +1318,57 @@ createWorker<{ sessionId: string; action: string }>(
       .catch(() => undefined);
     const running = runningSessions.get(job.data.sessionId);
     if (!running) {
-      console.log("[agent] abort flagged for another replica", job.data.sessionId);
+      // No in-memory run on this replica. If no replica holds the session
+      // advisory lock (for example the worker restarted or crashed mid-run),
+      // settle the orphaned "running" row so the user can stop the session and
+      // continue it later.
+      const client = await pool.connect();
+      try {
+        const lock = await client.query<{ locked: boolean }>(
+          "select pg_try_advisory_lock(hashtext($1)) as locked",
+          [job.data.sessionId],
+        );
+        if (!lock.rows[0]?.locked) {
+          console.log("[agent] abort flagged for another replica", job.data.sessionId);
+          return;
+        }
+        try {
+          const [settled] = await db
+            .update(agentSessions)
+            .set({ status: "idle", stopReason: "aborted", updatedAt: new Date() })
+            .where(
+              and(
+                eq(agentSessions.id, job.data.sessionId),
+                inArray(agentSessions.status, ["running", "queued"]),
+                eq(agentSessions.stopReason, "abort_requested"),
+              ),
+            )
+            .returning({ id: agentSessions.id });
+          if (settled) {
+            await appendAgentEvent(
+              job.data.sessionId,
+              "run_finished",
+              { stopReason: "aborted" },
+              "system",
+            );
+            await finalizeHealRunsForSession(
+              job.data.sessionId,
+              "failed",
+              "aborted",
+              [],
+            );
+            console.log("[agent] settled orphaned aborted session", job.data.sessionId);
+          }
+        } finally {
+          await client
+            .query("select pg_advisory_unlock(hashtext($1))", [job.data.sessionId])
+            .catch(() => undefined);
+        }
+      } catch (error) {
+        console.error("[agent] orphan abort settle failed", error);
+      } finally {
+        client.release();
+      }
       return;
     }
     try {

@@ -216,6 +216,8 @@ VERDICT_SYSTEM = """你是端到端 Web 测试的最终判定器。判定规则�
 3. Assertion 步骤的具体不满足是重要证据；如果它表明 passCriterion 的某项要求没有满足，应 passed=false（例如要求默认数量 2/总额 $50，但实际数量 1/总额 $25）。除第 3.1 条纯货币符号/格式差异外，只要存在明确的 Assertion 失败（例如断言要求的行项目/字段/记录/金额/状态/清理结果未满足），通常应 passed=false；只有后续页面状态、捕获通知、后续操作或证据明确证明该 Assertion 所检查的要求实际上已满足，才可 passed=true。
 3.1 金额与货币：如果目标应用统一使用自己的默认货币（例如页面全局显示 EUR / € / 1,000.00 EUR），而步骤文本或断言沿用了其他货币符号/格式（例如 $ / USD / 千分位和小数格式），只要实际金额数值、计算结果、状态流转、持久化和列表展示与 passCriterion 一致，不因货币符号/代码/数字格式差异判失败；即使某个 Assertion 步骤仅因货币符号/格式差异被判 failed，也不得据此判 passed=false；只有金额数值、计算、状态或操作结果本身不符合 passCriterion 时才判失败。
 4. 环境阻塞、未执行完必要验证、清理未完成或无法证明通过标准满足时，passed=false。
+4.1 如果清理步骤已经执行并删除了客户/记录（导致最终页面看不到先前创建的数据），不要把“清理后看不到数据”当作先前断言未验证：判定应依据各步骤执行时的证据与运行期成功提示。若所有 Assertion 步骤均 passed、运行期证据支持通过标准且清理步骤已完成，应 passed=true；仅当 Assertion 步骤失败或证据明确表明通过标准未满足时才 passed=false。
+4.2 清理验证以用例中明确写出的清理步骤与断言为准（例如步骤只断言某条记录不再列出，且删除操作成功、记录已从当前列表消失），不要额外要求用例步骤中不存在的逐项关联检查；只有用例步骤/通过标准明确要求时才检查这些关联清理结果。
 只返回 JSON：
 {"passed":true|false,"reason":"中文判定依据","error":"失败时发生了什么","cause":"失败根因","fix":"给修复者的具体建议","classification":"product_defect|test_fragility|environment_issue|agent_error|unknown"}
 每项不超过 300 字。"""
@@ -229,47 +231,51 @@ ACTION_EXTEND = """你正在执行一条端到端 Web 测试步骤。只完成�
 2.1 输入任何文字前必须先点击目标输入框使其真正获得焦点（或直接调用 fill_field/fill_input）；刚点击 Add/添加、下拉选项、普通按钮之后禁止直接 type_text，否则文字会进入此前聚焦的旧输入框（例如把行项目名称写进上方客户搜索框）。
 3. 可搜索下拉/autocomplete：如果目标选项未出现，先在该字段输入搜索词并等待选项加载，再点击精确匹配的选项，不要点错不相关选项。
 3.1 在可搜索下拉/自动完成字段输入后，如果出现选项列表，必须点击与目标文本精确匹配的选项，并确认选中后页面自动填充的字段/价格/描述已经写入；绝不能在选项弹出但未选择时结束步骤或点击保存。
-3.2 新增行/子表单（点击 Add Item/添加 等按钮后）：在新出现的行内根据列标题/相邻标签定位各输入框并逐一填写，每次填写后读取 input.value 并检查行合计是否更新；若输入框未获得可见标签，使用表格列头或所在列位置判断字段；行项目字段（Item/Description/Unit Cost/Quantity/Tax Rate/Received）必须按表格列头定位，禁止填到页面其他同名或附近输入框（如 Tags/标签、Notes/Public Notes、全局搜索框）；多行场景下已有一行时只点击一次 Add Item 新增空白行，然后把新值填入新出现的最后一行（可用 fill_field(..., index=最后一行)），不得修改或覆盖已有第一行；填好新行后不要再次点击 Add Item（除非步骤还要求新增更多行），也不要重复把上一行字段改成第二行内容；确认每行数据与合计正确后再完成当前步骤。
-4. 列表清理/删除/恢复：使用页面 Filter/Search 过滤到目标记录行，点击该行的 Actions 菜单执行对应操作并确认弹窗；不要操作其他行。
+3.2 新增行/子表单（点击 Add Item/Add/添加 等按钮后）：等待新行出现并重新定位新行内的元素，不要复用点击前的旧坐标；在新出现的表格数据行内按列标题/相邻标签定位各输入框并逐一填写（优先 fill_field('列头',值,index=行号)），禁止点击表格上方/表单其他区域的搜索框、Tags/标签、备注、全局搜索等输入行项目值，也不要把同一值同时填到多个字段；每次填写后读取 input.value 并检查行合计是否更新；若输入框未获得可见标签，使用表格列头或所在列位置判断字段；如果误填了其他字段，先清空误填字段再填写行内对应列；多行场景下已有一行时只点击一次 Add Item 新增空白行，然后把新值填入新出现的最后一行（可用 fill_field(..., index=最后一行)），不得修改或覆盖已有第一行；填好新行后不要再次点击 Add Item（除非步骤还要求新增更多行），也不要重复把上一行字段改成第二行内容；确认每行数据与合计正确后再完成当前步骤。
+4. 列表清理/删除/恢复：使用页面 Filter/Search 过滤到目标记录行，点击该行的 Actions 菜单执行对应操作并确认弹窗；不要操作其他行。行内 Actions 操作时必须点击目标行内的 Actions 按钮（可先对目标行的 Actions 按钮坐标做定位），禁止点击行名称/编号链接进入详情页；如果误点进入详情页，立即点击左侧导航栏返回对应主列表页，重新用 Filter 过滤目标行后再点击该行 Actions 按钮。列表页打开后、输入 Filter/Search 前，先检查页面上是否已有其他筛选条件（状态/视图/归档/日期等）限制结果；如果与步骤要求不一致，先重置为默认或步骤要求的范围并应用（可调用通用辅助函数 set_list_filter('筛选标签','目标选项')，传入页面上真实可见的文本；或手动 Reset 后只选中目标选项再 Apply），确认筛选生效后再过滤目标行。
 5. 表单字段按标签/列名严格匹配，填写后确认值正确；点击后若出现确认弹窗需确认。页面正在加载（spinner/空容器）时先等待内容出现，不要反复刷新或猜测 URL。
 5.1 列表 Filter/Search 输入框通常输入即生效：如果已有内容先清空（全选删除/Backspace）再输入目标文本，等待少量时间看过滤结果；不要反复按 Enter、重复填写相同内容或反复点击 Clear，输入框已显示目标内容且列表过滤后可继续下一步。
 5.2 分步向导/多步骤表单：按页面按钮（Continue/Next/Back/Review and Send 等）逐步完成；按钮在屏幕外时先滚动到可见再点击；按钮 disabled 时检查当前步骤的必填字段是否已填；在最终审核/保存页点击 Save Draft/Save/Save and Send 等保存按钮，出现成功提示或跳转到详情/列表后完成步骤。
-5.3 复杂表单页面如果有 Advanced Settings / 高级设置 / 全部字段 开关，或当前是分步向导（如 /guided 且只有 Client Details/Continue 步骤），必须在填写任何字段之前先调用 enable_advanced_settings()（或直接点击 Advanced Settings 旁边的 switch 开关控件本身，不要只点击文字标签）切换到完整表单，确认出现行项目表/完整表单字段后再填写；向导/开关切换可能重置表单，所以绝不要在向导里先填客户/行项目再切换，否则已有输入会丢失；若确实已切换后数据丢失，必须重新补齐所有关键字段再继续。
-5.4 步骤要求刷新页面时直接执行 cdp('Page.reload') 或 js('location.reload()') 并等待页面重新加载完成；不要重新导航到猜测 URL。
+5.3 只要当前页面 URL 含 guided 步骤，或出现 Advanced Settings / 高级设置 / 显示全部字段 开关，或页面是分步向导（只显示少量步骤与 Continue/Next 按钮），在执行任何选择/填写/Add Item 操作之前必须先调用 enable_advanced_settings()（或直接点击该开关控件本身，不要只点击文字标签）切换到完整表单，确认出现完整字段/行项目表后再操作（除非当前步骤明确要求留在向导内操作）；向导/开关切换可能重置表单，所以绝不要在向导里先填写再切换，否则已有输入会丢失；若确实已切换后数据丢失，必须重新补齐所有关键字段再继续。
+5.4 步骤要求刷新页面时直接执行 cdp('Page.reload') 或 js('location.reload()') 并等待页面重新加载完成；不要重新导航到猜测 URL。如果步骤同时要求“Reload 页面并输入筛选条件”：必须先完成 reload、等待页面加载，再输入筛选值；输入筛选后不要再 reload/刷新，否则筛选会丢失。
 5.5 表单中的下拉选择需打开选项并点击精确文本，开关/复选框按步骤要求切换并确认状态（aria-checked/checked/视觉状态）符合预期；保存前核对所有必需字段/金额已正确显示。
 5.6 打开新页面或点击跳转后，如果页面元素为空或仍在加载，先调用一次 wait_for_load()/wait_for_element(...) 或等待 1-2 秒后再读取 DOM；wait_for_load 最多调用一次，即使返回超时，只要页面已出现可见表单/按钮等真实元素就立即继续操作，禁止反复调用 wait_for_load 或反复刷新；如果连续等待后页面仍空白，可刷新一次再操作。
 5.7 如果表单输入框缺少可访问 label，不要放弃：结合 placeholder、name/id、aria-label、相邻可见字段文本、表格列头、所在区块或“表单中第一个空白文本输入框”等上下文定位字段并填写；填写后读取 input.value 确认值已写入。
 5.8 原生 <select> 下拉不要靠坐标点击选项弹窗：通过 JS 将 select.value 设为匹配 option 的 value 并派发冒泡的 input/change 事件，然后读取 select 的显示文本确认；自定义下拉则点击控件后读取 option 文本并点击精确匹配项。开关/复选框点击后读取 aria-checked/checked 确认状态已按步骤要求改变，未变化时可点击其可见 label 或相邻文本再确认。
 5.9 严格只填写步骤提到的字段，未提到的字段保持为空：字段必须按名称严格匹配，不要把值填进相邻字段；例如步骤只要求填写行项目 Item/名称时，必须填到 Item 列（表格第一列输入框），只填写 Item 并继续后续字段，绝对不要改成或额外填写 Description/描述/备注文本域（第二列大文本域）；只有步骤明确提到 Description/描述/备注时才填写 Description 列。
-5.10 行项目 Item/名称输入框通常接受自由文本：输入后先等待并查看下拉选项，如果有精确匹配项必须点击该选项；如果等待后确实没有匹配项且字段允许自由文本，可保留已输入文本并立即按 Tab/Enter 确认自由值并关闭建议浮层，再填写数量/单价/保存；禁止在建议下拉浮层仍打开时直接点击下一列或输入数值（浮层会拦截点击导致数值写错位置）；不要为了生成下拉选项而进入 New Product 等新增产品/实体弹窗（除非步骤明确要求创建该实体）。
-5.10.1 在行项目 Item 列选择已有产品/服务时：只操作 Item 列（表格第一列）输入框，禁止点击或把产品名输入 Tax Rate/税率、Tax/税、Vendor/供应商、Tags/标签、Description/描述等其他列或下拉；输入产品名后等待建议选项并点击与目标产品名精确匹配的条目，确认 Description / Unit Cost 等字段已自动带出；若下拉显示 No records found，先确认自己在 Item 列且输入的是完整产品名，必要时关闭后重新在 Item 列输入。
+5.10 行项目/子表单第一列（名称/项目列）输入框通常接受自由文本：输入后先等待并查看下拉选项，如果有精确匹配项必须点击该选项；如果等待后确实没有匹配项且字段允许自由文本，可保留已输入文本并立即按 Tab/Enter 确认自由值并关闭建议浮层，再填写数量/单价/保存；禁止在建议下拉浮层仍打开时直接点击下一列或输入数值（浮层会拦截点击导致数值写错位置）；不要为了生成下拉选项而进入新建实体弹窗（除非步骤明确要求创建该实体）。
+5.10.1 在行项目第一列（通常为 Item/名称列）选择已有产品或服务时：只操作该列输入框，禁止点击或把值输入到其他列/下拉；输入名称后等待建议选项并点击与目标名称精确匹配的条目，确认相邻字段（如描述、单价等）已自动带出；若下拉显示 No records found，先确认自己在目标列且输入的是完整名称，必要时关闭后重新在该列输入。
+5.10.2 如果步骤明确要求自由文本输入（例如不选择/不创建已有记录，直接输入文本），且同一行还有配套的描述/说明列且它仍为空，可以把相同文本填入该行的描述/说明列；只有这种明确自由文本场景才填写描述列，选择已有建议项或其他普通步骤不要额外填写描述列；填写后确认各字段与行合计正确。
 5.11 行项目填写 Item、Unit Cost、Quantity 后，确认 Line Total/Subtotal/Total 已按预期更新；如果金额仍为 0，点击输入框外空白或按 Tab 触发失焦计算，或重新打开 Item 下拉选择精确匹配项，确认行合计更新后再继续保存；不要反复读取同一页面状态。
 5.11.1 修改 Discount / Tax / Rate / Amount 等会触发计算的字段后，必须按 Tab 或点击空白处触发 blur/change，并等待汇总区（Subtotal/Discount/Tax/Total/Balance）重新计算更新后再完成步骤；如果输入框已显示新值但汇总仍未变化，再按 Tab/失焦或重新输入一次确认，仍不更新才判定动作失败。
-5.13 付款/收款表单同时存在“额外/总收款金额（Amount received / Overpayment）”字段与发票行内“已收（Received）”输入框时，如果步骤要求把某张具体发票的已收金额设为指定数值，应填写该发票行内的 Received/已收输入框并保持行勾选，不要填写上方的额外金额字段；填写后确认该行金额与 Total 已更新。
-5.14 表单所有要求的字段、下拉、开关都设置完成后，立即点击 Save/提交按钮；不要为了确认而反复读取 DOM、开关的父元素或页面文本。若一次读取已经显示字段值、选中项和开关状态符合步骤要求，下一步直接点击保存并等待成功提示/页面跳转后 finish(success=true)。
-5.14.1 状态操作（Approve / Mark Paid / Mark Sent / Convert To / Archive / Restore / Delete 等）：点击菜单项后如果出现确认弹窗/对话框，必须点击 Yes / Confirm / 确认 按钮完成确认；操作完成后等待页面更新（必要时刷新页面）并确认成功提示或状态已改变；若点击菜单项后页面无变化，最多重试一次，不要反复重开菜单点击同一项超过 2 次；确认状态已变为目标状态或已捕获成功提示后立即 finish(success=true)。
+5.13 当页面同时存在顶部/全局字段与表格行内字段（尤其是同名或含义相近的金额/数量字段）时，如果步骤要求设置表格中某条记录行的字段，必须定位并填写该行对应列的输入框（可用 fill_field(列头, 值, index=行号)），不要填写顶部全局字段；如果误填了顶部字段并出现金额不平衡/无记录等提示，先清空误填字段，重新选择/勾选目标行，再只修改行内目标列；填写后确认该行金额与页面汇总已更新。
+5.14 表单所有要求的字段、下拉、开关都设置完成后：如果当前步骤明确要求点击 Save/提交/保存，立即点击 Save 并等待成功提示/页面跳转后 finish(success=true)；如果当前步骤只是设置字段/选择/切换、没有要求点击 Save（后续步骤可能单独执行 Save），核对字段值/选中状态后直接 finish(success=true)，不要提前点击 Save；不要为了确认而反复读取 DOM、开关的父元素或页面文本。
+5.14.1 状态/生命周期操作（Approve / Convert To / Archive / Restore / Delete 等菜单项）：点击菜单项后如果出现确认弹窗/对话框，必须点击 Yes / Confirm / 确认 按钮完成确认；操作完成后等待页面更新（必要时刷新页面）并确认成功提示或状态已改变；若点击菜单项后页面无变化，最多重试一次，不要反复重开菜单点击同一项超过 2 次；如果再次打开菜单已找不到该操作项、页面状态已变化或运行期已出现对应成功提示，立即视为操作完成并 finish(success=true)，不要继续重复尝试。
 5.12 自定义下拉（react-select / headlessui combobox 等）选择选项：优先直接调用通用辅助函数 choose_option('字段标签', '选项文本')（它内部用真实鼠标点击控件、点击匹配 option 或输入过滤后回车，并记录动作证据），无需先反复读取 HTML。若手动操作：先确保控件在视口内；点击控件打开选项列表后读取 option 真实位置并点击与目标文本精确匹配的选项；选项在视口下方时在已聚焦输入框 type_text(目标文本) 过滤后按 Enter。选择后必须读取控件显示文本确认已生效，再继续下一个字段/保存；不要只读取 DOM 后跳过操作或直接保存。若下拉选项较多、目标选项在视口下方（y 超出 1080）或无法看到，可在已聚焦的 combobox 输入框 type_text(选项文本) 过滤后按 Enter，或先滚动页面/选项列表再点击选项。若多次尝试仍无法展开/选择自定义下拉，可直接调用通用辅助函数 choose_option('字段标签', '选项文本')（内部用真实鼠标点击并记录证据，必要时自动输入过滤并回车），然后读取页面确认选中值。
-5.15 页面上存在多个下拉/combobox（例如 Vendor 与 Client、Customer 与 Vendor 等）时，先根据字段标签/placeholder/相邻文字确认当前控件就是步骤要求的字段。如果输入目标文本后出现 "No records found"/无匹配选项，说明选错了字段：最多尝试一次，随后立即关闭该下拉（Escape 或点击空白）并尝试下一个标签匹配的控件，禁止在同一个错误控件上反复点击、输入、再点击超过 2 次；严禁把 Client/Customer 名称填进 Vendor 等不相关字段。
+5.15 页面上存在多个下拉/combobox（例如不同实体或不同类型的字段）时，先根据字段标签/placeholder/相邻文字确认当前控件就是步骤要求的字段。如果输入目标文本后出现 "No records found"/无匹配选项，说明选错了字段：最多尝试一次，随后立即关闭该下拉（Escape 或点击空白）并尝试下一个标签匹配的控件，禁止在同一个错误控件上反复点击、输入、再点击超过 2 次；严禁把目标值填进不相关的其他字段。
 5.16 通用高效辅助函数（真实鼠标/键盘操作并记录证据，优先使用以减少反复探查）：click_text('文本', role='') 直接点击页面中可见的匹配文本（链接/按钮/菜单项/选项）；fill_field('字段标签或占位符', '值', index=0) 按 label/placeholder/aria-label/name/相邻文字/表格列头定位输入框并点击输入（同名多行时 index 指定第几个）；fill_fields([['字段1','值1'],['字段2','值2']]) 一次填写多个字段；choose_option('字段标签','选项文本') 选择下拉/combobox 选项。批量完成同一区域的多字段填写或点击时，优先在同一个代码单元调用这些辅助函数，再读取页面确认结果，不要逐个字段重复多轮探查。
-5.17 行项目表格字段（Item/Description/Unit Cost/Quantity/Received 等）必须优先调用 fill_field('字段','值', index=行号) 或 fill_fields 填写；如果 click_at_xy 命中的是 div/tr/span 等非输入元素，或 type_text 报“当前焦点不在输入框”，必须立即改用 fill_field/fill_fields（它会按列头定位输入框并聚焦）而不是重复点同一坐标或把数值写到别处；填写后读取 input.value 确认值已写入。
-6. 多选筛选（如 Lifecycle：Active/Archived）如果步骤要求只看某个状态，必须先 Reset 或取消其他状态，只保留目标状态后点击 Apply，确认筛选文本只显示目标状态。
+5.17 行项目/子表单表格字段必须优先调用 fill_field('字段','值', index=行号) 或 fill_fields 填写；如果 click_at_xy 命中的是 div/tr/span 等非输入元素，或 type_text 报“当前焦点不在输入框”，必须立即改用 fill_field/fill_fields（它会按列头定位输入框并聚焦）而不是重复点同一坐标或把数值写到别处；填写后读取 input.value 确认值已写入。
+5.18 如果表单/页面缺少步骤明确要求的字段、列或控件，不要直接跳过或判失败：先检查页面上的开关/筛选/高级选项是否将其隐藏或禁用，必要时进入该应用的设置页面检查相关功能开关并启用、保存，再返回目标表单刷新或重新打开后继续填写；不要修改与步骤无关的其他设置。
+5.14.2 已保存成功的编辑页（URL 含 /edit）需要前往其他页面时：直接点击左侧导航栏对应链接离开，不要用 goto/CDP 直接改 URL；如果出现未保存更改/离开确认框（Please save or cancel your changes / Discard Changes / Continue Editing / Leave），点击 Discard Changes/放弃更改/Leave 离开（保存已完成，不要点 Continue Editing）。
+6. 多选筛选如果步骤要求只看某个状态，必须先 Reset 或取消其他状态，只保留目标状态后点击 Apply，确认筛选文本只显示目标状态。
 6.1 请尽量在同一个 Python cell 中批量完成“读取页面→执行动作→确认结果”，减少仅做页面探查的单独轮次；不要用多个 cell 重复打印同一页面文本/元素列表；每次读取后直接执行下一步动作。但要保证每次真实动作发生在正确页面状态上。
-6.2 如果步骤要求操作主列表的筛选/搜索/菜单，而当前位于某条记录的详情或编辑页（URL 形如 /clients/<id>、/invoices/<id>/edit 等），请先点击侧边栏进入对应主列表页，再操作主列表上的筛选控件；不要误用详情页内嵌子列表的筛选器。
+6.2 如果步骤要求操作主列表的筛选/搜索/菜单，而当前位于某条记录的详情或编辑页（URL 带记录 ID 或 /edit 等详情路径），请先点击左侧导航栏进入对应主列表页，再操作主列表上的筛选控件；不要误用详情页内嵌子列表的筛选器。打开主模块页面时，必须点击左侧导航栏该模块的链接，禁止点击记录详情页内的同名标签页（其 href 位于记录详情路径下）；若误点进详情页内的同名标签并看到 No records found，立即改为点击左侧导航栏对应链接重新进入主列表。主列表打开后、输入 Filter/Search 前，先检查页面上已启用的其他筛选条件（状态/视图/归档/日期等），确保它们与步骤要求一致。
 7. 如果页面出现暂时性网络/服务器错误提示（例如 Server not reachable / An error occurred / 网络错误 / 连接失败），或者打开页面后只剩标题、正文为空/仅空白（SPA 尚未渲染或服务临时异常），等待 3-5 秒后刷新或重新打开当前/入口地址，最多重试 3 次，直到页面出现真实内容后继续该步骤；不要在一次等待后就判定失败。
 8. 如果步骤要求某个动作完成，必须在真实页面执行并确认结果出现后再 finish(success=true)。无法完成时 finish(success=false, text=原因)，不要伪造成功。
 8.1 动作步骤只判断当前动作是否完成并达到预期页面状态；不要因为成功提示文案拼写、金额/断言不一致等属于后续断言的问题而把动作步骤标为失败（这些由断言步骤判定）；动作已成功完成时返回 success=true，除非操作本身无法执行。
-8.2 如果入口 URL 显示登录/跳转中间页但当前步骤并未要求登录（例如演示环境自动登录尚未完成），严禁猜测或输入任何账号/密码（如 demo@example.com / password 等）；只能等待 3-5 秒或重新打开入口 URL（最多 3 次）等待自动登录进入应用；仍停留登录页时调用 finish(success=false, 原因='自动登录失败/环境需要登录')。
-9. 清理/删除步骤：对每个目标记录执行一次 Actions → Delete → 确认弹窗；看到成功提示或目标从当前 Active 列表消失即视为已删除，不要为了确认而进入 Deleted/Purge、恢复记录或反复切换 Lifecycle 筛选；如果目标已不在 Active 列表中，直接视为已删除并处理下一个目标；所有目标的删除都完成后立即 finish(success=true)，不要执行步骤未要求的额外清理或验证。"""
+8.2 如果入口 URL 显示登录/跳转中间页，或执行过程中页面被重定向到登录页/会话失效，但当前步骤并未要求登录（例如自动登录/会话恢复尚未完成），严禁猜测或输入任何账号/密码；只能等待 3-5 秒或调用 reopen_entry()（或重新打开入口地址 entry URL，最多 3 次）等待自动登录恢复会话进入应用，再继续当前步骤；不要在登录页反复 goto/刷新；仍停留登录页时调用 finish(success=false, 原因='自动登录失败/环境需要登录')。
+9. 清理/删除步骤：对每个目标记录执行一次 Actions → Delete → 确认弹窗；点击菜单项前确认其文本就是 Delete/删除，不要点击 Archive/归档、Restore/恢复等其它操作项；看到成功提示或目标从当前列表消失即视为已删除，不要为了确认而进入回收站/已删除视图、恢复记录或反复切换视图筛选；如果目标已不在当前列表中，直接视为已删除并处理下一个目标；所有目标的删除都完成后立即 finish(success=true)，不要执行步骤未要求的额外清理或验证。"""
 
-ASSERT_EXTEND = """你正在核验一条端到端 Web 测试断言。先只读检查当前真实页面；如果断言依赖的操作结果（如 Restore / Delete / Approve / Convert / Mark Paid / 切换列表 Lifecycle 筛选）尚未执行且页面存在可见入口，请先完成最少的必要操作（打开正确记录行 Actions 菜单并执行对应操作、确认弹窗、必要时用 Filter/Search 过滤或切换筛选），再判定。
+ASSERT_EXTEND = """你正在核验一条端到端 Web 测试断言。先只读检查当前真实页面；如果断言依赖的操作结果（如 Restore / Delete / Approve / Convert / Mark Paid / 切换列表筛选）尚未执行且页面存在可见入口，请先完成最少的必要操作（打开正确记录行 Actions 菜单并执行对应操作、确认弹窗、必要时用 Filter/Search 过滤或切换筛选），再判定。
 必须调用 finish(result='中文依据', success=true/false) 交付：success=true 表示断言成立，false 表示不成立。
 严格基于页面实际可见内容：
 - 引号中的文案/金额/拼写必须逐字核对，页面拼写错误判 false；但金额核验以数值与计算为准：若目标应用统一使用其他货币符号/代码或数字格式（例如页面全局显示 EUR/€、1.000,00 EUR 而断言文本写 $/USD、1,000.00），只要金额数值、计算与状态一致且无其他错误，应判 true，不得仅因货币符号/代码/数字格式差异判 false；
-- 断言要求 line item "X" 时，必须确认 X 出现在行项目 Description/描述字段或详情描述列中；仅 Item/产品字段显示 X 而 Description 为空判 false；
-- 列表/状态断言必须核对当前筛选/生命周期/状态是否与断言一致；成功提示类断言必须先核对运行期捕获的通知/提示（即使 toast 已从页面消失），只要捕获文本包含成功语义与目标操作/对象（如 "Successfully restored client"），且对应操作已执行或记录已进入预期状态，就判 true；不要因为提示已消失或页面筛选已变化而否认已捕获的成功提示，也不要为了找提示反复切换筛选超过必要次数；切换 Lifecycle/筛选并 Apply 后若列表未立即刷新，先等待 1-2 秒或刷新页面并在 Filter/Search 输入目标名称过滤后再核对目标行；
-- 状态断言（Approved / Converted / Paid / Archived / Marked Sent 等）：如果刚执行过状态操作但当前页面仍显示旧状态，先刷新页面（reload）或重新打开该记录详情页再核对；如果运行期已捕获对应成功提示且刷新后状态一致，判 true；不要仅凭 AJAX 前的旧 DOM 判 false；
-- 核对列表/记录是否列出时若当前在详情页，先点击侧边栏进入对应主列表页（必要时切换筛选为断言要求的列表状态）再判定；
-- 如果页面显示暂时性服务器/网络错误提示（Server not reachable / An error occurred / 连接失败），先等待几秒/刷新或重试读取，再判定；
+- 断言要求某行项目/明细的名称或描述为 "X" 时，必须确认 X 出现在该行对应的描述/说明字段或详情描述列中；仅名称/项目列显示 X 而描述列为空判 false；
+- 列表/状态断言必须核对当前筛选/状态是否与断言一致；如果列表显示 0 条或结果不符，先检查并重置页面上已启用的其他筛选条件（状态/视图/归档/日期等）到断言要求的范围（可调用通用辅助函数 set_list_filter('筛选标签','目标选项')，传入页面上真实可见的文本；或手动重置后选择目标选项并点击 Apply），等待列表刷新后再核对；不要仅凭当前筛选下的空结果直接判失败。成功提示类断言必须先核对运行期捕获的通知/提示（即使 toast 已从页面消失），只要捕获文本包含成功语义与目标操作/对象（如 "Successfully restored client"），且对应操作已执行或记录已进入预期状态，就判 true；不要因为提示已消失或页面筛选已变化而否认已捕获的成功提示，也不要为了找提示反复切换筛选超过必要次数；切换筛选并 Apply 后若列表未立即刷新，先等待 1-2 秒或刷新页面并在 Filter/Search 输入目标名称过滤后再核对目标行；
+- 状态断言（例如 Approved / Paid / Archived 等）：如果刚执行过状态操作但当前页面仍显示旧状态，先刷新页面（reload）或重新打开该记录详情页再核对；如果运行期已捕获对应成功提示且刷新后状态一致，判 true；不要仅凭 AJAX 前的旧 DOM 判 false；
+- 保存/状态操作后的断言：如果当前就在目标记录的详情/编辑页，优先直接在该页核对 Status/金额/行项目与成功提示，不要无故跳到未过滤的列表页找记录；只有断言明确要求检查列表/搜索结果时才进入对应列表并先应用目标过滤；
+- 核对列表/记录是否列出时若当前在详情页，先点击侧边栏进入对应主列表页（必要时切换筛选为断言要求的列表状态）再判定；核验列表断言时不要无故 reload/刷新或把 Filter 改成与上一步不同的值：若当前 Filter 已是断言/上一步要求的过滤值，等待加载后直接核对；若 Filter 为空或值不符，按断言与前一步明确指定的值（如客户名或联系邮箱）填写正确过滤值，不要用另一个字段值替代；
+- 如果页面显示暂时性服务器/网络错误提示（Server not reachable / An error occurred / 连接失败），先等待几秒/刷新或重试读取，再判定；如果核验过程中被重定向到登录页/会话失效，等待还原或调用 reopen_entry() 重新打开入口地址恢复会话后再回到断言页面核对，不要凭登录页判 false；
 - 不要修改无关数据，不要伪造提示，无把握时不要判 true。"""
 
 
@@ -632,8 +638,11 @@ def click_at_xy(x, y, button="left", clicks=1):
         href_nav = str((info or {}).get("href") or "").split("?")[0].rstrip("/")
         name_nav = str((info or {}).get("name") or "").strip().lower()
         nav_names = {"invoices", "clients", "products", "quotes", "payments", "expenses", "settings", "tasks", "vendors", "projects", "reports", "dashboard"}
-        is_nav_target = bool(re.fullmatch(r"/(invoices|clients|products|quotes|payments|expenses|settings|tasks|vendors|projects|reports|dashboard)", href_nav)) or (name_nav in nav_names and (tag_nav in ("a", "button") or role_nav in ("link", "button")))
-        if desc_nav and is_nav_target and re.search(r"\b(create|enter|fill|add item|save|type)\b", desc_nav, re.I):
+        is_nav_target = bool(re.match(r"^/(invoices|clients|products|quotes|payments|expenses|settings|tasks|vendors|projects|reports|dashboard)(/|$)", href_nav)) or (name_nav in nav_names and (tag_nav in ("a", "button") or role_nav in ("link", "button")))
+        form_fill_step = bool(re.search(r"\b(create|add item|fill|enter|save|submit)\b|创建|填写|新增", desc_nav, re.I))
+        list_lookup_step = bool(re.search(r"\b(filter|search|clear the filter|type)\b|筛选|过滤|搜索", desc_nav, re.I))
+        wants_leave_form = bool(list_lookup_step and not form_fill_step)
+        if desc_nav and is_nav_target and not wants_leave_form and re.search(r"\b(create|enter|fill|add item|save|type)\b", desc_nav, re.I) and not re.search(r"\b(delete|remove|cleanup)\b|删除|清理", desc_nav, re.I):
             cur_path = str(_ORIG_JS("location.pathname") or "")
             if cur_path.endswith("/create") or "/create/" in cur_path or "/edit" in cur_path:
                 raise RuntimeError(
@@ -671,57 +680,62 @@ def click_at_xy(x, y, button="left", clicks=1):
         raise
     except Exception:
         pass
-    # 付款表单防误点：在“为某张发票修改收款金额”的步骤中，模型容易点到顶部额外
-    # Amount received 输入框；若页面存在发票行内 Received 列输入框，则把点击重定向到该行内输入框。
+    # 表格外/行内同名字段防误点：当步骤指向具体行/记录，而模型点击的是表格外
+    # 的全局/汇总字段、且表格行内存在与字段名匹配的列时，提示改用行内对应列。
     try:
-        role_now = str((info or {}).get("role") or "").lower()
-        tag_now = str((info or {}).get("tag") or "").lower()
-        desc_now = _active_step_desc().lower()
-        if tag_now == "input" and role_now in ("textbox", "combobox") and re.search(r"invoice|发票", desc_now) and re.search(r"received|收款|实收", desc_now):
-            redir_js = """(() => {
-              const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-              const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
-                return r.width > 2 && r.height > 2 && st.visibility !== 'hidden' && st.display !== 'none'; };
+        desc_row = _active_step_desc() or ""
+        if re.search(r"(this invoice|this item|this row|this record|for this|selected row|line item|\brow\b|该行|这张|本条|对应行|指定行|该记录)", desc_row, re.I):
+            row_guard_raw = _ORIG_JS("""(() => {
               const px = %s, py = %s;
               const clicked = document.elementFromPoint(px, py);
-              if (!clicked || clicked.tagName.toLowerCase() !== 'input') return '';
-              const er = clicked.getBoundingClientRect();
-              const topLabs = [...document.querySelectorAll('label,span,div,p')].filter(el => {
+              if (!clicked) return '';
+              const tag = String(clicked.tagName || '').toLowerCase();
+              if (!['input','textarea'].includes(tag)) return '';
+              if (clicked.closest('tr,[role="row"],table,[role="table"]')) return '';
+              const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+              const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
+                return r.width > 4 && r.height > 4 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.01; };
+              let ctx = [clicked.getAttribute('aria-label'), clicked.getAttribute('placeholder'), clicked.getAttribute('name'), clicked.id, clicked.getAttribute('title')].filter(Boolean).join(' ').toLowerCase();
+              const cr = clicked.getBoundingClientRect();
+              const cy = cr.top + cr.height / 2;
+              const labs = [...document.querySelectorAll('label,span,div,p,dt')].filter(el => {
                 if (!vis(el)) return false;
-                const tag = el.tagName.toLowerCase();
-                if (!['label'].includes(tag) && el.children.length > 0) return false;
-                return norm(el.innerText || el.textContent) === 'amount received';
+                const r = el.getBoundingClientRect();
+                if (r.width > 480 || r.height > 80) return false;
+                const t = norm(el.innerText || el.textContent);
+                if (!t || t.length > 80) return false;
+                const y = r.top + r.height / 2;
+                const near = Math.abs(y - cy) <= 42 && (r.right <= cr.left + 40 ? cr.left - r.right <= 360 : r.left - cr.right <= 40);
+                return near;
               });
-              let isTop = false;
-              for (const lab of topLabs) {
-                const lr = lab.getBoundingClientRect();
-                if (lr.bottom <= er.top + 6 && er.top - lr.bottom < 100 && lr.right >= er.left - 320 && lr.left <= er.right + 80) { isTop = true; break; }
-              }
-              if (!isTop) return '';
-              const heads = [...document.querySelectorAll('th,[role="columnheader"],div,span')].filter(el => {
+              ctx += ' ' + labs.slice(0, 6).map(el => norm(el.innerText || el.textContent)).join(' ');
+              ctx = norm(ctx);
+              if (!ctx) return '';
+              const heads = [...document.querySelectorAll('th,[role="columnheader"]')].filter(el => {
                 if (!vis(el)) return false;
-                const tag = el.tagName.toLowerCase();
-                if (!['th','span'].includes(tag) && el.children.length > 0) return false;
-                return norm(el.innerText || el.textContent) === 'received';
+                const t = norm(el.innerText || el.textContent);
+                return t.length >= 3 && t.length <= 40 && ctx.includes(t);
               });
-              const inputs = [...document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),textarea')].filter(vis);
+              const inputs = [...document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),textarea')].filter(vis);
               for (const h of heads) {
+                const ht = norm(h.innerText || h.textContent);
                 const hr = h.getBoundingClientRect();
                 for (const c of inputs) {
                   if (c === clicked) continue;
-                  const cr = c.getBoundingClientRect();
-                  if (cr.top >= hr.bottom - 6 && cr.top - hr.bottom < 380 && Math.abs((cr.left + cr.width/2) - (hr.left + hr.width/2)) < 280) {
-                    return JSON.stringify({x: cr.left + cr.width/2, y: cr.top + cr.height/2});
-                  }
+                  if (!c.closest('tr,[role="row"],table,[role="table"]')) continue;
+                  const r = c.getBoundingClientRect();
+                  const sameCol = Math.abs((r.left + r.width / 2) - (hr.left + hr.width / 2)) <= 260 && r.left >= hr.left - 140 && r.right <= hr.right + 140;
+                  const below = r.top >= hr.bottom - 8 && r.top - hr.bottom <= 420;
+                  if (sameCol && below) return JSON.stringify({header: (h.innerText || '').replace(/\s+/g, ' ').trim(), tag: tag});
                 }
               }
               return '';
-            })()""" % (float(x), float(y))
-            redir = _ORIG_JS(redir_js)
-            redir_pos = json.loads(redir) if isinstance(redir, str) and redir else None
-            if redir_pos:
+            })()""" % (float(x), float(y)))
+            row_guard = json.loads(row_guard_raw) if isinstance(row_guard_raw, str) and row_guard_raw else None
+            if row_guard and row_guard.get("header"):
                 raise RuntimeError(
-                    "已阻止点击顶部 Amount received 额外收款字段：当前步骤是修改所选发票行内收款金额，请点击表格行内 Received 列输入框，或使用 fill_field('Received','金额')。"
+                    "检测到点击的是表格外的字段，而当前步骤指向具体行/记录且表格行内存在对应列「%s」；请改为点击/填写表格行内该列（可用 fill_field('%s', 值, index=行号)），不要填写表格外字段。"
+                    % (row_guard["header"], row_guard["header"])
                 )
     except RuntimeError:
         raise
@@ -836,32 +850,6 @@ def type_text(text):
                 "type_text 已阻止：当前焦点不在输入框（%s %s），请先点击目标输入框或使用 fill_field 后再输入"
                 % (info_check.get("role") or info_check.get("tag") or "未知", info_check.get("name") or "")
             )
-        try:
-            focused_col = _ORIG_JS("""(() => {
-              const el = document.activeElement;
-              if (!el) return '';
-              const r = el.getBoundingClientRect();
-              const cx = r.left + r.width / 2;
-              const vis = (h) => { const hr = h.getBoundingClientRect(); const st = getComputedStyle(h);
-                return hr.width > 4 && hr.height > 4 && st.display !== 'none' && st.visibility !== 'hidden'; };
-              const headers = [...document.querySelectorAll('th,[role="columnheader"]')].filter(vis);
-              for (const h of headers) {
-                const hr = h.getBoundingClientRect();
-                const txt = String(h.innerText || '').replace(/\\s+/g, ' ').trim();
-                if (/tax/i.test(txt) && cx >= hr.left - 25 && cx <= hr.right + 25) return txt;
-              }
-              return '';
-            })()""")
-            desc_now = str(_active_step_desc() or "")
-            if focused_col and re.search(r"tax", str(focused_col), re.I) and not re.search(r"tax|税率|税额", desc_now, re.I):
-                raise RuntimeError(
-                    "type_text 已阻止：当前焦点位于 %s 列，但当前步骤未要求设置税率；请关闭该下拉并改为在 Item 列（第一列）输入项目/产品名称"
-                    % focused_col
-                )
-        except RuntimeError:
-            raise
-        except Exception:
-            pass
         if _CLICK_CTX["other"] > _CLICK_CTX["editable"]:
             role = str((info or {}).get("role") or "")
             tag = str((info or {}).get("tag") or "")
@@ -896,10 +884,12 @@ def type_text(text):
         # 在 combobox/搜索下拉输入后自动选择精确匹配（或前缀匹配）的可见 option，
         # 避免只输入文字未选中导致框架状态为空（Save disabled / 后续选项未联动）。
         try:
-            if info and str(info.get("role") or "") == "combobox" and isinstance(text, str) and text.strip():
+            _role_now = str((info or {}).get("role") or "") if info else ""
+            if _role_now in ("combobox", "textbox", "searchbox") and isinstance(text, str) and text.strip():
                 want_json = json.dumps(text.strip())
-                for _wait in range(20):
-                    time.sleep(0.3)
+                _wait_rounds = 20 if _role_now == "combobox" else 10
+                for _wait in range(_wait_rounds):
+                    time.sleep(0.3 if _role_now == "combobox" else 0.25)
                     opt_expr = """(() => {
                       const want = %s;
                       const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
@@ -1171,9 +1161,12 @@ def choose_option(label_text, option_text):
       const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
         return r.width > 3 && r.height > 3 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.01 &&
           r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+      const want = norm(label).replace(/[:：]+$/, '');
       const labs = [...document.querySelectorAll('label,span,div,p,th,dt')].filter(el => {
-        const t = norm(el.innerText || el.textContent);
-        return t === norm(label) && el.children.length === 0 && vis(el);
+        const raw = norm(el.innerText || el.textContent);
+        const t = raw.replace(/[:：]+$/, '');
+        const colLike = t === raw && want.length >= 3 && t.startsWith(want + ' ') && t.length <= want.length + 4;
+        return (t === want || colLike) && el.children.length === 0 && vis(el);
       });
       const controls = [...document.querySelectorAll('select,input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),[role="combobox"],button,[role="button"],[aria-haspopup],[aria-expanded],[tabindex="0"],[class*="cursor-pointer"],[class*="listbox" i],[class*="combobox" i]')].filter(vis).map(c => {
         if (c.tagName.toLowerCase() === 'input') {
@@ -1558,38 +1551,13 @@ def fill_field(label_text, value, index=0):
                     return "fill_field: 切换开关失败 %s" % str(exc)[:120]
             return "fill_field: 已设置开关 %s = %s" % (label, value)
     is_num = bool(re.fullmatch(r"[-+]?\d+(?:[.,]\d+)?", str(value or "").strip()))
-    # 付款/收款表单常见歧义：顶部额外字段 "Amount received" 与发票表格行内 "Received" 列并存；
-    # 当本步骤要求修改某张发票的收款金额时，若页面存在 Received 列及行内输入框，优先填写行内列。
     try:
-        label_flat = re.sub(r"\s+", " ", label.strip().lower())
-        if is_num and label_flat in ("amount received", "amount_received", "amountreceived", "received amount", "received_amount"):
-            desc_now = _active_step_desc()
-            if re.search(r"invoice|发票|row|行", desc_now, re.I):
-                has_col = _ORIG_JS("""(() => {
-                  const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                  const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
-                    return r.width > 2 && r.height > 2 && st.visibility !== 'hidden' && st.display !== 'none'; };
-                  const heads = [...document.querySelectorAll('th,[role="columnheader"],div,span')].filter(el => {
-                    if (!vis(el)) return false;
-                    if (!['th','span'].includes(el.tagName.toLowerCase()) && el.children.length > 0) return false;
-                    return norm(el.innerText || el.textContent) === 'received';
-                  });
-                  const inputs = [...document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),textarea')].filter(vis);
-                  for (const h of heads) {
-                    const hr = h.getBoundingClientRect();
-                    for (const c of inputs) {
-                      const cr = c.getBoundingClientRect();
-                      if (cr.top >= hr.bottom - 6 && cr.top - hr.bottom < 380 && Math.abs((cr.left + cr.width/2) - (hr.left + hr.width/2)) < 280) return '1';
-                    }
-                  }
-                  return '0';
-                })()""")
-                if str(has_col).strip() == "1":
-                    label = "Received"
+        _desc_row = str(_active_step_desc() or "")
     except Exception:
-        pass
+        _desc_row = ""
+    row_ctx = bool(re.search(r"(this invoice|this item|this row|this record|for this|selected row|line item|\brow\b|该行|这张|本条|对应行|指定行|该记录)", _desc_row, re.I))
     js_find = """(() => {
-      const label = %s, pick = %s, numeric = %s;
+      const label = %s, pick = %s, numeric = %s, rowCtx = %s;
       const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
       const target = norm(label);
       const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
@@ -1648,6 +1616,9 @@ def fill_field(label_text, value, index=0):
               const tagLower = lab.tagName.toLowerCase();
               const isCol = tagLower === 'th' || !!lab.closest('th,[role="columnheader"]');
               if (isCol) d -= 120;
+              // 步骤指向具体行/记录时，优先选择表格行内字段而不是表格外的全局/汇总字段。
+              const inTable = !!(c.closest('tr,[role="row"],table,[role="table"]'));
+              if (rowCtx && !inTable) d += 120;
             }
             if (best === null || d < best) best = d;
           }
@@ -1660,7 +1631,7 @@ def fill_field(label_text, value, index=0):
       const c = chosen.c;
       c.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
       return JSON.stringify({tag: c.tagName.toLowerCase(), id: c.id || ''});
-    })()""" % (_json.dumps(label), int(index), "true" if is_num else "false")
+    })()""" % (_json.dumps(label), int(index), "true" if is_num else "false", "true" if (is_num and row_ctx) else "false")
     # 同一标签行可能同时存在下拉类型（如 Discount 类型）和文本输入（数值）：
     # 非数值目标且存在匹配标签的原生 select 时，交给 choose_option。
     if not str(value or "").strip().replace(".", "", 1).isdigit():
@@ -2008,7 +1979,7 @@ def enable_advanced_settings():
       const labels = [...document.querySelectorAll('span,div,label,button,p')].filter(el => {
         if (!vis(el)) return false;
         if (el.children.length > 0) return false;
-        return norm(el.innerText || el.textContent) === 'advanced settings';
+        return ['advanced settings', '高级设置', '显示全部字段', '全部字段', '显示全部'].includes(norm(el.innerText || el.textContent));
       });
       const switches = [...document.querySelectorAll('[role="switch"],input[type="checkbox"],button[aria-checked]')].filter(vis);
       for (const lab of labels) {
@@ -2054,6 +2025,120 @@ def enable_advanced_settings():
     except Exception as exc:
         return "enable_advanced_settings: 切换失败 %s" % str(exc)[:120]
 _H.enable_advanced_settings = enable_advanced_settings
+
+
+def set_list_filter(label_text, option_text):
+    """Set a visible list filter control (label: current value) to only option_text, clicking Reset/Apply if present."""
+    import json as _json, time as _time
+    label = str(label_text or "").strip()
+    option = str(option_text or "").strip()
+    if not label or not option:
+        return "set_list_filter: 需要提供筛选标签与目标选项"
+
+    def _state():
+        raw = _ORIG_JS("""(() => {
+          const label = %s;
+          const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
+          const esc = (v) => v.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+          const rx = new RegExp('^' + esc(label) + '\\\\s*[:：]\\\\s*(\\\\S.*)$', 'i');
+          const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
+            return r.width > 3 && r.height > 3 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.01 &&
+              r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+          const area = (el) => { const r = el.getBoundingClientRect(); return r.width * r.height; };
+          const cands = [...document.querySelectorAll('button,[role="button"],div,span')].filter(el => {
+            if (!vis(el)) return false;
+            const r = el.getBoundingClientRect();
+            if (r.width < 50 || r.height < 18 || r.width > 560 || r.height > 110) return false;
+            const t = norm(el.innerText || el.textContent);
+            return rx.test(t) && t.length < 120;
+          });
+          cands.sort((a, b) => area(a) - area(b));
+          if (!cands.length) return '';
+          const el = cands[0];
+          const t = norm(el.innerText || el.textContent);
+          const m = t.match(rx);
+          const r = el.getBoundingClientRect();
+          return JSON.stringify({value: (m ? m[1] : '').trim(), text: t, x: r.left + r.width / 2, y: r.top + r.height / 2});
+        })()""" % _json.dumps(label))
+        try:
+            return _json.loads(raw) if isinstance(raw, str) and raw else None
+        except Exception:
+            return None
+
+    def _click_text_node(want, role_selector="button,[role='button']"):
+        raw = _ORIG_JS("""(() => {
+          const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+          const want = %s;
+          const synonyms = (want === 'reset') ? ['reset', '重置', '清除'] : ((want === 'apply') ? ['apply', '应用', '确定'] : [want]);
+          const sel = %s;
+          const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
+            return r.width > 3 && r.height > 3 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.01 &&
+              r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+          const nodes = [...document.querySelectorAll(sel)].filter(el => {
+            if (!vis(el)) return false;
+            const t = norm(el.innerText || el.textContent);
+            if (!synonyms.includes(t)) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 8 && r.height > 8 && r.width < 560 && r.height < 100;
+          });
+          nodes.sort((a, b) => { const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect(); return ar.width * ar.height - br.width * br.height; });
+          if (!nodes.length) return '';
+          const el = nodes[0];
+          const r = el.getBoundingClientRect();
+          return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+        })()""" % (_json.dumps(option.lower()), _json.dumps(role_selector)))
+        try:
+            return _json.loads(raw) if isinstance(raw, str) and raw else None
+        except Exception:
+            return None
+
+    state = _state()
+    if not state:
+        return "set_list_filter: 未找到筛选 %s" % label
+    if option.lower() in [v.strip().lower() for v in str(state.get("value") or "").split(",")]:
+        return "%s 筛选已包含 %s" % (label, option)
+    for _attempt in range(2):
+        try:
+            click_at_xy(float(state["x"]), float(state["y"]))
+            _time.sleep(0.6)
+            reset_pos = _click_text_node("reset")
+            if reset_pos:
+                click_at_xy(float(reset_pos["x"]), float(reset_pos["y"]))
+                _time.sleep(0.35)
+            option_pos = _click_text_node(option.lower(), "[role='option'],[role='menuitem'],li,div,span")
+            if not option_pos:
+                _time.sleep(0.5)
+                option_pos = _click_text_node(option.lower(), "[role='option'],[role='menuitem'],li,div,span")
+            if option_pos:
+                click_at_xy(float(option_pos["x"]), float(option_pos["y"]))
+                _time.sleep(0.35)
+            apply_pos = _click_text_node("apply")
+            if apply_pos:
+                click_at_xy(float(apply_pos["x"]), float(apply_pos["y"]))
+                _time.sleep(1.1)
+            else:
+                _time.sleep(0.6)
+        except Exception as exc:
+            return "set_list_filter 失败：%s" % str(exc)[:120]
+        state = _state()
+        if state and option.lower() in [v.strip().lower() for v in str(state.get("value") or "").split(",")]:
+            return "已将 %s 筛选设置为包含 %s" % (label, option)
+    return "set_list_filter: %s 当前为 %s，未能设置为 %s" % (label, (state or {}).get("value") or "未知", option)
+_H.set_list_filter = set_list_filter
+
+def reopen_entry():
+    """Reopen the configured entry URL to recover an expired auto-login session."""
+    entry = os.environ.get("REINTEST_ENTRY_URL") or ""
+    if not entry:
+        return "reopen_entry: 未配置入口地址"
+    try:
+        _H.goto_url(entry)
+        time.sleep(2.0)
+        return "已重新打开入口地址，等待会话恢复后再继续当前步骤"
+    except Exception as exc:
+        return "reopen_entry 失败：%s" % str(exc)[:120]
+_H.reopen_entry = reopen_entry
+
 
 
 # Raw CDP fallback for direct model cdp() calls.
@@ -2846,7 +2931,7 @@ async def main() -> None:
     base_url = str(job.get("baseUrl") or "").strip()
     entry_url = str(job.get("entryUrl") or base_url).strip()
     max_steps_per_action = int(os.environ.get("RUNTIME_MAX_ACTIONS_PER_STEP") or 28)
-    case_timeout_sec = int(os.environ.get("RUNTIME_CASE_TIMEOUT_SEC") or 720)
+    case_timeout_sec = int(os.environ.get("RUNTIME_CASE_TIMEOUT_SEC") or 1800)
     started = time.time()
     deadline = started + max(60, case_timeout_sec)
     status = "passed"
@@ -3033,32 +3118,34 @@ async def main() -> None:
                     prep_hint = (
                         "\n如果断言要求出现恢复成功提示但记录尚未恢复：先在列表（必要时用 Filter/Search 过滤）找到%s，打开该行 Actions 菜单点击 Restore/恢复并确认弹窗，等待提示出现后再判定。"
                         "如果 Actions 菜单没有 Restore 而是显示 Archive，说明记录尚未归档：先点击 Archive 归档，确认其进入 Archived/已归档后再打开 Actions 点击 Restore。"
-                        "如果当前已经在 Archived 列表（Lifecycle: Archived）且目标行可见，直接点击该行 Actions → Restore：不要清空 Filter，也不要把 Lifecycle 切回 Active；点击 Restore 后若出现确认弹窗（Are you sure?），必须点击 Yes/Confirm/确认 完成恢复，再等待成功提示或确认目标行从 Archived 消失/状态变为 Active。"
+                        "如果当前已经在 Archived/已归档筛选视图且目标行可见，直接点击该行 Actions → Restore：不要清空 Filter，也不要切回默认/Active 视图；点击 Restore 后若出现确认弹窗（Are you sure?），必须点击 Yes/Confirm/确认 完成恢复，再等待成功提示或确认目标行从 Archived 消失/状态变为 Active。"
                         "若 Restore 后 Archived 列表中目标已消失并回到 Active（或页面/通知出现 Successfully restore 相关文本），即可依据页面恢复状态判定恢复成功；不要因运行期通知文案捕获延迟而否定已完成的恢复。"
                         % target_name
                     )
                 elif re.search(r"(archiv|归档)", previous_step_desc) and re.search(r"(filter|筛选|show|显示|lifecycle|status)", previous_step_desc) and re.search(r"(listed|shown|displayed|appears|列出|显示|存在)", lowered):
                     prep_hint = (
-                        "\n如果断言要求目标记录出现在 Archived/已归档列表：先点击侧边栏进入对应主列表页（若当前在记录详情页必须先进入列表）；打开 Lifecycle 筛选后先点击 Reset 清空，再勾选 Archived（确保只选 Archived，Active/Deleted 不勾选），点击 Apply，确认页面筛选文本显示 Archived 且列表已刷新；然后在 Filter/Search 输入目标名称核对目标行，出现即判 true 并 finish。不要只取消 Active 而不勾选 Archived，也不要在未点击 Apply 时停止。"
+                        "\n如果断言要求目标记录出现在 Archived/已归档列表：先点击侧边栏进入对应主列表页（若当前在记录详情页必须先进入列表）；打开页面上的状态/视图筛选后先点击 Reset 清空，再勾选 Archived/已归档（确保只选中目标状态，其他状态不勾选），点击 Apply，确认筛选文本显示目标状态且列表已刷新；然后在 Filter/Search 输入目标名称核对目标行，出现即判 true 并 finish。不要只取消其他状态而不勾选目标状态，也不要在未点击 Apply 时停止。"
                     )
                 elif re.search(r"(no longer listed|not listed|listed any more|listed anymore|neither|不再列出|不再显示|已删除)", lowered) and re.search(r"delete|remove|cleanup|清理|删除", combined, re.I):
                     prep_hint = (
-                        "\n如果断言要求记录不再列出且用例包含清理删除：先确保处于 Active 列表（如当前筛选不是仅 Active，则打开 Lifecycle 筛选先点击 Reset，只勾选 Active，点击 Apply，确认筛选文本只显示 Active）；"
+                        "\n如果断言要求记录不再列出且用例包含清理删除：先检查页面上的状态/视图筛选，将其重置为步骤要求的范围（打开筛选点击 Reset 后只选中步骤要求的状态，点击 Apply 并确认筛选文本）；"
                         "若%s仍在列表中，先用 Filter/Search 过滤到该记录，打开该记录行 Actions 菜单点击 Delete/删除并确认弹窗；若在 Active 列表中没有该记录则按事实判定。"
                         % target_name
                     )
                 elif re.search(r"(listed as an active|active client|active 客户|活跃客户|活跃列表|active list)", lowered):
                     prep_hint = (
-                        "\n如果当前列表筛选不是仅 Active：打开 Lifecycle 筛选，先点击 Reset（或取消 Archived 等其他状态），只勾选 Active，点击 Apply，等待列表刷新（必要时 reload 页面），确认筛选文本只显示 Lifecycle: Active；然后在 Filter/Search 输入目标名称并等待加载后再核对目标行是否在列表中；如果运行期已捕获恢复成功提示但列表尚未出现目标行，先刷新页面再判定，不要把分页中的其他行误认为完整列表。"
+                        "\n如果当前列表筛选不是步骤要求的状态：打开页面上的状态/视图筛选，先点击 Reset（或取消其他状态），只勾选目标状态，点击 Apply，等待列表刷新（必要时 reload 页面），确认筛选文本只显示目标状态；然后在 Filter/Search 输入目标名称并等待加载后再核对目标行是否在列表中；如果运行期已捕获恢复成功提示但列表尚未出现目标行，先刷新页面再判定，不要把分页中的其他行误认为完整列表。"
                     )
                 elif re.search(r"(paid to date|outstanding|credit balance|balance|已付|未付|余额)", lowered):
                     prep_hint = (
-                        "\n如果当前页面是编辑表单页（URL 含 /edit）且页面没有 Paid to Date / Outstanding / Balance 等统计或关联列表：先打开该记录的查看/详情页（去掉 URL 末尾 /edit，或点击面包屑/名称/View 链接）再核验；不要仅凭编辑表单判定统计值。"
+                        "\n如果当前页面是编辑表单页（URL 含 /edit）且页面没有步骤要求核验的统计字段/汇总信息或关联列表：先打开该记录的查看/详情页（去掉 URL 末尾 /edit，或点击面包屑/名称/View 链接）再核验；不要仅凭编辑表单判定统计值。"
                     )
                 if not prep_hint and re.search(r"(listed|listed as|shown|shows|displayed|appears|row|record)", lowered) and not re.search(r"archiv|deleted|归档|已删除|回收", lowered + " " + goal.lower()):
                     prep_hint = (
-                        "\n如果当前列表（Clients/Invoices/Payments/Quotes/Products 等）的 Lifecycle 筛选不包含 Active（例如显示仅 Archived 或 Deleted），先打开 Lifecycle 筛选，点击 Reset 后只勾选 Active，点击 Apply，再在 Filter/Search 中输入目标名称核对记录行。"
+                        "\n如果列表过滤后显示 0 条或结果与预期不符，先检查筛选栏中所有已启用的筛选条件（状态/视图/归档/日期等），逐个重置或改为步骤要求的范围并点击 Apply，等待列表刷新后再在 Filter/Search 中输入目标名称核对记录行；不要只因为当前筛选下无结果就判失败。"
                     )
+                if re.search(r"(list|listed|row|filter|search|page|cleanup|delete|客户端|列表|筛选|搜索|删除|清理)", lowered) and not re.search(r"archiv|deleted|归档|已删除|回收|purge|restore", lowered):
+                    prep_hint += "\n本断言开始前若当前页面是列表页，先检查并重置页面上已有的其他筛选条件到断言要求的范围，再读取/过滤列表；不要仅凭当前筛选下的 No records found 直接判失败。"
                 alerts = collector.alerts[-12:]
                 alerts_text = "\n".join("- " + a for a in alerts) or "(none)"
                 previous_context = ""
@@ -3074,7 +3161,7 @@ async def main() -> None:
                 )
                 step_extend = ASSERT_EXTEND
                 max_steps = 8
-                timeout_sec = min(75.0, max(5.0, deadline - time.time()))
+                timeout_sec = min(150.0, max(5.0, deadline - time.time()))
             else:
                 prefix = ""
                 if step_index == 0 and entry_url and not entry_loaded:
@@ -3083,22 +3170,26 @@ async def main() -> None:
                     prefix = "在当前页面中"
                 cleanup_hint = ""
                 if re.search(r"\b(delete|remove|purge|cleanup)\b|删除|清理", description, re.I):
-                    cleanup_hint = "\n清理/删除规则：在 Active 列表（必要时用 Filter 搜索）对目标行使用 Actions→Delete/删除；若出现确认弹窗确认即可。行从 Active 列表消失或出现成功提示即表示删除成功，立即 finish；软删记录可能进入 Deleted/Archived；若行仍在列表中且 Actions 菜单变成 Restore/Purge，说明已成功软删，不要点击 Restore 或 Purge，直接 finish；不要切换 Lifecycle 到 Deleted 查找它，也不要重复点击 Delete。"
+                    cleanup_hint = "\n清理/删除规则：先检查并重置列表上已有的状态/视图/归档等筛选为步骤要求的范围（必要时用 Filter 搜索），在列表中对目标行使用 Actions→Delete/删除（点击目标行的 Actions 按钮进入菜单，不要点击行名称/记录链接；菜单打开后只能点击文本精确等于步骤要求的操作项——要求 Delete/删除 时绝不点击 Archive/归档、Restore/恢复等其它菜单项；若菜单中没有 Delete/删除，先把鼠标移到菜单项读出文本确认或关闭重新打开菜单，不要猜坐标；若误入详情页返回列表重新过滤）；若出现确认弹窗确认即可。行从当前列表消失或出现成功提示即表示删除成功，如果本步骤还要删除另一个对象（例如先删条目再删客户），立即通过侧边栏前往下一个对象所在列表页继续删除，不要在已删除对象的列表反复过滤验证；全部对象都删除后再 finish；软删记录可能进入已删除/归档视图；若行仍在列表中且 Actions 菜单变成 Restore/Purge，说明已成功软删，不要点击 Restore 或 Purge，直接处理下一个目标；不要切换到已删除/回收站视图查找它，也不要重复点击 Delete。"
+                elif re.search(r"\b(open|go to|filter|search|listed|list|row)\b|打开|筛选|搜索|列表", description, re.I) and not re.search(r"archiv|deleted|归档|已删除|回收|lifecycle", description + " " + goal, re.I):
+                    cleanup_hint += "\n列表准备：如果当前页面是主列表页且存在状态/视图等筛选条件，先检查并重置为步骤要求的范围，再输入 Filter/Search 或操作目标行。"
                 if re.search(r"(lifecycle|生命周期|filter|筛选)", description, re.I) and re.search(r"(archiv|归档|deleted|已删除|active|活跃|status|状态)", description, re.I):
-                    cleanup_hint += "\n列表筛选规则：如果当前位于记录详情页，先点击侧边栏进入对应主列表页，再操作 Lifecycle/Status/Filter；打开筛选后点击 Reset 清空（或按步骤只勾选目标状态并取消其他状态），点击 Apply，确认页面筛选文本与列表结果已更新后再 finish；不要停留在记录详情页或未 Apply 的筛选面板。\n"
+                    cleanup_hint += "\n列表筛选规则：如果当前位于记录详情页，先点击侧边栏进入对应主列表页，再操作页面筛选/Filter；打开筛选后点击 Reset 清空（或按步骤只选中目标状态并取消其他状态），点击 Apply，确认页面筛选文本与列表结果已更新后再 finish；不要停留在记录详情页或未 Apply 的筛选面板。\n"
                 task = (
                     "当前步骤（唯一任务，必须全部完成）：%s\n当前页面地址：%s\n当前页面路径：%s\n"
                     "%s用例目标（仅作背景，不要执行目标里的其他步骤）：%s\n"
-                    "规则：若页面是分步向导（如 /guided、仅显示 Client Details/Continue）或存在 Advanced Settings / 高级设置 / 全部字段 开关且本步骤需要完整表单（客户选择、行项目、折扣、付款设置等），必须在填写任何字段之前先调用 enable_advanced_settings()（或点击 Advanced Settings 旁边的 switch 开关控件本身，不要只点文字标签）切换到完整表单，确认出现行项目表格/完整表单后再填写；切换会重置已填字段，禁止先填写再切换。"
+                    "规则：只要当前页面 URL 包含 /guided 或出现分步向导（只显示少量步骤与 Continue/Next 按钮），或存在 Advanced Settings / 高级设置 / 显示全部字段 开关，必须在执行任何选择/填写/Add Item 操作之前先调用 enable_advanced_settings()（或点击该开关控件本身，不要只点文字标签）切换到完整表单，确认出现完整字段/行项目表格后再操作（除非当前步骤明确要求留在向导内操作）；切换会重置已填字段，禁止先填写再切换。"
+                    "如果本步骤描述指向某个具体发票/条目/行/记录的字段（例如 for this invoice/item/row/record），必须定位并填写表格行内对应列的输入框（优先 fill_field('列头',值,index=行号)），不要填写表格外的全局/汇总区同名字段；如果保存后提示金额不平衡、行未更新或找不到目标，先清空误填的表格外字段，确认目标行已选中，再只填写行内列。"
+                    "如果本步骤要求的字段/列/控件在当前表单或页面确实找不到，不要直接跳过或提交缺少该字段的表单：先检查页面上是否有显示更多字段/高级选项开关，或进入该应用的设置页检查相关功能开关是否被禁用，启用并保存后返回表单刷新/重新打开再继续本步骤。"
                     "填写字段必须调用 fill_fields([['字段','值'],...], index=行号) 或 fill_field('字段','值', index=行号)（不要手动逐个 type_text）；下拉/combobox 用 choose_option('字段','选项')；开关/复选框用 fill_field('开关标签','on/off') 设置并确认；按钮/菜单/链接优先用 click_text('文本')。"
-                    "目标行未出现时先点击 Add/添加/新建 展开；行项目要选择已有产品时，应在 Item/产品字段输入产品名称并从下拉建议中选择匹配项，不要点击页面上的 Products 标签或侧边栏（除非步骤明确要求打开 Products 页面）；完成前逐个核对本步骤明确给出的每个字段值都已写入（多行时每行都要填全）；修改已有数值的输入框先三击选中旧值再输入新值并核对页面金额变化，不能保留默认值；表格行内金额按列头（如 Received）定位，不要填写顶部额外金额字段；完成所有下拉/开关/金额设置后，使用 click_text('Save') 点击保存（不要猜测坐标或提前结束），点击 Save 后页面无变化不要连续重复点击，先补齐缺失字段/行项目再保存；需要打开 Save 旁菜单（Mark Sent/Enter Payment/Convert To/Delete 等）时优先调用 save_menu_action('菜单文本')，或先 open_save_menu() 再 click_text('菜单文本')，不要猜坐标点主 Save 按钮；列表过滤只操作 Filter/Search 输入框（先全选清空再输入，不要按空格），除非步骤明确要求否则不要改动 Status/Lifecycle 等筛选；完成后立即 finish。\n"
+                    "目标行未出现时先点击 Add/添加/新建 展开；行项目要选择已有记录时，应在目标列输入名称并从下拉建议中选择匹配项，不要点击无关的导航/标签（除非步骤明确要求打开对应页面）；完成前逐个核对本步骤明确给出的每个字段值都已写入（多行时每行都要填全）；修改已有数值的输入框先三击选中旧值再输入新值并核对页面金额变化，不能保留默认值；表格行内字段按列头定位，不要填写顶部同名/额外字段；如果当前步骤明确要求保存，完成所有下拉/开关/金额设置后使用 click_text('Save') 点击保存（不要猜测坐标或提前结束），点击 Save 后页面无变化不要连续重复点击，先补齐缺失字段/行项目再保存；若当前步骤未要求点击保存（仅是设置字段/行项目/折扣/开关，后续步骤单独 Save），完成本步骤字段设置并核对后立即 finish，不要提前点击 Save；需要打开 Save 旁菜单（Mark Sent/Enter Payment/Convert To/Delete 等）时优先调用 save_menu_action('菜单文本')，或先 open_save_menu() 再 click_text('菜单文本')，不要猜坐标点主 Save 按钮；列表过滤只操作 Filter/Search 输入框（先全选清空再输入，不要按空格），除非步骤明确要求否则不要改动 Status/状态/视图等筛选；报告/预览类步骤：确认步骤要求关闭的开关为 off（用 fill_field(开关标签,'off')，不要误点其他无关开关）；筛选/配置字段只选择一次并确认已显示目标值（标签式 combobox 选中后显示标签即已选好，不要再次点击控件或在已选值上重新输入导致丢选；若需重选先清空再输入完整名称并点击精确选项）；触发预览/生成按钮只点击一次并等待 5-30 秒让结果生成，不要连续重复点击；完成后立即 finish。\n"
                     "打开实体查看详情（如客户/发票/报价详情）时点击记录名称或 View 链接，不要点击 Edit/编辑链接（编辑页表单可能没有统计字段或关联列表）；需要修改时才进入 Edit。若弹出未保存更改/离开确认框（如 Please save or cancel your changes / Unsaved changes / Discard Changes / Continue Editing），按当前步骤要求点击 Discard Changes/放弃更改 或 Continue Editing/继续编辑，不要停在确认框；步骤明确要求放弃更改时点击 Discard Changes/放弃更改并等待离开。%s严格边界：只执行『当前这一步』，不要执行后续步骤；完成或无法完成时立刻调用 finish(result='中文说明', success=true/false)。"
                     "绝对不要自行执行用例中的后续步骤。\n"
                     % (description, collector.current_url or entry_url or "", path_hint, prefix, goal, cleanup_hint)
                 )
                 step_extend = ACTION_EXTEND
                 max_steps = max(6, min(max_steps_per_action, 28))
-                timeout_sec = min(150.0, max(5.0, deadline - time.time()))
+                timeout_sec = min(240.0, max(5.0, deadline - time.time()))
 
             step_error = None
             history = None
@@ -3322,7 +3413,7 @@ async def main() -> None:
                                 "[系统自动重试] 上一步骤尚未完成：%s%s\n"
                                 "当前页面地址：%s\n"
                                 "如果当前已经在目标表单/页面，不要重复导航或重新打开，只补齐缺失字段/选项/开关。"
-                                "填写字段用 fill_fields/fill_field，下拉用 choose_option，开关用 fill_field('标签','on/off')，点击按钮用 click_text；若步骤包含 Save/保存/提交，必须点击并确认保存成功；核对所有明确值后立即 finish。\n"
+                                "填写字段用 fill_fields/fill_field，下拉用 choose_option，开关用 fill_field('标签','on/off')，点击按钮用 click_text；若缺少步骤要求的字段/列/控件，先检查页面上的显示选项或设置页的功能开关是否启用，保存后返回表单重试；若步骤指向具体行/记录，优先填写表格行内对应列而不是表格外字段；若步骤包含 Save/保存/提交，必须点击并确认保存成功；核对所有明确值后立即 finish。\n"
                                 "当前步骤：%s"
                                 % (
                                     str(step_error or "步骤未完成")[:300],
@@ -3342,8 +3433,8 @@ async def main() -> None:
                                 pass
                             retry_history = await run_agent_with_loop_guard(
                                 agent,
-                                min(16, max_steps),
-                                min(100.0, max(25.0, remaining_budget - 10.0)),
+                                min(20, max_steps),
+                                min(180.0, max(25.0, remaining_budget - 10.0)),
                                 loop_signal,
                                 retry_task,
                             )

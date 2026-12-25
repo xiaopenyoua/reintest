@@ -31,7 +31,7 @@ docs/
 ## 当前状态
 
 - 认证与基础：Keycloak 登录（`keycloak-js`）、后端 JWT/JWKS 校验、工作区 / 项目 / 环境管理、Gitea 仓库快照与会话工作区同步。
-- 会话与 Agent：Codex App Server 会话运行时与 SSE 事件回放；测试生成默认采用单 Agent + 工具 + skill 里程碑循环（清单→安全写入行为验证→清理闸门→用例编写→覆盖审计，状态由 record_inventory/record_behaviors/record_cleanup/get_test_design_status 维护），通过进程内 MCP Streamable HTTP 暴露平台工具，浏览器探索由 Browser Use 1.0 驱动；交互层支持 Google A2UI v1.0 声明式问题/摘要卡片。同时保留 discovery / planner / healer 等专项 Agent 定义供失败修复等场景使用，支持项目级结构化上下文记忆（`project_context`，人工确认后注入提示词）。`/settings → Agent` 可编辑每个 Agent 的 Soul、工具、子 Agent 与独立模型（默认继承 `LLM_MODEL`），模型列表从 `LLM_BASE_URL` 动态发现，支持恢复默认、启停、版本冲突检测与审计；会话右侧面板提供「Agent 调度」实时投影。
+- 会话与 Agent：Codex App Server 会话运行时与 SSE 事件回放；测试生成默认采用单 Agent + 工具 + skill 里程碑循环（清单→安全写入行为验证→清理闸门→用例编写→覆盖审计，状态由 record_inventory/record_behaviors/record_cleanup/get_test_design_status 维护），通过进程内 MCP Streamable HTTP 暴露平台工具，浏览器探索由 Browser Use 1.0 驱动；交互层支持 Google A2UI v1.0 声明式问题/摘要卡片。同时保留 discovery / planner / healer 等专项 Agent 定义供失败修复等场景使用，支持项目级结构化上下文记忆（`project_context`，人工确认后注入提示词）。`/settings → Agent` 可编辑每个 Agent 的 Soul、工具、子 Agent 与独立模型（默认继承 `LLM_MODEL`），模型列表从 `LLM_BASE_URL` 动态发现，支持恢复默认、启停、版本冲突检测与审计；会话右侧面板提供设置 / 探索 / 计划页签，对话栏实时展示 Agent 运行状态、思考过程与步骤轨迹。
 - 测试计划与用例：对话式提问 / 计划提案 / 确认与拒绝、计划版本 diff 与 apply、表单 / YAML 双视图编辑、测试用例列表与详情。
 - 脚本生成与执行：按调度链并发生成 Playwright Python 脚本（结构 / 锚点校验 + live smoke + 最多 2 次自动修复，语义哈希命中时复用脚本）；runner 执行脚本并实时落库步骤、截图、HTML、元素触碰与视频，运行页提供地图 / 列表 / 调度视图、SSE 刷新与 HTML 报告。
 - 修复闭环：运行页「让 Agent 看看」与对话入口共用主 Agent 对话流程；平台准备层只产出确定性失败分类、证据、请求级轮次预算与用例级锁，由主 Agent 动态发现并委派专项 Agent；用例/脚本修订以计划提案待人工确认，应用并运行后自动验证。
@@ -51,7 +51,6 @@ pnpm dev:agent         # BullMQ agent.run/codegen.run/heal.request worker
 pnpm dev:runner        # BullMQ execution.run/execution.chain worker
 docker build -t reintest-sandbox:local sandbox/   # 首次或 sandbox/Dockerfile 变更后
 pnpm check:agents      # Agent 定义/工具/Provider 配置检查
-pnpm check:dispatch    # 调度事件解析检查
 pnpm check:session-acl # 会话只对创建者可见
 pnpm smoke:workspace   # 真实 Gitea 克隆进会话目录
 pnpm smoke:sandbox     # 会话沙箱隔离与写入

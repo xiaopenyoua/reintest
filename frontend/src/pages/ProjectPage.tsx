@@ -24,7 +24,6 @@ import {
   MonitorPlay,
   MoreHorizontal,
   MousePointer2,
-  Network,
   PanelRightClose,
   PanelRightOpen,
   Pause,
@@ -65,7 +64,6 @@ import { SLASH_COMMANDS } from "../commands";
 import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
 import { A2UIView } from "../components/A2UI";
-import { AgentDispatchPanel } from "../components/AgentDispatchPanel";
 import { RunDispatchView } from "../components/RunDispatchView";
 import { ProjectContextPanel } from "../components/ProjectContextPanel";
 import { EnvironmentDialog } from "../components/EnvironmentDialog";
@@ -95,7 +93,6 @@ import {
 } from "../pending";
 import { looksLikeSecretInput, SECRET_CHAT_WARNING } from "../secret-guard";
 import { mockQuestionPending, type PlanGroup, type SessionRow } from "../data/mock";
-import { mockDispatchEvents } from "../data/mock-dispatch";
 
 /** 页面内筛选/视图用 query 参数表达；默认值不写进 URL，切换用 replace 不污染历史。 */
 function useViewParam(
@@ -7109,6 +7106,8 @@ interface ToolStepView {
   args?: string;
   detail?: string;
   durationMs?: number;
+  /** Child agent label for delegated work (absent for the orchestrator). */
+  agent?: string;
 }
 
 const TOOL_TITLES: Record<string, string> = {
@@ -7167,38 +7166,142 @@ function toolTitle(name: string): string {
 }
 
 function collectToolSteps(events: SessionEvent[]): ToolStepView[] {
+  const runInfo = new Map<
+    string,
+    { name: string; depth: number }
+  >();
+  for (const event of events) {
+    if (event.type !== "agent_run_started") continue;
+    const runId = String(event.payload.runId ?? "");
+    if (!runId) continue;
+    runInfo.set(runId, {
+      name: String(
+        event.payload.agentName ?? event.payload.agentKey ?? "子 Agent",
+      ),
+      depth: Number(event.payload.depth ?? 0),
+    });
+  }
   const map = new Map<string, ToolStepView>();
   for (const event of events) {
+    const payload = event.payload;
+    if (event.type === "agent_run_started") {
+      const depth = Number(payload.depth ?? 0);
+      if (depth === 0) continue;
+      const runId = String(payload.runId ?? `run-${event.seq}`);
+      const info = runInfo.get(runId);
+      map.set(`agent-${runId}`, {
+        id: `agent-${runId}`,
+        name: "agent",
+        title: `子 Agent · ${info?.name ?? String(payload.agentKey ?? "子 Agent")}`,
+        status: "running",
+        args:
+          typeof payload.task === "string"
+            ? payload.task.slice(0, 240)
+            : undefined,
+        agent: info?.name ?? String(payload.agentKey ?? "子 Agent"),
+      });
+      continue;
+    }
+    if (event.type === "agent_run_finished") {
+      const runId = String(payload.runId ?? "");
+      const info = runInfo.get(runId);
+      if (!info || info.depth === 0) continue;
+      const id = `agent-${runId}`;
+      const previous = map.get(id);
+      const status = String(payload.status ?? "");
+      const detail =
+        typeof payload.summary === "string" && payload.summary.trim()
+          ? payload.summary
+          : typeof payload.error === "string" && payload.error.trim()
+            ? payload.error
+            : previous?.detail;
+      map.set(id, {
+        id,
+        name: "agent",
+        title: previous?.title ?? `子 Agent · ${info.name}`,
+        status: status === "completed" ? "done" : "error",
+        args: previous?.args,
+        detail: detail ? detail.slice(0, 1200) : undefined,
+        durationMs:
+          typeof payload.durationMs === "number"
+            ? payload.durationMs
+            : previous?.durationMs,
+        agent: info.name,
+      });
+      continue;
+    }
+    if (event.type === "skill_loaded") {
+      const skill = String(payload.skill ?? "skill");
+      const toolCallId = String(payload.toolCallId ?? "");
+      if (toolCallId && map.has(toolCallId)) {
+        const previous = map.get(toolCallId)!;
+        map.set(toolCallId, {
+          ...previous,
+          name: "skill",
+          title: `读取 Skill · ${skill}`,
+          detail:
+            typeof payload.detail === "string"
+              ? payload.detail
+              : previous.detail,
+        });
+      } else {
+        const skillAgentRunId =
+          typeof payload.agentRunId === "string" ? payload.agentRunId : "";
+        const skillDepth = Number(
+          payload.depth ?? runInfo.get(skillAgentRunId)?.depth ?? 0,
+        );
+        map.set(`skill-${event.seq}`, {
+          id: `skill-${event.seq}`,
+          name: "skill",
+          title: `读取 Skill · ${skill}`,
+          status: "done",
+          detail:
+            typeof payload.detail === "string" ? payload.detail : undefined,
+          agent:
+            skillDepth > 0
+              ? (runInfo.get(skillAgentRunId)?.name ??
+                String(payload.agentKey ?? "子 Agent"))
+              : undefined,
+        });
+      }
+      continue;
+    }
     if (event.type !== "tool_start" && event.type !== "tool_end") continue;
-    // Child-agent tool activity belongs to the live dispatch panel; the chat
-    // timeline keeps showing the orchestrator's own steps.
-    if (Number(event.payload.depth ?? 0) > 0) continue;
-    const name = String(event.payload.toolName ?? "");
+    const name = String(payload.toolName ?? "");
     if (isBrowserTool(name)) continue;
-    const id = String(event.payload.toolCallId ?? `tool-${event.seq}`);
+    const id = String(payload.toolCallId ?? `tool-${event.seq}`);
     const previous = map.get(id);
+    const agentRunId =
+      typeof payload.agentRunId === "string" ? payload.agentRunId : "";
+    const depth = Number(
+      payload.depth ?? runInfo.get(agentRunId)?.depth ?? 0,
+    );
+    const agent =
+      depth > 0
+        ? (runInfo.get(agentRunId)?.name ??
+          String(payload.agentKey ?? "子 Agent"))
+        : previous?.agent;
     const isEnd = event.type === "tool_end";
     map.set(id, {
       id,
       name,
       title: toolTitle(name),
       status: isEnd
-        ? event.payload.isError
+        ? payload.isError
           ? "error"
           : "done"
-        : previous?.status ?? "running",
+        : (previous?.status ?? "running"),
       args:
-        typeof event.payload.args === "string"
-          ? event.payload.args
-          : previous?.args,
+        typeof payload.args === "string" ? payload.args : previous?.args,
       detail:
-        isEnd && typeof event.payload.detail === "string"
-          ? event.payload.detail
+        isEnd && typeof payload.detail === "string"
+          ? payload.detail
           : previous?.detail,
       durationMs:
-        typeof event.payload.durationMs === "number"
-          ? event.payload.durationMs
+        typeof payload.durationMs === "number"
+          ? payload.durationMs
           : previous?.durationMs,
+      agent,
     });
   }
   return [...map.values()];
@@ -7216,18 +7319,21 @@ function StepRow({
   meta,
   detail,
   note,
+  agent,
 }: {
   status: string;
   title: string;
   meta?: string;
   detail?: string;
   note?: string;
+  agent?: string;
 }) {
   const body = detail?.trim();
   if (!body) {
     return (
       <div className="agent-step-row">
         <StepIcon status={status} />
+        {agent && <span className="agent-step-agent">{agent}</span>}
         <span className="agent-step-title">{title}</span>
         {meta && <span className="agent-step-url" title={meta}>{meta}</span>}
         {note && <span className="agent-step-note">{note}</span>}
@@ -7238,6 +7344,7 @@ function StepRow({
     <details className="agent-step-expandable">
       <summary className="agent-step-row">
         <StepIcon status={status} />
+        {agent && <span className="agent-step-agent">{agent}</span>}
         <span className="agent-step-title">{title}</span>
         {meta && <span className="agent-step-url" title={meta}>{meta}</span>}
         <ChevronDown size={12} className="agent-step-chevron" />
@@ -7308,15 +7415,9 @@ function AgentStepsCard({
     .filter(Boolean)
     .join(" · ");
 
-  const headText = running
-    ? `${
-        waiting
-          ? `等待你 · ${total} 步`
-          : activeStep
-            ? `执行中 · ${activeStep.title} … ${elapsed}s · ${total} 步`
-            : `执行中 · ${total} 步`
-      }${progress ? ` · ${progress}` : ""}`
-    : `${lastFailed ? "已完成（最后一步未成功）" : "已完成"} ${total} 步${progress ? ` · ${progress}` : ""}`;
+  const headText = lastFailed
+    ? `已完成（最后一步未成功） ${total} 步`
+    : `已完成 ${total} 步`;
 
   return (
     <div className="agent-steps">
@@ -7392,6 +7493,7 @@ function AgentStepsCard({
                     meta={step.args}
                     detail={step.detail}
                     note={step.status === "error" ? "未成功，Agent 继续执行" : undefined}
+                    agent={step.agent}
                   />
                 ))}
               </div>
@@ -7409,6 +7511,417 @@ function isBrowserTool(name: string): boolean {
     name === "browser_open" ||
     name === "browser_click" ||
     name === "browser_read"
+  );
+}
+
+function eventTimeMs(event: SessionEvent | undefined): number {
+  if (!event) return 0;
+  const parsed = Date.parse(event.createdAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (minutes < 60) return `${minutes}m${seconds.toString().padStart(2, "0")}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h${(minutes % 60).toString().padStart(2, "0")}m`;
+}
+
+interface LiveProcessItem {
+  id: string;
+  at: number;
+  kind: "tool" | "browser" | "assistant" | "thinking" | "result";
+  text: string;
+}
+
+interface LiveActivityView {
+  label: string;
+  detail?: string;
+  thinking?: string;
+  streamText?: string;
+  lastCompleted?: string;
+  phaseStartedAt: number;
+  runStartedAt: number;
+  lastEventAt: number;
+  waitingForModel: boolean;
+  process: LiveProcessItem[];
+}
+
+function deriveLiveActivity(events: SessionEvent[]): LiveActivityView | null {
+  let runIndex = -1;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    if (events[index]?.type === "run_started") {
+      runIndex = index;
+      break;
+    }
+  }
+  if (runIndex < 0) return null;
+  const runStart = events[runIndex]!;
+  const runStartedAt = eventTimeMs(runStart);
+  const runEvents = events.slice(runIndex + 1);
+  let lastEventAt = runStartedAt;
+  for (const event of runEvents) {
+    const at = eventTimeMs(event);
+    if (at > lastEventAt) lastEventAt = at;
+  }
+
+  const agentNames = new Map<string, string>();
+  for (const event of events) {
+    if (event.type !== "agent_run_started") continue;
+    const runId = String(event.payload.runId ?? "");
+    if (!runId) continue;
+    agentNames.set(
+      runId,
+      String(event.payload.agentName ?? event.payload.agentKey ?? "子 Agent"),
+    );
+  }
+  const activeTools = new Map<
+    string,
+    { name: string; startedAt: number; args?: string; agent?: string }
+  >();
+  const runningBrowserSteps = new Map<
+    string,
+    { title: string; startedAt: number }
+  >();
+  let lastBrowserDone: { title: string; at: number } | null = null;
+  let lastToolDone: { title: string; at: number } | null = null;
+  let boundarySeq = runStart.seq;
+  let lastAssistantMessageSeq = -1;
+
+  const process: LiveProcessItem[] = [];
+  const clip = (value: string, max = 120) => {
+    const flat = value.replace(/\s+/g, " ").trim();
+    return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  };
+  for (const event of runEvents) {
+    const payload = event.payload;
+    if (event.type === "tool_start") {
+      const id = String(payload.toolCallId ?? `tool-${event.seq}`);
+      const agentRunId =
+        typeof payload.agentRunId === "string" ? payload.agentRunId : "";
+      const depth = Number(payload.depth ?? 0);
+      const args = typeof payload.args === "string" ? payload.args : "";
+      activeTools.set(id, {
+        name: String(payload.toolName ?? ""),
+        startedAt: eventTimeMs(event),
+        args: typeof payload.args === "string" ? payload.args : undefined,
+        agent:
+          depth > 0
+            ? (agentNames.get(agentRunId) ??
+              String(payload.agentKey ?? "子 Agent"))
+            : undefined,
+      });
+      const toolName = String(payload.toolName ?? "");
+      process.push({
+        id: `tool-start-${event.seq}`,
+        at: eventTimeMs(event),
+        kind: isBrowserTool(toolName) ? "browser" : "tool",
+        text: `${depth > 0 ? `${agentNames.get(agentRunId) ?? String(payload.agentKey ?? "子 Agent")} · ` : ""}调用 ${toolTitle(toolName)}${args ? `：${clip(args)}` : ""}`,
+      });
+      boundarySeq = event.seq;
+    } else if (event.type === "tool_end") {
+      const id = String(payload.toolCallId ?? `tool-${event.seq}`);
+      const started = activeTools.get(id);
+      activeTools.delete(id);
+      lastToolDone = {
+        title: toolTitle(String(payload.toolName ?? started?.name ?? "")),
+        at: eventTimeMs(event),
+      };
+      const toolName = String(payload.toolName ?? started?.name ?? "");
+      if (!isBrowserTool(toolName)) {
+        const detail = String(payload.detail ?? "");
+        const firstLine = detail.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+        process.push({
+          id: `tool-end-${event.seq}`,
+          at: eventTimeMs(event),
+          kind: detail ? "result" : "tool",
+          text: `${toolTitle(toolName)} 返回${firstLine ? `：${clip(firstLine)}` : "（完成）"}`,
+        });
+      }
+      boundarySeq = event.seq;
+    } else if (event.type === "browser_step") {
+      const id = String(payload.id ?? `step-${event.seq}`);
+      const status = String(payload.status ?? "");
+      if (status === "running") {
+        runningBrowserSteps.set(id, {
+          title: String(payload.title ?? "浏览器步骤"),
+          startedAt: eventTimeMs(event),
+        });
+      } else {
+        const step = runningBrowserSteps.get(id);
+        runningBrowserSteps.delete(id);
+        lastBrowserDone = {
+          title: String(payload.title ?? step?.title ?? "浏览器步骤"),
+          at: eventTimeMs(event),
+        };
+        const title = String(payload.title ?? step?.title ?? "浏览器步骤");
+        process.push({
+          id: `browser-step-${event.seq}`,
+          at: eventTimeMs(event),
+          kind: "browser",
+          text:
+            status === "error"
+              ? `浏览器：${title}（失败）`
+              : `浏览器：${title}`,
+        });
+      }
+      boundarySeq = event.seq;
+    } else if (
+      event.type === "message" &&
+      assistantMessageRole(event) === "assistant"
+    ) {
+      const text = textFromEvent(event);
+      if (text) {
+        lastAssistantMessageSeq = event.seq;
+        process.push({
+          id: `assistant-${event.seq}`,
+          at: eventTimeMs(event),
+          kind: "assistant",
+          text: `模型回复：${clip(text, 160)}`,
+        });
+      }
+      boundarySeq = event.seq;
+    } else if (
+      event.type === "agent_activity" &&
+      String(event.payload.activity ?? "") === "thinking"
+    ) {
+      const phase = String(event.payload.phase ?? "");
+      const id = String(event.payload.id ?? `thinking-${event.seq}`);
+      if (phase === "start") {
+        process.push({
+          id: `thinking-start-${id}`,
+          at: eventTimeMs(event),
+          kind: "thinking",
+          text: "模型开始思考…",
+        });
+      } else if (phase === "end") {
+        const durationMs = Number(event.payload.durationMs ?? 0);
+        process.push({
+          id: `thinking-end-${event.seq}`,
+          at: eventTimeMs(event),
+          kind: "thinking",
+          text: durationMs > 0 ? `模型思考完成（${formatElapsed(durationMs)}）` : "模型思考完成",
+        });
+      }
+      boundarySeq = event.seq;
+    } else if (
+      event.type === "user_message" ||
+      event.type === "pending_result" ||
+      event.type === "message_delta"
+    ) {
+      boundarySeq = event.seq;
+    }
+  }
+
+  let activeTool: {
+    name: string;
+    startedAt: number;
+    args?: string;
+    agent?: string;
+  } | null = null;
+  for (const tool of activeTools.values()) {
+    if (!activeTool || tool.startedAt >= activeTool.startedAt) {
+      activeTool = tool;
+    }
+  }
+  const browserToolActive = Boolean(
+    activeTool && isBrowserTool(activeTool.name),
+  );
+  let activeBrowserStep: { title: string; startedAt: number } | null = null;
+  if (browserToolActive) {
+    for (const step of runningBrowserSteps.values()) {
+      if (!activeBrowserStep || step.startedAt >= activeBrowserStep.startedAt) {
+        activeBrowserStep = step;
+      }
+    }
+  }
+
+  let thinkingText = "";
+  let thinkingStartedAt = 0;
+  for (const event of runEvents) {
+    if (event.seq <= boundarySeq) continue;
+    if (event.type !== "agent_activity") continue;
+    const payload = event.payload;
+    if (String(payload.activity ?? "") !== "thinking") continue;
+    const phase = String(payload.phase ?? "");
+    if (phase === "start") {
+      thinkingText = "";
+      thinkingStartedAt = eventTimeMs(event);
+    } else if (phase === "delta") {
+      if (typeof payload.delta === "string") {
+        if (!thinkingStartedAt) thinkingStartedAt = eventTimeMs(event);
+        thinkingText += payload.delta;
+      }
+    } else if (
+      phase === "end" &&
+      !thinkingText &&
+      typeof payload.text === "string"
+    ) {
+      thinkingText = payload.text;
+    }
+  }
+
+  let streamText = "";
+  let firstDeltaAt = 0;
+  let lastEventType = "";
+  for (const event of runEvents) {
+    lastEventType = event.type;
+    if (event.seq <= lastAssistantMessageSeq) continue;
+    if (
+      event.type === "message_delta" &&
+      typeof event.payload.delta === "string"
+    ) {
+      if (!firstDeltaAt) firstDeltaAt = eventTimeMs(event);
+      streamText += event.payload.delta;
+    }
+  }
+
+  const lastCompleted =
+    lastBrowserDone &&
+    (!lastToolDone || lastBrowserDone.at >= lastToolDone.at)
+      ? lastBrowserDone.title
+      : lastToolDone?.title;
+
+  let label = "正在思考";
+  let detail: string | undefined;
+  let phaseStartedAt = thinkingStartedAt || lastEventAt || runStartedAt;
+
+  if (activeTool && browserToolActive) {
+    label = activeBrowserStep
+      ? `正在${activeBrowserStep.title}`
+      : "正在操作浏览器";
+    phaseStartedAt =
+      activeBrowserStep?.startedAt || activeTool.startedAt || phaseStartedAt;
+  } else if (activeTool) {
+    phaseStartedAt = activeTool.startedAt || phaseStartedAt;
+    label = `正在${activeTool.agent ? `${activeTool.agent} · ` : ""}${toolTitle(activeTool.name)}`;
+    detail = activeTool.args;
+  } else if (streamText && lastEventType === "message_delta") {
+    label = "正在生成回复";
+    phaseStartedAt = firstDeltaAt || lastEventAt || runStartedAt;
+  }
+
+  const activeStreamText =
+    streamText && !activeTool && lastEventType === "message_delta"
+      ? streamText
+      : undefined;
+
+  return {
+    label,
+    detail,
+    thinking: thinkingText.trim() ? thinkingText : undefined,
+    streamText: activeStreamText,
+    lastCompleted,
+    phaseStartedAt,
+    runStartedAt,
+    lastEventAt,
+    waitingForModel:
+      !activeTool && !(streamText && lastEventType === "message_delta"),
+    process,
+  };
+}
+
+function LiveAgentStatus({
+  activity,
+  events,
+}: {
+  activity: LiveActivityView;
+  events: SessionEvent[];
+}) {
+  const lastEvent = events[events.length - 1];
+  const skewRef = useRef(0);
+  useEffect(() => {
+    const server = eventTimeMs(lastEvent);
+    if (server) skewRef.current = Date.now() - server;
+  }, [lastEvent]);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const thinkingRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const node = thinkingRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [activity.thinking]);
+
+  const localNow = now - skewRef.current;
+  const phaseElapsed = Math.max(0, localNow - activity.phaseStartedAt);
+  const runElapsed = Math.max(0, localNow - activity.runStartedAt);
+  const sinceLastEvent = Math.max(0, localNow - activity.lastEventAt);
+  const waitingModel = activity.waitingForModel && sinceLastEvent >= 3000;
+  const liveLabel = waitingModel ? "正在等待模型响应" : activity.label;
+  const liveDetail = waitingModel
+    ? `模型仍在推理或压缩上下文，已等待 ${formatElapsed(sinceLastEvent)}`
+    : activity.detail;
+
+  return (
+    <div className="msg msg-assistant msg-live">
+      <div className="msg-role">
+        <span>Reintest</span>
+        <span className="msg-time">
+          当前步骤 {formatElapsed(phaseElapsed)} · 本次运行{" "}
+          {formatElapsed(runElapsed)}
+        </span>
+      </div>
+      <div className="live-status-head">
+        <Loader2 size={13} className="spin step-running" />
+        <span className="typing-dots" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="live-status-label">{liveLabel}…</span>
+      </div>
+      {liveDetail && (
+        <div className="live-status-detail" title={liveDetail}>
+          {liveDetail}
+        </div>
+      )}
+      {activity.process.length > 0 && (
+        <details className="live-process">
+          <summary className="live-process-label">实时处理过程</summary>
+          <ol className="live-process-list">
+            {activity.process.slice(-12).map((item) => (
+              <li
+                key={item.id}
+                className={`live-process-item live-process-${item.kind}`}
+              >
+                <span className="live-process-time">
+                  +{formatElapsed(Math.max(0, item.at - activity.runStartedAt))}
+                </span>
+                <span className="live-process-text">{item.text}</span>
+              </li>
+            ))}
+            {waitingModel && (
+              <li className="live-process-item live-process-wait">
+                <span className="live-process-time">
+                  +{formatElapsed(runElapsed)}
+                </span>
+                <span className="live-process-text">
+                  等待模型响应…（已 {formatElapsed(sinceLastEvent)}
+                  ，可能正在推理或压缩上下文）
+                </span>
+              </li>
+            )}
+          </ol>
+        </details>
+      )}
+      {activity.thinking && (
+        <details className="live-thinking">
+          <summary className="live-thinking-label">思考过程</summary>
+          <div className="live-thinking-body" ref={thinkingRef}>
+            {activity.thinking}
+          </div>
+        </details>
+      )}
+      {activity.lastCompleted && (
+        <div className="live-last-step">上一步 · {activity.lastCompleted}</div>
+      )}
+    </div>
   );
 }
 
@@ -7541,6 +8054,7 @@ function RealTranscript({
   }, [events.length, notices.length, optimistic.length, atBottom]);
 
   const visibleOptimistic = visibleOptimisticMessages(optimistic, events);
+  const liveActivity = running ? deriveLiveActivity(events) : null;
 
   if (!events.length && !pending && notices.length === 0 && visibleOptimistic.length === 0) {
     return (
@@ -7574,7 +8088,10 @@ function RealTranscript({
     if (
       event.type === "browser_step" ||
       event.type === "tool_start" ||
-      event.type === "tool_end"
+      event.type === "tool_end" ||
+      event.type === "agent_run_started" ||
+      event.type === "agent_run_finished" ||
+      event.type === "skill_loaded"
     ) {
       if (stepsBlockStart === null) stepsBlockStart = event.seq;
       stepsBlock.push(event);
@@ -7634,7 +8151,10 @@ function RealTranscript({
         if (
           event.type === "browser_step" ||
           event.type === "tool_start" ||
-          event.type === "tool_end"
+          event.type === "tool_end" ||
+          event.type === "agent_run_started" ||
+          event.type === "agent_run_finished" ||
+          event.type === "skill_loaded"
         ) {
           const data = stepsCards.get(event.seq);
           if (!data) return null;
@@ -7830,7 +8350,21 @@ function RealTranscript({
           )}
         </div>
       ))}
-      {running && !pending && (
+      {running && !pending && liveActivity?.streamText && (
+        <div className="msg msg-assistant msg-streaming">
+          <div className="msg-role">
+            <span>Reintest</span>
+            <span className="msg-time">正在回复…</span>
+          </div>
+          <div className="msg-body">
+            <MarkdownText text={liveActivity.streamText} />
+          </div>
+        </div>
+      )}
+      {running && !pending && liveActivity && (
+        <LiveAgentStatus activity={liveActivity} events={events} />
+      )}
+      {running && !pending && !liveActivity && (
         <div className="msg msg-assistant msg-typing">
           <div className="msg-role">
             <span>Reintest</span>
@@ -7884,10 +8418,7 @@ export function ProjectPage({
   const view: ProjectView = parsedView ?? { kind: "panel", panel: "setup" };
   const activePage = panelPageIdFor(view);
   const lastPanelTabRef = useRef<ProjectPanelTab>("setup");
-  const panelTab: ProjectPanelTab =
-    view.kind === "panel" && (mode === "session" || view.panel !== "agents")
-      ? view.panel
-      : "setup";
+  const panelTab: ProjectPanelTab = view.kind === "panel" ? view.panel : "setup";
   const [value, setValue] = useState("");
   const [agentModel, setAgentModel] = useState("");
   const [composerAttachments, setComposerAttachments] = useState<ComposerAttachment[]>([]);
@@ -7969,7 +8500,7 @@ export function ProjectPage({
   );
   const [chatWidth, setChatWidth] = useState(() => {
     const saved = Number(window.localStorage.getItem("reintest:chatWidth"));
-    return Number.isFinite(saved) && saved >= 380 ? saved : 545;
+    return Number.isFinite(saved) && saved >= 480 ? Math.max(561, saved) : 561;
   });
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const pageMenuRef = useRef<HTMLDivElement | null>(null);
@@ -8995,12 +9526,6 @@ export function ProjectPage({
     void linkRepo(fullName);
   };
 
-  useEffect(() => {
-    if (mode !== "session" && view.kind === "panel" && view.panel === "agents") {
-      openPanel("setup", true, "system");
-    }
-  }, [mode, view, openPanel]);
-
   const latestProposal = [...events]
     .reverse()
     .find((event) => event.type === "plan_proposal");
@@ -9084,11 +9609,18 @@ export function ProjectPage({
             <span className="chat-session-title">{sessionTitle}</span>
             <div className="chat-session-actions">
               <span
-                className={`chat-session-status ${activePending?.kind === "confirm" && activePending?.status === "proposed" ? "ready" : ""}`}
+                className={`chat-session-status ${isRunning || (activePending?.kind === "confirm" && activePending?.status === "proposed") ? "ready" : ""}`}
               >
                 <span className="chat-status-dot" />
-                {chatStatus}
+                {isRunning ? "工作中" : chatStatus}
               </span>
+              <button
+                type="button"
+                className="chat-new-button"
+                onClick={() => navigate("/projects/new")}
+              >
+                ＋ 新建
+              </button>
               <button
                 type="button"
                 className="icon-button ghost"
@@ -9360,6 +9892,10 @@ export function ProjectPage({
                 }}
               />
             </div>
+            <div className="chat-footer">
+              <span>{projectName}</span>
+              <span>{agentModel || "Reintest"}</span>
+            </div>
           </>
         )}
       </div>
@@ -9374,13 +9910,7 @@ export function ProjectPage({
         />
       )}
 
-      <div
-        className={`workspace-panel ${
-          panelTab === "agents" && mode === "session" && !activePage
-            ? "workspace-panel--dispatch"
-            : ""
-        }`}
-      >
+      <div className="workspace-panel">
         <div className="panel-topbar">
           <div className="panel-tabs">
             <button
@@ -9413,17 +9943,6 @@ export function ProjectPage({
                 </span>
               )}
             </button>
-            {mode === "session" && (
-              <button
-                className={`panel-tab icon-only ${panelTab === "agents" && !activePage ? "active" : ""}`}
-                title="Agent 调度"
-                aria-label="Agent 调度"
-                onClick={() => openPanel("agents")}
-              >
-                <Network size={15} />
-                {isRunning && <span className="tab-live-dot" />}
-              </button>
-            )}
             <span className="panel-tabs-divider" />
             <div className="panel-tabs-scroll">
             {pages.map((page, index) => (
@@ -9634,12 +10153,6 @@ export function ProjectPage({
                     onSend("帮我为这个项目规划测试");
                   }
             }
-          />
-        )}
-        {panelTab === "agents" && mode === "session" && (
-          <AgentDispatchPanel
-            events={isPreview ? mockDispatchEvents : events}
-            sessionId={sessionId ?? (isPreview ? "preview" : undefined)}
           />
         )}
         </>

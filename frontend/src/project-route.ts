@@ -1,4 +1,4 @@
-export type ProjectPanelTab = "setup" | "exploration" | "plan" | "agents";
+export type ProjectPanelTab = "setup" | "exploration" | "plan";
 
 export type ProjectCaseTab = "preview" | "code" | "history";
 
@@ -29,7 +29,7 @@ export interface ParsedProjectPath {
   view: ProjectView;
 }
 
-const PANEL_TABS: ProjectPanelTab[] = ["setup", "exploration", "plan", "agents"];
+const PANEL_TABS: ProjectPanelTab[] = ["setup", "exploration", "plan"];
 const CASE_TABS: ProjectCaseTab[] = ["preview", "code", "history"];
 const SETTINGS_TABS: ProjectSettingsTab[] = [
   "general",
@@ -158,12 +158,7 @@ export function legacyViewFromQuery(
   if (page === "activity") return { kind: "activity", sessionId };
   if (page === "settings") return { kind: "settings", sessionId };
   if (page === "run" && runId) return { kind: "run", runId, sessionId };
-  if (
-    tab === "setup" ||
-    tab === "exploration" ||
-    tab === "plan" ||
-    tab === "agents"
-  ) {
+  if (tab === "setup" || tab === "exploration" || tab === "plan") {
     return { kind: "panel", panel: tab, sessionId };
   }
   return null;

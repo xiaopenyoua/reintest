@@ -314,7 +314,9 @@ export function Composer({
           </div>
         </div>
         <div className="composer-right">
-          <span className="composer-hint">/ 查看命令</span>
+          <span className={`composer-hint ${running ? "esc-hint" : ""}`}>
+            {running ? "Esc 停止" : "/ 查看命令"}
+          </span>
           {running ? (
             <button className="send-button stop" onClick={onStop} title="停止">
               <Square size={14} />

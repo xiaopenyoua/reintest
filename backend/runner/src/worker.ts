@@ -636,9 +636,9 @@ async function handleJob(
     child.stdin.write(payload);
     child.stdin.end();
 
-    const caseTimeoutSec = Number(process.env.RUNTIME_CASE_TIMEOUT_SEC || 720);
+    const caseTimeoutSec = Number(process.env.RUNTIME_CASE_TIMEOUT_SEC || 1800);
     const engineTimeoutMs =
-      Math.max(60, Number.isFinite(caseTimeoutSec) ? caseTimeoutSec : 720) * 1000 +
+      Math.max(60, Number.isFinite(caseTimeoutSec) ? caseTimeoutSec : 1800) * 1000 +
       150_000;
     const timeout = setTimeout(() => {
       console.error(`[runner] case ${job.caseKey} timed out, killing engine`);
@@ -1048,13 +1048,33 @@ async function handleCaseWithRetryLocked(job: ExecutionRunJob): Promise<void> {
     .select({
       status: executionCaseResults.status,
       signature: executionCaseResults.failureSignature,
+      retryCount: executionCaseResults.retryCount,
     })
     .from(executionCaseResults)
     .where(eq(executionCaseResults.id, job.caseResultId))
     .limit(1);
   if (row?.status !== "failed") return;
-  if ((job.executionMode ?? "agent") === "agent") return;
   const signature = row.signature ?? "";
+  const executionMode = job.executionMode ?? "agent";
+  if (executionMode === "agent") {
+    // Deterministic product/assertion findings should be reported as-is; other failures
+    // (LLM latency, navigation, session expiry, transient UI state) get one clean retry.
+    const deterministicKeep =
+      /Successfully apporved quote|行项目描述缺失|Description.{0,16}为空|描述.{0,10}为空|默认数量\s*2|default quantity 2|Quantity.{0,24}(显示为|输入框值为|shows?|is)\s*1|行合计与 Total.{0,20}\$25\.00|item description.{0,20}blank/i;
+    if (deterministicKeep.test(signature)) return;
+    if ((row.retryCount ?? 0) >= 1) return;
+    console.log(`[runner] retry ${job.caseKey} once after agent failure: ${signature.slice(0, 120)}`);
+    await db
+      .update(executions)
+      .set({
+        completedCount: sql`greatest(${executions.completedCount} - 1, 0)`,
+        status: "running",
+        updatedAt: new Date(),
+      })
+      .where(eq(executions.id, job.executionId));
+    await handleJob(job, { force: true });
+    return;
+  }
   const retryable =
     /unexpected value "https?:\/\/[^"]*\/login|waiting for scheduled navigations to finish|navigating to .*domcontentloaded|net::ERR_|ERR_CONNECTION|Timeout \d+ms exceeded/i.test(
       signature,

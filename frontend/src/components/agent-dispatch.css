@@ -1,15 +1,4 @@
-.dispatch-panel {
-  padding-top: 14px;
-  padding-left: 14px;
-  padding-right: 14px;
-  padding-bottom: 14px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  scrollbar-width: thin;
-
+.run-dispatch-view {
   --dd-surface: #ffffff;
   --dd-surface-2: #fbfbfa;
   --dd-surface-3: #f6f8fb;
@@ -24,20 +13,6 @@
   --dd-amber: var(--amber);
   --dd-rose: var(--red);
   --dd-blue: var(--blue);
-}
-
-@media (min-width: 1101px) {
-  .workspace-panel--dispatch {
-    height: 100vh;
-    max-height: 100vh;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .workspace-panel--dispatch > .panel-scroll > .dispatch-panel {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: hidden;
-  }
 }
 
 /* ---------- Empty states ---------- */
