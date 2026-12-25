@@ -342,10 +342,14 @@ export function computeTestDesignStatus(
     }));
 
   const recordMarkers = state.cleanup.records.map((record) => record.marker);
-  const ownedMarkers = owned.markers.map((marker) => marker.toLowerCase());
-  const effectiveMarkers = [
-    ...new Set([...recordMarkers, ...ownedMarkers].map((marker) => marker.trim()).filter(Boolean)),
-  ];
+  const ownedMarkers = owned.markers;
+  const markerKey = (marker: string) => marker.trim().toLowerCase();
+  const markerDisplay = new Map<string, string>();
+  for (const marker of [...recordMarkers, ...ownedMarkers]) {
+    const key = markerKey(marker);
+    if (key && !markerDisplay.has(key)) markerDisplay.set(key, marker.trim());
+  }
+  const effectiveMarkers = [...markerDisplay.keys()];
   const hasWriteProof = state.behaviors.some(
     (behavior) =>
       behavior.status === "verified" &&
@@ -353,16 +357,21 @@ export function computeTestDesignStatus(
         behavior.kind,
       ),
   );
-  const verifiedMarkers = new Set(state.cleanup.verifiedMarkers ?? []);
-  const pendingMarkers = effectiveMarkers.filter(
+  const verifiedMarkers = new Set(
+    (state.cleanup.verifiedMarkers ?? []).map(markerKey),
+  );
+  const pendingMarkerKeys = effectiveMarkers.filter(
     (marker) => state.cleanup.status !== "verified" || !verifiedMarkers.has(marker),
+  );
+  const pendingMarkers = pendingMarkerKeys.map(
+    (key) => markerDisplay.get(key) ?? key,
   );
   let cleanupStatus: TestDesignStatus["cleanup"]["status"];
   if (state.cleanup.status === "blocked") {
     cleanupStatus = "blocked";
   } else if (
     state.cleanup.status === "verified" &&
-    pendingMarkers.length === 0 &&
+    pendingMarkerKeys.length === 0 &&
     (state.cleanup.checks.length > 0 || effectiveMarkers.length === 0)
   ) {
     cleanupStatus = "verified";
@@ -375,7 +384,7 @@ export function computeTestDesignStatus(
   } else {
     cleanupStatus = "pending";
   }
-  const stale = state.cleanup.status === "verified" && pendingMarkers.length > 0;
+  const stale = state.cleanup.status === "verified" && pendingMarkerKeys.length > 0;
 
   const behaviorIds = new Set(state.behaviors.map((behavior) => behavior.id));
   const referenced = new Set<string>();
@@ -437,7 +446,7 @@ export function computeTestDesignStatus(
             ? "无需清理（未创建数据）"
             : cleanupStatus === "blocked"
               ? state.cleanup.notes || "清理被阻塞"
-              : `仍有 ${pendingMarkers.length || effectiveMarkers.length} 个自建记录待验证清理`,
+              : `仍有 ${pendingMarkerKeys.length || effectiveMarkers.length} 个自建记录待验证清理`,
     },
     {
       id: "drafting",
@@ -484,7 +493,10 @@ export function computeTestDesignStatus(
     if (gaps.length > 8) nextActions.push(`另有 ${gaps.length - 8} 个行为缺口，见 gaps 数组。`);
   }
   if (cleanupStatus === "pending") {
-    const markers = (pendingMarkers.length ? pendingMarkers : effectiveMarkers).slice(0, 6);
+    const markers = (pendingMarkers.length
+      ? pendingMarkers
+      : effectiveMarkers.map((key) => markerDisplay.get(key) ?? key)
+    ).slice(0, 6);
     nextActions.push(
       `清理闸门未通过：清理所有本次自建数据（含软删后的 Purge 与 Deleted/Archived 视图复查）后调用 record_cleanup(action:"verify", checks:[...])；${markers.length ? `当前待验证标记/记录：${markers.join(", ")}。` : "如未创建数据，可记录 views 复查与 checks 声明。"}`,
     );

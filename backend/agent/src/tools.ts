@@ -2317,6 +2317,7 @@ async function submitCaseProposal(input: {
 
     return {
       planVersion: created,
+      initial: !plan.activeVersion,
       changedCount: changedItems.length,
       preservedCount: preservedCases.length,
       totalCount: changedItems.length + preservedCases.length,
@@ -2358,6 +2359,7 @@ async function submitCaseProposal(input: {
     planVersionId: result.planVersion.id,
     version: result.planVersion.version,
     total,
+    initial: result.initial,
     changes: result.changedCount,
     preserved: result.preservedCount,
     caseKeys: result.caseKeys,
@@ -2376,6 +2378,7 @@ async function submitCaseProposal(input: {
       planVersionId: result.planVersion.id,
       version: result.planVersion.version,
       total,
+      initial: result.initial,
       changes: result.changedCount,
       preserved: result.preservedCount,
       changedCaseKeys: result.changedCaseKeys,
