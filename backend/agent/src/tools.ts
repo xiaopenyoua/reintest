@@ -101,7 +101,7 @@ export function createCreateProjectTool(
     name: "create_project",
     label: "Create project",
     description:
-      "Propose creating a project. Call this once the name and base URL are known; the user must confirm before anything is created. Pass testAccount.username/loginUrl only when the user already gave the username; never include a password. If login is required, collect the password after creation with request_secret (secure card).",
+      "Propose creating a project. Call this once the name and base URL are known; the user must confirm before anything is created. For session-first new sessions where get_project_info reports an auto-created draft (status='draft'), this confirmation promotes that draft and creates its environment — do not treat the draft as an existing project. Pass testAccount.username/loginUrl only when the user already gave the username; never include a password. If login is required, collect the password after creation with request_secret (secure card).",
     parameters: createProjectParams,
     async execute(toolCallId, params) {
       const username = params.testAccount?.username.trim() ?? "";
@@ -176,7 +176,7 @@ export function createUpdateEnvironmentTool(
     name: "update_environment",
     label: "Update environment",
     description:
-      "Create or update a project test environment (name, URL, variables, username/loginUrl). Use it when the user provides a missing username/login URL or environment variable, or asks to create/edit an environment. Never accept or put a password in tool arguments: call request_secret to collect the password on a secure card.",
+      "Create or update a project test environment (name, URL, variables, username/loginUrl). Use it when the user provides a missing username/login URL or environment variable, or asks to create/edit an environment. A session-first draft project (status='draft') must be confirmed through create_project first — the confirmation creates its default environment. Never accept or put a password in tool arguments: call request_secret to collect the password on a secure card.",
     parameters: updateEnvironmentParams,
     async execute(_toolCallId, params) {
       const [session] = await db
@@ -193,6 +193,23 @@ export function createUpdateEnvironmentTool(
             },
           ],
           details: { ok: false },
+          isError: true,
+        } as never;
+      }
+      const [project] = await db
+        .select({ status: projects.status })
+        .from(projects)
+        .where(eq(projects.id, session.projectId))
+        .limit(1);
+      if (project?.status === "draft") {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "This session's project is still an unconfirmed draft (status='draft'). Call create_project to submit the creation confirmation card first; the confirmed project and its default environment are created together. Do not configure the draft's environment directly.",
+            },
+          ],
+          details: { ok: false, code: "project_draft" },
           isError: true,
         } as never;
       }
@@ -1067,6 +1084,13 @@ export function createGetProjectInfoTool(
                     name: project.name,
                     type: project.type,
                     status: project.status,
+                    ...(project.status === "draft"
+                      ? {
+                          draft: true,
+                          needsCreation: true,
+                          note: "This is an auto-created draft projection for a new session. The project is not created yet: submit create_project for user confirmation (confirmation promotes the draft and creates its environment) instead of treating it as an existing project or configuring its environment directly.",
+                        }
+                      : {}),
                     instructions: project.instructions,
                     createdAt: project.createdAt,
                     updatedAt: project.updatedAt,

@@ -96,3 +96,4 @@
 | Worker 闸门/兜底 | `backend/agent/src/worker.ts` |
 | 浏览器 clickable 快照与所有权 | `backend/agent/src/browser.ts`、`browser-tool.ts` |
 | 提案校验/文件/追踪 | `backend/agent/src/tools.ts` |
+| 离线 smoke | `backend/agent/src/smoke-test-design.ts`（`pnpm --filter @reintest/agent smoke:test-design`） |

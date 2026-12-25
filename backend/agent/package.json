@@ -16,7 +16,8 @@
     "smoke:browser-agent": "tsx src/smoke-browser-agent.ts",
     "smoke:flow": "tsx src/smoke-flow.ts",
     "check:agents": "tsx src/agents/check.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke:test-design": "tsx src/smoke-test-design.ts"
   },
   "dependencies": {
     "@reintest/db": "workspace:*",

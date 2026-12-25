@@ -18,7 +18,7 @@ get_test_design_status -> pick next gap -> minimal safe probe -> record_behavior
 ```
 
 - Call `get_test_design_status` before each loop when unsure what remains. It returns gaps with suggested probes, cleanup pending markers, and nextActions.
-- Record evidence **immediately** after each probe using `record_behaviors` — do not batch everything to the end. `get_test_design_status` re-checks the ledger as you go.
+- Record evidence **immediately** after each probe using `record_behaviors` — do not batch everything to the end. Send 1–6 behaviors per call (max 8) with concise claims to avoid single-response output truncation; `get_test_design_status` re-checks the ledger as you go.
 - After a probe, clean up its records right away in reverse dependency order (generated children before prerequisites), unless the next probe reuses the same record (e.g. create invoice then partial payment then full payment). In that case keep the chain, then clean the whole chain before moving to another entity.
 - Re-run `record_cleanup(action:"verify", checks:[...])` whenever you cleaned data; if you create new data afterwards, run it again (the status becomes pending/stale automatically when new browser-observed markers appear).
 

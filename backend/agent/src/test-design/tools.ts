@@ -199,8 +199,41 @@ export function createRecordInventoryTool(sessionId: string): ToolDefinition<typ
         if (!name) {
           return validationErrorResult("每一条 entity 必须有非空 name（稳定的实体/模块名）。");
         }
+        const capabilityAliases: Record<string, string> = {
+          read: "list",
+          view: "list",
+          detail: "list",
+          details: "list",
+          edit: "update",
+          modify: "update",
+          remove: "delete",
+          archive: "delete",
+          convert: "conversion",
+          clone: "conversion",
+          picker_prefill: "picker",
+          selector: "picker",
+          combobox: "picker",
+          filter: "search_filter",
+          filters: "search_filter",
+          search: "search_filter",
+          unsaved: "unsaved_guard",
+          beforeunload: "unsaved_guard",
+          navigation_guard: "unsaved_guard",
+          reports: "report",
+          auth: "auth_session",
+          login: "auth_session",
+          cross: "cross_entity",
+          relations: "cross_entity",
+        };
         const rawCapabilities = Array.isArray(raw.capabilities)
-          ? raw.capabilities.map(String)
+          ? [
+              ...new Set(
+                raw.capabilities
+                  .map((value) => String(value).trim().toLowerCase())
+                  .filter(Boolean)
+                  .map((value) => capabilityAliases[value] ?? value),
+              ),
+            ]
           : undefined;
         if (rawCapabilities) {
           const invalid = rawCapabilities.filter(
@@ -288,7 +321,7 @@ const behaviorsParams = Type.Object({
       evidence: Type.Optional(behaviorEvidenceSchema),
       tags: Type.Optional(Type.Array(Type.String({ maxLength: 60 }), { maxItems: 12 })),
     }),
-    { minItems: 1, maxItems: 30 },
+    { minItems: 1, maxItems: 8 },
   ),
 });
 
@@ -310,13 +343,19 @@ export function createRecordBehaviorsTool(sessionId: string): ToolDefinition<typ
     name: "record_behaviors",
     label: "Record behavior evidence",
     description:
-      "Milestone 3 (probing): append or update verified/partial/blocked/missing behavior evidence incrementally. Each behavior names an inventory entity, a generic kind (create/read/update/delete/state_transition/calculation/validation/search_filter/persistence/cross_entity/picker_prefill/conversion/reversal/unsaved_guard/report/auth_session/cleanup/negative), status, exact claim and concrete evidence (URL, observed values, before/after, toast, refs). Verified behaviors require evidence. Returns assigned ids, remaining coverage gaps, cleanup status and next actions.",
+      "Milestone 3 (probing): append or update verified/partial/blocked/missing behavior evidence incrementally. Send 1–6 behaviors per call (max 8) with concise claims/evidence to keep each response short. Each behavior names an inventory entity, a generic kind (create/read/update/delete/state_transition/calculation/validation/search_filter/persistence/cross_entity/picker_prefill/conversion/reversal/unsaved_guard/report/auth_session/cleanup/negative), status, exact claim and concrete evidence (URL, observed values, before/after, toast, refs). Verified behaviors require evidence. Returns assigned ids, remaining coverage gaps, cleanup status and next actions.",
     parameters: behaviorsParams,
     async execute(_toolCallId, params) {
       const state = await loadOrCreateState(sessionId);
       const incoming = (params as { behaviors?: Array<Record<string, unknown>> }).behaviors ?? [];
       if (incoming.length === 0) {
         return validationErrorResult("behaviors 不能为空。");
+      }
+      if (incoming.length > 8) {
+        return validationErrorResult(
+          `单次 record_behaviors 最多 8 条（收到 ${incoming.length} 条）；请分成多次提交（建议每次 3–6 条），避免模型单次输出过长被截断。`,
+          { error: "too_many_behaviors" },
+        );
       }
       const saved: Array<{ id: string; entity: string; kind: string; status: string }> = [];
       for (const [index, raw] of incoming.entries()) {

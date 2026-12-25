@@ -62,7 +62,11 @@ Every case is a self-contained behavioral contract that another person or an aut
 
 - Use a unique prefix with `${TIMESTAMP}` (e.g. `RT-${TIMESTAMP}-Calc LLC`, `rt-${TIMESTAMP}@example.com`) on all created records so they are identifiable and isolated.
 - Each case creates its own prerequisites and cleans up **all** data it created, independent of other cases, in reverse dependency order (children → parents).
-- Include explicit cleanup **action** steps (Delete/Archive/Remove) and cleanup **assertion** steps proving records are gone. If the app soft-deletes by default and exposes Purge or Deleted/Archived lifecycle views, the cleanup must include Purge and verify absence from both Active and Deleted/Archived views. If no safe cleanup path exists, do not write the write-based case (mark it blocked in the summary instead).
+- Include explicit cleanup **action** steps (Delete/Archive/Remove) and cleanup **assertion** steps proving records are gone. Cleanup steps and assertions must use **only cleanup actions actually observed in the behavior ledger**:
+  - If a soft-deleted record exposes a working Purge (or an equivalent permanent delete from the Deleted/Archived view), include it and assert absence from both Active and Deleted/Archived views.
+  - If the UI only supports soft Delete and the Deleted/Archived view exposes no Purge/Restore-to-delete path, use the observed Delete action, assert the record disappears from the Active/list view, and state the Deleted-view residual as `【已知缺陷观察：…】` in the description/assertion (do not claim absence from Deleted/Archived and do not invent a `Actions → Purge` step). Mention the limitation in `清理：`.
+  - If no safe cleanup path exists at all, do not write the write-based case (mark it blocked in the summary instead).
+- `mutates` must list only resource families the case actually persists/changes. A no-submit validation or unsaved-changes-guard case that does not create records should use `mutates: []` (still clean up any record an observed defect unexpectedly created).
 - `create_test_cases` / `update_test_cases` enforce: unique prefix placeholder, cleanup action + cleanup assertion for write cases, pass criterion prefix, and valid behaviorRefs. Fix contract errors and retry.
 
 ## Coverage composition (from evidence to plan)

@@ -289,3 +289,49 @@
   - `run_agent_with_loop_guard` 重试 2 次、重试 max_steps 8、最终收尾 35s（总 45s）；
   - 页面就绪等待 12s；最终 pass criterion judge 仅在存在失败步骤/提前中止时调用，全绿用例直接通过；
   - Runner worker 引擎超时改为 6–9 分钟（按步骤数估算），不再允许单用例拖到 30 分钟。
+
+### 17.2 模型配置拆分、通用表单辅助与运行稳定性（2026-12-24）
+
+- 模型配置命名拆分（`.env`）：
+  - 主 Agent / 判定分析沿用 DeepSeek：`LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL=DeepSeek-V4.1-Flash-1017`；
+  - Browser Use Agent 使用独立且语义明确的变量：`BROWSER_USE_BASE_URL`、`BROWSER_USE_API_KEY`、`BROWSER_USE_MODEL`、`BROWSER_USE_REASONING_EFFORT=none`；runner engine 仅用 `BROWSER_USE_*` 创建 Browser Use 模型，`simple_llm_json` 判定/分析仍用 `LLM_*`；`MIDSCENE_MODEL_*` 命名已移除，Runner 子进程脱敏同步覆盖 `BROWSER_USE_API_KEY`。
+- `What counts as a pass` 判定补充：步骤断言中的货币符号/代码/数字格式沿用其他习惯（如步骤写 `$`/USD，而目标应用统一显示 EUR/€）时，只要金额数值、计算、状态、持久化与清理满足通过标准，不因符号格式差异判失败；只有数值/计算/状态/结果不符才失败。
+- 通用 Browser Use 加速与可靠性：
+  - 每个用例进入第一步前先按入口地址预打开并等待页面正文/可交互元素就绪（最长 15s，空白时重试一次 reload；未就绪回退为 Agent 自行打开入口地址），避免模型第一步浪费多次导航；
+  - 保留单 Agent/REPL 跨步骤复用，不每步重建上下文；
+  - Agent workspace helper 新增通用高阶辅助 `click_text(text, role='')`、`fill_field(label, value, index=0)`、`fill_fields([...])`（按 label/placeholder/aria-label/name/相邻标签/表格列头定位真实输入框并点击输入，自动确认精确匹配的自动完成建议，找不到文本输入框时回退 `choose_option`）；`choose_option` 支持无 id 的原生 `<select>`（使用原生 value setter + input/change 事件兼容 React 受控组件）；
+  - 空白页/加载失败恢复：helper 检测到 `document.body` 正文为空时自动刷新，连续空白时重新打开入口地址（最多 5 次），避免停在空白页耗尽步骤预算。
+- 并发与预算：默认 Runner 并发 `EXECUTION_CONCURRENCY=6`（与竞品录屏中的 6 browsers 一致，避免过多并发导致外部应用空白页/模型排队），`RUNTIME_CASE_TIMEOUT_SEC` 默认 480s，Runner 引擎硬超时为用例预算 +150s 余量；步骤超时按剩余预算动态收缩，避免 worker 在用例收尾/判定前强杀显示“运行器异常退出”。
+- 运行尾部与交互稳定性补充（2026-12-24）：
+  - 录屏编码优化：`build_slideshow_video` 对截图序列最多等间隔采样 48 帧、保持约 24s 时长，ffmpeg 改用 960×540 + libvpx realtime/cpu-used=8，编码从最长 120s 降至约 2–3s；
+  - 动作/断言任务附带“用例步骤概览（仅上下文）”，明确只执行当前步骤，避免模型丢掉上下文；动作步骤失败且预算充足时自动重试一次（只补齐未完成操作）；
+  - `click_at_xy` 在点击非输入控件后显式 blur 旧焦点，防止随后 `type_text` 误写入之前聚焦的输入框；页面快照发现正文为空/停在 Processing 时自动 reload 一次；
+  - `max_context_chars=60000` 控制超长会话上下文，`RUNTIME_CASE_TIMEOUT_SEC` 默认 600s，保留足够预算完成清理与最终判定。
+
+
+### 17.3 运行时交互可靠性收口（2026-12-24）
+
+- 真实键盘输入：`type_text` 改为通过 CDP 真实逐字符 key/char/keyUp 事件输入，并补发 input/change；解决 `Input.insertText` 绕过 React/Vue 受控输入导致“界面已有文字但框架状态为空、Save 按钮 disabled、远程搜索下拉不加载”的根因问题。
+- 下拉/combobox 自动选择：在 combobox/搜索输入框键入文字后自动轮询并点击精确或前缀匹配的可见 option；`choose_option` 幂等（输入框值/控件文本已显示目标值则直接成功，避免重试重复点击导致选中状态丢失）、失败时重新展开清空再试一次并轮询异步选项，最终未选中才抛错让 Agent 重试。
+- 通用表单辅助修正：`fill_field(s)` 以字段中心在表头列范围内匹配列字段（避免误匹配相邻 Description/富文本编辑器），支持 `index=N` 填写多行同名行项目；目标行未出现时自动点击 Add/Add Item/添加 展开；原生 `<select>` 不走坐标点击，交由 `choose_option`；点击 disabled 按钮抛出可操作错误提示；点击非输入控件时仅对按钮/链接清焦点，避免关闭自定义下拉。
+- 通用焦点保护：`type_text` 在旧输入框仍聚焦且已有内容时阻止误写；预导航时遇到登录页自动重开入口地址最多 4 次并禁止猜测/输入任何账号密码。
+- 多动作步骤与预算：动作步骤 max_steps 默认 28、单步超时上限 150s，动作失败且预算充足时自动重试一次；任务提示要求逐项核对金额/下拉/开关，并用 `click_text('Save')` 保存；Save 无变化先补齐缺失字段而非重复点击；`line_item_description_guard` 对要求具体行项目名称的断言生效：必须确认名称出现在行项目 Description/描述字段中，仅 Item/产品字段显示名称而 Description 为空判失败（与 ASSERT_EXTEND 判定口径一致）。
+- 本地 `.env` 并发/节奏：`EXECUTION_CONCURRENCY=4`、`RUNNER_START_STAGGER_MS=4000`，避免演示环境同时创建过多会话导致登录页/空白页。
+
+### 17.4 动作证据核对与重试修正（2026-12-24）
+
+- 动作证据核对 `action_evidence_missing` 在识别页面文本与表单值时排除隐藏/不可见输入框（如 CSRF/隐藏 ID），避免隐藏 token 中的数字误命中页面所需金额，导致漏填金额的动作被误判为已完成；同时核对 `switch <label> on|off` 的开关状态。
+- 动作未完成时使用 `agent.add_new_task(retry_task)` 清空旧上下文后重试一次，重试提示携带缺失值/开关/保存要求；重试后再次核对证据，仍缺失则判定该动作未完成。
+- 预算以代码当前默认值为准：动作步骤 `max_steps=28`、断言 `max_steps=6`、单用例 `RUNTIME_CASE_TIMEOUT_SEC=720`（Runner 引擎超时为用例预算 +150s；17.1 中的早期收紧数值已被本节与 17.3 覆盖）。
+- 表格列/数值字段通用定位：`fill_field` 对表头列使用 `th/[role=columnheader]` 单元格矩形做几何匹配并允许列内偏移；数值填写支持包含/被包含的宽松标签（如 Discount Value / Discount / Amount）匹配，解决使用表格 `Received` 列或折扣数值字段时找不到输入框的问题。
+- 下拉选项可点击性校验：`choose_option`、`type_text` 自动选择、`press_key(Enter)` 与 `fill_field` 建议确认均通过 `document.elementFromPoint` 校验候选 option 中心确实可点击，忽略滚动列表中被裁剪/不可见的 option；找不到可点击项时退回输入过滤词重新展开选择，避免点到页面底部编辑器等背景元素。
+- 通用保存守卫：当前动作步骤在 `Click Save` 之前明确要求写入的引号文本/数字（或开关状态）尚未出现在页面可见文本与可见表单值时，`click_at_xy` 阻止点击 Save 并返回缺失项提示；避免在付款等不可回退表单上过早保存出错误金额。
+
+### 17.5 最终判定与状态操作收口（2026-12-25）
+
+- 状态操作（Approve / Convert To / Mark Paid / Mark Sent / Archive / Restore / Delete）菜单项点击后可能出现确认弹窗（如 `Approve — Are you sure? [Yes]`），动作提示要求必须点击 `Yes / Confirm / 确认` 完成确认，并在操作后刷新/重读状态或成功提示；断言提示要求状态切换后页面未即时刷新时先 reload/重新打开记录再判定，避免把旧 DOM 状态误判为失败。
+- 多行表单：已有一行时只点击一次 `Add Item`，把新值填入新出现的最后一行（`fill_field(..., index=最后一行)`），禁止覆盖已有行或重复点击 `Add Item`。
+- 列表 Lifecycle 筛选：动作步骤要求切换筛选时先进入对应主列表页，再勾选目标状态、点击 Apply 并确认筛选文本/列表刷新；断言要求记录出现在 Archived 列表时，若上一步是切换 Lifecycle 筛选，则按 Reset → 仅勾选 Archived → Apply → Filter 的顺序核验目标行。
+- 最终 pass criterion 判定不再覆盖明确失败的 Assertion（仅允许规则 3.1 的纯货币符号/格式差异）；`line_item_description_guard` 对任意具体行项目名称断言生效，Description 为空而仅 Item 显示名称时判失败，并保留该失败原因作为最终失败证据。
+- 行项目填写可靠性（2026-12-25）：`fill_field` 对表头列只接受同列候选（避免 `index=1` 时误选下一列 Description 文本域），并在输入后轮询异步建议选项（最长约 4s）；`type_text` 拒绝向非输入焦点（如 `tr`/`div`）输入，且当焦点位于 Tax Rate/税率列但当前步骤未要求税率时拦截，提示改用 Item 列；行项目填写提示要求优先调用 `fill_field/fill_fields` 并明确 Item 第一列、Description 第二列与产品建议选择。
+- 断言步骤超时提高至 75s / max_steps=8，覆盖 Tax Settings 清理核验等较长断言；Active 列表断言在切换 Lifecycle/Apply 后要求等待刷新并在 Filter/Search 输入目标名称过滤后再核对（避免分页导致误判）。

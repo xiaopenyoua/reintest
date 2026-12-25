@@ -615,13 +615,20 @@ async function handleJob(
     // The natural-language execution engine needs LLM configuration; generated
     // scripts must never see host provider keys.
     if (!scriptMode) {
-      for (const key of ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"]) {
+      for (const key of [
+        "LLM_BASE_URL",
+        "LLM_API_KEY",
+        "LLM_MODEL",
+        "BROWSER_USE_BASE_URL",
+        "BROWSER_USE_API_KEY",
+        "BROWSER_USE_MODEL",
+        "BROWSER_USE_REASONING_EFFORT",
+      ]) {
         const value = process.env[key];
         if (typeof value === "string" && value.length) childEnv[key] = value;
       }
       if (runtimeAgentModel) childEnv.RUNTIME_AGENT_MODEL = runtimeAgentModel;
     }
-    const environmentStepsCount = job.steps?.length ?? 0;
     const child = spawn("python3", [runEngine], {
       env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
@@ -629,14 +636,10 @@ async function handleJob(
     child.stdin.write(payload);
     child.stdin.end();
 
-    const runtimeStepBudgetMs =
-      environmentStepsCount > 0
-        ? environmentStepsCount * 12_000 + 120_000
-        : 0;
-    const engineTimeoutMs = Math.max(
-      7 * 60 * 1000,
-      Math.min(10 * 60 * 1000, runtimeStepBudgetMs),
-    );
+    const caseTimeoutSec = Number(process.env.RUNTIME_CASE_TIMEOUT_SEC || 720);
+    const engineTimeoutMs =
+      Math.max(60, Number.isFinite(caseTimeoutSec) ? caseTimeoutSec : 720) * 1000 +
+      150_000;
     const timeout = setTimeout(() => {
       console.error(`[runner] case ${job.caseKey} timed out, killing engine`);
       child.kill("SIGKILL");

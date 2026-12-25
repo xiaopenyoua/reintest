@@ -26,6 +26,6 @@ export const env = {
   sandboxMemory: process.env.SANDBOX_MEMORY ?? "1g",
   sandboxCpus: process.env.SANDBOX_CPUS ?? "1",
   chromePath: process.env.CHROME_PATH ?? "",
-  browserIdleMs: Number(process.env.BROWSER_IDLE_MS) || 10 * 60 * 1000,
+  browserIdleMs: Number(process.env.BROWSER_IDLE_MS) || 30 * 60 * 1000,
   agentConcurrency: Math.max(1, Number(process.env.AGENT_CONCURRENCY) || 5),
 } as const;

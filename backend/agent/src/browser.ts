@@ -1,4 +1,5 @@
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -9,6 +10,7 @@ import { db } from "./db.js";
 import { decryptSecret } from "./crypto.js";
 import { env } from "./env.js";
 import { connectBrowserUse } from "./browser-use.js";
+import { ensureSessionWorkspace, sessionWorkspaceDir } from "./workspace.js";
 import {
   captureScreenshot,
   closeSharedBrowser,
@@ -46,6 +48,7 @@ export interface PageSnapshot {
   languageLinks: Array<{ text: string; href: string }>;
   buttons: string[];
   elements: PageElement[];
+  alerts?: string[];
   textPreview: string;
   loading?: boolean;
 }
@@ -95,13 +98,85 @@ const sessionOwnership = new Map<
   { ownedMarkers: Set<string>; createdUrls: Set<string> }
 >();
 
+const OWNERSHIP_FILE = ".reintest/browser-ownership.json";
+
+function parsePersistedOwnership(raw: string): {
+  ownedMarkers: Set<string>;
+  createdUrls: Set<string>;
+} {
+  const parsed = JSON.parse(raw) as { markers?: unknown; urls?: unknown };
+  const asStrings = (value: unknown) =>
+    Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string")
+      : [];
+  return {
+    ownedMarkers: new Set(asStrings(parsed.markers)),
+    createdUrls: new Set(asStrings(parsed.urls)),
+  };
+}
+
+async function loadPersistedOwnership(sessionId: string): Promise<{
+  ownedMarkers: Set<string>;
+  createdUrls: Set<string>;
+}> {
+  try {
+    const raw = await readFile(
+      join(sessionWorkspaceDir(sessionId), OWNERSHIP_FILE),
+      "utf8",
+    );
+    return parsePersistedOwnership(raw);
+  } catch {
+    return { ownedMarkers: new Set<string>(), createdUrls: new Set<string>() };
+  }
+}
+
+async function persistOwnership(
+  sessionId: string,
+  ownership: { ownedMarkers: Set<string>; createdUrls: Set<string> },
+): Promise<void> {
+  try {
+    await ensureSessionWorkspace(sessionId);
+    const dir = join(sessionWorkspaceDir(sessionId), ".reintest");
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, "browser-ownership.json");
+    const tmp = `${file}.tmp`;
+    await writeFile(
+      tmp,
+      JSON.stringify(
+        {
+          markers: [...ownership.ownedMarkers],
+          urls: [...ownership.createdUrls],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    await rename(tmp, file);
+  } catch (error) {
+    console.warn(
+      "[agent] failed to persist browser ownership:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
 /** Read-only snapshot of records this session created in the live app. */
 export function getBrowserOwnedData(sessionId: string): {
   markers: string[];
   urls: string[];
 } {
-  const ownership = sessionOwnership.get(sessionId);
-  if (!ownership) return { markers: [], urls: [] };
+  let ownership = sessionOwnership.get(sessionId);
+  if (!ownership) {
+    try {
+      ownership = parsePersistedOwnership(
+        readFileSync(join(sessionWorkspaceDir(sessionId), OWNERSHIP_FILE), "utf8"),
+      );
+    } catch {
+      ownership = { ownedMarkers: new Set<string>(), createdUrls: new Set<string>() };
+    }
+    sessionOwnership.set(sessionId, ownership);
+  }
   return {
     markers: [...ownership.ownedMarkers],
     urls: [...ownership.createdUrls],
@@ -205,7 +280,13 @@ const SNAPSHOT_SCRIPT = `(() => {
     languageLinks: languageLinks.slice(0, 20),
     buttons,
     elements,
-    textPreview: clean(document.body && document.body.innerText).slice(0, 12000),
+    alerts: Array.from(document.querySelectorAll(
+      "[role='alert'], [role='status'], [aria-live='polite'], [aria-live='assertive'], [class*='toast'], [class*='Toast'], [class*='Toastify'], .swal2-popup"
+    ))
+      .map((el) => clean(el.innerText))
+      .filter(Boolean)
+      .slice(0, 8),
+    textPreview: clean(document.body && document.body.innerText).slice(0, 10000),
   };
 })()`;
 
@@ -537,7 +618,7 @@ async function getSession(
   timer.unref();
   let ownership = sessionOwnership.get(sessionId);
   if (!ownership) {
-    ownership = { ownedMarkers: new Set<string>(), createdUrls: new Set<string>() };
+    ownership = await loadPersistedOwnership(sessionId);
     sessionOwnership.set(sessionId, ownership);
   }
   const created: BrowserSession = {
@@ -708,8 +789,22 @@ export async function openBrowser(
 async function elementByRef(
   session: BrowserSession,
   ref: number,
-): Promise<{ ok: boolean; text?: string; tag?: string; isMenu?: boolean; rowHtml?: string }> {
-  return evaluate<{ ok: boolean; text?: string; tag?: string; isMenu?: boolean; rowHtml?: string }>(
+): Promise<{
+  ok: boolean;
+  text?: string;
+  tag?: string;
+  isMenu?: boolean;
+  rowHtml?: string;
+  fieldHint?: string;
+}> {
+  return evaluate<{
+    ok: boolean;
+    text?: string;
+    tag?: string;
+    isMenu?: boolean;
+    rowHtml?: string;
+    fieldHint?: string;
+  }>(
     session.connection,
     session.target,
     `(() => {
@@ -722,6 +817,18 @@ async function elementByRef(
         ok: true,
         tag: el.tagName.toLowerCase(),
         text: (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 120),
+        fieldHint: [
+          el.getAttribute("name"),
+          el.id,
+          el.getAttribute("placeholder"),
+          el.getAttribute("aria-label"),
+          el.labels && el.labels[0] ? el.labels[0].innerText : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .replace(/\\s+/g, " ")
+          .trim()
+          .slice(0, 160),
         isMenu: menuItem,
         rowHtml: row ? String(row.innerHTML || "").slice(0, 8000) : "",
       };
@@ -749,6 +856,10 @@ function resolvePendingCreatedUrl(session: BrowserSession, currentUrl?: string):
   ) {
     session.createdUrls.add(currentUrl);
     session.pendingCreateFrom = undefined;
+    void persistOwnership(session.sessionId, {
+      ownedMarkers: session.ownedMarkers,
+      createdUrls: session.createdUrls,
+    });
   }
 }
 
@@ -756,7 +867,15 @@ function resolvePendingCreatedUrl(session: BrowserSession, currentUrl?: string):
  * Remember values that look like unique test data created in this run. Only
  * these markers allow destructive clicks on discovery-owned records.
  */
-function rememberOwnedMarker(session: BrowserSession, text: string): void {
+const NON_IDENTITY_FIELD_PATTERN =
+  /\b(filter|search|query|sort|order|page|per[_-]?page|phone|fax|zip|postal|city|state|country|address|street|price|cost|amount|quantity|qty|discount|tax|date|time|note|notes|comment|description|url|website)\b|电话|地址|城市|邮编|价格|金额|数量|折扣|税|日期|备注|描述|筛选|搜索/i;
+
+function rememberOwnedMarker(
+  session: BrowserSession,
+  text: string,
+  fieldHint = "",
+): void {
+  if (fieldHint && NON_IDENTITY_FIELD_PATTERN.test(fieldHint)) return;
   const value = (text ?? "").replace(/\s+/g, " ").trim();
   if (value.length < 5 || value.length > 160) return;
   const letters = value.match(/[a-z]|[^ -~]/gi)?.length ?? 0;
@@ -765,7 +884,13 @@ function rememberOwnedMarker(session: BrowserSession, text: string): void {
     OWNED_MARKER_HINT.test(value) ||
     (value.length >= 6 && letters >= 2 && digits >= 2);
   if (!likelyUnique) return;
-  session.ownedMarkers.add(value.toLowerCase());
+  const normalized = value.toLowerCase();
+  if (session.ownedMarkers.has(normalized)) return;
+  session.ownedMarkers.add(normalized);
+  void persistOwnership(session.sessionId, {
+    ownedMarkers: session.ownedMarkers,
+    createdUrls: session.createdUrls,
+  });
 }
 
 async function assertOwnedDestructiveAction(
@@ -830,9 +955,21 @@ async function assertOwnedDestructiveAction(
   const haystack = String(pageText ?? "").toLowerCase();
   const owned = [...session.ownedMarkers].some((marker) => haystack.includes(marker));
   if (!owned) {
-    throw new Error(
-      "安全保护：当前页面没有检测到本次探索创建的唯一前缀数据标记，禁止修改/删除/归档/取消站点既有数据。请先创建自己的前缀数据，再对它执行生命周期与清理操作。",
-    );
+    // Bulk selections / row checkboxes often carry the created record id in
+    // the DOM while the visible row text has no prefix (for example a blank
+    // form saved by a validation defect). Allow cleanup when the page HTML
+    // contains an id from a record URL created in this session.
+    const html = await evaluate<string>(
+      session.connection,
+      session.target,
+      "document.body ? String(document.body.innerHTML).slice(0, 400000) : ''",
+    ).catch(() => "");
+    const htmlHaystack = String(html ?? "").toLowerCase();
+    if (!createdIds.some((id) => htmlHaystack.includes(id))) {
+      throw new Error(
+        "安全保护：当前页面没有检测到本次探索创建的唯一前缀数据标记，禁止修改/删除/归档/取消站点既有数据。请先创建自己的前缀数据，再对它执行生命周期与清理操作。",
+      );
+    }
   }
 }
 
@@ -868,6 +1005,21 @@ export async function clickBrowserRef(
       session.lastRowHtml = targetElement.rowHtml ?? "";
     }
     await assertOwnedDestructiveAction(session, targetElement, before?.url);
+    if (CREATE_ACTION_PATTERN.test(label.trim())) {
+      const currentPath = (before?.url ?? "").split(/[?#]/)[0] ?? "";
+      const ownCreatedUrl = [...session.createdUrls].some((created) => {
+        const base = created.split(/[?#]/)[0] ?? created;
+        return currentPath === base || currentPath.startsWith(`${base}/`);
+      });
+      if (
+        /\/(settings|admin|configuration|preferences)(\/|$)/i.test(currentPath) &&
+        !ownCreatedUrl
+      ) {
+        throw new Error(
+          "安全保护：设置/管理页面属于站点既有配置，探索阶段不得保存修改；只允许操作本次自建业务数据。",
+        );
+      }
+    }
     if (CONVERSION_ACTION_PATTERN.test(label.trim())) {
       session.conversionPending = true;
     }
@@ -1020,7 +1172,12 @@ export async function typeBrowserRef(
   try {
     if (!targetElement.ok) throw new Error(`没有找到元素 ref=${ref}，请先 snapshot。`);
     resolvePendingCreatedUrl(session, before?.url);
-    const prepared = await evaluate<{ ok: boolean; reason?: string; kind?: string }>(
+    const prepared = await evaluate<{
+      ok: boolean;
+      reason?: string;
+      kind?: string;
+      keepOpen?: boolean;
+    }>(
       session.connection,
       session.target,
       `(() => {
@@ -1034,16 +1191,25 @@ export async function typeBrowserRef(
         el.scrollIntoView({ block: "center", inline: "center" });
         el.focus();
         if (tag === "SELECT") return { ok: true, kind: "select" };
+        const role = (el.getAttribute("role") || "").toLowerCase();
+        const hint = [el.className, el.id, el.getAttribute("name"), el.getAttribute("placeholder"), el.getAttribute("aria-label")]
+          .filter(Boolean)
+          .join(" ");
+        const keepOpen =
+          role === "combobox" ||
+          el.getAttribute("aria-autocomplete") === "list" ||
+          el.getAttribute("aria-expanded") === "true" ||
+          /react-select|combobox|autocomplete|autocomplete__input|search/i.test(hint);
         if (el.isContentEditable === true && tag !== "INPUT" && tag !== "TEXTAREA") {
           const range = document.createRange();
           range.selectNodeContents(el);
           const selection = window.getSelection();
           selection.removeAllRanges();
           selection.addRange(range);
-          return { ok: true, kind: "contenteditable" };
+          return { ok: true, kind: "contenteditable", keepOpen };
         }
         try { if (typeof el.select === "function") el.select(); } catch {}
-        return { ok: true, kind: tag === "TEXTAREA" ? "textarea" : "input" };
+        return { ok: true, kind: tag === "TEXTAREA" ? "textarea" : "input", keepOpen };
       })()`,
     );
     if (!prepared.ok) {
@@ -1101,12 +1267,47 @@ export async function typeBrowserRef(
             el.dispatchEvent(new Event("input", { bubbles: true }));
             el.dispatchEvent(new Event("change", { bubbles: true }));
           }
-          try { el.blur(); } catch {}
+          if (!${prepared.keepOpen ? "true" : "false"}) {
+            try { el.blur(); } catch {}
+          }
           return true;
         })()`,
       );
     }
-    rememberOwnedMarker(session, text);
+    rememberOwnedMarker(session, text, targetElement.fieldHint ?? "");
+    if (prepared.keepOpen && !submit) {
+      // Custom combobox/autocomplete inputs (react-select/headless UI) often
+      // render no options until an actual keyboard interaction. A real
+      // ArrowDown opens the menu so the following snapshot can expose the
+      // options as clickable refs.
+      await session.connection
+        .send(
+          "Input.dispatchKeyEvent",
+          {
+            type: "rawKeyDown",
+            key: "ArrowDown",
+            code: "ArrowDown",
+            windowsVirtualKeyCode: 40,
+            nativeVirtualKeyCode: 40,
+          },
+          session.target.sessionId,
+        )
+        .catch(() => undefined);
+      await session.connection
+        .send(
+          "Input.dispatchKeyEvent",
+          {
+            type: "keyUp",
+            key: "ArrowDown",
+            code: "ArrowDown",
+            windowsVirtualKeyCode: 40,
+            nativeVirtualKeyCode: 40,
+          },
+          session.target.sessionId,
+        )
+        .catch(() => undefined);
+      await sleep(250);
+    }
     if (submit) {
       await evaluate(
         session.connection,

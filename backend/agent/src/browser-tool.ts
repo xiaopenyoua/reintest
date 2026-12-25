@@ -63,13 +63,18 @@ function formatSnapshot(snapshot: PageSnapshot): string {
     })
     .join("\n");
   const headings = snapshot.headings.slice(0, 10).join(" | ");
+  const alerts = (snapshot.alerts ?? [])
+    .slice(0, 5)
+    .map((alert) => alert.slice(0, 240))
+    .join(" | ");
   return [
     `URL: ${snapshot.url}`,
     `Title: ${snapshot.title}`,
     snapshot.h1.length ? `H1: ${snapshot.h1.join(" | ")}` : "",
     headings ? `Headings: ${headings}` : "",
+    alerts ? `Alerts: ${alerts}` : "",
     `Elements (use @ref with action=click/type):\n${elements || "(none)"}`,
-    `Visible text:\n${snapshot.textPreview.slice(0, 6000)}`,
+    `Visible text:\n${snapshot.textPreview.slice(0, 5200)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

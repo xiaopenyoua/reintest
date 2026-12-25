@@ -88,7 +88,7 @@ function inferKindsFromActions(actions: string[] | undefined): TestDesignBehavio
   const result = new Set<TestDesignBehaviorKind>();
   for (const raw of actions ?? []) {
     const action = raw.trim().toLowerCase();
-    if (!action) continue;
+    if (!action || /\b(switch|toggle|checkbox)\b|开关/.test(action)) continue;
     if (/\b(edit|update)\b|编辑|修改/.test(action)) result.add("update");
     if (/\b(delete|purge|archive|remove|destroy|trash|void)\b|删除|归档|作废/.test(action)) {
       result.add("delete");
@@ -111,26 +111,127 @@ function requiredKindsForEntity(entity: TestDesignEntity): TestDesignBehaviorKin
   if (entity.priority === "secondary") {
     if (entity.skipReason?.trim()) return [];
     const kinds = new Set<TestDesignBehaviorKind>();
-    if (entity.hasList || entity.listRoute) kinds.add("read");
-    if (kinds.size === 0) kinds.add("read");
+    if (
+      entity.hasList ||
+      entity.listRoute ||
+      (entity.capabilities ?? []).includes("list")
+    ) {
+      kinds.add("read");
+    }
     return [...kinds];
   }
   const kinds = new Set<TestDesignBehaviorKind>();
-  if (entity.hasCreate !== false && (entity.hasCreate || entity.createRoute)) {
+  const capabilities = new Set(entity.capabilities ?? []);
+  if (entity.hasCreate !== false && (entity.hasCreate || entity.createRoute || capabilities.has("create"))) {
     kinds.add("create");
   }
-  if (entity.hasList !== false && (entity.hasList || entity.listRoute)) {
+  if (entity.hasList !== false && (entity.hasList || entity.listRoute || capabilities.has("list"))) {
     kinds.add("read");
   }
-  for (const capability of entity.capabilities ?? []) {
-    const kind = CAPABILITY_TO_KIND[capability];
-    if (kind) kinds.add(kind);
+  for (const kind of ["update", "delete", "calculation", "state_transition"] as const) {
+    if (capabilities.has(kind)) kinds.add(kind);
   }
-  for (const kind of inferKindsFromActions(entity.actions)) kinds.add(kind);
-  // An entity with a create flow almost always exposes validation semantics;
-  // probe it once (or record why it is not applicable/blocked).
-  if (kinds.has("create")) kinds.add("validation");
+  for (const kind of inferKindsFromActions(entity.actions)) {
+    if (kind === "update" || kind === "delete" || kind === "state_transition") {
+      kinds.add(kind);
+    }
+  }
   return [...kinds];
+}
+
+/**
+ * Cross-cutting capabilities are verified once for the whole app instead of
+ * being repeated on every entity that mentions them. This keeps the required
+ * behavior matrix focused on distinct business rules (the cases we want to
+ * generate) while still forcing real verification of each capability family.
+ */
+function requiredGlobalKinds(entities: TestDesignEntity[]): Array<{
+  label: string;
+  kind: TestDesignBehaviorKind;
+  accepted: TestDesignBehaviorKind[];
+  probe: string;
+}> {
+  const core = entities.filter((entity) => entity.priority === "core");
+  const capabilities = new Set<TestDesignCapability>();
+  for (const entity of entities) {
+    for (const capability of entity.capabilities ?? []) capabilities.add(capability);
+  }
+  const actions = entities.flatMap((entity) => entity.actions ?? []).map((a) => a.toLowerCase());
+  const hasAction = (pattern: RegExp) => actions.some((action) => pattern.test(action));
+  const rules: Array<{
+    label: string;
+    kind: TestDesignBehaviorKind;
+    accepted: TestDesignBehaviorKind[];
+    probe: string;
+  }> = [];
+  if (capabilities.has("picker")) {
+    rules.push({
+      label: "全局/选择器预填",
+      kind: "picker_prefill",
+      accepted: ["picker_prefill", "cross_entity"],
+      probe: PROBE_HINTS.picker_prefill,
+    });
+  }
+  if (capabilities.has("conversion") || hasAction(/convert|clone|duplicate|merge|转换|克隆/)) {
+    rules.push({
+      label: "全局/实体转换",
+      kind: "conversion",
+      accepted: ["conversion", "cross_entity"],
+      probe: PROBE_HINTS.conversion,
+    });
+  }
+  if (capabilities.has("reversal")) {
+    rules.push({
+      label: "全局/删除回退",
+      kind: "reversal",
+      accepted: ["reversal", "cross_entity"],
+      probe: PROBE_HINTS.reversal,
+    });
+  }
+  if (capabilities.has("unsaved_guard")) {
+    rules.push({
+      label: "全局/未保存离开",
+      kind: "unsaved_guard",
+      accepted: ["unsaved_guard"],
+      probe: PROBE_HINTS.unsaved_guard,
+    });
+  }
+  if (capabilities.has("report") || entities.some((entity) => /report/i.test(entity.name))) {
+    rules.push({
+      label: "全局/报表汇总",
+      kind: "report",
+      accepted: ["report"],
+      probe: PROBE_HINTS.report,
+    });
+  }
+  if (core.some((entity) => (entity.capabilities ?? []).includes("create") || entity.hasCreate || entity.createRoute)) {
+    rules.push({
+      label: "全局/校验与负向",
+      kind: "validation",
+      accepted: ["validation", "negative"],
+      probe: PROBE_HINTS.validation,
+    });
+  }
+  if (
+    capabilities.has("search_filter") ||
+    entities.some((entity) => entity.hasList || entity.listRoute)
+  ) {
+    rules.push({
+      label: "全局/搜索筛选",
+      kind: "search_filter",
+      accepted: ["search_filter"],
+      probe: PROBE_HINTS.search_filter,
+    });
+  }
+  if (capabilities.has("cross_entity")) {
+    rules.push({
+      label: "全局/跨实体一致",
+      kind: "cross_entity",
+      accepted: ["cross_entity", "conversion", "reversal", "picker_prefill"],
+      probe: PROBE_HINTS.cross_entity,
+    });
+  }
+  return rules;
 }
 
 function behaviorMatchesEntity(behavior: TestDesignBehavior, entity: TestDesignEntity): boolean {
@@ -187,6 +288,45 @@ export function computeTestDesignStatus(
   for (const entity of state.entities) {
     for (const kind of requiredKindsForEntity(entity)) {
       requirements.push(requirementFor(entity, kind, state.behaviors));
+    }
+  }
+  for (const rule of requiredGlobalKinds(state.entities)) {
+    const matching = state.behaviors.filter((behavior) =>
+      rule.accepted.includes(behavior.kind),
+    );
+    const verified = matching.filter((behavior) => behavior.status === "verified");
+    const blocked = matching.filter((behavior) => behavior.status === "blocked");
+    const partial = matching.filter((behavior) => behavior.status === "partial");
+    if (verified.length > 0) {
+      requirements.push({
+        entity: rule.label,
+        kind: rule.kind,
+        status: "covered",
+        behaviors: verified.map((behavior) => behavior.id),
+      });
+    } else if (blocked.length > 0) {
+      requirements.push({
+        entity: rule.label,
+        kind: rule.kind,
+        status: "blocked",
+        behaviors: blocked.map((behavior) => behavior.id),
+        reason: blocked[blocked.length - 1]?.claim,
+      });
+    } else if (partial.length > 0) {
+      requirements.push({
+        entity: rule.label,
+        kind: rule.kind,
+        status: "partial",
+        behaviors: partial.map((behavior) => behavior.id),
+        reason: partial[partial.length - 1]?.claim,
+      });
+    } else {
+      requirements.push({
+        entity: rule.label,
+        kind: rule.kind,
+        status: "missing",
+        behaviors: [],
+      });
     }
   }
   const gaps: TestDesignGap[] = requirements

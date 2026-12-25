@@ -34,8 +34,9 @@ Query these rather than recalling from memory:
 ### C. Steps & data contract
 - [ ] Every step uses a real label/route/status/amount observed in evidence; no invented selectors or copy.
 - [ ] Both action and assertion steps exist; assertions are decidable; no conditional/branching wording (“若出现…则…”, “如果…”, “如有确认弹窗则确认”, “若被拦截”) and no placeholders (“运行时确认”, “待确认”, “可能”, “只看看”, “不点 Save”).
-- [ ] Write cases (mutates non-empty or write-kind behaviorRefs) use a unique `${TIMESTAMP}` prefix, have cleanup action steps and cleanup assertion steps, include Purge when soft-delete is used, and check both Active and Deleted/Archived views.
-- [ ] A case never depends on another case to clean its own records; cleanup is self-contained and in reverse dependency order.
+- [ ] Write cases (mutates non-empty or write-kind behaviorRefs) use a unique `${TIMESTAMP}` prefix, have cleanup action steps and cleanup assertion steps, and clean up in reverse dependency order without depending on another case.
+- [ ] Every cleanup action/assertion matches observed cleanup capability: when Purge/permanent delete is observed, include it and verify Active + Deleted/Archived absence; when evidence shows soft delete only with no Purge (Deleted view offers only Edit/Restore), use Delete, assert removal from Active/list, and document the Deleted-view residual as `【已知缺陷观察：…】` — never invent `Purge` steps or assert absence from Deleted/Archived.
+- [ ] `mutates` lists only resources the case actually writes; validation/unsaved-guard cases that never persist should use `mutates: []` (while still cleaning any defect-created record).
 
 ### D. Metadata
 - [ ] `priority` is one of High/Medium/Low with a sensible rubric (High for auth, money/calculations, state transitions, destructive/lifecycle, permissions, conversion/reversal).

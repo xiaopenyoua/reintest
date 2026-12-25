@@ -1,4 +1,4 @@
-"""Browser Use 1.0 exploration bridge for Reintest Authoring browser tool.
+"""Browser Use 1.0 exploration bridge for the Reintest test-generation browser tool.
 
 Reads newline-delimited JSON commands from stdin and drives a real Chromium
 through browser-use's Browser + persistent Python Repl helpers (js/cdp/

@@ -20,6 +20,7 @@ import {
   type RuntimeToolSet,
 } from "./runtime-tools.js";
 import { startRuntimeMcpServer, type RuntimeMcpServer } from "./mcp-server.js";
+import { startLlmOutputProxy, type LlmOutputProxy } from "./llm-output-proxy.js";
 
 const CODEX_MCP_SERVER = "reintest";
 const CODEX_FEATURE_DISABLES = [
@@ -350,6 +351,7 @@ export async function createCodexRuntimeSession(
 
   let app: CodexAppServerProcess | null = null;
   let mcpServer: RuntimeMcpServer | null = null;
+  let llmProxy: LlmOutputProxy | null = null;
   let threadId: string | null = input.runtimeSessionId ?? null;
   let threadPath: string | null = null;
   let lastAssistantText = "";
@@ -601,6 +603,10 @@ export async function createCodexRuntimeSession(
         gate: input.toolCallGate,
         onTerminate: () => interruptActiveTurn(),
       });
+      llmProxy = await startLlmOutputProxy(baseUrl, {
+        maxOutputTokens: Number(process.env.CODEX_MAX_OUTPUT_TOKENS) || 16384,
+        apiKey,
+      });
       const config = [
         `model = ${tomlString(modelName)}`,
         `model_provider = "reintest"`,
@@ -608,14 +614,14 @@ export async function createCodexRuntimeSession(
           ? [`model_reasoning_effort = ${tomlString(process.env.CODEX_REASONING_EFFORT)}`]
           : [`model_reasoning_effort = "low"`]),
         `model_context_window = 1000000`,
-        `model_auto_compact_token_limit = ${Number(process.env.CODEX_AUTO_COMPACT_TOKENS) || 140000}`,
+        `model_auto_compact_token_limit = ${Number(process.env.CODEX_AUTO_COMPACT_TOKENS) || 100000}`,
         `approval_policy = "never"`,
         `sandbox_mode = "read-only"`,
         `web_search = "disabled"`,
         `project_doc_max_bytes = 0`,
         `[model_providers.reintest]`,
         `name = "reintest"`,
-        `base_url = ${tomlString(baseUrl)}`,
+        `base_url = ${tomlString(llmProxy.url)}`,
         `wire_api = "responses"`,
         `env_key = "LLM_API_KEY"`,
         `requires_openai_auth = false`,
@@ -710,6 +716,10 @@ export async function createCodexRuntimeSession(
       if (mcpServer) {
         await mcpServer.close().catch(() => undefined);
         mcpServer = null;
+      }
+      if (llmProxy) {
+        await llmProxy.close().catch(() => undefined);
+        llmProxy = null;
       }
       if (app) {
         await app.close().catch(() => undefined);
@@ -811,6 +821,10 @@ export async function createCodexRuntimeSession(
       if (mcpServer) {
         await mcpServer.close().catch(() => undefined);
         mcpServer = null;
+      }
+      if (llmProxy) {
+        await llmProxy.close().catch(() => undefined);
+        llmProxy = null;
       }
     },
   };

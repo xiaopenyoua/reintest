@@ -45,4 +45,5 @@
 - `browser.ts` 保留原有 snapshot/ref、安全写入守卫（owned markers/created urls）、截图与 `browser_step` 事件，只替换底层传输；实时帧用轮询 `Page.captureScreenshot` 写 `live.jpg`。
 - 配置：`REINTEST_EXPLORATION_BROWSER=browser-use`（默认）或 `cdp` 回退；Browser Use bridge 启动失败时自动回退 CDP；`REINTEST_BROWSER_USE_PYTHON` 可指定 Python。
 - 冒烟验证：open/read + `clickBrowserRef` + `typeBrowserRef`（Input.insertText 经 browser-use CDP helper）均通过；UI 端实测 Browser Use 进程被 worker 调用，探索正常推进且 `live.jpg` 更新。
-- Codex 配置补充：默认 `model_reasoning_effort="low"`（网关 Responses API 支持 `reasoning.effort=low`；low 保留规划推理，实测 echo 调用 2.6s；可用 `CODEX_REASONING_EFFORT` 覆盖）；`model_context_window=1000000`、`model_auto_compact_token_limit=140000`，避免长探索上下文膨胀。
+- LLM 输出预算：Codex 经本机回环代理访问 `LLM_BASE_URL`，对没有 `max_output_tokens` 的 Responses 请求注入 `CODEX_MAX_OUTPUT_TOKENS`（默认 16384），避免网关默认 4096 导致长推理+工具调用返回 `Incomplete response returned, reason: max_output_tokens`；代理只监听 127.0.0.1 并透传 Authorization。
+- Codex 配置补充：默认 `model_reasoning_effort="low"`（网关 Responses API 支持 `reasoning.effort=low`；low 保留规划推理，实测 echo 调用 2.6s；可用 `CODEX_REASONING_EFFORT` 覆盖）；`model_context_window=1000000`、`model_auto_compact_token_limit=100000`，避免长探索上下文膨胀。
