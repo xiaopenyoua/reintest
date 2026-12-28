@@ -16,6 +16,9 @@ export interface AccountContextSummary {
   username: string | null;
   loginUrl: string | null;
   supportsSelectors: boolean;
+  /** True when multiple role/account environments are configured for the project. */
+  multiRole?: boolean;
+  environmentCount?: number;
 }
 
 export type QuestionDisposition =
@@ -43,6 +46,7 @@ export interface GateContext {
   envCount: number;
   hasProjectMemory: boolean;
   loginUrl?: string | null;
+  multiRole?: boolean;
 }
 
 export interface GateResult {
@@ -94,10 +98,18 @@ export function classifyMissingInfo(
   const text = `${item.header ?? ""} ${item.question}`;
 
   if (isRoleOrMultiAccountQuestion(text)) {
+    if (ctx.multiRole || ctx.envCount > 1) {
+      return {
+        disposition: "must_use_update_env",
+        reason:
+          "multiple role environments are supported: create one environment per role with update_environment and collect each password through request_secret",
+        target: "update_environment",
+      };
+    }
     return {
       disposition: "blocked_by_account_boundary",
       reason:
-        "question requests multi-account/role switching; current environment model has one configured account",
+        "question requests multi-account/role switching; no second role environment is configured yet (create one with update_environment + request_secret)",
     };
   }
 
@@ -418,6 +430,7 @@ export function validateCaseAccountBoundary(
         " ",
       );
     for (const pattern of MULTI_ACCOUNT_ACTION_PATTERNS) {
+      if (env.multiRole) break;
       const match = effectiveText.match(pattern.re);
       if (!match) continue;
       const duplicate = violations.some(

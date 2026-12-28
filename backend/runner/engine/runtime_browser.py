@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import os
 import re
@@ -12,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from browser_use import Agent, Browser
+from browser_use import Browser
 from browser_use.domains import DomainRules
 
 from runtime_config import VIEWPORT, _VIDEO_FRAMES
@@ -20,7 +19,6 @@ from runtime_utils import (
     emit,
     now_iso,
     quoted_values,
-    safe_text,
     save_b64_image,
     substitute_text,
 )

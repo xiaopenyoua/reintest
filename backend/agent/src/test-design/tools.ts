@@ -919,6 +919,14 @@ export async function validateCaseContract(input: {
       if (invalid.length > 0) {
         return `${label}: behaviorRefs 引用了不存在的编号 ${invalid.join(", ")}；可用编号：${[...behaviorById.keys()].slice(0, 30).join(", ")}。请先用 get_test_design_status 查看行为台账。`;
       }
+      const unverified = refs.filter(
+        (ref) => behaviorById.get(ref)?.status !== "verified",
+      );
+      if (unverified.length > 0) {
+        return `${label}: behaviorRefs 只能引用 verified 行为，当前引用了未验证编号 ${unverified
+          .map((ref) => `${ref}(${behaviorById.get(ref)?.status ?? "unknown"})`)
+          .join(", ")}；请改为已验证行为编号，或先在 record_behaviors 补齐并验证证据。`;
+      }
     }
     const refKinds = refs
       .map((ref) => behaviorById.get(ref)?.kind)

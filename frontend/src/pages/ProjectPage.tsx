@@ -1421,32 +1421,55 @@ export function ProjectPage({
         changedCaseKeys?: string[];
       }
     | undefined;
-  const activePlanProposal =
-    proposalPayload?.planVersionId &&
-    (realPlanStatus === "proposed" || isPreview) &&
-    !dismissedPlanVersions.includes(proposalPayload.planVersionId)
-      ? (() => {
-          const total = Number(proposalPayload.total ?? 0);
-          const changes = Number(
-            proposalPayload.changes ?? proposalPayload.total ?? 0,
-          );
-          // Initial generation (no applied baseline) confirms the whole new
-          // plan; incremental generation confirms only the changed cases.
-          const initialPlan =
-            proposalPayload.initial === true ||
-            planHasAppliedBaseline === false ||
-            (planHasAppliedBaseline === null && realPlanDiff === null);
-          return {
-            planVersionId: proposalPayload.planVersionId,
-            total: initialPlan ? total : changes,
-            version: Number(proposalPayload.version ?? 0),
-            changedCaseKeys: Array.isArray(proposalPayload.changedCaseKeys)
-              ? proposalPayload.changedCaseKeys
-              : [],
-            initial: initialPlan,
-          };
-        })()
-      : null;
+  const planApiTotal = realPlan.reduce(
+    (sum, group) => sum + group.cases.length,
+    0,
+  );
+  const planApiChanges = realPlanDiff
+    ? realPlanDiff.added + realPlanDiff.changed
+    : planApiTotal;
+  const activePlanProposal = (() => {
+    const apiProposalReady =
+      (realPlanStatus === "proposed" || isPreview) &&
+      Boolean(realPlanVersionId) &&
+      planApiTotal > 0;
+    const planVersionId = apiProposalReady
+      ? (realPlanVersionId as string)
+      : proposalPayload?.planVersionId;
+    if (
+      !planVersionId ||
+      !(realPlanStatus === "proposed" || isPreview || Boolean(proposalPayload?.planVersionId)) ||
+      dismissedPlanVersions.includes(planVersionId)
+    ) {
+      return null;
+    }
+    const eventTotal = Number(proposalPayload?.total ?? 0);
+    const eventChanges = Number(
+      proposalPayload?.changes ?? proposalPayload?.total ?? 0,
+    );
+    // Initial generation (no applied baseline) confirms the whole new plan;
+    // incremental generation confirms only the changed cases.
+    const initialPlan =
+      planHasAppliedBaseline === false ||
+      (planHasAppliedBaseline === null && realPlanDiff === null) ||
+      (proposalPayload?.initial === true && !apiProposalReady);
+    const total = apiProposalReady
+      ? initialPlan
+        ? planApiTotal
+        : planApiChanges
+      : initialPlan
+        ? eventTotal
+        : eventChanges;
+    return {
+      planVersionId,
+      total,
+      version: Number(proposalPayload?.version ?? 0),
+      changedCaseKeys: Array.isArray(proposalPayload?.changedCaseKeys)
+        ? proposalPayload.changedCaseKeys
+        : [],
+      initial: initialPlan,
+    };
+  })();
 
   const rejectPlan = async (planVersionId: string) => {
     if (!projectId) return;

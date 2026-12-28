@@ -197,12 +197,26 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
     });
 
     if (isPendingResult) {
-      await appendEvent(
-        job.sessionId,
-        "pending_result",
-        { text: job.text },
-        "system",
-      );
+      const [existingPendingResult] = await db
+        .select({ seq: sessionEvents.seq })
+        .from(sessionEvents)
+        .where(
+          and(
+            eq(sessionEvents.sessionId, job.sessionId),
+            eq(sessionEvents.type, "pending_result"),
+            sql`${sessionEvents.payload}->>'text' = ${job.text}`,
+          ),
+        )
+        .limit(1)
+        .catch(() => []);
+      if (!existingPendingResult) {
+        await appendEvent(
+          job.sessionId,
+          "pending_result",
+          { text: job.text },
+          "system",
+        );
+      }
     }
 
     const agents = await loadWorkspaceAgents(row.session.workspaceId);
@@ -713,25 +727,39 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         await appendEvent(job.sessionId, "run_finished", {
           stopReason: "requires_action",
         });
-        await appendEvent(
-          job.sessionId,
-          "pending_created",
-          {
-            id: waiting[0].id,
-            sessionId: waiting[0].sessionId,
-            toolName: waiting[0].toolName,
-            kind: waiting[0].kind,
-            status: waiting[0].status,
-            args: waiting[0].args,
-            display: waiting[0].display,
-            result: waiting[0].result,
-            error: waiting[0].error,
-            version: waiting[0].version,
-            createdAt: waiting[0].createdAt.toISOString(),
-            expiresAt: waiting[0].expiresAt?.toISOString() ?? null,
-          },
-          "system",
-        );
+        const [existingPendingEvent] = await db
+          .select({ seq: sessionEvents.seq })
+          .from(sessionEvents)
+          .where(
+            and(
+              eq(sessionEvents.sessionId, job.sessionId),
+              eq(sessionEvents.type, "pending_created"),
+              sql`${sessionEvents.payload}->>'id' = ${waiting[0].id}`,
+            ),
+          )
+          .limit(1)
+          .catch(() => []);
+        if (!existingPendingEvent) {
+          await appendEvent(
+            job.sessionId,
+            "pending_created",
+            {
+              id: waiting[0].id,
+              sessionId: waiting[0].sessionId,
+              toolName: waiting[0].toolName,
+              kind: waiting[0].kind,
+              status: waiting[0].status,
+              args: waiting[0].args,
+              display: waiting[0].display,
+              result: waiting[0].result,
+              error: waiting[0].error,
+              version: waiting[0].version,
+              createdAt: waiting[0].createdAt.toISOString(),
+              expiresAt: waiting[0].expiresAt?.toISOString() ?? null,
+            },
+            "system",
+          );
+        }
       } else {
         await appendEvent(job.sessionId, "run_finished", {
           stopReason: "completed",

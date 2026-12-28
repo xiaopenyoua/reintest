@@ -244,6 +244,29 @@ def type_text(text):
         pass
     _SUPPRESS[0] += 1
     try:
+        # 输入前若焦点输入框已有旧值，先全选旧内容再输入，避免 100 追加到 300 变成 300100。
+        if isinstance(text, str) and text:
+            try:
+                _ORIG_JS("""(() => {
+                  const el = document.activeElement;
+                  if (!el) return false;
+                  const tag = String(el.tagName || '').toLowerCase();
+                  if (tag === 'input' || tag === 'textarea') {
+                    const val = String(el.value || '');
+                    if (val) {
+                      try { el.focus(); el.select(); } catch (e) { try { el.setSelectionRange(0, val.length); } catch (e2) {} }
+                    }
+                    return true;
+                  }
+                  if (el.isContentEditable) {
+                    const r = document.createRange(); r.selectNodeContents(el);
+                    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+                    return true;
+                  }
+                  return false;
+                })()""")
+            except Exception:
+                pass
         # 使用真实逐字符键盘事件输入，确保 React/Vue/HeadlessUI 受控输入和远程搜索（combobox）正确更新；
         # Input.insertText 对框架状态不可靠（界面有值但状态为空，导致 Save disabled / 选项不加载）。
         if text is None:
@@ -266,7 +289,30 @@ def type_text(text):
         # 避免只输入文字未选中导致框架状态为空（Save disabled / 后续选项未联动）。
         try:
             _role_now = str((info or {}).get("role") or "") if info else ""
-            if _role_now in ("combobox", "textbox", "searchbox") and isinstance(text, str) and text.strip():
+            _step_desc_now = str(_active_step_desc() or "")
+            _free_text_step = bool(re.search(r"free text|自由文本|do not create a new product|不创建.{0,4}(新产品|产品)", _step_desc_now, re.I))
+            _skip_autoselect = False
+            try:
+                _in_table = _ORIG_JS("""(() => {
+                  const el = document.activeElement;
+                  if (!el) return false;
+                  if (el.closest('tr,[role="row"],table,[role="table"]')) return true;
+                  const r = el.getBoundingClientRect();
+                  const cx = r.left + r.width / 2;
+                  const headers = [...document.querySelectorAll('th,[role="columnheader"]')].filter(h => {
+                    const hr = h.getBoundingClientRect(); const st = getComputedStyle(h);
+                    return hr.width > 4 && hr.height > 4 && st.display !== 'none' && st.visibility !== 'hidden' &&
+                      Math.abs((hr.left + hr.width / 2) - cx) <= 220 && hr.bottom <= r.top + 40 && r.top - hr.bottom <= 420;
+                  });
+                  return headers.length > 0;
+                })()""")
+                _in_table_flag = str(_in_table).strip().lower() in ("true", "1")
+            except Exception:
+                _in_table_flag = False
+            _select_product_step = bool(re.search(r"(choose|select|pick).{0,48}(product|item)|选择.{0,12}(产品|产品名|已有产品)|已有产品|from the suggestions", _step_desc_now, re.I))
+            if _free_text_step or (_in_table_flag and not _select_product_step):
+                _skip_autoselect = True
+            if _role_now in ("combobox", "textbox", "searchbox") and isinstance(text, str) and text.strip() and not _skip_autoselect:
                 want_json = json.dumps(text.strip())
                 _wait_rounds = 20 if _role_now == "combobox" else 10
                 for _wait in range(_wait_rounds):

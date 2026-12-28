@@ -1018,9 +1018,32 @@ export async function clickBrowserRef(
         /\/(settings|admin|configuration|preferences)(\/|$)/i.test(currentPath) &&
         !ownCreatedUrl
       ) {
-        throw new Error(
-          "安全保护：设置/管理页面属于站点既有配置，探索阶段不得保存修改；只允许操作本次自建业务数据。",
+        // Allow creating a brand-new record on settings/admin pages when the
+        // form carries this session's unique data marker; still block edits to
+        // pre-existing site configuration.
+        const formValues = await evaluate<string>(
+          session.connection,
+          session.target,
+          `(() => {
+            const parts = [];
+            document.querySelectorAll("input,textarea,select,[contenteditable='true']").forEach((el) => {
+              if ("value" in el && typeof el.value === "string") parts.push(el.value);
+              if (el.getAttribute("contenteditable") === "true") parts.push(el.innerText || "");
+              if (el.tagName === "SELECT" && el.selectedOptions) {
+                parts.push(...Array.from(el.selectedOptions).map((option) => option.textContent || ""));
+              }
+            });
+            return parts.join(" ").toLowerCase();
+          })()`,
+        ).catch(() => "");
+        const hasOwnedMarker = [...session.ownedMarkers].some((marker) =>
+          String(formValues ?? "").includes(marker),
         );
+        if (!hasOwnedMarker) {
+          throw new Error(
+            "安全保护：设置/管理页面属于站点既有配置，探索阶段不得保存修改；只有表单中包含本会话唯一自建数据前缀时才允许保存。",
+          );
+        }
       }
     }
     if (CONVERSION_ACTION_PATTERN.test(label.trim())) {

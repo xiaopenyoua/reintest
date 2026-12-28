@@ -1,9 +1,5 @@
 # Generic high-level helpers: reduce model observation/action rounds while
 # still performing real mouse clicks and keyboard input (and recording trace).
-def _relax_js(source, args):
-    script = "((" + args + ")=>{" + source + "})(" + ",".join(args.values()) + ")"
-    return script
-
 def click_text(text, role=""):
     import json as _json, time as _time
     target = str(text or "").strip().lower()
@@ -94,10 +90,55 @@ def open_save_menu():
         return "open_save_menu: 打开失败 %s" % str(exc)[:120]
 
 def save_menu_action(action_text):
-    """打开 Save 旁菜单并点击指定菜单项（如 Mark Sent、Enter Payment、Convert To、Delete）。"""
-    opened = open_save_menu()
-    if "未找到" in opened:
-        return opened
-    res = click_text(action_text)
-    time.sleep(0.3)
-    return "%s; %s" % (opened, res)
+    """打开 Save 旁菜单并点击与 action_text 精确匹配的可见菜单项。"""
+    import json as _json, time as _time
+    want = str(action_text or "").strip()
+    find_item_js = """(() => {
+      const want = %s;
+      const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
+        return r.width > 3 && r.height > 3 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.01 &&
+          r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+      const sel = 'a,button,[role="menuitem"],[role="option"],li';
+      const nodes = [...document.querySelectorAll(sel)].filter(el => {
+        if (!vis(el)) return false;
+        const tag = String(el.tagName || '').toLowerCase();
+        const txt = norm(el.innerText || el.textContent);
+        if (txt !== want) return false;
+        if (tag === 'a' || tag === 'button' || el.getAttribute('role') === 'menuitem' || el.getAttribute('role') === 'option') return true;
+        return el.children.length === 0;
+      });
+      if (!nodes.length) return '';
+      nodes.sort((a, b) => { const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect(); return ar.width * ar.height - br.width * br.height; });
+      const r = nodes[0].getBoundingClientRect();
+      return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2, text: norm(nodes[0].innerText || nodes[0].textContent)});
+    })()""" % _json.dumps(want.lower())
+    for attempt in range(2):
+        opened = open_save_menu()
+        if "未找到" in opened:
+            return opened
+        pos = None
+        for _wait in range(10):
+            try:
+                raw = _ORIG_JS(find_item_js)
+                pos = _json.loads(raw) if isinstance(raw, str) and raw else None
+            except Exception:
+                pos = None
+            if pos:
+                break
+            _time.sleep(0.25)
+        if pos:
+            try:
+                click_at_xy(float(pos["x"]), float(pos["y"]))
+                _time.sleep(0.25)
+                return "save_menu_action: 已点击菜单项 %s" % want
+            except Exception as exc:
+                return "save_menu_action: 点击 %s 失败 %s" % (want, str(exc)[:100])
+        try:
+            _orig_press("Escape", 0)
+        except Exception:
+            pass
+        _time.sleep(0.25)
+    res = click_text(want)
+    _time.sleep(0.25)
+    return "save_menu_action: 菜单中未找到精确项 %s，已回退 click_text（%s）" % (want, res)

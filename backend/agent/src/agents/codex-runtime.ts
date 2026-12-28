@@ -764,7 +764,7 @@ export async function createCodexRuntimeSession(
         onTerminate: () => interruptActiveTurn(),
       });
       llmProxy = await startLlmOutputProxy(baseUrl, {
-        maxOutputTokens: Number(process.env.CODEX_MAX_OUTPUT_TOKENS) || 16384,
+        maxOutputTokens: Number(process.env.CODEX_MAX_OUTPUT_TOKENS) || 32768,
         apiKey,
       });
       const config = [

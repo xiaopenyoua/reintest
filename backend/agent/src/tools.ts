@@ -30,6 +30,7 @@ import {
 } from "@reintest/db";
 import { db } from "./db.js";
 import { appendAgentEvent, insertPendingAction } from "./pending.js";
+import { closeBrowser } from "./browser.js";
 import { recordAgentEvalEvent } from "./eval.js";
 import { loadEnvironmentContext } from "./environment-context.js";
 import { encryptSecret } from "./crypto.js";
@@ -329,11 +330,18 @@ export function createUpdateEnvironmentTool(
         });
       }
 
+      const environmentChanged =
+        params.makeCurrent !== false && session.environmentId !== environment.id;
       if (params.makeCurrent !== false) {
         await db
           .update(agentSessions)
           .set({ environmentId: environment.id, updatedAt: new Date() })
           .where(eq(agentSessions.id, sessionId));
+      }
+      if (environmentChanged) {
+        // Force the next browser open to authenticate with the newly selected
+        // role/environment credentials.
+        await closeBrowser(sessionId).catch(() => undefined);
       }
       const context = await loadEnvironmentContext(
         session.projectId,
@@ -529,14 +537,16 @@ async function loadQuestionGateContext(
     .where(eq(projectContext.projectId, projectId))
     .limit(1)
     .catch(() => []);
+  const envCount = 1 + context.others.length;
   return {
     environment: summary,
     authEnvExists: context.authType !== "none",
     hasAccount: summary.hasAccount,
     hasPassword: summary.hasPassword,
-    envCount: 1 + context.others.length,
+    envCount,
     hasProjectMemory: Boolean(memoryRow),
     loginUrl: summary.loginUrl,
+    multiRole: envCount > 1,
   };
 }
 
@@ -1638,7 +1648,12 @@ async function loadAccountSummaryForSession(
     projectId,
     session?.environmentId ?? null,
   );
-  if (!context) return defaultAccountContext();
+  const envRows = await db
+    .select({ id: environments.id })
+    .from(environments)
+    .where(eq(environments.projectId, projectId));
+  const multiRole = envRows.length > 1;
+  if (!context) return defaultAccountContext({ multiRole, environmentCount: envRows.length });
   const login = (context.variables.login ?? {}) as Record<string, unknown>;
   return defaultAccountContext({
     authType: context.authType,
@@ -1649,6 +1664,8 @@ async function loadAccountSummaryForSession(
     supportsSelectors: Boolean(
       login.usernameSelector || login.passwordSelector || login.submitSelector,
     ),
+    multiRole,
+    environmentCount: envRows.length,
   });
 }
 

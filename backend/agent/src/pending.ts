@@ -127,6 +127,29 @@ export async function insertPendingAction(
           toolName: input.toolName,
         },
       });
+      // Publish the card immediately so the UI can show it while the agent
+      // run is still active (for example request_secret mid-turn).
+      await appendAgentEvent(
+        input.sessionId,
+        "pending_created",
+        {
+          id: inserted.row.id,
+          sessionId: inserted.row.sessionId,
+          toolName: inserted.row.toolName,
+          kind: inserted.row.kind,
+          status: inserted.row.status,
+          args: inserted.row.args,
+          display: inserted.row.display,
+          result: inserted.row.result,
+          error: inserted.row.error,
+          version: inserted.row.version,
+          createdAt: inserted.row.createdAt.toISOString(),
+          expiresAt: inserted.row.expiresAt?.toISOString() ?? null,
+        },
+        "system",
+      ).catch((error) => {
+        console.error("[agent] failed to publish pending_created", error);
+      });
     }
     return inserted;
   } catch (error) {

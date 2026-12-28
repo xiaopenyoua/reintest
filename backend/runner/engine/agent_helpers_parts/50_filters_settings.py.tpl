@@ -173,10 +173,6 @@ _H.reopen_entry = reopen_entry
 
 # Raw CDP fallback for direct model cdp() calls.
 _orig_send = _H._send
-def _safe_int(value):
-    try: return int(value)
-    except Exception: return 0
-
 def _traced_send(req, *args, **kwargs):
     if _SUPPRESS[0] == 0 and isinstance(req, dict):
         method = req.get("method")
