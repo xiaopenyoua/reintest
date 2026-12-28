@@ -43,6 +43,17 @@ Query these rather than recalling from memory:
 - [ ] `category` groups cases by the app's real module/flow, consistent casing/names.
 - [ ] `behaviorRefs` valid and meaningful; `mutates` resource families lowercase/stable; `dependsOn` only for real ordering, no self/dangling/cycles; `isolationScope` only when auth/session state changes.
 
+## Low-quantity diagnosis (before concluding)
+
+If the proposed case count is below the user's quantity target (default ≥5× competitor baseline; use the explicit multiplier if higher), do not just add similar cases. First compute and report:
+- number of modules in inventory vs modules with verified behaviors vs modules with cases;
+- verified behavior count and cases-per-verified-behavior ratio;
+- for each core entity/module: which required behavior families are missing or blocked/partial;
+- a scenario coverage audit: list business scenarios/variants/roles/negative branches with verified evidence but no dedicated E2E scenario case (note: a single coherent scenario may legitimately assert multiple related behaviors; do not treat that as a defect).
+Then choose the fix:
+- **Insufficient exploration information**: expand inventory/probe missing modules, capabilities, negative/validation/permission/state/boundary/cross-entity behaviors, unblock credentials/roles, and record evidence before drafting.
+- **Sufficient information but under-designed**: add missing distinct E2E scenarios (different preconditions, roles, numeric/rule variants, negative/boundary/state-reversal paths) for verified behaviors, keeping each case a coherent business chain that may cover multiple related functional points. Do not mechanically split one journey into micro-cases and do not duplicate near-identical cases.
+
 ## Fix loop
 
 1. For each gap decide: (a) map an existing case by adding/updating its `behaviorRefs` if it already asserts the behavior, (b) add a new case with `create_test_cases`, or (c) if evidence is genuinely missing, run the minimum targeted probe in `behavior-probing` (safe write, record_behaviors, clean up + record_cleanup verify) before writing the case. Never invent evidence or weaken an assertion to fit missing data.

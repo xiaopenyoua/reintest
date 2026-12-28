@@ -11,6 +11,7 @@ import { decryptSecret } from "./crypto.js";
 import { env } from "./env.js";
 import { connectBrowserUse } from "./browser-use.js";
 import { ensureSessionWorkspace, sessionWorkspaceDir } from "./workspace.js";
+import { recordBrowserNavRoutes } from "./browser-navigation.js";
 import {
   captureScreenshot,
   closeSharedBrowser,
@@ -662,7 +663,39 @@ async function capture(sessionId: string, session: BrowserSession): Promise<stri
 }
 
 async function snapshot(session: BrowserSession): Promise<PageSnapshot> {
-  return evaluate<PageSnapshot>(session.connection, session.target, SNAPSHOT_SCRIPT);
+  const page = await evaluate<PageSnapshot>(
+    session.connection,
+    session.target,
+    SNAPSHOT_SCRIPT,
+  );
+  const navRoutes = await evaluate<Array<{ route: string; title?: string }>>(
+    session.connection,
+    session.target,
+    `(() => {
+      const routes = new Map();
+      const anchors = document.querySelectorAll(
+        "nav a[href], [role='navigation'] a[href], aside a[href], header a[href], [role='menubar'] a[href]"
+      );
+      for (const anchor of anchors) {
+        try {
+          const url = new URL(anchor.href, location.href);
+          if (url.origin !== location.origin) continue;
+          const route = url.pathname.replace(/\/+$/, "") || "/";
+          if (routes.has(route)) continue;
+          const text = (anchor.innerText || anchor.getAttribute("aria-label") || anchor.getAttribute("title") || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 80);
+          routes.set(route, { route, ...(text ? { title: text } : {}) });
+        } catch {}
+      }
+      return [...routes.values()];
+    })()`,
+  ).catch(() => []);
+  if (navRoutes?.length) {
+    void recordBrowserNavRoutes(session.sessionId, navRoutes).catch(() => undefined);
+  }
+  return page;
 }
 
 /**

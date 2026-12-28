@@ -35,8 +35,14 @@ _JS_STEP = {"marker": None}
 _CLICK_CTX = {"editable": 0.0, "other": 0.0}
 _OPTION_TRUST = [False]
 _JS_READS = [0]
-_JS_READ_LIMIT = 6
+_JS_READ_LIMIT = 20
 _ORIG_JS = _H.js
+def _step_is_assertion():
+    try:
+        with open(_TRACE + ".kind", "r", encoding="utf-8") as f:
+            return f.read().strip().lower() == "assertion"
+    except Exception:
+        return False
 def _reset_loop_state_for_step():
     try:
         with open(_TRACE + ".step", "r", encoding="utf-8") as f:
@@ -109,6 +115,8 @@ def js(expression, target_id=None):
             _JS_READS[0] = 0
             msg = "已重新打开入口地址" if reopened else "已自动刷新页面"
             return (str(result) + "\n[平台提醒] 页面正文为空/仍在加载，" + msg + "；请等待真实内容出现后再继续操作，不要重复读取空白页面。") if isinstance(result, str) else result
+        if _step_is_assertion():
+            return result
         if _JS_READS[0] >= _JS_READ_LIMIT and body_len > 20:
             try:
                 with open(_TRACE + ".loop", "w", encoding="utf-8") as f:
@@ -121,10 +129,16 @@ def js(expression, target_id=None):
                     f.write(str(n))
             except Exception:
                 pass
+        if _JS_READS[0] >= 10 and body_len > 20:
+            note = ("\n[平台提醒] 本步骤已连续进行 %d 次只读 js 查询。禁止继续读取 DOM/HTML；"
+                    "请立即调用高级辅助函数执行操作：fill_field('字段/列头','值',index=行号)、fill_fields([...],index=行号)、"
+                    "choose_option('字段','选项')、click_text('按钮/菜单')、save_menu_action('菜单项') 或 click_at_xy/type_text。"
+                    % _JS_READS[0])
+            return (str(result) + note) if isinstance(result, str) else result
         if n >= 2:
             note = ("\n[平台提醒] 相同的只读 js 查询已重复 %d 次且结果完全不变。禁止再次调用相同的只读查询；"
                     "如果页面仍在加载请等待页面出现真实内容后再操作；否则请立即基于上面已有结果执行真实交互"
-                    "（click_at_xy/type_text/fill_input/press_key 等），如果当前步骤目标已达成或无法继续，"
+                    "（click_at_xy/type_text/fill_field/click_text 等），如果当前步骤目标已达成或无法继续，"
                     "立即调用 finish(result='中文说明', success=true/false)。" % n)
             return (str(result) + note) if isinstance(result, str) else result
     except Exception:

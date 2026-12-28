@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { appendAgentEvent } from "../pending.js";
 import { ensureSessionWorkspace, sessionWorkspaceDir } from "../workspace.js";
 import { getBrowserOwnedData } from "../browser.js";
+import { getBrowserNavRoutes } from "../browser-navigation.js";
 import { computeTestDesignStatus } from "./coverage.js";
 import {
   emptyTestDesignState,
@@ -80,7 +81,7 @@ export async function saveTestDesignState(
   };
   const compact = JSON.stringify(next, null, 2);
   await writeFile(join(dir, TEST_DESIGN_STATE_FILE), compact, "utf8");
-  const status = computeTestDesignStatus(next, getBrowserOwnedData(sessionId));
+  const status = computeTestDesignStatus(next, getBrowserOwnedData(sessionId), getBrowserNavRoutes(sessionId));
   await appendAgentEvent(sessionId, "test_design_state", {
     path: TEST_DESIGN_STATE_RELATIVE_PATH,
     sha256: createHash("sha256").update(compact, "utf8").digest("hex"),

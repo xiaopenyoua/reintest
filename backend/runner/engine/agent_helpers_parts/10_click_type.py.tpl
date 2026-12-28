@@ -23,7 +23,9 @@ def click_at_xy(x, y, button="left", clicks=1):
         form_fill_step = bool(re.search(r"\b(create|add item|fill|enter|save|submit)\b|创建|填写|新增", desc_nav, re.I))
         list_lookup_step = bool(re.search(r"\b(filter|search|clear the filter|type)\b|筛选|过滤|搜索", desc_nav, re.I))
         wants_leave_form = bool(list_lookup_step and not form_fill_step)
-        if desc_nav and is_nav_target and not wants_leave_form and re.search(r"\b(create|enter|fill|add item|save|type)\b", desc_nav, re.I) and not re.search(r"\b(delete|remove|cleanup)\b|删除|清理", desc_nav, re.I):
+        desc_norm = re.sub(r"\s+", " ", desc_nav or "").strip().lower()
+        explicit_click = bool(name_nav and len(name_nav) >= 3 and name_nav in desc_norm)
+        if desc_nav and is_nav_target and not wants_leave_form and not explicit_click and re.search(r"\b(create|enter|fill|add item|save|type)\b", desc_nav, re.I) and not re.search(r"\b(delete|remove|cleanup)\b|删除|清理", desc_nav, re.I):
             cur_path = str(_ORIG_JS("location.pathname") or "")
             if cur_path.endswith("/create") or "/create/" in cur_path or "/edit" in cur_path:
                 raise RuntimeError(
@@ -142,7 +144,9 @@ def click_at_xy(x, y, button="left", clicks=1):
                 desc_opt = _active_step_desc()
                 desc_norm = re.sub(r"\s+", " ", str(desc_opt or "")).strip().lower()
                 allowed_filter = ("active", "deleted", "archived", "all", "active, archived, deleted", "active, deleted", "active, archived")
-                if desc_norm and opt_norm and 2 <= len(opt_norm) <= 60 and opt_norm not in desc_norm and opt_norm not in allowed_filter:
+                quoted_vals = [re.sub(r"\s+", " ", q).strip().lower() for q in re.findall(r'["\']([^"\']{2,})["\']', desc_norm)]
+                opt_matches_step = bool(opt_norm and (opt_norm in desc_norm or any(opt_norm.startswith(q) or q.startswith(opt_norm) for q in quoted_vals)))
+                if desc_norm and opt_norm and 2 <= len(opt_norm) <= 60 and not opt_matches_step and opt_norm not in allowed_filter:
                     raise RuntimeError(
                         "已阻止点击选项“%s”：当前步骤并未要求该选项。请按当前步骤文本选择正确选项（下拉可用 choose_option('字段','选项文本')）：%s"
                         % (opt_txt, str(desc_opt)[:180])

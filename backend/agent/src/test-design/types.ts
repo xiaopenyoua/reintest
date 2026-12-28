@@ -214,6 +214,10 @@ export interface TestDesignStatus {
     uncoveredBehaviors: string[];
     invalidBehaviorRefs: Array<{ caseKey: string; behaviorRef: string }>;
   };
+  inventory: {
+    navigationRoutes: string[];
+    unmappedNavRoutes: Array<{ route: string; title?: string }>;
+  };
   nextActions: string[];
 }
 

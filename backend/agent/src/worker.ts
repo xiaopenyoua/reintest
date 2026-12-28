@@ -131,7 +131,9 @@ async function withSessionLock<T>(
     // A second message for the same session must wait for the current run to
     // finish, not fail the job. This also serializes the session across
     // replicas (PostgreSQL advisory locks are cluster-wide).
-    const deadline = Date.now() + 10 * 60 * 1000;
+    const waitMs =
+      Number(process.env.AGENT_SESSION_LOCK_WAIT_MS) || 2 * 60 * 60 * 1000;
+    const deadline = Date.now() + waitMs;
     for (;;) {
       const result = await client.query<{ locked: boolean }>(
         "select pg_try_advisory_lock(hashtext($1)) as locked",
@@ -1564,6 +1566,13 @@ createWorker<AgentRunJob>(
   const attempts = job.opts.attempts ?? 1;
   if (job.attemptsMade < attempts) return;
   const message = error instanceof Error ? error.message : String(error);
+  // A second message for a busy session must not overwrite the active run's
+  // state/events. The queued job will acquire the lock after the active run
+  // completes (or after the stall watchdog settles it).
+  if (message === "session_busy") {
+    console.warn("[agent] session still busy; leaving active run untouched", job.data.sessionId);
+    return;
+  }
   await db
     .update(agentSessions)
     .set({ status: "error", stopReason: message, updatedAt: new Date() })

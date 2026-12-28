@@ -383,6 +383,8 @@ const requestSecretParams = Type.Object({
   username: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
   loginUrl: Type.Optional(Type.String({ maxLength: 2000 })),
   reason: Type.Optional(Type.String({ maxLength: 500 })),
+  environmentId: Type.Optional(Type.String({ format: "uuid" })),
+  environmentName: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
 });
 
 /**
@@ -397,7 +399,7 @@ export function createRequestSecretTool(
     name: "request_secret",
     label: "Request test-account password",
     description:
-      "Open a secure password card so the user can enter or rotate the test-account password directly into the server. Use this instead of asking for the password in chat. Optionally pass username, loginUrl and reason as hints for the card; never pass the password. The card result only tells you saved status and the last 4 characters.",
+      "Open a secure password card so the user can enter or rotate the test-account password directly into the server. Use this instead of asking for the password in chat. Optionally pass username, loginUrl and reason as hints for the card; never pass the password. For multi-role/multi-account projects pass environmentId or environmentName to target a specific role environment without changing the current environment. The card result only tells you saved status and the last 4 characters.",
     parameters: requestSecretParams,
     async execute(toolCallId, params) {
       const [session] = await db
@@ -421,10 +423,34 @@ export function createRequestSecretTool(
         .select()
         .from(environments)
         .where(eq(environments.projectId, session.projectId));
-      const environment =
-        (session.environmentId
-          ? rows.find((row) => row.id === session.environmentId)
-          : undefined) ?? rows[0];
+      const requestedEnvironmentId = params.environmentId?.trim();
+      const requestedEnvironmentName = params.environmentName?.trim();
+      let environment = requestedEnvironmentId
+        ? rows.find((row) => row.id === requestedEnvironmentId)
+        : requestedEnvironmentName
+          ? rows.find(
+              (row) =>
+                row.name.toLowerCase() === requestedEnvironmentName.toLowerCase(),
+            )
+          : ((session.environmentId
+              ? rows.find((row) => row.id === session.environmentId)
+              : undefined) ?? rows[0]);
+      if (!environment && (requestedEnvironmentId || requestedEnvironmentName)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Environment not found for request_secret (${
+                requestedEnvironmentId ?? requestedEnvironmentName
+              }). Available environments: ${rows
+                .map((row) => `${row.name} (${row.id})`)
+                .join("; ") || "(none)"}. Use update_environment to create it or pass a valid environmentName.`,
+            },
+          ],
+          details: { ok: false, error: "environment_not_found" },
+          isError: true,
+        } as never;
+      }
       if (!environment) {
         return {
           content: [

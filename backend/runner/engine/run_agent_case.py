@@ -91,7 +91,7 @@ async def main() -> None:
     base_url = str(job.get("baseUrl") or "").strip()
     entry_url = str(job.get("entryUrl") or base_url).strip()
     max_steps_per_action = int(os.environ.get("RUNTIME_MAX_ACTIONS_PER_STEP") or 40)
-    case_timeout_sec = int(os.environ.get("RUNTIME_CASE_TIMEOUT_SEC") or 1800)
+    case_timeout_sec = int(os.environ.get("RUNTIME_CASE_TIMEOUT_SEC") or 2400)
     started = time.time()
     deadline = started + max(60, case_timeout_sec)
     status = "passed"
@@ -103,6 +103,7 @@ async def main() -> None:
     video_path = None
     browser: ReintestBrowser | None = None
     collector: EvidenceCollector | None = None
+    agent: Agent | None = None
 
     emit({"type": "phase", "phase": "browser", "label": "启动 Browser Use Agent", "stepTotal": len(steps), "pageUrl": entry_url or base_url or None})
     emit({"type": "start", "executionId": job.get("executionId"), "caseResultId": job.get("caseResultId")})
@@ -211,8 +212,7 @@ async def main() -> None:
             except Exception:
                 entry_loaded = False
 
-        agent: Agent | None = None
-        cumulative_max_steps = 1  # incremented below; max_steps is per run in 1.0
+        agent = None
         step_outcomes: list[dict[str, Any]] = []
         hard_abort = False
         steps_outline = "\n".join(
@@ -225,6 +225,12 @@ async def main() -> None:
         )
 
         for step_index, step in enumerate(steps):
+            if agent is not None:
+                try:
+                    await agent.close()
+                except Exception:
+                    pass
+                agent = None
             if time.time() > deadline - 2:
                 status = "failed"
                 failure_signature = "用例运行超过运行时预算（%ss）" % case_timeout_sec
@@ -237,6 +243,7 @@ async def main() -> None:
             job["_current_step_description"] = description
             try:
                 Path(str(trace_path) + ".desc").write_text(description if planned_type == "action" else "", encoding="utf-8")
+                Path(str(trace_path) + ".kind").write_text(planned_type, encoding="utf-8")
             except Exception:
                 pass
             current_step["index"] = step_index
@@ -327,14 +334,15 @@ async def main() -> None:
                 task = (
                     "用例目标：%s\n当前页面路径：%s\n入口地址（会话失效时可用 reopen_entry() 重新打开恢复）：%s\n%s运行期捕获的通知/提示（可能已从页面消失）：\n%s\n"
                     "请核验以下断言是否成立：%s%s\n"
+                    "遇到布局/字段/状态不确定时可调用 screenshot() 查看当前页面截图辅助核验（不要修改页面数据）。\n"
                     "如果页面弹出未保存更改警告框（Please save or cancel your changes / Discard Changes / Continue Editing 等），按当前用例步骤意图处理（需要放弃时点击 Discard Changes/放弃更改；需要继续编辑时点击 Continue Editing/继续编辑），确认对话框已关闭后再核验。"
                     "核验删除/清理结果时，如果运行期已捕获删除成功提示但当前列表仍显示目标行，请先刷新页面（reload）并重新应用 Filter 后再判定。"
                     "完成后必须调用 finish(result='中文依据', success=true 或 false)。"
                     % (goal, path_hint, entry_url or "", previous_context, alerts_text, description, prep_hint)
                 )
                 step_extend = ASSERT_EXTEND
-                max_steps = 12
-                timeout_sec = min(150.0, max(5.0, deadline - time.time()))
+                max_steps = 16
+                timeout_sec = min(240.0, max(5.0, deadline - time.time()))
             else:
                 prefix = ""
                 if step_index == 0 and entry_url and not entry_loaded:
@@ -343,7 +351,7 @@ async def main() -> None:
                     prefix = "在当前页面中"
                 cleanup_hint = ""
                 if re.search(r"\b(delete|remove|purge|cleanup)\b|删除|清理", description, re.I):
-                    cleanup_hint = "\n清理/删除规则：先检查并重置列表上已有的状态/视图/归档等筛选为步骤要求的范围（必要时用 Filter 搜索），在列表中对目标行使用 Actions→Delete/删除（点击目标行的 Actions 按钮进入菜单，不要点击行名称/记录链接；菜单打开后只能点击文本精确等于步骤要求的操作项——要求 Delete/删除 时绝不点击 Archive/归档、Restore/恢复等其它菜单项；若菜单中没有 Delete/删除，先把鼠标移到菜单项读出文本确认或关闭重新打开菜单，不要猜坐标；若误入详情页返回列表重新过滤）；若出现确认弹窗确认即可。行从当前列表消失或出现成功提示即表示删除成功，如果本步骤还要删除另一个对象（例如先删条目再删客户），立即通过侧边栏前往下一个对象所在列表页继续删除，不要在已删除对象的列表反复过滤验证；全部对象都删除后再 finish；软删记录可能进入已删除/归档视图；若行仍在列表中且 Actions 菜单变成 Restore/Purge，说明已成功软删，不要点击 Restore 或 Purge，直接处理下一个目标；不要切换到已删除/回收站视图查找它，也不要重复点击 Delete。"
+                    cleanup_hint = "\n清理/删除规则：先检查并重置列表上已有的状态/视图/归档等筛选为步骤要求的范围（如果列表筛选显示 Deleted 或 Active, Deleted 等非默认范围，直接调用 set_list_filter('Lifecycle','Active') 或页面真实筛选标签与目标值重置，不要用 js() 逐层探查筛选控件；必要时用 Filter 搜索），在列表中对目标行使用 Actions→Delete/删除（点击目标行的 Actions 按钮进入菜单，不要点击行名称/记录链接；菜单打开后只能点击文本精确等于步骤要求的操作项——要求 Delete/删除 时绝不点击 Archive/归档、Restore/恢复等其它菜单项；若菜单中没有 Delete/删除，先把鼠标移到菜单项读出文本确认或关闭重新打开菜单，不要猜坐标；若误入详情页返回列表重新过滤）；若出现确认弹窗确认即可。行从当前列表消失或出现成功提示即表示删除成功，如果本步骤还要删除另一个对象（例如先删条目再删客户），立即通过侧边栏前往下一个对象所在列表页继续删除，不要在已删除对象的列表反复过滤验证；全部对象都删除后再 finish；软删记录可能进入已删除/归档视图；若行仍在列表中且 Actions 菜单变成 Restore/Purge，说明已成功软删，不要点击 Restore 或 Purge，直接处理下一个目标；不要切换到已删除/回收站视图查找它，也不要重复点击 Delete。"
                 elif re.search(r"\b(open|go to|filter|search|listed|list|row)\b|打开|筛选|搜索|列表", description, re.I) and not re.search(r"archiv|deleted|归档|已删除|回收|lifecycle", description + " " + goal, re.I):
                     cleanup_hint += "\n列表准备：如果当前页面是主列表页且存在状态/视图等筛选条件，先检查并重置为步骤要求的范围，再输入 Filter/Search 或操作目标行。"
                 if re.search(r"(lifecycle|生命周期|filter|筛选)", description, re.I) and re.search(r"(archiv|归档|deleted|已删除|active|活跃|status|状态)", description, re.I):
@@ -361,33 +369,28 @@ async def main() -> None:
                     "填写字段必须调用 fill_fields([['字段','值'],...], index=行号) 或 fill_field('字段','值', index=行号)（不要手动逐个 type_text）；下拉/combobox 用 choose_option('字段','选项')；开关/复选框用 fill_field('开关标签','on/off') 设置并确认；按钮/菜单/链接优先用 click_text('文本')。"
                     "目标行未出现时先点击 Add/添加/新建 展开；行项目要选择已有记录时，应在目标列输入名称并从下拉建议中选择匹配项，不要点击无关的导航/标签（除非步骤明确要求打开对应页面）；完成前逐个核对本步骤明确给出的每个字段值都已写入（多行时每行都要填全）；修改已有数值的输入框先三击选中旧值再输入新值并核对页面金额变化，不能保留默认值；表格行内字段按列头定位，不要填写顶部同名/额外字段；如果当前步骤明确要求保存，完成所有下拉/开关/金额设置后使用 click_text('Save') 点击保存（不要猜测坐标或提前结束），点击 Save 后页面无变化不要连续重复点击，先补齐缺失字段/行项目再保存；若当前步骤未要求点击保存（仅是设置字段/行项目/折扣/开关，后续步骤单独 Save），完成本步骤字段设置并核对后立即 finish，不要提前点击 Save；需要打开记录操作菜单（Mark Sent/Approve/Enter Payment/Convert To/Delete 等）时，如果页面顶部是 Save 按钮加下拉箭头（没有单独的 Actions 按钮），菜单就在 Save 旁：优先调用 save_menu_action('菜单文本')，或先 open_save_menu() 再点击菜单项，不要因为没有名为 Actions 的按钮就放弃，也不要猜坐标点主 Save 按钮；列表过滤只操作 Filter/Search 输入框（先全选清空再输入，不要按空格），除非步骤明确要求否则不要改动 Status/状态/视图等筛选；报告/预览类步骤：确认步骤要求关闭的开关为 off（用 fill_field(开关标签,'off')，不要误点其他无关开关）；筛选/配置字段只选择一次并确认已显示目标值（标签式 combobox 选中后显示标签即已选好，不要再次点击控件或在已选值上重新输入导致丢选；若需重选先清空再输入完整名称并点击精确选项）；触发预览/生成按钮只点击一次并等待 5-30 秒让结果生成，不要连续重复点击；完成后立即 finish。\n"
                     "打开实体查看详情（如客户/发票/报价详情）时点击记录名称或 View 链接，不要点击 Edit/编辑链接（编辑页表单可能没有统计字段或关联列表）；需要修改时才进入 Edit。若弹出未保存更改/离开确认框（如 Please save or cancel your changes / Unsaved changes / Discard Changes / Continue Editing），按当前步骤要求点击 Discard Changes/放弃更改 或 Continue Editing/继续编辑，不要停在确认框；步骤明确要求放弃更改时点击 Discard Changes/放弃更改并等待离开。%s严格边界：只执行『当前这一步』，不要执行后续步骤；完成或无法完成时立刻调用 finish(result='中文说明', success=true/false)。"
-                    "绝对不要自行执行用例中的后续步骤。\n"
+                    "绝对不要自行执行用例中的后续步骤。遇到复杂控件/布局/下拉/弹窗不确定时可调用 screenshot() 查看当前页面截图辅助操作（视觉模型可用）。\n"
                     % (description, collector.current_url or entry_url or "", path_hint, entry_url or "", prefix, goal, cleanup_hint)
                 )
                 step_extend = ACTION_EXTEND
                 max_steps = max(6, min(max_steps_per_action, 40))
-                timeout_sec = min(300.0, max(5.0, deadline - time.time()))
+                timeout_sec = min(420.0, max(5.0, deadline - time.time()))
 
             step_error = None
             history = None
             try:
-                if agent is None:
-                    agent = Agent(
-                        task=task,
-                        llm=llm,
-                        browser=browser,
-                        workspace=workspace,
-                        extend_system_message=ACTION_EXTEND + "\n\n" + ASSERT_EXTEND,
-                        sensitive_data=sensitive_data or None,
-                        use_vision=False,
-                        judge=False,
-                        highlight_actions=False,
-                        max_context_chars=120000,
-                    )
-                    history = await run_agent_with_loop_guard(agent, max_steps, timeout_sec, loop_signal, task)
-                else:
-                    agent.add_new_task(task)
-                    history = await run_agent_with_loop_guard(agent, max_steps, timeout_sec, loop_signal, task)
+                agent = Agent(
+                    task=task,
+                    llm=llm,
+                    browser=browser,
+                    workspace=workspace,
+                    extend_system_message=ASSERT_EXTEND if planned_type == "assertion" else ACTION_EXTEND,
+                    sensitive_data=sensitive_data or None,
+                    judge=False,
+                    highlight_actions=True,
+                    max_context_chars=320000,
+                )
+                history = await run_agent_with_loop_guard(agent, max_steps, timeout_sec, loop_signal, task)
             except asyncio.TimeoutError:
                 step_error = "步骤执行超时"
             except Exception as exc:
@@ -600,11 +603,6 @@ async def main() -> None:
                                 )
                             )
                             try:
-                                agent._history = None
-                                agent._compacted = {}
-                            except Exception:
-                                pass
-                            try:
                                 agent.add_new_task(retry_task)
                             except Exception:
                                 pass
@@ -694,6 +692,11 @@ async def main() -> None:
         failure_class = "environment_issue" if any(t in failure_signature.lower() for t in ("net::err", "connection", "timeout")) else "agent_error"
         traceback.print_exc(file=sys.stderr)
     finally:
+        try:
+            if agent is not None:
+                await agent.close()
+        except Exception:
+            pass
         try:
             if browser is not None:
                 await browser.stop()

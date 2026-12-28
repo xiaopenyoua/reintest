@@ -450,6 +450,17 @@ def fill_field(label_text, value, index=0):
                 _time.sleep(0.25)
         except Exception:
             option_pos = None
+        # 行项目名称列按步骤语义决定是否接受产品建议：只有步骤明确要求选择/挑选产品
+        # （choose/select/pick ... product/item 或 from the suggestions）时才点击建议项；
+        # 普通“输入 item 名称”是自由文本，按 Tab 确认，避免误选/新建产品并自动带出描述。
+        try:
+            desc_now = str(_active_step_desc() or "")
+            explicit_pick = bool(re.search(r"(choose|select|pick).{0,48}(product|item)|选择.{0,12}(产品|已有产品)|from the suggestions|从建议", desc_now, re.I))
+            item_label = bool(re.search(r"^(item|product|product name|item name|name|项目|产品|名称)$", label.strip(), re.I))
+            if option_pos and item_label and not explicit_pick:
+                option_pos = None
+        except Exception:
+            pass
         if option_pos:
             try:
                 _OPTION_TRUST[0] = True

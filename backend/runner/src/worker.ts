@@ -636,9 +636,9 @@ async function handleJob(
     child.stdin.write(payload);
     child.stdin.end();
 
-    const caseTimeoutSec = Number(process.env.RUNTIME_CASE_TIMEOUT_SEC || 1800);
+    const caseTimeoutSec = Number(process.env.RUNTIME_CASE_TIMEOUT_SEC || 2400);
     const engineTimeoutMs =
-      Math.max(60, Number.isFinite(caseTimeoutSec) ? caseTimeoutSec : 1800) * 1000 +
+      Math.max(60, Number.isFinite(caseTimeoutSec) ? caseTimeoutSec : 2400) * 1000 +
       150_000;
     const timeout = setTimeout(() => {
       console.error(`[runner] case ${job.caseKey} timed out, killing engine`);

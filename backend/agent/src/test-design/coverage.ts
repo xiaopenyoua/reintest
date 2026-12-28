@@ -283,6 +283,7 @@ function requirementFor(
 export function computeTestDesignStatus(
   state: TestDesignState,
   owned: { markers: string[]; urls: string[] },
+  navRoutes: Array<{ route: string; title?: string }> = [],
 ): TestDesignStatus {
   const requirements: TestDesignRequirementStatus[] = [];
   for (const entity of state.entities) {
@@ -329,6 +330,33 @@ export function computeTestDesignStatus(
       });
     }
   }
+  const normalizeRoute = (value: string | undefined): string | null => {
+    const raw = (value ?? "").trim();
+    if (!raw) return null;
+    let pathname = raw;
+    try {
+      pathname = new URL(raw, "http://local.invalid").pathname;
+    } catch {
+      // raw path
+    }
+    const normalized = pathname.replace(/\/+$/, "") || "/";
+    return normalized.startsWith("/") ? normalized : null;
+  };
+  const entityRoutes = state.entities.flatMap((entity) =>
+    [entity.listRoute, entity.createRoute, entity.detailRoutePattern]
+      .map(normalizeRoute)
+      .filter((route): route is string => Boolean(route)),
+  );
+  const unmappedNavRoutes = navRoutes.filter((item) => {
+    const route = normalizeRoute(item.route);
+    if (!route || route === "/" || route === "/dashboard") return false;
+    return !entityRoutes.some(
+      (entityRoute) =>
+        route === entityRoute ||
+        route.startsWith(`${entityRoute}/`) ||
+        entityRoute.startsWith(`${route}/`),
+    );
+  });
   const gaps: TestDesignGap[] = requirements
     .filter((requirement) => requirement.status === "missing" || requirement.status === "partial")
     .map((requirement) => ({
@@ -492,6 +520,14 @@ export function computeTestDesignStatus(
     }
     if (gaps.length > 8) nextActions.push(`另有 ${gaps.length - 8} 个行为缺口，见 gaps 数组。`);
   }
+  if (unmappedNavRoutes.length > 0) {
+    nextActions.push(
+      `发现主导航页面尚未纳入清单：${unmappedNavRoutes
+        .slice(0, 10)
+        .map((item) => `${item.route}${item.title ? `（${item.title}）` : ""}`)
+        .join("、")}${unmappedNavRoutes.length > 10 ? " 等" : ""}。请用 record_inventory 为每个主导航模块补充实体（core/secondary、listRoute、actions/capabilities）或明确 skipReason；全量测试不得遗漏可访问模块。`,
+    );
+  }
   if (cleanupStatus === "pending") {
     const markers = (pendingMarkers.length
       ? pendingMarkers
@@ -548,6 +584,10 @@ export function computeTestDesignStatus(
       uncoveredBehaviors,
       invalidBehaviorRefs,
     },
+    inventory: {
+      navigationRoutes: navRoutes.map((item) => item.route),
+      unmappedNavRoutes,
+    },
     nextActions,
   };
 }
@@ -583,6 +623,7 @@ export function compactTestDesignStatus(status: TestDesignStatus) {
     gaps: status.gaps,
     cleanup: status.cleanup,
     caseCoverage: status.caseCoverage,
+    inventory: status.inventory,
     nextActions: status.nextActions,
     path: ".reintest/test-design-state.json",
   };

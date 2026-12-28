@@ -22,6 +22,7 @@ import {
   type TestDesignStatus,
 } from "./types.js";
 import { computeTestDesignStatus, compactTestDesignStatus } from "./coverage.js";
+import { getBrowserNavRoutes } from "../browser-navigation.js";
 import {
   TEST_DESIGN_DIR,
   TEST_DESIGN_STATE_RELATIVE_PATH,
@@ -287,7 +288,7 @@ export function createRecordInventoryTool(sessionId: string): ToolDefinition<typ
         }
       }
       const path = await saveTestDesignState(sessionId, state);
-      const status = computeTestDesignStatus(state, browserOwnedData(sessionId));
+      const status = computeTestDesignStatus(state, browserOwnedData(sessionId), getBrowserNavRoutes(sessionId));
       return okJson({
         ...compactTestDesignStatus(status),
         path,
@@ -425,7 +426,7 @@ export function createRecordBehaviorsTool(sessionId: string): ToolDefinition<typ
         saved.push({ id, entity, kind, status });
       }
       const path = await saveTestDesignState(sessionId, state);
-      const status = computeTestDesignStatus(state, browserOwnedData(sessionId));
+      const status = computeTestDesignStatus(state, browserOwnedData(sessionId), getBrowserNavRoutes(sessionId));
       return okJson({
         path,
         saved,
@@ -507,7 +508,7 @@ export function createRecordCleanupTool(sessionId: string): ToolDefinition<typeo
 
       if (input.action === "register") {
         const path = await saveTestDesignState(sessionId, state);
-        const status = computeTestDesignStatus(state, owned);
+        const status = computeTestDesignStatus(state, owned, getBrowserNavRoutes(sessionId));
         return okJson({
           path,
           cleanup: status.cleanup,
@@ -529,7 +530,7 @@ export function createRecordCleanupTool(sessionId: string): ToolDefinition<typeo
         if (input.views) state.cleanup.views = input.views;
         state.cleanup.checkedAt = new Date().toISOString();
         const path = await saveTestDesignState(sessionId, state);
-        const status = computeTestDesignStatus(state, owned);
+        const status = computeTestDesignStatus(state, owned, getBrowserNavRoutes(sessionId));
         return okJson({ path, cleanup: status.cleanup, nextActions: status.nextActions.slice(0, 6) });
       }
 
@@ -590,7 +591,7 @@ export function createRecordCleanupTool(sessionId: string): ToolDefinition<typeo
       else delete state.cleanup.notes;
       state.cleanup.checkedAt = new Date().toISOString();
       const path = await saveTestDesignState(sessionId, state);
-      const status = computeTestDesignStatus(state, owned);
+      const status = computeTestDesignStatus(state, owned, getBrowserNavRoutes(sessionId));
       return okJson({
         path,
         cleanup: status.cleanup,
@@ -618,7 +619,7 @@ export function createGetTestDesignStatusTool(sessionId: string): ToolDefinition
     parameters: statusParams,
     async execute(_toolCallId, params) {
       const state = await loadOrCreateState(sessionId);
-      const status = computeTestDesignStatus(state, browserOwnedData(sessionId));
+      const status = computeTestDesignStatus(state, browserOwnedData(sessionId), getBrowserNavRoutes(sessionId));
       const compact = compactTestDesignStatus(status);
       if (params.includeBehaviors === false) {
         return okJson({ ...compact, behaviors: undefined });
@@ -652,12 +653,22 @@ export function gateTestDesignToolCall(
         "test_design_state_missing：提交用例前必须先按 web-app-exploration / behavior-probing 流程建立探索状态。请先调用 record_inventory（页面/实体/能力）、record_behaviors（已验证行为与证据）、record_cleanup（清理验证），再用 get_test_design_status 确认里程碑后提交 create_test_cases。",
     };
   }
-  const status = computeTestDesignStatus(state, browserOwnedData(sessionId));
+  const status = computeTestDesignStatus(state, browserOwnedData(sessionId), getBrowserNavRoutes(sessionId));
   if (state.entities.length === 0 && state.pages.length === 0) {
     return {
       block: true,
       reason:
         "inventory_missing：请先勘察入口与主要导航，并用 record_inventory 记录 pages、core/secondary 实体、actions 与 capabilities；get_test_design_status 会返回需探测的行为缺口。",
+    };
+  }
+  if (status.inventory.unmappedNavRoutes.length > 0) {
+    const routes = status.inventory.unmappedNavRoutes
+      .slice(0, 10)
+      .map((item) => `${item.route}${item.title ? `（${item.title}）` : ""}`)
+      .join("、");
+    return {
+      block: true,
+      reason: `inventory_navigation_incomplete：发现主导航页面尚未纳入测试设计清单：${routes}${status.inventory.unmappedNavRoutes.length > 10 ? " 等" : ""}。请先用 record_inventory 为每个可访问主导航模块补充实体（core/secondary、listRoute、actions/capabilities）或写明 skipReason，全量测试不得遗漏可访问模块。`,
     };
   }
   if (status.cleanup.status === "pending") {
@@ -902,6 +913,23 @@ export async function validateCaseContract(input: {
     const label = item.key || item.caseKey || `cases[${index}]`;
     if (item.description !== undefined && !PASS_CRITERION_CHECK.test(item.description)) {
       return `${label}: description 必须以「通过标准（What counts as a pass）：」开头并写整条用例的最终可观察判定条件。`;
+    }
+    const goalBaseUrl = state?.goal.baseUrl?.trim() ?? "";
+    let goalOrigin = "";
+    try {
+      goalOrigin = goalBaseUrl ? new URL(goalBaseUrl).origin : "";
+    } catch {
+      goalOrigin = "";
+    }
+    if (goalOrigin) {
+      const allCaseText = [
+        item.title ?? "",
+        item.description ?? "",
+        ...(item.steps ?? []).map((step) => step.description),
+      ].join("\n");
+      if (allCaseText.includes(goalOrigin)) {
+        return `${label}: 用例中不得硬编码环境绝对地址 ${goalOrigin}；请使用 \${BASE_URL} 占位符拼接页面路由。`;
+      }
     }
     const existingTrace =
       input.mode === "update"

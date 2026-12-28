@@ -14,8 +14,9 @@
 - Skills：`web-app-exploration`（入口/导航/清单/capabilities 与 notes）、`behavior-probing`（安全写入、按能力探测、证据记录与 Purge 清理闸门）、`natural-language-test-cases`（通过标准、真实文案 action/assertion、唯一前缀与清理断言、behaviorRefs、分组/优先级/关系元数据）、`coverage-audit`（覆盖审计与修复闭环）。模型通过 `read` 读取 SKILL.md，读取成功才写 `skill_loaded` 事件。
 - 探索笔记：`write_exploration_notes` 写入 `.reintest/exploration-notes.md` 并广播 `exploration_notes` 事件；前端探索面板实时渲染 Exploration Notes。
 - 用例契约：每条 description 必须以「通过标准（What counts as a pass）：」开头（运行时判定依据），steps 为 action/assertion 并含两者；写入类用例必须以 `${TIMESTAMP}` 唯一前缀、含清理 action 与清理后 assertion（软删需 Purge 并复查 Active 与 Deleted/Archived）；`behaviorRefs` 必须引用已验证行为且覆盖全部 verified 行为；create/update 工具会写入 `.reintest/test-cases/<caseKey>.md`（YAML frontmatter + Steps）并记录 `test_case_file` 事件。缺陷行为标注【已知缺陷观察】。
+- 导航清单覆盖守卫：`browser` 快照自动记录主导航（nav/aside/header 同源链接）到会话 `.reintest/browser-navigation.json`；`get_test_design_status` 返回 `inventory.unmappedNavRoutes`，未映射到 inventory 实体的主导航路由会阻止 `create_test_cases` 并提示补全实体或 skipReason，避免漏测整个核心模块（只读/全量任务均适用）。
 - A2UI：AskUserQuestion 自动生成 Basic Catalog A2UI 表单；`render_a2ui` 支持探索摘要、范围选择、计划审阅/进度卡片；用户按钮动作以 `[A2UI action]` 消息返回。只发送声明式 JSON。
-- 多角色/多账号：项目支持多个环境（每个角色一个环境，名称注明角色）。`update_environment(makeCurrent:true)` 切换当前环境时会关闭该会话浏览器，下次 `browser open` 使用当前环境的加密凭据自动登录（按角色分别录入 `request_secret` 安全卡片）；多角色任务必须分别为各环境收集凭据、分别探测并记录角色行为证据与权限差异用例，只有确实拿不到某角色凭据时才 blocked。
+- 多角色/多账号：项目支持多个环境（每个角色一个环境，名称注明角色）。`update_environment(makeCurrent:true)` 切换当前环境时会关闭该会话浏览器，下次 `browser open` 使用当前环境的加密凭据自动登录；`request_secret` 支持 `environmentId`/`environmentName` 精确绑定目标角色环境（无需先切换当前环境），按角色分别录入安全卡片；多角色任务必须分别为各环境收集凭据、分别探测并记录角色行为证据与权限差异用例，只有确实拿不到某角色凭据时才 blocked。
 - 真实浏览器：`browser` 默认由 Browser Use 1.0 驱动（`browser-use.ts` + `scripts/browser_use_bridge.py`）；`browser.ts` 保持 snapshot/ref/安全守卫/截图语义，实时帧写入 `data/exploration/<sessionId>/live.jpg`。快照额外暴露无 ARIA role 的自定义可点击控件（`clickable`，如 Lifecycle 下拉）；安全守卫对 discovery/orchestrator/planner 生效，破坏/修改操作只允许针对本会话唯一前缀自建记录；会话自建的 owned markers/URLs 持久化在 `.reintest/browser-ownership.json`，worker 重启或上下文压缩后仍可识别并清理自己的数据；浏览器默认空闲关闭时间为 30 分钟（`BROWSER_IDLE_MS` 可调），避免长时间推理/压缩期间丢失表单状态。
 - 兜底：若运行结束仍无待审提案且没有新状态，worker 会由状态合成兼容 Evidence Brief（`synthesizeBriefFromTestDesignState`）并调用 planner 生成提案（`plan_fallback_started`）。
 
@@ -60,6 +61,14 @@
 - 主 Agent 提示词应写原则而非固定编号 SOP：意图明确先行动；只在缺少阻塞决策时提问（最多一轮、推荐项优先）；先 `list_agents` 再按专长委派；独立任务并行、依赖任务串行；评估子 Agent 的失败状态而不是假设成功；保留确认闸门。
 - 不在提示词中写死角色枚举或固定顺序；角色清单由工作区注册表动态注入（`buildSystemPrompt`）。
 - 敏感信息规则：密码/Token 不进提示词或工具参数；凭据走 `request_secret` 安全卡片；子 Agent 任务中只传 `testAccount({username, loginUrl?})`。
+
+### 2.2.1 Agent / Skill 迭代准则（实验驱动）
+
+- **先裸跑**：新能力/新场景先用朴素最小提示词与默认工具跑基线，记录失败现象与根因，不预先堆叠规则。
+- **第二次才沉淀为 Skill**：同一个错误在独立新项目中**第二次出现**后，才把该通用规则/检查项写入对应 Skill；每次沉淀记录错误 ID、出现次数、触发条件与证据。仅出现一次的问题先修复或继续观察。
+- **优先改底层逻辑**：能从确定性代码/守卫/契约/工具校验/状态机从根源避免的问题，优先改底层逻辑，不依赖提示词约束；只有无法确定性解决时再写 Skill/提示。
+- **实验对比**：Agent/Skill/编排改动按实验矩阵（`docs/experiments/case-generation-optimization/`）用全新项目、相同数据集原始提示词做单因素对比，以客观指标（数量、覆盖、契约、清理、耗时、token/工具调用、静默等）决定；仅主观偏好（业务优先级权重、文案风格、可接受折中等）由人决定。
+- **保持通用**：不得为某个测试数据写站点专项规则或临时修改 Agent 设定换取通过。
 
 ### 2.3 工具权限原则
 - 每个 Agent 的 `tools` 是最小权限白名单：只给完成本职责必需的工具。
@@ -167,19 +176,26 @@
 
 用于平台功能测试/回归的 Web 项目数据集位于 `docs/test-datasets/`：机器可读数据 `web-projects.json`，说明与选型见 `README.md`。
 
-## 5. 测试用例生成质量验收标准（Quality Bar v1，对标 TestSprite）
+## 5. 测试用例生成质量验收标准（Quality Bar v4，对标 TestSprite）
 
 任何“帮我测试某 Web 应用/某几个功能模块”的生成结果，都按以下标准验收；验收只使用真实项目会话记录与 `pnpm`/数据库可复核证据，不以口头总结或单次演示作为通过依据。标准必须保持**应用无关**，禁止为某个具体站点写专用规则或临时调参。
 
 ### 5.1 验收方法（可复核）
 1. 在同一工作区创建一个**全新项目 + 全新会话**，输入用户原始通用提示词；通过真实浏览器 UI（`browser-skill`）观察并操作确认卡片，不篡改 Agent 提示词、skill、工具白名单或模型参数。
 2. 校验证据源：`.reintest/test-design-state.json`（inventory/behaviors/cleanup/cases）、`plan_versions` 与 `test_cases` 中应用版本的真实行数、`.reintest/test-cases/*.md` 文件数、`session_events` 中的工具/清理记录；报告任何一项不一致即视为未通过。
-3. 记录基线：对同一应用/同一原始提示词，统计竞品（参考 TestSprite 生成用例录屏/现有基线文档）生成的用例数、覆盖模块与断言深度；示例基线：Invoice Ninja Demo 为 11 条用例。若任务限定模块或要求倍数 $K$（例如用户指定 5×），数量门槛为 $\max(N_{comp}\times K,\ \text{模块覆盖下限})$。
+3. 记录基线：对同一应用/同一原始提示词，统计竞品（参考 TestSprite 生成用例录屏/现有基线文档）生成的用例数、覆盖模块与断言深度；示例基线：Invoice Ninja Demo 为 11 条用例。默认数量门槛为 $\ge 5\times N_{comp}$（全部/全量测试）；若任务限定模块，则以同范围竞品基线乘 5，且每个目标模块都必须有足够独立用例；若用户指定更高倍数 $K$，按 $\max(5, K)\times N_{comp}$ 执行。所有测试数据均需达到 5×，且质量与功能覆盖度不得低于竞品。
 4. 生成验收记录（应用、提示词、竞品基线、行为数、用例数、清理状态、红线、各项得分、总分、结论、遗留缺口），建议写入 `docs/optimization/acceptance-<YYYYMMDD>/`。
 
 ### 5.2 数量门槛
-- 默认：不少于竞品同范围用例数；用户要求倍数时按指定倍数执行（模块化任务同时满足每个目标模块至少 1 条完整交易用例，且目标模块合计达到门槛）。
-- **禁止凑数**：同一规则/同一路径的近义变体必须合并；每条用例必须证明一个独立行为或风险，且能映射到已验证行为/明确缺陷观察。拆碎用例、重复断言、只写页面检查会被数量质量双扣分。
+- 默认：竞品同范围用例数的 **≥5 倍**（例如竞品 11 条 → ≥55 条）；用户明确要求更高倍数时按更高倍数执行；模块化任务同时满足每个目标模块至少 1 条完整交易用例，且目标模块合计达到门槛。
+- **禁止凑数，同时保持端到端场景完整性**：每条用例应是一个有业务意义的完整 E2E 场景/事务（可串联多个相关的功能点、步骤与断言，覆盖同一业务规则链）；不要为了数量把一个连续场景机械拆成多个微用例/原子步骤用例。不同前置条件、角色、业务变体或独立风险/负向分支应形成不同场景。近似重复、重复断言、只写页面检查会被数量质量双扣分。
+
+### 5.2.1 低数量归因诊断（低于数量门槛时强制执行）
+不能直接以“应用小/功能少”结案；必须用证据区分以下两类根因并修复：
+1. **探索深度/广度不足（信息不足）**：inventory 漏掉可见模块或把可访问模块随意标 secondary/skipReason；core/secondary 仅有页面壳或只读行为；capabilities 与必需行为缺口未关闭；没有探测校验/负向、状态变体、边界计算、权限/多角色、持久化、跨实体、搜索空态/边界；blocked/partial 没有实际尝试或没有收集可用凭据/环境。修复方式：回到 `web-app-exploration` + `behavior-probing` 补全模块/能力/行为证据，先补信息再写用例。
+2. **用例设计不足（信息充足但场景覆盖太少）**：verified 行为数量不少，但只写了少数 happy path，缺少不同业务场景/变体（如校验/负向、权限角色、边界计算、状态反转、搜索空态、持久化、导出/报表等）；或把本应保留完整业务链的场景写成零散检查。修复方式：在 `natural-language-test-cases` / `coverage-audit` 中按“完整业务场景/独立变体 = 一条用例”补充场景；一个 E2E 场景可以覆盖多个相关功能点，不要机械拆碎，禁止制造近似重复用例凑数。
+- 验收报告必须给出：模块总数/已覆盖模块、每个 core 实体的 verified 行为数、verified 行为数/用例数比值、场景覆盖审计结论（哪些业务场景/变体/角色/负向缺失）、数量缺口，以及归因属于探索不足还是场景设计不足或两者兼有。
+- 为达到 5× 而不凑数，按实体/模块系统设计端到端业务场景：创建/读取/更新/删除完整事务、校验或非法/重复/边界负向场景、取消/未保存场景、列表/筛选/搜索空态与分页排序场景、每个计算变体（固定/百分比/税/数量边界）、每个状态流转与反转场景、跨实体同步、选择器预填、转换/克隆、每个角色的权限差异、刷新持久化、导出/报表/审计等。一个完整业务场景应串联其必要的多步操作与多个相关断言，不要把一个连续流程机械拆成微步骤用例；不同前置条件/角色/变体/独立风险才拆成不同场景。
 
 ### 5.3 质量评分（100 分，低于 80 分不得交付）
 | 维度 | 分值 | 满分要求 |
@@ -207,6 +223,6 @@
 - 与竞品对比必须输出覆盖矩阵（实体/模块 × 行为类型）、精确断言对比、数量、已知缺陷与清理状态；不得只比较总数。
 
 ### 5.6 标准演进（用标准提升质量）
-- 标准版本化（当前 **Quality Bar v1**）；每一轮验收后复盘最大失分项与竞品差距，将新发现的质量要求沉淀为本文件的更高门槛（例如新增必测行为族、提高断言/清理/独立性要求、提高倍数或每个模块最低用例数），再应用到所有后续测试数据集。
+- 标准版本化（当前 **Quality Bar v4**）；每一轮验收后复盘最大失分项与竞品差距，将新发现的质量要求沉淀为本文件的更高门槛（例如新增必测行为族、提高断言/清理/独立性要求、提高倍数或每个模块最低用例数），再应用到所有后续测试数据集。
 - 任何标准调整必须是通用的、可复核的，并同步记录版本与理由；不得为单一测试数据做专项规则或绕过红线。
 

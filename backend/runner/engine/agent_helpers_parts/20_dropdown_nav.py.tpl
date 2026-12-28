@@ -270,8 +270,26 @@ def choose_option(label_text, option_text):
             _OPTION_TRUST[0] = False
         _time.sleep(0.5)
         try:
-            still_open = _ORIG_JS("(() => !!document.querySelector('[role=\"listbox\"],[role=\"option\"]'))()")
-            if str(still_open).strip().lower() in ("true", "1"):
+            selected_now = str(_ORIG_JS("""(() => {
+              const el = document.querySelector('[data-reintest-ctrl="1"]');
+              if (!el) return '';
+              const option = %s;
+              const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              if ((el.tagName.toLowerCase() === 'input' || el.tagName.toLowerCase() === 'textarea') && norm(el.value).includes(norm(option))) return '1';
+              let p = el, depth = 0;
+              while (p && depth < 3) {
+                const txt = norm(p.innerText || p.textContent);
+                if (txt && txt.length < 400 && txt.includes(norm(option))) return '1';
+                p = p.parentElement; depth += 1;
+              }
+              return '';
+            })()""" % option_json) or "").strip()
+            still_open = _ORIG_JS("""(() => [...document.querySelectorAll('[role="listbox"],[role="option"]')].some(el => {
+              const r = el.getBoundingClientRect();
+              const st = getComputedStyle(el);
+              return r.width > 2 && r.height > 2 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.01;
+            }))()""")
+            if selected_now != "1" and str(still_open).strip().lower() in ("true", "1"):
                 _orig_press("Escape", 0)
                 _time.sleep(0.1)
         except Exception:
