@@ -23,7 +23,20 @@ import { db } from "../db.js";
  */
 const ACTIVE_FRESHNESS_MS = 10 * 60 * 1000;
 const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const QUALITY_WINDOW_DAYS = 7;
+const QUALITY_FAILURE_LIMIT = 8;
+const QUALITY_FLAKY_LIMIT = 8;
 const SESSION_TITLE_PREFIX = "脚本生成 · ";
+
+function resolveTimezone(value: unknown): string {
+  if (typeof value !== "string" || !value || value.length > 64) return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return value;
+  } catch {
+    return "UTC";
+  }
+}
 
 interface TimestampLike {
   toISOString(): string;
@@ -172,7 +185,8 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/v1/dashboard/overview", async (request, reply) => {
     const auth = request.auth!;
-    const query = request.query as { workspaceId?: string };
+    const query = request.query as { workspaceId?: string; tz?: string };
+    const timezone = resolveTimezone(query.tz);
     const membershipByWorkspace = new Map(
       auth.workspaces.map((workspace) => [workspace.workspaceId, workspace]),
     );
@@ -209,6 +223,24 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
             running: 0,
           },
           last24h: { executions: 0, passed: 0, failed: 0, skipped: 0, passRate: null },
+        },
+        quality: {
+          windowDays: QUALITY_WINDOW_DAYS,
+          trend: [],
+          previous: { passed: 0, failed: 0, passRate: null },
+          current: {
+            passed: 0,
+            failed: 0,
+            skipped: 0,
+            passRate: null,
+            runs: 0,
+            failedCases: 0,
+            failedResults: 0,
+            flakyCount: 0,
+          },
+          failures: [],
+          failureClasses: [],
+          flaky: [],
         },
         projects: [],
         sessions: [],
@@ -840,6 +872,295 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
         ? Math.round((last24hCounts.passed / (last24hCounts.passed + last24hCounts.failed)) * 100)
         : null;
 
+    // Quality insights (last 7 days): daily pass-rate trend, recent failing cases,
+    // flaky cases and failure-class breakdown. These drive the home dashboard.
+    const rateOf = (passed: number, failed: number): number | null =>
+      passed + failed > 0 ? Math.round((passed / (passed + failed)) * 100) : null;
+
+    type QualityTrendPoint = {
+      date: string;
+      passed: number;
+      failed: number;
+      skipped: number;
+      passRate: number | null;
+    };
+    type QualityFailure = {
+      id: string;
+      executionId: string;
+      projectId: string;
+      projectName: string | null;
+      caseKey: string;
+      title: string | null;
+      failureClass: string | null;
+      failureError: string | null;
+      failureSignature: string | null;
+      retryCount: number;
+      createdAt: string;
+      startedAt: string | null;
+      flaky: boolean;
+    };
+    type QualityFlaky = {
+      projectId: string;
+      projectName: string | null;
+      caseKey: string;
+      title: string | null;
+      passed: number;
+      failed: number;
+    };
+
+    const quality = {
+      windowDays: QUALITY_WINDOW_DAYS,
+      trend: [] as QualityTrendPoint[],
+      previous: { passed: 0, failed: 0, passRate: null as number | null },
+      current: {
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        passRate: null as number | null,
+        runs: 0,
+        failedCases: 0,
+        failedResults: 0,
+        flakyCount: 0,
+      },
+      failures: [] as QualityFailure[],
+      failureClasses: [] as Array<{ key: string; count: number }>,
+      flaky: [] as QualityFlaky[],
+    };
+
+    if (projectIds.length) {
+      const qualityCutoff = new Date(now.getTime() - QUALITY_WINDOW_DAYS * RECENT_WINDOW_MS);
+      const qualityHistoryCutoff = new Date(
+        now.getTime() - (QUALITY_WINDOW_DAYS * 2 + 1) * RECENT_WINDOW_MS,
+      );
+      const qualityCutoffIso = qualityCutoff.toISOString();
+      const qualityHistoryCutoffIso = qualityHistoryCutoff.toISOString();
+
+      const [trendResult, failureRowsRaw, failureClassRows, flakyResult, windowTotalRows, windowRunRows] =
+        await Promise.all([
+          db.execute(sql`
+            with days as (
+              select generate_series(
+                date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${timezone}) - interval '13 days',
+                date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${timezone}),
+                interval '1 day'
+              ) as day
+            ),
+            buckets as (
+              select
+                date_trunc('day', r.created_at at time zone ${timezone}) as day,
+                count(*) filter (where r.status = 'passed')::int as passed,
+                count(*) filter (where r.status = 'failed')::int as failed,
+                count(*) filter (where r.status = 'skipped')::int as skipped
+              from execution_case_results r
+              join executions e on e.id = r.execution_id
+              where e.project_id in (${uuidList(projectIds)})
+                and r.created_at >= ${qualityHistoryCutoffIso}::timestamptz
+              group by 1
+            )
+            select
+              to_char(d.day, 'YYYY-MM-DD') as "date",
+              coalesce(b.passed, 0) as "passed",
+              coalesce(b.failed, 0) as "failed",
+              coalesce(b.skipped, 0) as "skipped"
+            from days d
+            left join buckets b on b.day = d.day
+            order by d.day
+          `),
+          db
+            .select({
+              id: executionCaseResults.id,
+              executionId: executionCaseResults.executionId,
+              projectId: executions.projectId,
+              caseKey: executionCaseResults.caseKey,
+              failureClass: executionCaseResults.failureClass,
+              failureError: executionCaseResults.failureError,
+              failureSignature: executionCaseResults.failureSignature,
+              retryCount: executionCaseResults.retryCount,
+              createdAt: executionCaseResults.createdAt,
+              startedAt: executionCaseResults.startedAt,
+            })
+            .from(executionCaseResults)
+            .innerJoin(executions, eq(executions.id, executionCaseResults.executionId))
+            .where(
+              and(
+                inArray(executions.projectId, projectIds),
+                eq(executionCaseResults.status, "failed"),
+                gte(executionCaseResults.createdAt, qualityCutoff),
+              ),
+            )
+            .orderBy(desc(executionCaseResults.createdAt))
+            .limit(120),
+          db
+            .select({
+              key: executionCaseResults.failureClass,
+              count: sql<number>`count(*)::int`,
+            })
+            .from(executionCaseResults)
+            .innerJoin(executions, eq(executions.id, executionCaseResults.executionId))
+            .where(
+              and(
+                inArray(executions.projectId, projectIds),
+                eq(executionCaseResults.status, "failed"),
+                gte(executionCaseResults.createdAt, qualityCutoff),
+                sql`${executionCaseResults.failureClass} is not null`,
+              ),
+            )
+            .groupBy(executionCaseResults.failureClass),
+          db.execute(sql`
+            select
+              e.project_id as "projectId",
+              r.case_key as "caseKey",
+              count(*) filter (where r.status = 'passed')::int as "passed",
+              count(*) filter (where r.status = 'failed')::int as "failed",
+              count(*) over ()::int as "total"
+            from execution_case_results r
+            join executions e on e.id = r.execution_id
+            where e.project_id in (${uuidList(projectIds)})
+              and r.created_at >= ${qualityCutoffIso}::timestamptz
+              and r.status in ('passed', 'failed')
+            group by e.project_id, r.case_key
+            having count(*) filter (where r.status = 'failed') > 0
+               and count(*) filter (where r.status = 'passed') > 0
+            order by "failed" desc, r.case_key
+            limit ${QUALITY_FLAKY_LIMIT}
+          `),
+          db
+            .select({
+              passed: sql<number>`count(*) filter (where ${executionCaseResults.status} = 'passed')::int`,
+              failed: sql<number>`count(*) filter (where ${executionCaseResults.status} = 'failed')::int`,
+              skipped: sql<number>`count(*) filter (where ${executionCaseResults.status} = 'skipped')::int`,
+              failedResults: sql<number>`count(*) filter (where ${executionCaseResults.status} = 'failed')::int`,
+              failedCases: sql<number>`count(distinct (${executions.projectId}, ${executionCaseResults.caseKey})) filter (where ${executionCaseResults.status} = 'failed')::int`,
+            })
+            .from(executionCaseResults)
+            .innerJoin(executions, eq(executions.id, executionCaseResults.executionId))
+            .where(
+              and(
+                inArray(executions.projectId, projectIds),
+                gte(executionCaseResults.createdAt, qualityCutoff),
+              ),
+            ),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(executions)
+            .where(and(inArray(executions.projectId, projectIds), gte(executions.createdAt, qualityCutoff))),
+        ]);
+
+      const trendRows = (
+        (trendResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? []
+      ).map((row) => ({
+        date: String(row.date),
+        passed: Number(row.passed ?? 0),
+        failed: Number(row.failed ?? 0),
+        skipped: Number(row.skipped ?? 0),
+      }));
+      const trendWindow = trendRows.slice(-QUALITY_WINDOW_DAYS).map((row) => ({
+        ...row,
+        passRate: rateOf(row.passed, row.failed),
+      }));
+      const previousRows = trendRows.slice(0, QUALITY_WINDOW_DAYS);
+      const previousPassed = previousRows.reduce((sum, row) => sum + row.passed, 0);
+      const previousFailed = previousRows.reduce((sum, row) => sum + row.failed, 0);
+
+      const seenFailureKeys = new Set<string>();
+      const failureItems: typeof failureRowsRaw = [];
+      for (const row of failureRowsRaw) {
+        const key = `${row.projectId}::${row.caseKey}`;
+        if (seenFailureKeys.has(key)) continue;
+        seenFailureKeys.add(key);
+        failureItems.push(row);
+        if (failureItems.length >= QUALITY_FAILURE_LIMIT) break;
+      }
+
+      const flakyRows = (
+        (flakyResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? []
+      ).map((row) => ({
+        projectId: String(row.projectId),
+        caseKey: String(row.caseKey),
+        passed: Number(row.passed ?? 0),
+        failed: Number(row.failed ?? 0),
+        total: Number(row.total ?? 0),
+      }));
+
+      const caseKeys = [
+        ...new Set([...failureItems.map((row) => row.caseKey), ...flakyRows.map((row) => row.caseKey)]),
+      ];
+      const titleRows = caseKeys.length
+        ? await db
+            .select({
+              projectId: plans.projectId,
+              caseKey: testCases.caseKey,
+              title: testCases.title,
+            })
+            .from(testCases)
+            .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
+            .innerJoin(plans, eq(plans.id, planVersions.planId))
+            .where(
+              and(
+                inArray(plans.projectId, projectIds),
+                eq(planVersions.status, "applied"),
+                eq(planVersions.version, plans.activeVersion),
+                inArray(testCases.caseKey, caseKeys),
+              ),
+            )
+        : [];
+      const titleByCase = new Map(
+        titleRows.map((row) => [`${row.projectId}::${row.caseKey}`, row.title]),
+      );
+      const flakyKeySet = new Set(flakyRows.map((row) => `${row.projectId}::${row.caseKey}`));
+      const windowTotals = windowTotalRows[0] ?? {
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        failedResults: 0,
+        failedCases: 0,
+      };
+
+      quality.trend = trendWindow;
+      quality.previous = {
+        passed: previousPassed,
+        failed: previousFailed,
+        passRate: rateOf(previousPassed, previousFailed),
+      };
+      quality.current = {
+        passed: Number(windowTotals.passed ?? 0),
+        failed: Number(windowTotals.failed ?? 0),
+        skipped: Number(windowTotals.skipped ?? 0),
+        passRate: rateOf(Number(windowTotals.passed ?? 0), Number(windowTotals.failed ?? 0)),
+        runs: Number(windowRunRows[0]?.count ?? 0),
+        failedCases: Number(windowTotals.failedCases ?? 0),
+        failedResults: Number(windowTotals.failedResults ?? 0),
+        flakyCount: Number(flakyRows[0]?.total ?? 0),
+      };
+      quality.failureClasses = failureClassRows
+        .filter((row) => Boolean(row.key))
+        .map((row) => ({ key: row.key as string, count: Number(row.count) }))
+        .sort((a, b) => b.count - a.count);
+      quality.flaky = flakyRows.slice(0, QUALITY_FLAKY_LIMIT).map((row) => ({
+        projectId: row.projectId,
+        projectName: projectName.get(row.projectId) ?? null,
+        caseKey: row.caseKey,
+        title: titleByCase.get(`${row.projectId}::${row.caseKey}`) ?? null,
+        passed: row.passed,
+        failed: row.failed,
+      }));
+      quality.failures = failureItems.map((row) => ({
+        id: row.id,
+        executionId: row.executionId,
+        projectId: row.projectId,
+        projectName: projectName.get(row.projectId) ?? null,
+        caseKey: row.caseKey,
+        title: titleByCase.get(`${row.projectId}::${row.caseKey}`) ?? null,
+        failureClass: row.failureClass,
+        failureError: row.failureError,
+        failureSignature: row.failureSignature,
+        retryCount: row.retryCount,
+        createdAt: row.createdAt.toISOString(),
+        startedAt: row.startedAt?.toISOString() ?? null,
+        flaky: flakyKeySet.has(`${row.projectId}::${row.caseKey}`),
+      }));
+    }
+
     // Unified live activity feed from session events and executions.
     type ActivityItem = {
       id: string;
@@ -968,6 +1289,7 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
           passRate,
         },
       },
+      quality,
       projects: projectItems,
       activeProjectIds: activeProjects.map((project) => project.id),
       sessions,

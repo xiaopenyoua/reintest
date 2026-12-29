@@ -1,64 +1,168 @@
 /* Unified run activity bar pinned to the bottom of the run map canvas.
    Visible during the whole run: preparation loader, live execution and the
-   final summary. */
+   final summary. It narrates the same focus the camera frames:
+   [icon] [case title pill?] [current action] [step · page] [chips] [elapsed] [done/total] */
 
 .run-activity-bar {
   position: absolute;
   left: 50%;
-  bottom: 16px;
+  bottom: 14px;
   transform: translateX(-50%);
   z-index: 8;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  max-width: calc(100% - 48px);
-  padding: 8px 14px;
-  border-radius: 999px;
-  background: rgba(24, 24, 27, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 10px 28px rgba(15, 18, 25, 0.22);
+  gap: 9px;
+  max-width: calc(100% - 32px);
+  padding: 7px 13px;
+  border-radius: 11px;
+  background: rgba(31, 36, 32, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 10px 28px rgba(15, 18, 25, 0.24);
   font-size: 12px;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.93);
   white-space: nowrap;
   pointer-events: none;
   backdrop-filter: blur(6px);
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+.run-activity-bar[data-tone="failed"] {
+  background: rgba(52, 28, 28, 0.95);
+  border-color: rgba(255, 255, 255, 0.1);
 }
 .run-tab-panel .run-activity-bar {
-  left: calc((100% - 364px) / 2);
-  max-width: calc(100% - 400px);
+  left: 50%;
+  max-width: calc(100% - 32px);
 }
+
+/* Indicator slot: spinner (generic/prep), filled dot (observed step action),
+   green check / pink cross (case outcome and run summary). */
 .run-activity-bar-dot {
+  position: relative;
   flex: 0 0 auto;
-  width: 11px;
-  height: 11px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
+  box-sizing: border-box;
+}
+.run-activity-bar[data-icon="spin"] .run-activity-bar-dot {
+  width: 12px;
+  height: 12px;
   background: transparent;
   border: 2px solid rgba(255, 255, 255, 0.22);
   border-top-color: #38bdf8;
-  box-shadow: none;
   animation: run-spin 0.8s linear infinite;
 }
-@keyframes run-activity-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.15); }
+.run-activity-bar[data-icon="dot"] .run-activity-bar-dot {
+  width: 8px;
+  height: 8px;
+  background: #67c9c0;
+  box-shadow: 0 0 0 3px rgba(103, 201, 192, 0.16);
 }
+.run-activity-bar[data-icon="check"] .run-activity-bar-dot,
+.run-activity-bar[data-icon="cross"] .run-activity-bar-dot {
+  border-radius: 4px;
+  width: 16px;
+  height: 16px;
+}
+.run-activity-bar[data-icon="check"] .run-activity-bar-dot {
+  background: #41dd94;
+}
+.run-activity-bar[data-icon="check"] .run-activity-bar-dot::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  width: 6px;
+  height: 3px;
+  border-left: 2px solid #0f2e22;
+  border-bottom: 2px solid #0f2e22;
+  transform: rotate(-45deg);
+}
+.run-activity-bar[data-icon="cross"] .run-activity-bar-dot {
+  background: #d45676;
+}
+.run-activity-bar[data-icon="cross"] .run-activity-bar-dot::before,
+.run-activity-bar[data-icon="cross"] .run-activity-bar-dot::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 3.5px;
+  width: 2px;
+  height: 9px;
+  background: #fff;
+  border-radius: 1px;
+}
+.run-activity-bar[data-icon="cross"] .run-activity-bar-dot::before {
+  transform: rotate(45deg);
+}
+.run-activity-bar[data-icon="cross"] .run-activity-bar-dot::after {
+  transform: rotate(-45deg);
+}
+
+/* Test title pill (monospace, truncated). Omitted for batch-level phrases. */
+.run-activity-bar-case {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 210px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(125, 211, 252, 0.34);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(214, 228, 222, 0.92);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.run-activity-bar[data-tone="passed"] .run-activity-bar-case {
+  border-color: rgba(65, 221, 148, 0.55);
+  color: #8ff0c0;
+}
+.run-activity-bar[data-tone="failed"] .run-activity-bar-case {
+  border-color: rgba(212, 86, 118, 0.6);
+  color: #f3a4b8;
+}
+
+/* Main narration: the action currently observed on the focused page. */
 .run-activity-bar-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 360px;
   overflow: hidden;
   text-overflow: ellipsis;
   font-weight: 500;
   color: #ffffff;
 }
+
+/* Secondary context: step x/y · /route */
 .run-activity-bar-detail {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 340px;
-  padding-left: 10px;
+  max-width: 220px;
+  padding-left: 9px;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.7);
+  color: rgba(255, 255, 255, 0.68);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.run-activity-bar-parallel {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(125, 211, 252, 0.14);
+  color: #7dd3fc;
+  font-size: 10.5px;
+}
+.run-activity-bar-paused {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.16);
+  color: #fcd34d;
+  font-size: 10.5px;
 }
 .run-activity-bar-elapsed {
   flex: 0 0 auto;
@@ -69,6 +173,13 @@
 .run-activity-bar-count {
   flex: 0 0 auto;
   color: #7dd3fc;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
+}
+.run-activity-bar[data-tone="failed"] .run-activity-bar-count {
+  color: #f3a4b8;
+}
+.run-activity-bar[data-tone="passed"] .run-activity-bar-count {
+  color: #8ff0c0;
 }

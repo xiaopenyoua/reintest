@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ProjectDocumentRef } from "@reintest/shared";
 import { Composer } from "../components/Composer";
-import { SLASH_COMMANDS } from "../commands";
+import { NEW_PROJECT_SLASH_COMMANDS, parseSlashCommand } from "../commands";
 import { authFetch } from "../keycloak";
 import { useAppData } from "../app-data";
 import { useGiteaRepos } from "../useGiteaRepos";
@@ -28,7 +28,11 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
     Array<{ id: string; name: string; path: string }>
   >([]);
   const [repo, setRepo] = useState<string | null>(null);
+  const [repoMenuSignal, setRepoMenuSignal] = useState(0);
   const [model, setModel] = useState("");
+  const matchedCommand = parseSlashCommand(value);
+  const disallowedCommand =
+    matchedCommand && matchedCommand.name !== "setup" ? matchedCommand : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -80,8 +84,16 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
   };
 
   const submit = async () => {
+    if (disallowedCommand) {
+      setSubmitError("创建项目页面仅支持 /setup 指令。");
+      return;
+    }
     if (!value.trim() || submitting) return;
-    if (looksLikeSecretInput(value)) {
+    const text =
+      matchedCommand?.name === "setup" && /^\/setup\s*$/i.test(value.trim())
+        ? matchedCommand.prompt
+        : value.trim();
+    if (looksLikeSecretInput(text)) {
       setSubmitError(SECRET_CHAT_WARNING);
       return;
     }
@@ -89,7 +101,7 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
     setSubmitError(null);
     try {
       const ok = await onCreate({
-        text: withAttachments(value.trim()),
+        text: withAttachments(text),
         documents: attachments.map((item) => ({ name: item.name, path: item.path })),
         ...(repo ? { repoFullName: repo } : {}),
       });
@@ -121,9 +133,9 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
           placeholder="粘贴应用地址或描述你想测试的内容"
           value={value}
           disabled={submitting}
-          sendDisabled={submitting}
+          sendDisabled={submitting || Boolean(disallowedCommand)}
           onChange={setValue}
-          commands={SLASH_COMMANDS}
+          commands={NEW_PROJECT_SLASH_COMMANDS}
           model={model || undefined}
           attachments={attachments}
           onUploadFile={(file) => void uploadAttachment(file)}
@@ -137,10 +149,17 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
           reposError={reposError}
           onLoadRepos={(force) => void loadRepos(force)}
           onSelectRepo={setRepo}
+          repoMenuSignal={repoMenuSignal}
           onSend={() => void submit()}
           autoFocus
         />
-        {submitError && <div className="global-error">{submitError}</div>}
+        {disallowedCommand ? (
+          <div className="global-error" role="alert">
+            创建项目页面仅支持 /setup 指令。
+          </div>
+        ) : (
+          submitError && <div className="global-error">{submitError}</div>
+        )}
 
         <div className="start-heading">从现有内容开始</div>
         <div className="start-cards">
@@ -152,7 +171,10 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
             <strong>线上应用</strong>
             <span>可在线访问</span>
           </button>
-          <button className="start-card" onClick={() => setValue("github.com/")}>
+          <button
+            className="start-card"
+            onClick={() => setRepoMenuSignal((n) => n + 1)}
+          >
             <div className="start-preview repo">
               <span className="mini-repo">owner/repo</span>
               <span className="mini-cta">Add GitHub Repo</span>

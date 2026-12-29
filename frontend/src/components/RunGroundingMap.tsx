@@ -302,10 +302,15 @@ function GroundingCamera({
       window.setTimeout(() => {
         const node = flow.getNode(focusId);
         if (!node) return;
+        const container = document.querySelector(
+          ".run-grounding-map .react-flow",
+        ) as HTMLElement | null;
+        const containerWidth = container?.getBoundingClientRect().width ?? 1200;
+        const zoom = Math.max(1.15, Math.min(1.6, (containerWidth * 0.44) / NODE_W));
         void flow.setCenter(
           node.position.x + NODE_W / 2,
           node.position.y + NODE_H / 2,
-          { zoom: 1.18, duration: 900 },
+          { zoom, duration: 620 },
         );
       }, 60);
       return;

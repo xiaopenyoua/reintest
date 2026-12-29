@@ -68,6 +68,13 @@ export function runTimeAgo(value: string): string {
   return `${Math.floor(diff / 86_400_000)} 天前`;
 }
 
+export function clockText(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
 export function RunsPanel({
   projectId,
   onOpenRun,
@@ -718,13 +725,12 @@ export function RunPanel({
                 />
               </div>
               <span className="muted">
-                {Math.max(
-                  0,
-                  Math.round(
-                    (now - new Date(detail.execution.createdAt).getTime()) / 1000,
+                {clockText(
+                  Math.max(
+                    0,
+                    now - new Date(detail.execution.createdAt).getTime(),
                   ),
-                )}{" "}
-                秒
+                )}
               </span>
             </div>
           </>

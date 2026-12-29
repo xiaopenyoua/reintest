@@ -7,6 +7,7 @@ import {
   Position,
   ReactFlow,
   useReactFlow,
+  useViewport,
   type Edge,
   type EdgeProps,
   type Node,
@@ -19,6 +20,11 @@ import RunActivityBar from "../components/RunActivityBar";
 import RunGroundingMap, {
   getGroundingEntries,
 } from "../components/RunGroundingMap";
+import {
+  selectLiveTransitions,
+  selectRunFocus,
+  type RunFocus,
+} from "../components/run-live-focus";
 
 interface ExecutionRow {
   id: string;
@@ -340,6 +346,7 @@ type RunNodeData = {
   touches: number;
   failed: number;
   active: boolean;
+  live?: boolean;
   hovered: boolean;
   dim: boolean;
   running: boolean;
@@ -347,13 +354,21 @@ type RunNodeData = {
   boxes: ElementBox[];
   start?: number;
   box?: { x: number; y: number; width: number; height: number } | null;
+  scanToken?: string | null;
+  cursor?: { fx: number; fy: number; token: string } | null;
 };
 type RunFlowNode = Node<RunNodeData, "runPage">;
 
 function RunPageNode({ data }: NodeProps<RunFlowNode>) {
+  const { zoom } = useViewport();
+  // Keep node chrome readable when the camera zooms into a page card: text
+  // and pills are counter-scaled, and pills are hidden in the close-up view
+  // (the bottom bar carries the active test title there).
+  const textScale = Math.min(1, 1.5 / Math.max(zoom, 1));
+  const zoomedIn = zoom > 1.35;
   return (
     <div
-      className={`run-flow-card${data.active ? " active" : ""}${data.hovered ? " hovered" : ""}${data.dim ? " dimmed" : ""}${data.box ? " highlighted" : ""}${data.failed ? " failed" : ""}`}
+      className={`run-flow-card${data.active ? " active" : ""}${data.live ? " live" : ""}${data.hovered ? " hovered" : ""}${data.dim ? " dimmed" : ""}${data.box ? " highlighted" : ""}${data.failed ? " failed" : ""}`}
       data-page={data.page}
       role="button"
       aria-label={`${pathLabel(data.page)}, ${plural(data.tests, "test")} reached it`}
@@ -366,7 +381,15 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
           start · {data.start}
         </span>
       ) : null}
-      <div className="run-flow-path">{pathLabel(data.page)}</div>
+      <div
+        className="run-flow-path"
+        style={{
+          fontSize: `${12 * textScale}px`,
+          lineHeight: `${15 * textScale}px`,
+        }}
+      >
+        {pathLabel(data.page)}
+      </div>
       <div className="run-flow-thumb">
         {data.touch ? (
           <TouchThumb
@@ -374,6 +397,8 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
             touch={data.touch}
             box={data.box}
             boxes={data.boxes}
+            cursor={data.cursor}
+            scanToken={data.scanToken}
           />
         ) : data.step ? (
           <StepThumb runId={data.runId} step={data.step} />
@@ -383,19 +408,21 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
           </span>
         )}
       </div>
-      {data.activities.slice(0, 4).map((activity, index) => (
-        <span
-          key={activity.id}
-          className="run-activity-pill"
-          style={{ top: 16 + index * 22 }}
-          data-testid="activity-pill"
-        >
-          <i />
-          {activity.title} {activity.seconds}s
-        </span>
-      ))}
+      {!zoomedIn &&
+        data.activities.slice(0, 4).map((activity, index) => (
+          <span
+            key={activity.id}
+            className="run-activity-pill"
+            style={{ top: 16 + index * 22 }}
+            data-testid="activity-pill"
+          >
+            <i />
+            <span className="run-activity-pill-title">{activity.title}</span>
+            <span className="run-activity-pill-age">{activity.seconds}s</span>
+          </span>
+        ))}
       <div className="run-flow-text">
-        <span>
+        <span style={{ fontSize: `${10.5 * textScale}px` }}>
           {data.failed > 0 && (
             <b className="run-flow-failed">{data.failed} failed here · </b>
           )}
@@ -417,6 +444,7 @@ function RunCurvedEdge({
   targetY,
   style,
   markerEnd,
+  data,
 }: EdgeProps) {
   // Gentle upward arc between page cards (matches the reference map's curved
   // connection lines, including pages laid out on the same row).
@@ -424,8 +452,28 @@ function RunCurvedEdge({
   const bend = Math.min(44, Math.max(18, distance * 0.08));
   const middleX = (sourceX + targetX) / 2;
   const path = `M ${sourceX} ${sourceY} C ${middleX} ${sourceY - bend}, ${middleX} ${targetY - bend}, ${targetX} ${targetY}`;
+  const live = Boolean((data as { live?: boolean } | undefined)?.live);
+  if (!live) {
+    return <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />;
+  }
+  // Active transition: the line draws itself from source to target, a packet
+  // dot travels along it, and both endpoints glow while the edge is live.
   return (
-    <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
+    <>
+      <path
+        id={`${id}-live`}
+        d={path}
+        fill="none"
+        className="run-edge-live-path"
+        pathLength={1}
+        style={{ ...style, stroke: "#2f8f83", strokeWidth: 2.4 }}
+      />
+      <circle r={2.4} className="run-edge-packet">
+        <animateMotion dur="1.1s" path={path} repeatCount="indefinite" />
+      </circle>
+      <circle cx={sourceX} cy={sourceY} r={2.6} className="run-edge-dot" />
+      <circle cx={targetX} cy={targetY} r={2.6} className="run-edge-dot" />
+    </>
   );
 }
 
@@ -454,17 +502,23 @@ function easeInOutCubic(t: number) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
+const FOCUS_FLY_MS = 540;
+const FOCUS_HOLD_MS = 3000;
+const OVERVIEW_FLY_MS = 640;
+const OVERVIEW_DWELL_MS = 900;
+const FOCUS_MIN_DELAY_MS = 420;
+
 function AutoCamera({
   pages,
   running,
-  activePage,
+  focus,
   paused,
   followKick,
   onState,
 }: {
   pages: string[];
   running: boolean;
-  activePage: string | null;
+  focus: RunFocus | null;
   paused: boolean;
   followKick: number;
   onState: (state: "idle" | "focus" | "overview") => void;
@@ -472,21 +526,28 @@ function AutoCamera({
   const flow = useReactFlow();
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
-  const activeRef = useRef(activePage);
-  activeRef.current = activePage;
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+  const runningRef = useRef(running);
+  runningRef.current = running;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const timerRef = useRef<number | null>(null);
   const animationRef = useRef<CameraAnimation | null>(null);
-  const lastActive = useRef<string | null>(null);
-  const lastFocusAt = useRef(0);
-  const wasRunning = useRef(false);
+  const modeRef = useRef<"idle" | "overview" | "focus">("idle");
+  const focusedPageRef = useRef<string | null>(null);
+  const focusedTokenRef = useRef<string | null>(null);
+  const overviewDwellUntilRef = useRef(0);
   const hasCamera = useRef(false);
+  const wasRunning = useRef(false);
   const lastKick = useRef(followKick);
+  const lastPagesKeyRef = useRef("");
+  const holdReturnRef = useRef<() => void>(() => {});
+  const decideRef = useRef<() => void>(() => {});
   const key = pages.join("|");
 
   const clearTimer = () => {
-    if (timerRef.current) window.clearTimeout(timerRef.current);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = null;
   };
 
@@ -602,15 +663,14 @@ function AutoCamera({
     animation.raf = window.requestAnimationFrame(tick);
   };
 
-  const overview = (duration: number, attempt = 0) => {
+  const overview = (duration: number, done?: () => void, attempt = 0) => {
     if (pausedRef.current) return;
     const nodes = flow.getNodes();
     const rect = stageRect();
     if (!nodes.length || !rect) {
-      hasCamera.current = false;
       if (attempt < 12) {
         timerRef.current = window.setTimeout(
-          () => overview(duration, attempt + 1),
+          () => overview(duration, done, attempt + 1),
           160,
         );
       }
@@ -651,118 +711,181 @@ function AutoCamera({
       ),
     );
     hasCamera.current = true;
+    modeRef.current = "overview";
+    overviewDwellUntilRef.current = performance.now() + OVERVIEW_DWELL_MS;
     onState("overview");
     const target = {
       x: (viewWidth - width * zoom) / 2 - minX * zoom,
       y: (viewHeight - height * zoom) / 2 - minY * zoom,
       zoom,
     };
-    flyTo(target, duration);
+    flyTo(target, duration, done);
   };
 
   const focusNode = (
     page: string,
     duration: number,
-    zoomBoost = 1,
     done?: () => void,
-  ) => {
+  ): boolean => {
     if (pausedRef.current) return false;
     const node = flow.getNode(page);
-    if (!node) return false;
     const rect = stageRect();
-    if (!rect) return false;
-    const viewWidth = rect.width;
+    if (!node || !rect) return false;
     const width = node.measured?.width ?? 160;
     const height = node.measured?.height ?? 140;
-    const baseZoom = Math.min(1.8, Math.max(1.05, (viewWidth * 0.38) / width));
-    const zoom = Math.min(1.95, baseZoom * zoomBoost);
+    // Frame the page card so its screenshot is readable (about 44% of the
+    // canvas width) while sibling nodes stay partially visible for context.
+    const readable = Math.min(
+      (rect.width * 0.44) / width,
+      ((rect.height - 96) * 0.66) / height,
+    );
+    const zoom = Math.max(1.6, Math.min(3.2, readable));
+    modeRef.current = "focus";
     onState("focus");
     const target = {
       x: rect.width / 2 - (node.position.x + width / 2) * zoom,
-      y: rect.height / 2 - (node.position.y + height / 2) * zoom,
+      y: (rect.height - 44) / 2 - (node.position.y + height / 2) * zoom,
       zoom,
     };
     flyTo(target, duration, done);
     return true;
   };
 
+  const focusPage = (): string | null => {
+    const target = focusRef.current;
+    if (!target?.page) return null;
+    return pagesRef.current.includes(target.page) ? target.page : null;
+  };
+
+  const startFocus = (page: string, token: string, attempt = 0) => {
+    if (pausedRef.current || !runningRef.current) return;
+    clearTimer();
+    const ok = focusNode(page, FOCUS_FLY_MS, () => holdReturnRef.current());
+    if (!ok) {
+      if (attempt < 10) {
+        timerRef.current = window.setTimeout(
+          () => startFocus(page, token, attempt + 1),
+          160,
+        );
+      } else {
+        overview(OVERVIEW_FLY_MS);
+      }
+      return;
+    }
+    focusedPageRef.current = page;
+    focusedTokenRef.current = token;
+  };
+
+  holdReturnRef.current = () => {
+    clearTimer();
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      if (pausedRef.current || !runningRef.current) return;
+      overview(OVERVIEW_FLY_MS, () => decideRef.current());
+    }, FOCUS_HOLD_MS);
+  };
+
+  decideRef.current = () => {
+    if (pausedRef.current || !runningRef.current) return;
+    if (!pagesRef.current.length) {
+      onState("idle");
+      return;
+    }
+    if (!hasCamera.current) {
+      hasCamera.current = true;
+      overview(700, () => {
+        const wait = Math.max(0, overviewDwellUntilRef.current - performance.now());
+        clearTimer();
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          decideRef.current();
+        }, wait);
+      });
+      return;
+    }
+    const page = focusPage();
+    if (!page) {
+      if (modeRef.current !== "overview") overview(OVERVIEW_FLY_MS);
+      return;
+    }
+    const token = focusRef.current?.token ?? page;
+    if (modeRef.current === "overview") {
+      if (page === focusedPageRef.current && token === focusedTokenRef.current) return;
+      const wait = Math.max(
+        FOCUS_MIN_DELAY_MS,
+        overviewDwellUntilRef.current - performance.now(),
+      );
+      clearTimer();
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        if (pausedRef.current || !runningRef.current) return;
+        const nextPage = focusPage();
+        if (!nextPage) return;
+        startFocus(nextPage, focusRef.current?.token ?? nextPage);
+      }, wait);
+      return;
+    }
+    if (modeRef.current === "focus") {
+      if (page !== focusedPageRef.current) {
+        startFocus(page, token);
+        return;
+      }
+      if (token !== focusedTokenRef.current) {
+        focusedTokenRef.current = token;
+        holdReturnRef.current();
+      }
+    }
+  };
+
   useEffect(() => {
     const kick = followKick !== lastKick.current;
+    const pagesChanged = key !== lastPagesKeyRef.current;
     lastKick.current = followKick;
+    lastPagesKeyRef.current = key;
     clearTimer();
     if (paused) {
       stopAnimation();
       return;
     }
     if (kick) {
-      lastActive.current = null;
+      stopAnimation();
       hasCamera.current = false;
+      modeRef.current = "idle";
+      focusedPageRef.current = null;
+      focusedTokenRef.current = null;
     }
-    const current = pagesRef.current;
-    if (!current.length) {
-      onState("idle");
-      return;
-    }
-    if (running) {
-      wasRunning.current = true;
-      const target =
-        activeRef.current && current.includes(activeRef.current)
-          ? activeRef.current
-          : current[current.length - 1] ?? null;
-      if (!target) return;
-      if (lastActive.current === target && hasCamera.current) return;
-      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-      const elapsed = now - lastFocusAt.current;
-      const runFocus = (page: string, attempt = 0) => {
-        if (pausedRef.current) return;
-        const drift = () => {
-          if (pausedRef.current) return;
-          if (activeRef.current && activeRef.current !== page) return;
-          focusNode(page, 1800, 1.045);
-        };
-        if (!focusNode(page, 1050, 1, drift)) {
-          if (attempt < 10) {
-            timerRef.current = window.setTimeout(
-              () => runFocus(page, attempt + 1),
-              160,
-            );
-            return;
-          }
-          lastActive.current = null;
-          overview(900);
-          return;
-        }
-        lastActive.current = page;
-        lastFocusAt.current =
-          typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (!running) {
+      if (wasRunning.current) {
+        wasRunning.current = false;
+        modeRef.current = "idle";
+        hasCamera.current = false;
+      }
+      if (!hasCamera.current) {
         hasCamera.current = true;
+        modeRef.current = "overview";
         timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
           if (pausedRef.current) return;
-          if (activeRef.current && activeRef.current !== page) return;
-          overview(1400);
-        }, 3200);
-      };
-      const wait = Math.max(80, 260 - elapsed);
-      timerRef.current = window.setTimeout(() => {
-        if (!pausedRef.current) runFocus(target);
-      }, wait);
+          overview(1000);
+        }, 140);
+      }
       return;
     }
-    if (!hasCamera.current) {
-      lastActive.current = null;
-      timerRef.current = window.setTimeout(() => {
-        if (!pausedRef.current) overview(900);
-      }, 220);
+    wasRunning.current = true;
+    if (
+      pagesChanged &&
+      !kick &&
+      hasCamera.current &&
+      modeRef.current === "overview" &&
+      !animationRef.current
+    ) {
+      // New page node appeared while we were showing the overview: re-fit so
+      // the graph growth stays in view.
+      overview(600, () => decideRef.current());
       return;
     }
-    if (wasRunning.current) {
-      wasRunning.current = false;
-      lastActive.current = null;
-      timerRef.current = window.setTimeout(() => {
-        if (!pausedRef.current) overview(1100);
-      }, 60);
-    }
-  }, [flow, key, running, activePage, onState, paused, followKick]);
+    decideRef.current();
+  }, [flow, key, running, focus?.token, focus?.page, onState, paused, followKick]);
 
   useEffect(
     () => () => {
@@ -898,12 +1021,22 @@ export function RunMap({
           boxesByPage.set(boxPage, bucket);
         }
         if (!touch.screenshotPath) continue;
-        thumbByPage.set(page, touch);
+        const prevTouch = thumbByPage.get(page);
+        if (
+          !prevTouch ||
+          (Date.parse(touch.createdAt) || 0) >=
+            (Date.parse(prevTouch.createdAt) || 0)
+        ) {
+          thumbByPage.set(page, touch);
+        }
       }
       for (const step of item.steps ?? []) {
         if (!step.pageUrl || !step.screenshotPath) continue;
         const stepPage = normalizePage(step.pageUrl);
-        if (stepPage) stepByPage.set(stepPage, step);
+        const prevStep = stepByPage.get(stepPage);
+        if (stepPage && (!prevStep || step.stepIndex >= prevStep.stepIndex)) {
+          stepByPage.set(stepPage, step);
+        }
       }
       const touchPages = (item.touches ?? [])
         .map((touch) => (touch.pageUrl ? normalizePage(touch.pageUrl) : ""))
@@ -1110,25 +1243,19 @@ export function RunMap({
   };
 
   const groundingView = useMemo(() => getGroundingEntries(stats), [stats]);
+  const focus = useMemo(() => selectRunFocus(cases, stats), [cases, stats]);
+  const liveEdges = useMemo(
+    () => selectLiveTransitions(cases, now),
+    [cases, now],
+  );
+  // Last known cursor position per page (fractions of the screenshot) so the
+  // glowing dot stays on the page even when the latest event has no element
+  // box (e.g. navigation or assertion).
+  const cursorPosRef = useRef(new Map<string, { fx: number; fy: number }>());
   const activePage = useMemo(() => {
     if (!running) return null;
-    let latest: ExecutionTouch | null = null;
-    for (const item of cases) {
-      if (item.status !== "running") continue;
-      for (const touch of item.touches ?? []) {
-        if (!touch.pageUrl) continue;
-        if (
-          !latest ||
-          touch.createdAt > latest.createdAt ||
-          (touch.createdAt === latest.createdAt && touch.seq > latest.seq)
-        ) {
-          latest = touch;
-        }
-      }
-    }
-    const page = latest?.pageUrl ? normalizePage(latest.pageUrl) : "";
-    return page || null;
-  }, [cases, running]);
+    return focus?.page ?? null;
+  }, [focus, running]);
 
   if (!graph.order.length) {
     if (running && groundingView) {
@@ -1276,6 +1403,25 @@ export function RunMap({
   }
 
   const entryPages = new Set(groundingInfo.entryByCase.values());
+  const focusTouch = focus?.touch ?? null;
+  const focusBox = focusTouch?.elementMeta?.box ?? null;
+  const focusBoxSource = focusTouch?.elementMeta?.beforeUrl ?? focusTouch?.pageUrl ?? "";
+  const focusBoxPage = focusBoxSource ? normalizePage(focusBoxSource) : "";
+  const viewportW = focusTouch?.elementMeta?.viewport?.width || 1920;
+  const viewportH = focusTouch?.elementMeta?.viewport?.height || 1080;
+  const boxCursor = focusBox
+    ? {
+        fx: Math.max(0, Math.min(1, (focusBox.x + focusBox.width / 2) / viewportW)),
+        fy: Math.max(0, Math.min(1, (focusBox.y + focusBox.height / 2) / viewportH)),
+      }
+    : null;
+  if (boxCursor && focusBoxPage) {
+    cursorPosRef.current.set(focusBoxPage, boxCursor);
+  }
+  const focusPageCursor =
+    running && focus?.page
+      ? cursorPosRef.current.get(focus.page) ?? boxCursor ?? { fx: 0.04, fy: 0.5 }
+      : null;
   const fallbackTouch = cases
     .flatMap((item) => item.touches ?? [])
     .find((touch) => touch.screenshotPath && touch.pageUrl);
@@ -1328,6 +1474,7 @@ export function RunMap({
           focusPage === page ||
           hoverPage === page ||
           (running && activePage === page),
+        live: running && Boolean(focus?.page) && focus?.page === page,
         hovered: hoverPage === page,
         dim: Boolean(
           hoverPages && !hoverPages.has(page)
@@ -1341,7 +1488,19 @@ export function RunMap({
         box:
           highlightElement?.page === page
             ? highlightTouch?.elementMeta?.box ?? null
+            : running && focus?.page === page && focusBoxPage === page
+              ? focusBox
+              : null,
+        scanToken:
+          running && focus?.reading && focus?.page === page
+            ? focus.token
             : null,
+        cursor:
+          running && focusPageCursor && focus?.page === page
+            ? { ...focusPageCursor, token: focus.token }
+            : running && boxCursor && focusBoxPage === page
+              ? { ...boxCursor, token: focus?.token ?? page }
+              : null,
       },
       width: nodeWidth,
       height: nodeHeight,
@@ -1372,7 +1531,8 @@ export function RunMap({
             ))),
     );
     const highlighted = active || edgeHovered;
-    const color = highlighted ? "#4b8bb8" : "rgba(96, 150, 188, 0.66)";
+    const live = liveEdges.has(key);
+    const color = highlighted || live ? "#4b8bb8" : "rgba(96, 150, 188, 0.66)";
     const dimmedByFocus = Boolean(focusPage) && !incident;
     const dimmedByHover = Boolean(hoverPages) && !edgeHovered;
     return {
@@ -1380,10 +1540,11 @@ export function RunMap({
       source: from!,
       target: to!,
       type: "runCurved",
-      className: highlighted ? "edge-active" : "",
+      className: `${highlighted ? "edge-active" : ""}${live ? " run-edge-live" : ""}`.trim(),
+      data: { live },
       style: {
         stroke: color,
-        strokeWidth: highlighted ? 1.8 : 1.1,
+        strokeWidth: highlighted || live ? 1.8 : 1.1,
         opacity:
           dimmedByHover || dimmedByFocus || (activePages && !active) ? 0.18 : 1,
       },
@@ -1452,7 +1613,7 @@ export function RunMap({
         <AutoCamera
           pages={graph.order}
           running={running}
-          activePage={activePage}
+          focus={focus}
           paused={followPaused}
           followKick={followKick}
           onState={setCameraState}
@@ -1470,14 +1631,14 @@ export function RunMap({
           <Crosshair size={13} /> 跟随运行
         </button>
       )}
-      {running && (
-        <RunActivityBar
-          cases={cases}
-          stats={stats}
-          executionStatus={executionStatus}
-          now={now}
-        />
-      )}
+      <RunActivityBar
+        cases={cases}
+        stats={stats}
+        executionStatus={executionStatus}
+        now={now}
+        focus={focus}
+        followPaused={followPaused && running}
+      />
     </div>
   );
 }
@@ -1487,11 +1648,15 @@ function TouchThumb({
   touch,
   box,
   boxes,
+  cursor,
+  scanToken,
 }: {
   runId: string;
   touch: ExecutionTouch;
   box?: { x: number; y: number; width: number; height: number } | null;
   boxes?: ElementBox[];
+  cursor?: { fx: number; fy: number; token: string } | null;
+  scanToken?: string | null;
 }) {
   const [url, setUrl] = useState<string | null>(
     () => screenshotUrlCache.get(`touch:${touch.id}`) ?? null,
@@ -1518,7 +1683,11 @@ function TouchThumb({
   }, [runId, touch.id, hasShot]);
   if (!url) return <span className="run-case-thumb placeholder" />;
   const overlayBoxes = boxes ?? [];
-  const hasOverlays = overlayBoxes.length > 0 || Boolean(box);
+  const hasOverlays =
+    overlayBoxes.length > 0 ||
+    Boolean(box) ||
+    Boolean(cursor) ||
+    Boolean(scanToken);
   if (!hasOverlays) {
     return (
       <img
@@ -1592,7 +1761,100 @@ function TouchThumb({
           ) : null}
         </svg>
       ) : null}
+      {cursor && size ? <CursorOverlay size={size} cursor={cursor} /> : null}
+      {scanToken ? (
+        <span key={scanToken} className="run-scan-overlay" aria-hidden="true">
+          <i />
+        </span>
+      ) : null}
     </span>
+  );
+}
+
+// Glowing agent cursor on the focused page screenshot: a persistent dot with
+// halo that slides to the current action target and leaves a comet tail.
+function CursorOverlay({
+  size,
+  cursor,
+}: {
+  size: { width: number; height: number };
+  cursor: { fx: number; fy: number; token: string };
+}) {
+  const tx = cursor.fx * size.width;
+  const ty = cursor.fy * size.height;
+  const [pos, setPos] = useState({ x: tx, y: ty });
+  const lastRef = useRef<{ x: number; y: number } | null>(null);
+  const [trail, setTrail] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    key: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const target = { x: tx, y: ty };
+    const previous = lastRef.current;
+    lastRef.current = target;
+    if (
+      !previous ||
+      (Math.abs(previous.x - target.x) < 0.5 &&
+        Math.abs(previous.y - target.y) < 0.5)
+    ) {
+      setPos(target);
+      return;
+    }
+    setTrail({
+      x1: previous.x,
+      y1: previous.y,
+      x2: target.x,
+      y2: target.y,
+      key: cursor.token,
+    });
+    let raf = 0;
+    const started =
+      typeof performance !== "undefined" ? performance.now() : Date.now();
+    const tick = (frame: number) => {
+      const raw = Math.min(1, (frame - started) / 300);
+      const eased = 1 - Math.pow(1 - raw, 3);
+      setPos({
+        x: previous.x + (target.x - previous.x) * eased,
+        y: previous.y + (target.y - previous.y) * eased,
+      });
+      if (raw < 1) raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    const clear = window.setTimeout(() => setTrail(null), 620);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(clear);
+    };
+  }, [tx, ty, cursor.token]);
+
+  const r = Math.max(6, size.width / 95);
+  return (
+    <svg
+      className="run-cursor-layer"
+      viewBox={`0 0 ${size.width} ${size.height}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      {trail ? (
+        <line
+          key={trail.key}
+          x1={trail.x1}
+          y1={trail.y1}
+          x2={trail.x2}
+          y2={trail.y2}
+          className="run-cursor-trail"
+          strokeWidth={r * 1.8}
+          strokeLinecap="round"
+        />
+      ) : null}
+      <circle cx={pos.x} cy={pos.y} r={r * 2.4} className="run-cursor-halo" />
+      <circle key={cursor.token} cx={pos.x} cy={pos.y} r={r} className="run-cursor-ripple" />
+      <circle cx={pos.x} cy={pos.y} r={r} className="run-cursor-dot" />
+    </svg>
   );
 }
 

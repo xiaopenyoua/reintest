@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   ChevronRight,
@@ -24,6 +24,7 @@ interface ComposerProps {
   running?: boolean;
   model?: string;
   commands?: SlashCommand[];
+  onCommand?: (command: SlashCommand) => void;
   onChange?: (value: string) => void;
   onSend?: () => void;
   onStop?: () => void;
@@ -38,28 +39,33 @@ interface ComposerProps {
   reposError?: string | null;
   onLoadRepos?: (force?: boolean) => void;
   onSelectRepo?: (fullName: string) => void;
+  repoMenuSignal?: number;
   autoFocus?: boolean;
 }
 
-function PiLogo() {
+function CodexLogo() {
   return (
     <svg
-      viewBox="0 0 4 4"
+      viewBox="0 0 24 24"
       width="14"
       height="14"
       aria-hidden="true"
-      shapeRendering="crispEdges"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
     >
-      <rect x="0" y="0" width="1" height="1" fill="#e48a7a" />
-      <rect x="1" y="0" width="1" height="1" fill="#e48a7a" />
-      <rect x="2" y="0" width="1" height="1" fill="#e48a7a" />
-      <rect x="0" y="1" width="1" height="1" fill="#4f8eb3" />
-      <rect x="2" y="1" width="1" height="1" fill="#e48a7a" />
-      <rect x="0" y="2" width="1" height="1" fill="#4f8eb3" />
-      <rect x="1" y="2" width="1" height="1" fill="#4f8eb3" />
-      <rect x="3" y="2" width="1" height="1" fill="#eab65d" />
-      <rect x="0" y="3" width="1" height="1" fill="#4f8eb3" />
-      <rect x="3" y="3" width="1" height="1" fill="#eab65d" />
+      <g transform="translate(12 12)">
+        {[0, 60, 120, 180, 240, 300].map((angle) => (
+          <path
+            key={angle}
+            transform={`rotate(${angle})`}
+            d="M0 -2 C4.6 -2.4 7.4 -5 6.4 -7.6"
+          />
+        ))}
+      </g>
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -72,6 +78,7 @@ export function Composer({
   running = false,
   model = "Agent 模型",
   commands = [],
+  onCommand,
   onChange,
   onSend,
   onStop,
@@ -86,21 +93,67 @@ export function Composer({
   reposError = null,
   onLoadRepos,
   onSelectRepo,
+  repoMenuSignal = 0,
   autoFocus,
 }: ComposerProps) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [repoFlyout, setRepoFlyout] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const attachRef = useRef<HTMLDivElement | null>(null);
   const [paletteForced, setPaletteForced] = useState(false);
+  const [paletteDismissedValue, setPaletteDismissedValue] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const trimmed = value.trimStart();
+  // 菜单只在输入为单个 "/xxx" token 时按前缀匹配；输入含空白或换行时关闭。
+  const slashQuery =
+    trimmed.startsWith("/") && !/\s/.test(trimmed)
+      ? trimmed.slice(1).toLowerCase()
+      : null;
+  const paletteDismissed =
+    paletteDismissedValue !== null && paletteDismissedValue === value;
   const showPalette =
     commands.length > 0 &&
-    (paletteForced || (trimmed.startsWith("/") && !trimmed.includes("\n")));
+    !paletteDismissed &&
+    (paletteForced || slashQuery !== null);
   const paletteItems = showPalette
-    ? paletteForced && !trimmed.startsWith("/")
-      ? commands
-      : commands.filter((command) => command.name.startsWith(trimmed.slice(1).toLowerCase()))
+    ? slashQuery !== null
+      ? commands.filter((command) =>
+          command.name.toLowerCase().startsWith(slashQuery),
+        )
+      : commands
     : [];
+  const menuOpen = showPalette && paletteItems.length > 0;
+  const currentIndex = menuOpen
+    ? Math.min(Math.max(activeIndex, 0), paletteItems.length - 1)
+    : -1;
+  const paletteKey = paletteItems.map((command) => command.name).join(",");
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [slashQuery, paletteForced, paletteKey]);
+
+  useEffect(() => {
+    if (!menuOpen || currentIndex < 0) return;
+    itemRefs.current[currentIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [menuOpen, currentIndex, paletteKey]);
+
+  const chooseCommand = (command: SlashCommand) => {
+    setPaletteForced(false);
+    setPaletteDismissedValue(value);
+    if (onCommand) onCommand(command);
+    else onChange?.(command.prompt);
+  };
+
+  const togglePalette = () => {
+    if (menuOpen || paletteForced) {
+      setPaletteForced(false);
+      setPaletteDismissedValue(value);
+    } else {
+      setPaletteForced(true);
+      setPaletteDismissedValue(null);
+    }
+  };
 
   const closeAttach = () => {
     setAttachOpen(false);
@@ -111,6 +164,26 @@ export function Composer({
     closeAttach();
     onSelectRepo?.(fullName);
   };
+
+  useEffect(() => {
+    if (!attachOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (attachRef.current && !attachRef.current.contains(event.target as Node)) {
+        closeAttach();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [attachOpen]);
+
+  useEffect(() => {
+    if (!repoMenuSignal) return;
+    setAttachOpen(true);
+    if (!onSelectRepo) return;
+    setRepoFlyout(true);
+    onLoadRepos?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repoMenuSignal]);
 
   return (
     <div className={`composer ${disabled ? "disabled" : ""}`}>
@@ -152,26 +225,61 @@ export function Composer({
         disabled={disabled}
         autoFocus={autoFocus}
         rows={1}
-        onChange={(event) => onChange?.(event.target.value)}
+        onChange={(event) => {
+          if (paletteDismissedValue !== null) setPaletteDismissedValue(null);
+          onChange?.(event.target.value);
+        }}
         onKeyDown={(event) => {
+          // 中文输入法组合态下不拦截按键，避免误选指令或提前发送。
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key === "Escape" && (menuOpen || paletteForced)) {
+            event.preventDefault();
+            event.stopPropagation();
+            setPaletteForced(false);
+            setPaletteDismissedValue(value);
+            return;
+          }
+          if (menuOpen) {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setActiveIndex((currentIndex + 1) % paletteItems.length);
+              return;
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setActiveIndex(
+                (currentIndex - 1 + paletteItems.length) % paletteItems.length,
+              );
+              return;
+            }
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              const command = paletteItems[currentIndex];
+              if (command) chooseCommand(command);
+              return;
+            }
+          }
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             if (!sendDisabled && value.trim()) onSend?.();
           }
         }}
       />
-      {showPalette && paletteItems.length > 0 && (
+      {menuOpen && (
         <div className="slash-palette" role="menu">
-          {paletteItems.map((command) => (
+          {paletteItems.map((command, index) => (
             <button
               key={command.name}
-              role="menuitem"
-              className="slash-item"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onChange?.(command.prompt);
-                setPaletteForced(false);
+              ref={(node) => {
+                itemRefs.current[index] = node;
               }}
+              type="button"
+              role="menuitem"
+              aria-selected={index === currentIndex}
+              className={`slash-item ${index === currentIndex ? "active" : ""}`}
+              onMouseEnter={() => setActiveIndex(index)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => chooseCommand(command)}
             >
               <span className="slash-name">/{command.name}</span>
               <span className="slash-desc">{command.description}</span>
@@ -181,7 +289,7 @@ export function Composer({
       )}
       <div className="composer-row">
         <div className="composer-left">
-          <div className="composer-attach">
+          <div className="composer-attach" ref={attachRef}>
             <button
               className="composer-icon"
               title="添加文档或代码仓库"
@@ -215,6 +323,7 @@ export function Composer({
               >
                 <button
                   role="menuitem"
+                  onMouseEnter={() => setRepoFlyout(false)}
                   onClick={() => {
                     closeAttach();
                     if (onUploadFile) fileInput.current?.click();
@@ -224,12 +333,13 @@ export function Composer({
                   <Paperclip size={14} /> 文档
                 </button>
                 <div
-                  className="attach-submenu-anchor"
+                  className={`attach-submenu-anchor ${repoFlyout ? "open" : ""}`}
                   onMouseEnter={() => {
                     if (!onSelectRepo) return;
                     setRepoFlyout(true);
                     onLoadRepos?.();
                   }}
+                  onMouseLeave={() => setRepoFlyout(false)}
                 >
                   <button
                     role="menuitem"
@@ -298,16 +408,16 @@ export function Composer({
           <button
             className="slash"
             title="命令"
-            aria-expanded={paletteForced}
+            aria-expanded={menuOpen || paletteForced}
             disabled={disabled}
-            onClick={() => setPaletteForced((open) => !open)}
+            onClick={togglePalette}
           >
             /
           </button>
           <div className="row-menu-wrap">
             <span className="model-pill" title="模型在设置中配置">
               <span className="model-dot">
-                <PiLogo />
+                <CodexLogo />
               </span>
               {model}
             </span>

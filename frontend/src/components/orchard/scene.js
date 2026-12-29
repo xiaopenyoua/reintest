@@ -585,7 +585,7 @@ function createWorld(H, C, layout) {
 
   const handles = new Map();
 
-  const placeProject = (it, { immediate = false, yaw = undefined } = {}) => {
+  const placeProject = (it, { immediate = false, yaw = undefined, folded = false } = {}) => {
     const h = H.popup(treeOutline, (P) => paintStarTree(P, it), {
       x: it.x,
       z: it.z,
@@ -600,7 +600,7 @@ function createWorld(H, C, layout) {
     });
     handles.set(it.id, { hinge: h, item: it });
     if (isActiveState(it.state)) H.glowing(h.group);
-    if (immediate) h.reset(this.folded ? 0 : 1);
+    if (immediate) h.reset(folded ? 0 : 1);
     return h;
   };
 
@@ -1241,7 +1241,7 @@ export class OrchardScene {
       const oldKey = `${oldItem.name}|${oldItem.state}|${oldItem.cases}|${oldItem.pass}|${oldItem.fail}|${oldItem.hasRun}|${oldItem.code}`;
       if (oldKey !== nextKey.get(id)) {
         this.H.removeHinge(handle.hinge);
-        const h = this.placeProject(item, { immediate: true });
+        const h = this.placeProject(item, { immediate: true, folded: this.folded });
         if (this.theme === "dark") {
           h.group.traverse((o) => o.userData.setGlow?.(this.glowLevel));
         }

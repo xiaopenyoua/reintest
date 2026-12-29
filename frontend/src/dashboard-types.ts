@@ -122,12 +122,65 @@ export interface DashboardSummary {
   };
 }
 
+export interface DashboardTrendPoint {
+  date: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  passRate: number | null;
+}
+
+export interface DashboardFailure {
+  id: string;
+  executionId: string;
+  projectId: string;
+  projectName: string | null;
+  caseKey: string;
+  title: string | null;
+  failureClass: string | null;
+  failureError: string | null;
+  failureSignature: string | null;
+  retryCount: number;
+  createdAt: string;
+  startedAt: string | null;
+  flaky: boolean;
+}
+
+export interface DashboardFlakyCase {
+  projectId: string;
+  projectName: string | null;
+  caseKey: string;
+  title: string | null;
+  passed: number;
+  failed: number;
+}
+
+export interface DashboardQuality {
+  windowDays: number;
+  trend: DashboardTrendPoint[];
+  previous: { passed: number; failed: number; passRate: number | null };
+  current: {
+    passed: number;
+    failed: number;
+    skipped: number;
+    passRate: number | null;
+    runs: number;
+    failedCases: number;
+    failedResults: number;
+    flakyCount: number;
+  };
+  failures: DashboardFailure[];
+  failureClasses: Array<{ key: string; count: number }>;
+  flaky: DashboardFlakyCase[];
+}
+
 export interface DashboardData {
   generatedAt: string;
   freshnessWindowMs: number;
   workspaces: Array<{ workspaceId: string; name: string; role: string }>;
   scopeWorkspaceId: string | null;
   summary: DashboardSummary;
+  quality: DashboardQuality;
   projects: DashboardProject[];
   activeProjectIds: string[];
   sessions: DashboardSession[];

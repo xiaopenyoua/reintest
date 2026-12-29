@@ -20,7 +20,6 @@ import {
   Link2,
   ListTree,
   Loader2,
-  Maximize2,
   MonitorPlay,
   MoreHorizontal,
   MousePointer2,
@@ -58,7 +57,7 @@ import {
 import { useAppData } from "../app-data";
 import { useAppNavigate } from "../useAppNavigate";
 import { useGiteaRepos } from "../useGiteaRepos";
-import { Composer } from "../components/Composer";
+import { Composer, type SlashCommand } from "../components/Composer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { SLASH_COMMANDS } from "../commands";
 import { PendingCard } from "../components/PendingCard";
@@ -742,6 +741,18 @@ export function ProjectPage({
 
   const isRealSession = !isPreview && mode === "session" && Boolean(sessionId);
 
+  const handleSlashCommand = (command: SlashCommand) => {
+    if (command.name === "new") {
+      setValue("");
+      setComposerAttachments([]);
+      setComposerRepo(null);
+      setSendFailure(null);
+      if (projectId && sessionId) navigate(`/projects/${projectId}`);
+      return;
+    }
+    setValue(command.prompt);
+  };
+
   const submitMessage = async (
     raw: string,
     attachments: ComposerAttachment[],
@@ -1411,19 +1422,25 @@ export function ProjectPage({
     void linkRepo(fullName);
   };
 
-  const latestProposal = [...events]
+  type PlanProposalPayload = {
+    planVersionId?: string;
+    total?: number;
+    version?: number;
+    initial?: boolean;
+    changes?: number;
+    changedCaseKeys?: string[];
+  };
+  const proposalPayloads = [...events]
     .reverse()
-    .find((event) => event.type === "plan_proposal");
-  const proposalPayload = latestProposal?.payload as
-    | {
-        planVersionId?: string;
-        total?: number;
-        version?: number;
-        initial?: boolean;
-        changes?: number;
-        changedCaseKeys?: string[];
-      }
-    | undefined;
+    .filter((event) => event.type === "plan_proposal")
+    .map((event) => event.payload as PlanProposalPayload | undefined);
+  // Prefer the proposal event for the version the plan API is reporting so
+  // changedCaseKeys/version always match that version; preview has no API id.
+  const proposalPayload = realPlanVersionId
+    ? proposalPayloads.find(
+        (payload) => payload?.planVersionId === realPlanVersionId,
+      )
+    : proposalPayloads[0];
   const planApiTotal = realPlan.reduce(
     (sum, group) => sum + group.cases.length,
     0,
@@ -1432,39 +1449,41 @@ export function ProjectPage({
     ? realPlanDiff.added + realPlanDiff.changed
     : planApiTotal;
   const activePlanProposal = (() => {
-    const apiProposalReady =
-      (realPlanStatus === "proposed" || isPreview) &&
-      Boolean(realPlanVersionId) &&
-      planApiTotal > 0;
-    const planVersionId = apiProposalReady
-      ? (realPlanVersionId as string)
-      : proposalPayload?.planVersionId;
+    if (isPreview) {
+      const planVersionId = proposalPayload?.planVersionId;
+      if (!planVersionId || dismissedPlanVersions.includes(planVersionId)) {
+        return null;
+      }
+      return {
+        planVersionId,
+        total: Number(proposalPayload?.total ?? 0),
+        version: Number(proposalPayload?.version ?? 0),
+        changedCaseKeys: Array.isArray(proposalPayload?.changedCaseKeys)
+          ? proposalPayload.changedCaseKeys
+          : [],
+        initial: true,
+      };
+    }
+    // The plan API is the source of truth for whether the current version is
+    // still awaiting confirmation. Applied/archived versions must never
+    // resurface as pending after a reload just because the transcript still
+    // contains an old plan_proposal event.
     if (
-      !planVersionId ||
-      !(realPlanStatus === "proposed" || isPreview || Boolean(proposalPayload?.planVersionId)) ||
-      dismissedPlanVersions.includes(planVersionId)
+      realPlanStatus !== "proposed" ||
+      !realPlanVersionId ||
+      planApiTotal <= 0 ||
+      dismissedPlanVersions.includes(realPlanVersionId)
     ) {
       return null;
     }
-    const eventTotal = Number(proposalPayload?.total ?? 0);
-    const eventChanges = Number(
-      proposalPayload?.changes ?? proposalPayload?.total ?? 0,
-    );
     // Initial generation (no applied baseline) confirms the whole new plan;
     // incremental generation confirms only the changed cases.
     const initialPlan =
       planHasAppliedBaseline === false ||
-      (planHasAppliedBaseline === null && realPlanDiff === null) ||
-      (proposalPayload?.initial === true && !apiProposalReady);
-    const total = apiProposalReady
-      ? initialPlan
-        ? planApiTotal
-        : planApiChanges
-      : initialPlan
-        ? eventTotal
-        : eventChanges;
+      (planHasAppliedBaseline === null && realPlanDiff === null);
+    const total = initialPlan ? planApiTotal : planApiChanges;
     return {
-      planVersionId,
+      planVersionId: realPlanVersionId,
       total,
       version: Number(proposalPayload?.version ?? 0),
       changedCaseKeys: Array.isArray(proposalPayload?.changedCaseKeys)
@@ -1501,23 +1520,6 @@ export function ProjectPage({
       const first = events.find((event) => event.type === "user_message");
       return first ? textFromEvent(first).slice(0, 120) : "新会话";
     })();
-  const chatStatus =
-    activePending && activePending.status === "proposed"
-      ? activePending.kind === "question"
-        ? "等待你的回答"
-        : activePending.kind === "secret"
-          ? "等待你输入凭据"
-          : "项目待创建"
-      : activePlanProposal
-        ? `${activePlanProposal.total} 个计划变更待审`
-        : isRunning
-          ? "运行中"
-          : (() => {
-              const row = data.projectRows.find((item) => item.id === projectId);
-              if (!row?.latestTotal) return "新会话";
-              return `${row.latestPassed ?? 0} 通过 · ${row.latestFailed ?? 0} 失败`;
-            })();
-
   return (
     <div
       className={`project-main ${collapsed ? "panel-collapsed" : ""} ${mode === "session" ? "session-mode" : ""}`}
@@ -1528,28 +1530,17 @@ export function ProjectPage({
           <div className="chat-session-header">
             <span className="chat-session-title">{sessionTitle}</span>
             <div className="chat-session-actions">
-              <span
-                className={`chat-session-status ${isRunning || (activePending?.kind === "confirm" && activePending?.status === "proposed") ? "ready" : ""}`}
-              >
-                <span className="chat-status-dot" />
-                {isRunning ? "工作中" : chatStatus}
-              </span>
-              <button
-                type="button"
-                className="chat-new-button"
-                onClick={() => navigate("/projects/new")}
-              >
-                ＋ 新建
-              </button>
-              <button
-                type="button"
-                className="icon-button ghost"
-                title={collapsed ? "打开面板" : "收起面板"}
-                aria-label={collapsed ? "打开面板" : "收起面板"}
-                onClick={() => setCollapsed((value) => !value)}
-              >
-                {collapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
-              </button>
+              {collapsed && (
+                <button
+                  type="button"
+                  className="icon-button ghost"
+                  title="打开面板"
+                  aria-label="打开面板"
+                  onClick={() => setCollapsed(false)}
+                >
+                  <PanelRightOpen size={15} />
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1560,27 +1551,6 @@ export function ProjectPage({
               ? data.sessions.find((item) => item.id === sessionId)?.title ?? projectName
               : projectName}
           </h1>
-          <span className={`project-status ${activePlanProposal || activePending || isRunning ? "active" : ""}`}>
-            {activePlanProposal
-              ? `${activePlanProposal.total} 个计划变更待审`
-              : activePending
-                ? "等待你的回答"
-                : isRunning
-                  ? "运行中"
-                  : (() => {
-                      const row = data.projectRows.find((item) => item.id === projectId);
-                      if (!row?.latestTotal) return "未运行";
-                      return `${row.latestPassed ?? 0} 通过 · ${row.latestFailed ?? 0} 失败 · ${row.latestTotal} 条用例`;
-                    })()}
-          </span>
-          {mode === "session" && (
-            <button
-              className="text-button project-new"
-              onClick={() => navigate(`/projects/${projectId}`)}
-            >
-              新建
-            </button>
-          )}
         </div>
 
         {sendFailure && (
@@ -1597,6 +1567,7 @@ export function ProjectPage({
             <Composer
               placeholder="让 Agent 测试一些内容，例如结算流程"
               commands={SLASH_COMMANDS}
+              onCommand={handleSlashCommand}
               value={value}
               onChange={setValue}
               model={agentModel || undefined}
@@ -1765,6 +1736,7 @@ export function ProjectPage({
                 running={isRunning}
                 onStop={() => void stopRun()}
                 commands={SLASH_COMMANDS}
+                onCommand={handleSlashCommand}
                 disabled={
                   Boolean(confirmPending) ||
                   Boolean(secretPending) ||
@@ -1970,9 +1942,6 @@ export function ProjectPage({
                 </span>
               </button>
             )}
-            <button className="icon-button ghost" title="展开面板" onClick={() => setCollapsed(false)}>
-              <Maximize2 size={15} />
-            </button>
             <button className="icon-button ghost" title="收起面板" onClick={() => setCollapsed(true)}>
               <PanelRightClose size={15} />
             </button>

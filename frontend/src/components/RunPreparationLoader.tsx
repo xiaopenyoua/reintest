@@ -220,10 +220,10 @@ const LIVE_PHASE_FALLBACK: Record<string, string> = {
 
 function formatElapsed(ms: number): string {
   if (!Number.isFinite(ms) || ms < 1000) return "";
-  const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m${seconds % 60}s`;
+  const total = Math.floor(ms / 1000);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 function describeLiveRecord(record?: LiveActivityRecord): string {

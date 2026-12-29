@@ -12,11 +12,11 @@ import {
   ArrowUpRight,
   BellRing,
   ChevronRight,
+  CircleCheck,
   ExternalLink,
   FolderKanban,
   Gauge,
   Layers,
-  MessageSquare,
   PlayCircle,
   RefreshCw,
   X,
@@ -26,22 +26,28 @@ import { authFetch } from "../keycloak";
 import { useAppNavigate } from "../useAppNavigate";
 import { ProjectConstellation, type ThemeMode } from "../components/ProjectConstellation";
 import type {
-  DashboardActivity,
   DashboardData,
   DashboardProject,
   DashboardRun,
   DashboardRunCase,
   DashboardRunCasesResponse,
   DashboardSession,
+  DashboardTrendPoint,
 } from "../dashboard-types";
 import "../home-dashboard.css";
 
 const POLL_MS = 2000;
-const EXECUTION_LIMIT = 14;
-const SESSION_LIMIT = 20;
-const ACTIVITY_LIMIT = 18;
+const CACHE_KEY_PREFIX = "reintest.home.dashboard.v3:";
+const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-type FilterKey = "all" | "active" | "recent" | "draft";
+const BROWSER_TIMEZONE = (() => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+})();
+
 type Selection =
   | { kind: "project"; id: string }
   | { kind: "run"; id: string };
@@ -84,12 +90,6 @@ function fmtDuration(ms: number | null | undefined): string {
   if (minutes < 60) return seconds ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`;
   const hours = Math.floor(minutes / 60);
   return `${hours} 小时 ${minutes % 60} 分`;
-}
-
-function shortUrl(url: string | null): string {
-  if (!url) return "";
-  const cleaned = url.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  return cleaned.length > 42 ? `${cleaned.slice(0, 40)}…` : cleaned;
 }
 
 function projectStatusLabel(status: string): string {
@@ -236,24 +236,6 @@ function activatable(handler: () => void) {
   };
 }
 
-function activatableChild(handler: () => void) {
-  return {
-    role: "button" as const,
-    tabIndex: 0,
-    onClick: (event: ReactMouseEvent<HTMLElement>) => {
-      event.stopPropagation();
-      handler();
-    },
-    onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        event.stopPropagation();
-        handler();
-      }
-    },
-  };
-}
-
 function findRun(data: DashboardData, runId: string): DashboardRun | null {
   const direct = data.executions.find((item) => item.id === runId);
   if (direct) return direct;
@@ -262,6 +244,38 @@ function findRun(data: DashboardData, runId: string): DashboardRun | null {
     if (project.latestRun?.id === runId) return project.latestRun;
   }
   return null;
+}
+
+interface DashboardCache {
+  savedAt: number;
+  data: DashboardData;
+}
+
+function readDashboardCache(workspaceId: string): DashboardCache | null {
+  try {
+    const raw = window.localStorage.getItem(`${CACHE_KEY_PREFIX}${workspaceId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DashboardCache;
+    if (!parsed || typeof parsed.savedAt !== "number" || !parsed.data) return null;
+    if (!parsed.data.summary || !parsed.data.quality || !Array.isArray(parsed.data.quality.trend)) {
+      return null;
+    }
+    if (Date.now() - parsed.savedAt > CACHE_MAX_AGE_MS) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeDashboardCache(workspaceId: string, data: DashboardData): void {
+  try {
+    window.localStorage.setItem(
+      `${CACHE_KEY_PREFIX}${workspaceId}`,
+      JSON.stringify({ savedAt: Date.now(), data } satisfies DashboardCache),
+    );
+  } catch {
+    // localStorage may be unavailable (private mode / quota); caching is best-effort.
+  }
 }
 
 function AnimatedNumber({
@@ -302,6 +316,28 @@ function AnimatedNumber({
   return <>{format(display)}</>;
 }
 
+function Sparkline({ values }: { values: Array<number | null> }) {
+  const points = values
+    .map((value, index) => ({ value, index }))
+    .filter((point): point is { value: number; index: number } => point.value != null);
+  if (points.length < 2) return null;
+  const width = 64;
+  const height = 22;
+  const pad = 2;
+  const x = (index: number) => pad + (index / Math.max(1, values.length - 1)) * (width - pad * 2);
+  const y = (value: number) => height - pad - (Math.max(0, Math.min(100, value)) / 100) * (height - pad * 2);
+  const path = points
+    .map((point, i) => `${i === 0 ? "M" : "L"}${x(point.index).toFixed(1)} ${y(point.value).toFixed(1)}`)
+    .join(" ");
+  const last = points[points.length - 1]!;
+  return (
+    <svg className="dash-spark" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={x(last.index)} cy={y(last.value)} r="2.2" fill="currentColor" />
+    </svg>
+  );
+}
+
 function KpiCard({
   label,
   value,
@@ -310,25 +346,35 @@ function KpiCard({
   icon,
   format = fmtInt,
   hot = false,
+  wide = false,
+  delta = null,
+  spark = null,
 }: {
   label: string;
   value: number | null;
-  sub: string;
+  sub: ReactNode;
   tone: "blue" | "cyan" | "violet" | "green" | "amber" | "rose";
   icon: ReactNode;
   format?: (value: number) => string;
   hot?: boolean;
+  wide?: boolean;
+  delta?: { text: string; tone: "good" | "bad" | "flat" } | null;
+  spark?: Array<number | null> | null;
 }) {
   return (
-    <article className={`dash-kpi ${hot ? "is-hot" : ""}`} data-tone={tone}>
+    <article className={`dash-kpi ${hot ? "is-hot" : ""} ${wide ? "is-wide" : ""}`} data-tone={tone}>
       <div className="dash-kpi-top">
         <span className="dash-kpi-label">{label}</span>
         <span className="dash-kpi-glyph">{icon}</span>
       </div>
-      <div className="dash-kpi-value">
-        <AnimatedNumber value={value} format={format} />
+      <div className="dash-kpi-value-row">
+        <span className="dash-kpi-value">
+          <AnimatedNumber value={value} format={format} />
+        </span>
+        {spark ? <Sparkline values={spark} /> : null}
       </div>
       <div className="dash-kpi-sub">{sub}</div>
+      {delta ? <div className={`dash-kpi-delta is-${delta.tone}`}>{delta.text}</div> : null}
     </article>
   );
 }
@@ -385,188 +431,340 @@ function activeReasonBadges(project: DashboardProject): ReactNode {
   return badges;
 }
 
-function ProjectCard({
-  project,
-  selected,
-  now,
-  onOpen,
-  onOpenRun,
-}: {
-  project: DashboardProject;
-  selected: boolean;
-  now: number;
-  onOpen: () => void;
-  onOpenRun: (runId: string) => void;
-}) {
-  const run = project.activeExecution ?? project.latestRun;
-  const runStatus = run?.status ?? "";
-  const lastAt = project.lastActivityAt ?? project.updatedAt;
-  const stateBadge =
-    project.activityState === "active" ? (
-      <span className="dash-badge is-active">活跃</span>
-    ) : project.activityState === "recent" ? (
-      <span className="dash-badge is-recent">24h 活跃</span>
-    ) : (
-      <span className="dash-badge is-idle">空闲</span>
-    );
+function TrendChart({ points }: { points: DashboardTrendPoint[] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const width = 600;
+  const height = 200;
+  const padL = 38;
+  const padR = 46;
+  const padT = 18;
+  const padB = 28;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const count = points.length;
+  const x = (index: number) => padL + (count <= 1 ? plotW / 2 : (index / (count - 1)) * plotW);
+  const y = (value: number) => padT + (1 - value / 100) * plotH;
+
+  const segments: Array<Array<{ index: number; value: number }>> = [];
+  let current: Array<{ index: number; value: number }> = [];
+  points.forEach((point, index) => {
+    if (point.passRate == null) {
+      if (current.length) {
+        segments.push(current);
+        current = [];
+      }
+      return;
+    }
+    current.push({ index, value: point.passRate });
+  });
+  if (current.length) segments.push(current);
+
+  const linePath = (segment: Array<{ index: number; value: number }>) =>
+    segment
+      .map((p, i) => `${i === 0 ? "M" : "L"} ${x(p.index).toFixed(1)} ${y(p.value).toFixed(1)}`)
+      .join(" ");
+  const areaPath = (segment: Array<{ index: number; value: number }>) => {
+    const last = segment[segment.length - 1]!;
+    const first = segment[0]!;
+    return `${linePath(segment)} L ${x(last.index).toFixed(1)} ${y(0)} L ${x(first.index).toFixed(1)} ${y(0)} Z`;
+  };
+
+  const allPoints = points
+    .map((point, index) => ({ index, value: point.passRate }))
+    .filter((point): point is { index: number; value: number } => point.value != null);
+  const last = allPoints[allPoints.length - 1] ?? null;
+  const hovered = hover != null ? points[hover] ?? null : null;
+  const hoverLeft = hover != null ? (x(hover) / width) * 100 : 0;
+
+  const handleMove = (event: ReactMouseEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width) return;
+    const px = ((event.clientX - rect.left) / rect.width) * width;
+    let nearest = 0;
+    let best = Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const distance = Math.abs(x(i) - px);
+      if (distance < best) {
+        best = distance;
+        nearest = i;
+      }
+    }
+    setHover(nearest);
+  };
 
   return (
-    <article
-      className={`dash-project-card ${project.active ? "is-active" : ""} ${selected ? "is-selected" : ""}`}
-      {...activatable(onOpen)}
-      aria-label={`查看项目 ${project.name}`}
-    >
-      <div className="dash-project-head">
-        <div className="dash-project-title">
-          <span className={`dash-project-dot is-${project.status}`} />
-          <span className="dash-project-name" title={project.name}>
-            {project.name}
+    <div className="dash-trend">
+      <svg
+        className="dash-trend-svg"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="近 7 天每日通过率趋势"
+        onMouseMove={handleMove}
+        onMouseLeave={() => setHover(null)}
+      >
+        {[0, 50, 100].map((tick) => (
+          <g key={tick}>
+            <line x1={padL} x2={width - padR} y1={y(tick)} y2={y(tick)} className="dash-trend-grid" />
+            <text x={padL - 8} y={y(tick) + 3} textAnchor="end" className="dash-trend-axis">
+              {tick}%
+            </text>
+          </g>
+        ))}
+        {points.map((point, index) => (
+          <text
+            key={point.date}
+            x={x(index)}
+            y={height - 8}
+            textAnchor="middle"
+            className="dash-trend-axis"
+          >
+            {point.date.slice(5)}
+          </text>
+        ))}
+        {segments.map((segment, index) => (
+          <g key={index}>
+            <path d={areaPath(segment)} className="dash-trend-area" />
+            <path d={linePath(segment)} className="dash-trend-line" />
+          </g>
+        ))}
+        {allPoints.map((point) => (
+          <circle
+            key={point.index}
+            cx={x(point.index)}
+            cy={y(point.value)}
+            r={hover === point.index ? 5 : 4}
+            className="dash-trend-dot"
+          />
+        ))}
+        {last ? (
+          <text x={x(last.index) + 8} y={y(last.value) + 4} className="dash-trend-endlabel">
+            {last.value}%
+          </text>
+        ) : null}
+        {hover != null ? (
+          <line
+            x1={x(hover)}
+            x2={x(hover)}
+            y1={padT}
+            y2={y(0)}
+            className="dash-trend-cross"
+          />
+        ) : null}
+      </svg>
+      {hovered && hover != null ? (
+        <div
+          className="dash-trend-tip"
+          style={{ left: `${Math.min(88, Math.max(12, hoverLeft))}%` }}
+        >
+          <strong>{hovered.date}</strong>
+          <span>{hovered.passRate == null ? "无结果" : `通过率 ${hovered.passRate}%`}</span>
+          <span>
+            通过 {hovered.passed} · 失败 {hovered.failed}
+            {hovered.skipped ? ` · 跳过 ${hovered.skipped}` : ""}
           </span>
         </div>
-        <div className="dash-project-badges">
-          {activeReasonBadges(project)}
-          {stateBadge}
-        </div>
-      </div>
-      <div className="dash-project-sub">
-        {project.workspaceName ?? "—"} · {project.baseUrl ? shortUrl(project.baseUrl) : "未配置环境"} ·{" "}
-        {project.creatorName ?? "—"}
-      </div>
-      <div className="dash-project-stats">
-        <div>
-          <span>用例</span>
-          <b>{fmtInt(project.caseCount)}</b>
-        </div>
-        <div>
-          <span>运行</span>
-          <b>{fmtInt(project.runCount)}</b>
-        </div>
-        <div>
-          <span>会话</span>
-          <b>
-            {project.sessionCount}
-            {project.activeSessionCount ? <em> {project.activeSessionCount} 活跃</em> : null}
-          </b>
-        </div>
-        <div>
-          <span>更新</span>
-          <b>{relTime(lastAt, now)}</b>
-        </div>
-      </div>
-      {run ? (
-        <div
-          className="dash-project-run is-action"
-          {...activatableChild(() => onOpenRun(run.id))}
-          aria-label={`查看运行详情 ${run.projectName ?? project.name}`}
-        >
-          <div className="dash-project-run-head">
-            <StatusBadge status={runStatus} />
-            <span className="dash-project-run-meta">
-              通过 {run.progress.passed} · 失败 {run.progress.failed} · 共{" "}
-              {run.progress.total || run.expectedCount}
-            </span>
-            <span
-              className="dash-project-run-time"
-              title={`开始于 ${fmtDateTime(run.startedAt ?? run.createdAt)}`}
-            >
-              {relTime(run.finishedAt ?? run.createdAt, now)}
-            </span>
-            <ChevronRight size={13} className="dash-row-chevron" />
-          </div>
-          <ProgressBar progress={run.progress} />
-        </div>
-      ) : (
-        <div className="dash-project-run is-empty">尚未运行测试</div>
-      )}
-    </article>
+      ) : null}
+    </div>
   );
 }
 
-function SpotCard({
-  project,
-  sessions,
-  now,
-  onOpen,
-  onOpenSession,
-  onOpenRun,
-}: {
-  project: DashboardProject;
-  sessions: DashboardSession[];
-  now: number;
-  onOpen: () => void;
-  onOpenSession: (session: DashboardSession) => void;
-  onOpenRun: (runId: string) => void;
-}) {
-  const execution = project.activeExecution;
-  const liveCase =
-    execution?.liveCases.find((item) => item.phase === "running") ?? execution?.liveCases[0];
-  const activeSessions = sessions.filter((session) => session.projectId === project.id && session.active);
+function niceCeil(value: number): number {
+  if (value <= 4) return Math.max(2, Math.ceil(value / 2) * 2);
+  const exponent = Math.pow(10, Math.floor(Math.log10(value)));
+  const fraction = value / exponent;
+  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+  const scaled = nice * exponent;
+  return scaled % 2 === 0 ? scaled : scaled + 1;
+}
+
+function topRoundedBarPath(x: number, top: number, width: number, height: number, radius = 4): string {
+  const r = Math.min(radius, width / 2, height);
+  return [
+    `M ${x} ${top + height}`,
+    `L ${x} ${top + r}`,
+    `Q ${x} ${top} ${x + r} ${top}`,
+    `L ${x + width - r} ${top}`,
+    `Q ${x + width} ${top} ${x + width} ${top + r}`,
+    `L ${x + width} ${top + height}`,
+    "Z",
+  ].join(" ");
+}
+
+function TrendVolumeChart({ points }: { points: DashboardTrendPoint[] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const width = 460;
+  const height = 200;
+  const padL = 34;
+  const padR = 8;
+  const padT = 16;
+  const padB = 28;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const count = points.length;
+  const maxTotal = points.reduce(
+    (max, point) => Math.max(max, point.passed + point.failed + point.skipped),
+    0,
+  );
+  const scaleMax = niceCeil(Math.max(1, maxTotal));
+  const y = (value: number) => padT + (1 - value / scaleMax) * plotH;
+  const band = plotW / Math.max(1, count);
+  const barW = Math.min(24, band * 0.52);
+  const centerX = (index: number) => padL + band * (index + 0.5);
+  const ticks = [0, scaleMax / 2, scaleMax];
+  const hovered = hover != null ? points[hover] ?? null : null;
+  const hoverLeft = hover != null ? (centerX(hover) / width) * 100 : 0;
+
   return (
-    <article
-      className="dash-spot-card"
-      {...activatable(onOpen)}
-      aria-label={`查看活跃项目 ${project.name}`}
-    >
-      <div className="dash-spot-head">
-        <span className="dash-spot-name">{project.name}</span>
-        <span className="dash-spot-badges">{activeReasonBadges(project)}</span>
-      </div>
-      <div className="dash-spot-meta">
-        {project.workspaceName ?? "—"}
-        {project.baseUrl ? ` · ${shortUrl(project.baseUrl)}` : ""}
-      </div>
-      <div className="dash-spot-body">
-        {activeSessions.slice(0, 2).map((session) => (
-          <div
-            className="dash-spot-line is-action"
-            key={session.id}
-            {...activatableChild(() => onOpenSession(session))}
-            aria-label={`打开会话 ${session.title}`}
-          >
-            <span className="dash-pulse-dot is-violet" />
-            <span className="dash-spot-line-title" title={session.title}>
-              {session.title}
-            </span>
-            <span className="dash-spot-line-tag">对话进行中 · {relTime(session.lastActivityAt, now)}</span>
-            <ArrowUpRight size={13} className="dash-row-chevron" />
-          </div>
+    <div className="dash-trend">
+      <svg
+        className="dash-trend-svg"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="近 7 天每日结果数量（通过 / 失败 / 跳过）"
+        onMouseLeave={() => setHover(null)}
+      >
+        {ticks.map((tick) => (
+          <g key={tick}>
+            <line x1={padL} x2={width - padR} y1={y(tick)} y2={y(tick)} className="dash-trend-grid" />
+            <text x={padL - 8} y={y(tick) + 3} textAnchor="end" className="dash-trend-axis">
+              {Math.round(tick)}
+            </text>
+          </g>
         ))}
-        {execution ? (
-          <div
-            className="dash-spot-run is-action"
-            {...activatableChild(() => onOpenRun(execution.id))}
-            aria-label={`查看运行详情 ${execution.projectName ?? project.name}`}
+        {points.map((point, index) => (
+          <text
+            key={point.date}
+            x={centerX(index)}
+            y={height - 8}
+            textAnchor="middle"
+            className="dash-trend-axis"
           >
-            <div className="dash-spot-line">
-              <span className="dash-pulse-dot is-cyan" />
-              <span className="dash-spot-line-title">
-                测试运行中 · {sourceLabel(execution.runSource)}
-              </span>
-              <span className="dash-spot-line-tag">
-                {execution.progress.passed + execution.progress.failed + execution.progress.skipped}/
-                {execution.progress.total || execution.expectedCount}
-              </span>
-            </div>
-            <ProgressBar progress={execution.progress} />
-            <div className="dash-mini-counts">
-              <span className="is-ok">通过 {execution.progress.passed}</span>
-              <span className="is-bad">失败 {execution.progress.failed}</span>
-              <span>执行中 {execution.progress.running}</span>
-              <span>等待 {execution.progress.pending}</span>
-              {liveCase ? (
-                <span className="is-live">
-                  → {liveCase.label || liveCase.phase}
-                  {liveCase.stepIndex != null && liveCase.stepTotal != null
-                    ? ` (${liveCase.stepIndex}/${liveCase.stepTotal})`
-                    : ""}
-                </span>
-              ) : null}
-              <ChevronRight size={12} className="dash-row-chevron" />
-            </div>
+            {point.date.slice(5)}
+          </text>
+        ))}
+        {points.map((point, index) => {
+          const segments = [
+            { key: "passed", value: point.passed, className: "dash-vol-pass" },
+            { key: "failed", value: point.failed, className: "dash-vol-fail" },
+            { key: "skipped", value: point.skipped, className: "dash-vol-skip" },
+          ].filter((segment) => segment.value > 0);
+          let cumulative = 0;
+          return (
+            <g key={point.date}>
+              <rect
+                x={padL + band * index}
+                y={padT}
+                width={band}
+                height={plotH}
+                className={`dash-vol-hit ${hover === index ? "is-hover" : ""}`}
+                onMouseEnter={() => setHover(index)}
+              />
+              {segments.map((segment, segIndex) => {
+                const bottom = y(cumulative) - (segIndex > 0 ? 2 : 0);
+                cumulative += segment.value;
+                const top = y(cumulative);
+                const segmentHeight = Math.max(1, bottom - top);
+                const x = centerX(index) - barW / 2;
+                const isTop = segIndex === segments.length - 1;
+                return isTop && segmentHeight > 4 ? (
+                  <path
+                    key={segment.key}
+                    d={topRoundedBarPath(x, top, barW, segmentHeight)}
+                    className={segment.className}
+                    pointerEvents="none"
+                  />
+                ) : (
+                  <rect
+                    key={segment.key}
+                    x={x}
+                    y={top}
+                    width={barW}
+                    height={segmentHeight}
+                    className={segment.className}
+                    pointerEvents="none"
+                  />
+                );
+              })}
+            </g>
+          );
+        })}
+      </svg>
+      {hovered && hover != null ? (
+        <div
+          className="dash-trend-tip"
+          style={{ left: `${Math.min(88, Math.max(12, hoverLeft))}%` }}
+        >
+          <strong>{hovered.date}</strong>
+          <span>
+            通过 {hovered.passed} · 失败 {hovered.failed}
+          </span>
+          <span>
+            跳过 {hovered.skipped} · 合计{" "}
+            {hovered.passed + hovered.failed + hovered.skipped}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function FailureClassChart({ items }: { items: Array<{ key: string; count: number }> }) {
+  const top = items.slice(0, 6);
+  if (!top.length) return null;
+  const max = Math.max(1, ...top.map((item) => item.count));
+  const sum = items.reduce((total, item) => total + item.count, 0) || max;
+  return (
+    <div className="dash-classchart" aria-label="近 7 天失败原因分布">
+      {top.map((item) => {
+        const share = Math.round((item.count / sum) * 100);
+        return (
+          <div
+            className="dash-classchart-row"
+            key={item.key}
+            title={`${failureLabel(item.key)}：${item.count} 次，占已分类失败 ${share}%`}
+          >
+            <span className="dash-classchart-label">{failureLabel(item.key)}</span>
+            <span className="dash-classchart-track" aria-hidden="true">
+              <span
+                className="dash-classchart-bar"
+                style={{ width: `${Math.max(2, (item.count / max) * 100)}%` }}
+              />
+            </span>
+            <span className="dash-classchart-value">
+              <b>{item.count}</b>
+              <em>{share}%</em>
+            </span>
           </div>
-        ) : null}
-      </div>
-    </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function TrendTable({ points }: { points: DashboardTrendPoint[] }) {
+  return (
+    <table className="dash-trend-table">
+      <thead>
+        <tr>
+          <th>日期</th>
+          <th>通过</th>
+          <th>失败</th>
+          <th>跳过</th>
+          <th>通过率</th>
+        </tr>
+      </thead>
+      <tbody>
+        {points.map((point) => (
+          <tr key={point.date}>
+            <td>{point.date}</td>
+            <td>{point.passed}</td>
+            <td>{point.failed}</td>
+            <td>{point.skipped}</td>
+            <td>{point.passRate == null ? "—" : `${point.passRate}%`}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -596,7 +794,9 @@ function ExecutionRow({
       <div className="dash-run-main">
         <div className="dash-run-head">
           <StatusBadge status={run.status} />
-          <strong className="dash-run-project">{run.projectName ?? "—"}</strong>
+          <strong className="dash-run-project" title={run.projectName ?? undefined}>
+            {run.projectName ?? "—"}
+          </strong>
           <span className="dash-chip is-subtle">{sourceLabel(run.runSource)}</span>
           {run.environmentName ? <span className="dash-chip is-subtle">{run.environmentName}</span> : null}
           <ChevronRight size={13} className="dash-row-chevron" />
@@ -667,7 +867,7 @@ function SessionRow({
           {session.title}
         </span>
         <span className="dash-session-meta">
-          <span>{session.projectName ?? "未关联项目"}</span>
+          <span title={session.projectName ?? undefined}>{session.projectName ?? "未关联项目"}</span>
           <span>·</span>
           <span>{statusText}</span>
           {session.lastEventType ? (
@@ -695,18 +895,60 @@ function SessionRow({
   );
 }
 
-function ActivityRow({ item, now }: { item: DashboardActivity; now: number }) {
+function ProjectRow({
+  project,
+  now,
+  onOpen,
+}: {
+  project: DashboardProject;
+  now: number;
+  onOpen: () => void;
+}) {
+  const run = project.activeExecution ?? project.latestRun;
+  const progress = run?.progress;
+  const stateBadge =
+    project.activityState === "active" ? (
+      <span className="dash-badge is-active">活跃</span>
+    ) : project.activityState === "recent" ? (
+      <span className="dash-badge is-recent">24h 活跃</span>
+    ) : (
+      <span className="dash-badge is-idle">空闲</span>
+    );
   return (
-    <div className={`dash-activity-item is-${item.kind}`}>
-      <span className="dash-act-dot" />
-      <div className="dash-act-body">
-        <div className="dash-act-title">{item.title}</div>
-        {item.detail ? <div className="dash-act-detail">{item.detail}</div> : null}
-        <div className="dash-act-meta">
-          {item.projectName ?? "—"} · {relTime(item.at, now)}
+    <article
+      className={`dash-project-row ${project.active ? "is-active" : ""}`}
+      {...activatable(onOpen)}
+      aria-label={`查看项目 ${project.name}`}
+    >
+      <div className="dash-project-head">
+        <div className="dash-project-title">
+          <span className={`dash-project-dot is-${project.status}`} />
+          <span className="dash-project-name" title={project.name}>
+            {project.name}
+          </span>
+        </div>
+        <div className="dash-project-badges">
+          {activeReasonBadges(project)}
+          {stateBadge}
+          <ChevronRight size={13} className="dash-row-chevron" />
         </div>
       </div>
-    </div>
+      <div className="dash-project-row-meta">
+        <span>{fmtInt(project.caseCount)} 条用例</span>
+        <span>·</span>
+        {run && progress ? (
+          <span>
+            {execStatusLabel(run.status)} · 通过 {progress.passed} / 失败 {progress.failed}
+          </span>
+        ) : (
+          <span>尚未运行测试</span>
+        )}
+        <span className="dash-project-row-time">
+          {relTime(project.lastActivityAt ?? project.updatedAt, now)}
+        </span>
+      </div>
+      {run && progress ? <ProgressBar progress={run.progress} /> : null}
+    </article>
   );
 }
 
@@ -748,7 +990,9 @@ function ProjectDrawerContent({
     <>
       <div className="dash-drawer-head">
         <div className="dash-drawer-title">
-          <h3 id="dash-drawer-title">{project.name}</h3>
+          <h3 id="dash-drawer-title" title={project.name}>
+            {project.name}
+          </h3>
           <p>
             {project.workspaceName ?? "—"} · {projectStatusLabel(project.status)} ·{" "}
             {project.active ? "活跃中" : "当前空闲"}
@@ -948,7 +1192,9 @@ function RunDrawerContent({
     <>
       <div className="dash-drawer-head">
         <div className="dash-drawer-title">
-          <h3 id="dash-drawer-title">测试运行 · {projectName}</h3>
+          <h3 id="dash-drawer-title" title={projectName}>
+            测试运行 · {projectName}
+          </h3>
           <p>
             {sourceLabel(run.runSource)} · {run.environmentName} · 开始于{" "}
             {fmtDateTime(run.startedAt ?? run.createdAt)}（{relTime(run.startedAt ?? run.createdAt, now)}）
@@ -1137,6 +1383,49 @@ function RunDrawerContent({
   );
 }
 
+function DashboardSkeleton() {
+  return (
+    <div className="dash-skeleton" aria-busy="true">
+      <span className="dash-sr-only">正在加载看板数据…</span>
+      <div className="dash-kpi-grid">
+        {Array.from({ length: 6 }).map((_, index) => (
+          <div className="dash-kpi dash-skel-card" key={index} aria-hidden="true">
+            <span className="dash-skel is-label" />
+            <span className="dash-skel is-value" />
+            <span className="dash-skel is-sub" />
+          </div>
+        ))}
+      </div>
+      <div className="dash-main-grid">
+        <div className="dash-col-main">
+          <div className="dash-panel dash-skel-panel" aria-hidden="true">
+            <span className="dash-skel is-title" />
+            {Array.from({ length: 5 }).map((_, index) => (
+              <span className="dash-skel is-row" key={index} />
+            ))}
+          </div>
+          <div className="dash-panel dash-skel-panel" aria-hidden="true">
+            <span className="dash-skel is-title" />
+            <span className="dash-skel is-chart" />
+          </div>
+        </div>
+        <div className="dash-col-side">
+          <div className="dash-panel dash-skel-panel" aria-hidden="true">
+            <span className="dash-skel is-title" />
+            {Array.from({ length: 3 }).map((_, index) => (
+              <span className="dash-skel is-row" key={index} />
+            ))}
+          </div>
+          <div className="dash-panel dash-skel-panel" aria-hidden="true">
+            <span className="dash-skel is-title" />
+            <span className="dash-skel is-chart is-short" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function HomePage() {
   const appData = useAppData();
   const navigate = useAppNavigate();
@@ -1146,23 +1435,35 @@ export function HomePage() {
   const theme = useDocumentTheme();
   const now = useNow(1000);
 
-  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(() =>
+    workspaceId ? readDashboardCache(workspaceId)?.data ?? null : null,
+  );
+  const [loading, setLoading] = useState(() => !(workspaceId && readDashboardCache(workspaceId)));
   const [error, setError] = useState<string | null>(null);
-  const [latency, setLatency] = useState<number | null>(null);
-  const [lastOkAt, setLastOkAt] = useState<number | null>(null);
+  const [lastOkAt, setLastOkAt] = useState<number | null>(() =>
+    workspaceId ? readDashboardCache(workspaceId)?.savedAt ?? null : null,
+  );
+  const [syncedOnce, setSyncedOnce] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<FilterKey>("all");
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [trendView, setTrendView] = useState<"chart" | "table">("chart");
 
+  // Switch workspace: show that workspace's cached snapshot immediately (if any)
+  // and let the polling loop refresh it in the background.
   useEffect(() => {
-    if (!workspaceId) return;
-    setDashboard(null);
-    setLoading(true);
-    setError(null);
     setSelection(null);
-    setFilter("all");
+    setError(null);
+    setSyncedOnce(false);
+    if (!workspaceId) {
+      setDashboard(null);
+      setLoading(true);
+      return;
+    }
+    const cached = readDashboardCache(workspaceId);
+    setDashboard(cached?.data ?? null);
+    setLastOkAt(cached?.savedAt ?? null);
+    setLoading(!cached);
   }, [workspaceId]);
 
   useEffect(() => {
@@ -1174,20 +1475,20 @@ export function HomePage() {
     const tick = async () => {
       if (cancelled || inFlight) return;
       inFlight = true;
-      const started = performance.now();
       abortController = new AbortController();
       const timeout = window.setTimeout(() => abortController?.abort(), 12000);
       try {
         const response = await authFetch(
-          `/api/v1/dashboard/overview?workspaceId=${encodeURIComponent(workspaceId)}`,
+          `/api/v1/dashboard/overview?workspaceId=${encodeURIComponent(workspaceId)}&tz=${encodeURIComponent(BROWSER_TIMEZONE)}`,
           { signal: abortController.signal },
         );
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const payload = (await response.json()) as DashboardData;
         if (cancelled) return;
         setDashboard(payload);
+        writeDashboardCache(workspaceId, payload);
         setLastOkAt(Date.now());
-        setLatency(Math.round(performance.now() - started));
+        setSyncedOnce(true);
         setError(null);
         setLoading(false);
       } catch (err) {
@@ -1286,87 +1587,6 @@ export function HomePage() {
     window.setTimeout(() => setRefreshing(false), 700);
   };
 
-  if (appData.isPreview && !dashboard) {
-    return (
-      <div className="dash-home">
-        <div className="dash-panel dash-notice">预览模式不加载实时看板数据。</div>
-      </div>
-    );
-  }
-
-  if (!workspaceId) {
-    if (appData.loading) {
-      return (
-        <div className="dash-home">
-          <div className="dash-panel dash-notice is-loading">
-            <RefreshCw size={18} className="dash-spin" /> 正在读取工作区…
-          </div>
-        </div>
-      );
-    }
-    return (
-      <div className="dash-home">
-        <div className="dash-panel dash-notice">还没有工作空间，请先在侧栏创建或切换工作区。</div>
-      </div>
-    );
-  }
-
-  if (!dashboard && loading) {
-    return (
-      <div className="dash-home">
-        <div className="dash-panel dash-notice is-loading">
-          <RefreshCw size={18} className="dash-spin" /> 正在读取实时运行数据…
-        </div>
-      </div>
-    );
-  }
-
-  if (!dashboard) {
-    return (
-      <div className="dash-home">
-        <div className="dash-panel dash-notice is-error">
-          <AlertTriangle size={18} /> 加载看板失败：{error ?? "未知错误"}
-          <button type="button" className="dash-btn is-primary" onClick={handleRefresh}>
-            <RefreshCw size={14} /> 重试
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const summary = dashboard.summary;
-  const projects = dashboard.projects;
-  const activeProjects = projects.filter((project) => project.active);
-  const filteredProjects = projects.filter((project) => {
-    if (filter === "active") return project.active;
-    if (filter === "recent") return project.activityState === "active" || project.activityState === "recent";
-    if (filter === "draft") return project.status === "draft";
-    return true;
-  });
-  const sessions = dashboard.sessions;
-  const activeSessions = sessions.filter((session) => session.active);
-  const executions = dashboard.executions;
-  const selectedProject =
-    selection?.kind === "project" ? projects.find((project) => project.id === selection.id) ?? null : null;
-  const selectedRun = selection?.kind === "run" ? findRun(dashboard, selection.id) : null;
-  const selectedProjectRuns = selectedProject
-    ? executions.filter((run) => run.projectId === selectedProject.id)
-    : [];
-
-  const sceneSummary = selectedProject
-    ? `${selectedProject.name} · ${selectedProject.active ? "活跃" : "空闲"}`
-    : `${activeProjects.length} 个活跃 · ${projects.length} 棵项目树`;
-
-  const recentProject = [...projects]
-    .filter((project) => project.lastActivityAt)
-    .sort((a, b) => new Date(b.lastActivityAt ?? 0).getTime() - new Date(a.lastActivityAt ?? 0).getTime())[0];
-
-  const liveMeta = error
-    ? error.slice(0, 30)
-    : lastOkAt
-      ? `${latency ?? "—"}ms · ${relTime(new Date(lastOkAt).toISOString(), now)}`
-      : "2s";
-
   const openRun = (runId: string) => setSelection({ kind: "run", id: runId });
   const openProject = (projectId: string) => setSelection({ kind: "project", id: projectId });
   const openSession = (session: DashboardSession) => {
@@ -1376,364 +1596,580 @@ export function HomePage() {
     );
   };
 
-  const filterButtons: Array<{ key: FilterKey; label: string }> = [
-    { key: "all", label: "全部" },
-    { key: "active", label: "活跃" },
-    { key: "recent", label: "24h" },
-    { key: "draft", label: "草稿" },
-  ];
+  const syncPill = (() => {
+    if (error) {
+      return {
+        className: "is-error",
+        text: dashboard ? "同步中断 · 显示上次数据" : "连接失败，重试中",
+        meta: null as string | null,
+      };
+    }
+    if (!dashboard) {
+      return { className: "is-pending", text: "正在连接", meta: null as string | null };
+    }
+    if (!syncedOnce) {
+      return { className: "is-pending", text: "正在同步…", meta: null as string | null };
+    }
+    return {
+      className: "is-ok",
+      text: "实时同步",
+      meta: lastOkAt ? relTime(new Date(lastOkAt).toISOString(), now) : null,
+    };
+  })();
+
+  const renderBody = (): ReactNode => {
+    if (appData.isPreview && !dashboard) {
+      return <div className="dash-panel dash-notice">预览模式不加载实时看板数据。</div>;
+    }
+    if (!workspaceId) {
+      if (appData.loading) return <DashboardSkeleton />;
+      return (
+        <div className="dash-panel dash-notice">还没有工作空间，请先在侧栏创建或切换工作区。</div>
+      );
+    }
+    if (!dashboard) {
+      if (loading) return <DashboardSkeleton />;
+      return (
+        <div className="dash-panel dash-notice is-error">
+          <AlertTriangle size={18} /> 加载看板失败：{error ?? "未知错误"}
+          <button type="button" className="dash-btn is-primary" onClick={handleRefresh}>
+            <RefreshCw size={14} /> 重试
+          </button>
+        </div>
+      );
+    }
+
+    const quality = dashboard.quality;
+    const projects = dashboard.projects;
+    const sessions = dashboard.sessions;
+    const executions = dashboard.executions;
+    const activeExecutions = executions.filter((run) => run.active);
+    const activeSessions = sessions.filter((session) => session.active);
+    const attentionSessions = sessions
+      .filter((session) => session.active || session.pendingAction)
+      .slice(0, 6);
+    const totalCases = projects.reduce((sum, project) => sum + project.caseCount, 0);
+    const sortedProjects = [...projects].sort((a, b) => {
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      return new Date(b.lastActivityAt ?? b.updatedAt).getTime() - new Date(a.lastActivityAt ?? a.updatedAt).getTime();
+    });
+    const selectedProject =
+      selection?.kind === "project" ? projects.find((project) => project.id === selection.id) ?? null : null;
+    const selectedRun = selection?.kind === "run" ? findRun(dashboard, selection.id) : null;
+    const selectedProjectRuns = selectedProject
+      ? executions.filter((run) => run.projectId === selectedProject.id)
+      : [];
+
+    const delta =
+      quality.current.passRate != null && quality.previous.passRate != null
+        ? (() => {
+            const diff = quality.current.passRate - quality.previous.passRate;
+            if (diff === 0) return { text: `与前 ${quality.windowDays} 天持平`, tone: "flat" as const };
+            return {
+              text: `${diff > 0 ? "+" : ""}${diff}% 较前 ${quality.windowDays} 天`,
+              tone: diff > 0 ? ("good" as const) : ("bad" as const),
+            };
+          })()
+        : null;
+    const latestFailureAt = quality.failures[0]?.createdAt ?? null;
+    const trendHasData = quality.trend.some(
+      (point) => point.passRate != null || point.passed + point.failed + point.skipped > 0,
+    );
+    const sceneSummary = `${projects.filter((project) => project.active).length} 个活跃 · ${projects.length} 个项目`;
+
+    return (
+      <>
+        <section className="dash-kpi-grid">
+          <KpiCard
+            label={`近 ${quality.windowDays} 日通过率`}
+            value={quality.current.passRate}
+            format={fmtPercent}
+            tone="green"
+            icon={<Gauge size={13} />}
+            wide
+            sub={
+              quality.current.passRate == null
+                ? `近 ${quality.windowDays} 天暂无完成结果`
+                : `通过 ${fmtInt(quality.current.passed)} · 失败 ${fmtInt(quality.current.failed)} 条结果`
+            }
+            delta={delta}
+            spark={quality.trend.map((point) => point.passRate)}
+          />
+          <KpiCard
+            label="失败用例"
+            value={quality.current.failedCases}
+            tone="rose"
+            icon={<AlertTriangle size={13} />}
+            hot={quality.current.failedCases > 0}
+            sub={
+              quality.current.failedCases > 0
+                ? `共 ${fmtInt(quality.current.failedResults)} 次失败${latestFailureAt ? ` · 最近 ${relTime(latestFailureAt, now)}` : ""}`
+                : `近 ${quality.windowDays} 天没有失败用例`
+            }
+          />
+          <KpiCard
+            label="疑似不稳定"
+            value={quality.current.flakyCount}
+            tone="amber"
+            icon={<Activity size={13} />}
+            sub={
+              quality.current.flakyCount > 0
+                ? `近 ${quality.windowDays} 天既有通过又有失败`
+                : `近 ${quality.windowDays} 天无不稳定用例`
+            }
+          />
+          <KpiCard
+            label="运行中测试"
+            value={dashboard.summary.executions.active}
+            tone="cyan"
+            icon={<PlayCircle size={13} />}
+            hot={dashboard.summary.executions.active > 0}
+            sub={`共 ${fmtInt(dashboard.summary.executions.total)} 次运行 · 近 ${quality.windowDays} 天 ${fmtInt(quality.current.runs)} 次`}
+          />
+          <KpiCard
+            label="等待确认"
+            value={dashboard.summary.sessions.pendingApproval}
+            tone="violet"
+            icon={<BellRing size={13} />}
+            hot={dashboard.summary.sessions.pendingApproval > 0}
+            sub={`${activeSessions.length} 个进行中会话 · 共 ${dashboard.summary.sessions.total} 个`}
+          />
+          <KpiCard
+            label="用例总数"
+            value={totalCases}
+            tone="blue"
+            icon={<Layers size={13} />}
+            sub={`${projects.length} 个项目 · ${dashboard.summary.projects.active} 个活跃`}
+          />
+        </section>
+
+        <div className="dash-main-grid">
+          <div className="dash-col-main">
+            <section className="dash-panel">
+              <div className="dash-section-head">
+                <div>
+                  <h2>运行趋势</h2>
+                  <p>近 {quality.windowDays} 天每日通过率与结果数量</p>
+                </div>
+                <div className="dash-seg-toggle" role="group" aria-label="趋势显示方式">
+                  <button
+                    type="button"
+                    className={trendView === "chart" ? "is-active" : ""}
+                    aria-pressed={trendView === "chart"}
+                    onClick={() => setTrendView("chart")}
+                  >
+                    图表
+                  </button>
+                  <button
+                    type="button"
+                    className={trendView === "table" ? "is-active" : ""}
+                    aria-pressed={trendView === "table"}
+                    onClick={() => setTrendView("table")}
+                  >
+                    表格
+                  </button>
+                </div>
+              </div>
+              {trendHasData ? (
+                trendView === "chart" ? (
+                  <div className="dash-trend-pair">
+                    <div className="dash-chart-block">
+                      <div className="dash-chart-title">每日通过率</div>
+                      <TrendChart points={quality.trend} />
+                    </div>
+                    <div className="dash-chart-block">
+                      <div className="dash-chart-title-row">
+                        <span className="dash-chart-title">每日结果数量</span>
+                        <span className="dash-chart-legend">
+                          <span>
+                            <i className="is-pass" />
+                            通过
+                          </span>
+                          <span>
+                            <i className="is-fail" />
+                            失败
+                          </span>
+                          <span>
+                            <i className="is-skip" />
+                            跳过
+                          </span>
+                        </span>
+                      </div>
+                      <TrendVolumeChart points={quality.trend} />
+                    </div>
+                  </div>
+                ) : (
+                  <TrendTable points={quality.trend} />
+                )
+              ) : (
+                <div className="dash-empty-state">
+                  近 {quality.windowDays} 天暂无通过 / 失败结果
+                </div>
+              )}
+            </section>
+
+            <section className="dash-panel">
+              <div className="dash-section-head">
+                <div>
+                  <h2>需要关注</h2>
+                  <p>近 {quality.windowDays} 天失败用例，按最近失败时间排序</p>
+                </div>
+                <span className="dash-chip">
+                  {fmtInt(quality.current.failedResults)} 次失败 · {fmtInt(quality.current.failedCases)} 条用例
+                </span>
+              </div>
+              {quality.failureClasses.length ? (
+                <div className="dash-failure-classes">
+                  <div className="dash-chart-title">失败原因分布</div>
+                  <FailureClassChart items={quality.failureClasses} />
+                </div>
+              ) : null}
+              {quality.failures.length ? (
+                <div className="dash-failure-rows">
+                  {quality.failures.map((item) => (
+                    <button
+                      type="button"
+                      className="dash-failure-row"
+                      key={item.id}
+                      onClick={() => openRun(item.executionId)}
+                    >
+                      <span className="dash-failure-main">
+                        <span className="dash-failure-head">
+                          <span className="dash-failure-project" title={item.projectName ?? undefined}>
+                            {item.projectName ?? "—"}
+                          </span>
+                          <span className="dash-failure-title" title={item.title ?? item.caseKey}>
+                            {item.title ?? item.caseKey}
+                          </span>
+                          {item.flaky ? <span className="dash-tag is-flaky">不稳定</span> : null}
+                          {item.failureClass ? (
+                            <span className="dash-tag is-class">{failureLabel(item.failureClass)}</span>
+                          ) : null}
+                        </span>
+                        <span className="dash-failure-error" title={item.failureError ?? item.failureSignature ?? ""}>
+                          {briefError(item.failureError, item.failureSignature) || "无错误摘要"}
+                        </span>
+                        <span className="dash-failure-meta">
+                          <span className="dash-mono">{item.caseKey}</span>
+                          {item.retryCount ? <span>重试 {item.retryCount}</span> : null}
+                          <span>{relTime(item.createdAt, now)}</span>
+                        </span>
+                      </span>
+                      <ChevronRight size={14} className="dash-row-chevron" />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="dash-empty-state is-ok">
+                  <CircleCheck size={16} /> 近 {quality.windowDays} 天没有失败用例
+                </div>
+              )}
+            </section>
+
+            <section className="dash-panel">
+              <div className="dash-section-head">
+                <div>
+                  <h2>最近运行</h2>
+                  <p>最近的测试执行、通过 / 失败进度与失败分类</p>
+                </div>
+                <span className="dash-chip">
+                  活跃 {dashboard.summary.executions.active} / 共 {fmtInt(dashboard.summary.executions.total)} 次
+                </span>
+              </div>
+              {executions.length ? (
+                <div className="dash-run-list dash-scroll-list">
+                  {executions.map((run) => (
+                    <ExecutionRow
+                      key={run.id}
+                      run={run}
+                      now={now}
+                      selected={selection?.kind === "run" && selection.id === run.id}
+                      onOpen={() => openRun(run.id)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="dash-empty-state">还没有测试运行记录</div>
+              )}
+            </section>
+          </div>
+
+          <div className="dash-col-side">
+            <section className="dash-panel">
+              <div className="dash-section-head">
+                <div>
+                  <h2>进行中</h2>
+                  <p>实时运行中的测试与等待确认的对话</p>
+                </div>
+                <span className="dash-chip is-live">
+                  {activeExecutions.length} 运行 · {attentionSessions.length} 对话
+                </span>
+              </div>
+              {activeExecutions.length || attentionSessions.length ? (
+                <div className="dash-live-list">
+                  {activeExecutions.slice(0, 3).map((run) => (
+                    <ExecutionRow
+                      key={run.id}
+                      run={run}
+                      now={now}
+                      compact
+                      onOpen={() => openRun(run.id)}
+                    />
+                  ))}
+                  {attentionSessions.map((session) => (
+                    <SessionRow
+                      key={session.id}
+                      session={session}
+                      now={now}
+                      compact
+                      onOpen={session.projectId ? () => openSession(session) : undefined}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="dash-empty-state">当前没有进行中的运行或对话</div>
+              )}
+            </section>
+
+            <section className="dash-panel dash-orchard-panel">
+              <div className="dash-section-head">
+                <div>
+                  <h2>项目果园</h2>
+                  <p>每棵树是一个项目，点击果树查看详情</p>
+                </div>
+                <span className="dash-chip">{projects.length} 个项目</span>
+              </div>
+              <div className="dash-scene-card is-compact">
+                <ProjectConstellation
+                  projects={projects}
+                  selectedId={selectedProject?.id ?? null}
+                  theme={theme}
+                  onSelect={openProject}
+                />
+                <div className="dash-scene-head">
+                  <div className="dash-legend">
+                    <span>
+                      <i className="is-exec" />
+                      运行测试
+                    </span>
+                    <span>
+                      <i className="is-session" />
+                      对话中
+                    </span>
+                    <span>
+                      <i className="is-recent" />
+                      24h 活跃
+                    </span>
+                    <span>
+                      <i className="is-idle" />
+                      空闲
+                    </span>
+                  </div>
+                </div>
+                <div className="dash-scene-foot">
+                  <span>{sceneSummary}</span>
+                  <span className="dash-hint">拖拽旋转 · 点击查看</span>
+                </div>
+              </div>
+            </section>
+
+            <section className="dash-panel">
+              <div className="dash-section-head">
+                <div>
+                  <h2>疑似不稳定用例</h2>
+                  <p>近 {quality.windowDays} 天同一用例既有通过又有失败</p>
+                </div>
+                <span className="dash-chip">{fmtInt(quality.current.flakyCount)} 条</span>
+              </div>
+              {quality.flaky.length ? (
+                <>
+                  <div className="dash-chart-legend dash-flaky-legend">
+                    <span>
+                      <i className="is-pass" />
+                      通过
+                    </span>
+                    <span>
+                      <i className="is-fail" />
+                      失败
+                    </span>
+                  </div>
+                  <div className="dash-flaky-rows">
+                    {quality.flaky.map((item) => {
+                      const total = item.passed + item.failed;
+                      const passPct = total ? (item.passed / total) * 100 : 0;
+                      return (
+                        <div className="dash-flaky-row" key={`${item.projectId}-${item.caseKey}`}>
+                          <div className="dash-flaky-head">
+                            <span className="dash-flaky-project" title={item.projectName ?? undefined}>
+                              {item.projectName ?? "—"}
+                            </span>
+                            <span className="dash-flaky-title" title={item.title ?? item.caseKey}>
+                              {item.title ?? item.caseKey}
+                            </span>
+                          </div>
+                          <div className="dash-flaky-body">
+                            <div
+                              className="dash-flaky-bar"
+                              role="img"
+                              aria-label={`通过 ${item.passed} 次，失败 ${item.failed} 次`}
+                            >
+                              <span className="dash-flaky-pass" style={{ width: `${passPct}%` }} />
+                              <span className="dash-flaky-fail" style={{ width: `${100 - passPct}%` }} />
+                            </div>
+                            <span className="dash-flaky-counts">
+                              <span className="is-ok">通过 {item.passed}</span>
+                              <span className="is-bad">失败 {item.failed}</span>
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {quality.current.flakyCount > quality.flaky.length ? (
+                    <div className="dash-list-note">
+                      仅显示失败次数最多的 {quality.flaky.length} 条
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <div className="dash-empty-state is-ok">
+                  <CircleCheck size={16} /> 近 {quality.windowDays} 天无同时通过 / 失败的用例
+                </div>
+              )}
+            </section>
+
+            <section className="dash-panel">
+              <div className="dash-section-head">
+                <div>
+                  <h2>项目</h2>
+                  <p>用例数量、最近运行与活跃状态</p>
+                </div>
+                <span className="dash-chip">{dashboard.summary.projects.active} 个活跃</span>
+              </div>
+              {sortedProjects.length ? (
+                <div className="dash-project-list dash-scroll-list">
+                  {sortedProjects.map((project) => (
+                    <ProjectRow
+                      key={project.id}
+                      project={project}
+                      now={now}
+                      onOpen={() => openProject(project.id)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="dash-empty-state">
+                  还没有项目。{" "}
+                  <button type="button" className="dash-link-btn" onClick={() => navigate("/projects/new")}>
+                    新建项目
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+
+        <footer className="dash-footer">
+          <span>
+            数据每 {POLL_MS / 1000} 秒刷新 · 通过率与失败按近 {quality.windowDays} 天统计 · 活跃判定窗口{" "}
+            {Math.round(dashboard.freshnessWindowMs / 60000)} 分钟
+          </span>
+          <span>会话为私有数据，仅展示当前账号可见内容</span>
+        </footer>
+
+        {selection ? (
+          <>
+            <div className="dash-drawer-backdrop" aria-hidden="true" onClick={() => setSelection(null)} />
+            <aside
+              className="dash-drawer"
+              ref={drawerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="dash-drawer-title"
+            >
+              {selection.kind === "project" && selectedProject ? (
+                <ProjectDrawerContent
+                  project={selectedProject}
+                  sessions={sessions.filter((session) => session.projectId === selectedProject.id)}
+                  executions={(() => {
+                    const list = [...selectedProjectRuns];
+                    for (const extra of [selectedProject.activeExecution, selectedProject.latestRun]) {
+                      if (extra && !list.some((run) => run.id === extra.id)) list.unshift(extra);
+                    }
+                    return list;
+                  })()}
+                  now={now}
+                  onClose={() => setSelection(null)}
+                  onNavigate={navigate}
+                  onOpenRun={(runId) => setSelection({ kind: "run", id: runId })}
+                />
+              ) : selection.kind === "run" && selectedRun ? (
+                <RunDrawerContent
+                  run={selectedRun}
+                  project={projects.find((project) => project.id === selectedRun.projectId) ?? null}
+                  now={now}
+                  onClose={() => setSelection(null)}
+                  onNavigate={navigate}
+                  onOpenProject={(projectId) => setSelection({ kind: "project", id: projectId })}
+                />
+              ) : (
+                <>
+                  <div className="dash-drawer-head">
+                    <div className="dash-drawer-title">
+                      <h3 id="dash-drawer-title">记录已不在当前视图</h3>
+                      <p>请刷新或从列表重新打开</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="dash-icon-btn dash-drawer-close"
+                      onClick={() => setSelection(null)}
+                      aria-label="关闭"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div className="dash-drawer-body">
+                    <div className="dash-empty-state">该记录可能已被新数据替换。</div>
+                  </div>
+                </>
+              )}
+            </aside>
+          </>
+        ) : null}
+      </>
+    );
+  };
 
   return (
     <div className="dash-home">
       <header className="dash-topbar">
         <div className="dash-title-block">
-          <div className="dash-eyebrow">
-            <span className="dash-eyebrow-line" /> REALTIME OPERATIONS BOARD
-          </div>
-          <h1>
-            项目运行 <span className="dash-grad">全景看板</span>
-          </h1>
+          <h1>测试看板</h1>
           <p className="dash-sub">
-            统一观测项目、对话会话与用例运行。<b>活跃</b> = 会话正在对话，或测试正在执行（10
-            分钟内仍有活动）。
-            {workspaceName ? ` 当前工作区：${workspaceName}。` : ""}
+            {workspaceName ? `当前工作区：${workspaceName} · ` : ""}
+            通过率、失败与不稳定用例按近 7 天统计。
           </p>
         </div>
-        <div className="dash-top-actions">
-          <div className={`dash-live-pill ${error ? "is-error" : "is-ok"}`}>
-            <span className="dash-live-dot" />
-            <span>{error ? "连接中断，重试中" : "实时同步中"}</span>
-            <span className="dash-live-meta">{liveMeta}</span>
+        {!appData.isPreview && workspaceId ? (
+          <div className="dash-top-actions">
+            <div className={`dash-live-pill ${syncPill.className}`}>
+              <span className="dash-live-dot" />
+              <span>{syncPill.text}</span>
+              {syncPill.meta ? <span className="dash-live-meta">{syncPill.meta}</span> : null}
+            </div>
+            <button
+              type="button"
+              className={`dash-icon-btn ${refreshing ? "is-spinning" : ""}`}
+              onClick={handleRefresh}
+              title="立即刷新"
+              aria-label="立即刷新"
+            >
+              <RefreshCw size={15} />
+            </button>
           </div>
-          <button
-            type="button"
-            className={`dash-icon-btn ${refreshing ? "is-spinning" : ""}`}
-            onClick={handleRefresh}
-            title="立即刷新"
-            aria-label="立即刷新"
-          >
-            <RefreshCw size={15} />
-          </button>
-        </div>
+        ) : null}
       </header>
-
-      <section className="dash-hero">
-        <div className="dash-kpi-grid">
-          <KpiCard
-            label="项目总数"
-            value={summary.projects.total}
-            sub={`草稿 ${summary.projects.draft} · 已创建 ${summary.projects.created}`}
-            tone="blue"
-            icon={<Layers size={13} />}
-          />
-          <KpiCard
-            label="活跃项目"
-            value={summary.projects.active}
-            sub={summary.projects.active ? "对话或测试进行中" : "当前无活跃项目"}
-            tone="cyan"
-            icon={<Activity size={13} />}
-            hot={summary.projects.active > 0}
-          />
-          <KpiCard
-            label="进行中会话"
-            value={summary.sessions.active}
-            sub={`共 ${summary.sessions.total} 个会话 · ${summary.sessions.pendingApproval} 待确认`}
-            tone="violet"
-            icon={<MessageSquare size={13} />}
-          />
-          <KpiCard
-            label="运行中测试"
-            value={summary.executions.active}
-            sub={`累计 ${summary.executions.total} 次运行`}
-            tone="green"
-            icon={<PlayCircle size={13} />}
-            hot={summary.executions.active > 0}
-          />
-          <KpiCard
-            label="24h 通过率"
-            value={summary.last24h.passRate}
-            sub={
-              summary.last24h.passRate == null
-                ? "24 小时内暂无运行结果"
-                : `通过 ${summary.last24h.passed} · 失败 ${summary.last24h.failed} · ${summary.last24h.executions} 次运行`
-            }
-            tone="amber"
-            icon={<Gauge size={13} />}
-            format={fmtPercent}
-          />
-          <KpiCard
-            label="等待确认"
-            value={summary.sessions.pendingApproval}
-            sub={summary.sessions.pendingApproval ? "等待用户确认后继续" : "没有等待中的确认卡"}
-            tone="rose"
-            icon={<BellRing size={13} />}
-          />
-        </div>
-
-        <div className="dash-scene-card">
-          <ProjectConstellation
-            projects={projects}
-            selectedId={selectedProject?.id ?? null}
-            theme={theme}
-            onSelect={openProject}
-          />
-          <div className="dash-scene-head">
-            <div className="dash-legend">
-              <span>
-                <i className="is-exec" />
-                运行测试
-              </span>
-              <span>
-                <i className="is-session" />
-                对话中
-              </span>
-              <span>
-                <i className="is-recent" />
-                24h 活跃
-              </span>
-              <span>
-                <i className="is-idle" />
-                空闲
-              </span>
-            </div>
-          </div>
-          <div className="dash-scene-foot">
-            <span>{sceneSummary}</span>
-            <span className="dash-hint">果树越大用例越多 · 拖拽旋转 · 点击果树查看 · 点击空白折叠/立起</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="dash-panel dash-spotlight">
-        <div className="dash-section-head">
-          <div>
-            <h2>此刻正在发生</h2>
-            <p>活跃项目：正在对话的会话与运行中的测试执行</p>
-          </div>
-          <span className="dash-chip is-live">{activeProjects.length} 个活跃</span>
-        </div>
-        <div className="dash-spot-grid">
-          {activeProjects.length ? (
-            activeProjects.map((project) => (
-              <SpotCard
-                key={project.id}
-                project={project}
-                sessions={sessions}
-                now={now}
-                onOpen={() => openProject(project.id)}
-                onOpenSession={openSession}
-                onOpenRun={openRun}
-              />
-            ))
-          ) : (
-            <div className="dash-quiet">
-              <div className="dash-quiet-orb" aria-hidden="true" />
-              <div>
-                <strong>当前没有正在进行的工作</strong>
-                <p>
-                  没有活跃的对话会话或运行中的测试。
-                  {recentProject
-                    ? `最近活动：${recentProject.name} · ${relTime(recentProject.lastActivityAt, now)}`
-                    : "点击项目卡片查看详情。"}
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      <div className="dash-main-grid">
-        <div className="dash-col-main">
-          <section className="dash-panel">
-            <div className="dash-section-head">
-              <div>
-                <h2>项目</h2>
-                <p>当前工作区内的全部项目、最近运行与活跃状态</p>
-              </div>
-              <div className="dash-filters" role="group" aria-label="筛选项目">
-                {filterButtons.map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    className={`dash-filter ${filter === item.key ? "is-active" : ""}`}
-                    aria-pressed={filter === item.key}
-                    onClick={() => setFilter(item.key)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            {filteredProjects.length ? (
-              <div className="dash-project-grid">
-                {filteredProjects.map((project) => (
-                  <ProjectCard
-                    key={project.id}
-                    project={project}
-                    selected={selection?.kind === "project" && selection.id === project.id}
-                    now={now}
-                    onOpen={() => openProject(project.id)}
-                    onOpenRun={openRun}
-                  />
-                ))}
-              </div>
-            ) : projects.length === 0 ? (
-              <div className="dash-empty-state">
-                还没有项目。{" "}
-                <button type="button" className="dash-link-btn" onClick={() => navigate("/projects/new")}>
-                  新建项目
-                </button>
-              </div>
-            ) : (
-              <div className="dash-empty-state">没有符合当前筛选条件的项目</div>
-            )}
-          </section>
-
-          <section className="dash-panel">
-            <div className="dash-section-head">
-              <div>
-                <h2>用例运行</h2>
-                <p>最近测试执行、通过 / 失败进度与失败分类</p>
-              </div>
-              <span className="dash-chip">
-                活跃 {summary.executions.active} / 共 {summary.executions.total} 次
-              </span>
-            </div>
-            {executions.length ? (
-              <div className="dash-run-list">
-                {executions.slice(0, EXECUTION_LIMIT).map((run) => (
-                  <ExecutionRow
-                    key={run.id}
-                    run={run}
-                    now={now}
-                    selected={selection?.kind === "run" && selection.id === run.id}
-                    onOpen={() => openRun(run.id)}
-                  />
-                ))}
-                {executions.length > EXECUTION_LIMIT ? (
-                  <div className="dash-list-note">仅显示最近 {EXECUTION_LIMIT} 条运行记录</div>
-                ) : null}
-              </div>
-            ) : (
-              <div className="dash-empty-state">还没有测试运行记录</div>
-            )}
-          </section>
-        </div>
-
-        <div className="dash-col-side">
-          <section className="dash-panel">
-            <div className="dash-section-head">
-              <div>
-                <h2>会话</h2>
-                <p>当前账号可见的最近对话会话</p>
-              </div>
-              <span className="dash-chip">
-                {sessions.length} 个 · {activeSessions.length} 进行中
-              </span>
-            </div>
-            {sessions.length ? (
-              <div className="dash-session-list">
-                {sessions.slice(0, SESSION_LIMIT).map((session) => (
-                  <SessionRow
-                    key={session.id}
-                    session={session}
-                    now={now}
-                    onOpen={session.projectId ? () => openSession(session) : undefined}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="dash-empty-state">当前账号暂无会话</div>
-            )}
-          </section>
-
-          <section className="dash-panel">
-            <div className="dash-section-head">
-              <div>
-                <h2>实时动态</h2>
-                <p>对话与测试运行的最近事件</p>
-              </div>
-            </div>
-            {dashboard.activity.length ? (
-              <div className="dash-activity-list">
-                {dashboard.activity.slice(0, ACTIVITY_LIMIT).map((item) => (
-                  <ActivityRow key={item.id} item={item} now={now} />
-                ))}
-              </div>
-            ) : (
-              <div className="dash-empty-state">暂无最近动态</div>
-            )}
-          </section>
-        </div>
-      </div>
-
-      <footer className="dash-footer">
-        <span>
-          数据来自 Reintest API 实时聚合 · 每 {POLL_MS / 1000} 秒刷新 · 活跃判定窗口{" "}
-          {Math.round(dashboard.freshnessWindowMs / 60000)} 分钟
-        </span>
-        <span>会话为私有数据，仅展示当前账号可见内容</span>
-      </footer>
-
-      {selection ? (
-        <>
-          <div className="dash-drawer-backdrop" aria-hidden="true" onClick={() => setSelection(null)} />
-          <aside
-            className="dash-drawer"
-            ref={drawerRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="dash-drawer-title"
-          >
-            {selection.kind === "project" && selectedProject ? (
-              <ProjectDrawerContent
-                project={selectedProject}
-                sessions={sessions.filter((session) => session.projectId === selectedProject.id)}
-                executions={(() => {
-                  const list = [...selectedProjectRuns];
-                  for (const extra of [selectedProject.activeExecution, selectedProject.latestRun]) {
-                    if (extra && !list.some((run) => run.id === extra.id)) list.unshift(extra);
-                  }
-                  return list;
-                })()}
-                now={now}
-                onClose={() => setSelection(null)}
-                onNavigate={navigate}
-                onOpenRun={(runId) => setSelection({ kind: "run", id: runId })}
-              />
-            ) : selection.kind === "run" && selectedRun ? (
-              <RunDrawerContent
-                run={selectedRun}
-                project={projects.find((project) => project.id === selectedRun.projectId) ?? null}
-                now={now}
-                onClose={() => setSelection(null)}
-                onNavigate={navigate}
-                onOpenProject={(projectId) => setSelection({ kind: "project", id: projectId })}
-              />
-            ) : (
-              <>
-                <div className="dash-drawer-head">
-                  <div className="dash-drawer-title">
-                    <h3 id="dash-drawer-title">记录已不在当前视图</h3>
-                    <p>请刷新或从列表重新打开</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="dash-icon-btn dash-drawer-close"
-                    onClick={() => setSelection(null)}
-                    aria-label="关闭"
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-                <div className="dash-drawer-body">
-                  <div className="dash-empty-state">该记录可能已被新数据替换。</div>
-                </div>
-              </>
-            )}
-          </aside>
-        </>
-      ) : null}
+      {renderBody()}
     </div>
   );
 }
