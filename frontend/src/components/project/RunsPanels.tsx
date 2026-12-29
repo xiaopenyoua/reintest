@@ -158,7 +158,7 @@ export function RunsPanel({
       case "heal":
         return "修复验证";
       case "code":
-        return "生成脚本";
+        return "测试准备";
       case "api":
         return "API";
       default:
@@ -486,7 +486,7 @@ export function RunPanel({
   const failed = detail?.cases.filter((item) => item.status === "failed").length ?? 0;
   const blocked = detail?.cases.filter((item) => item.status === "skipped").length ?? 0;
   const total = detail?.cases.length ?? 0;
-  const reportArtifact = detail?.artifacts.find((artifact) => artifact.kind === "report");
+  const reportArtifact = detail?.artifacts?.find((artifact) => artifact.kind === "report");
   const running =
     detail?.execution.status === "dispatching" || detail?.execution.status === "running";
   const runningCases =
@@ -530,7 +530,7 @@ export function RunPanel({
     const parts: string[] = [];
     const analyzing =
       byStatus("queued").length + byStatus("running").length;
-    if (analyzing) parts.push(`Healer 正在分析 ${analyzing} 条失败用例…`);
+    if (analyzing) parts.push(`正在分析 ${analyzing} 条失败用例…`);
     const verifying = byStatus("verifying");
     if (verifying.length) {
       const generatorOnly = verifying.every(
@@ -540,8 +540,8 @@ export function RunPanel({
       );
       parts.push(
         generatorOnly
-          ? `已交由 Generator 重新生成脚本并验证 ${verifying.length} 条用例…`
-          : `正在重新生成脚本并验证 ${verifying.length} 条用例…`,
+          ? `已重新生成测试步骤并验证 ${verifying.length} 条用例…`
+          : `正在重新生成测试步骤并验证 ${verifying.length} 条用例…`,
       );
     }
     const awaiting = byStatus("awaiting_approval");
@@ -556,7 +556,7 @@ export function RunPanel({
       if (verified) parts.push(`修复验证通过 ${verified} 条。`);
       if (completed.length - verified > 0) {
         parts.push(
-          `Healer 完成分析 ${completed.length - verified} 条，未提交用例修改。`,
+          `完成分析 ${completed.length - verified} 条，未提交用例修改。`,
         );
       }
     }
@@ -571,7 +571,7 @@ export function RunPanel({
     const skipped = byStatus("skipped");
     if (skipped.length) {
       parts.push(
-        `${skipped.length} 条未进入 Healer：${skipped[0]?.reason ?? "已按失败类型分流。"}`,
+        `${skipped.length} 条未进入自动修复：${skipped[0]?.reason ?? "已按失败类型分流。"}`,
       );
     }
     return parts.join(" ") || null;
@@ -631,7 +631,7 @@ export function RunPanel({
         setHealMessage(
           body?.error === "no_failed_cases"
             ? "这次运行没有失败用例，无需修复。"
-            : "无法启动 Agent 修复，请稍后重试。",
+            : "无法启动自动修复，请稍后重试。",
         );
         return;
       }
@@ -690,13 +690,13 @@ export function RunPanel({
             <div className="run-live-bar">
               <span className="run-live-dot" />
               <strong>
-                {runningCases ? "运行中" : pendingCases ? "生成脚本" : "准备中"}
+                {runningCases ? "运行中" : pendingCases ? "准备测试" : "准备中"}
               </strong>
               <span className="muted">
                 {runningCases
                   ? `${runningCases} 条执行中`
                   : pendingCases
-                    ? `${pendingCases} 条待生成`
+                    ? `${pendingCases} 条待准备`
                     : `${detail.execution.completedCount}/${detail.execution.expectedCount}`}
               </span>
               <div className="run-live-progress">

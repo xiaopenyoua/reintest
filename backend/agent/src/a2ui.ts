@@ -1,10 +1,12 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { Type } from "typebox";
 import type { ToolDefinition } from "./tool-types.js";
 import {
+  A2UI_BASIC_CATALOG_GUIDE,
   A2UI_BASIC_CATALOG_ID,
   A2UI_VERSION,
   applyA2UIMessages,
+  validateA2UIMessages,
   type A2UIMessage,
   type A2UISurfaceState,
 } from "@reintest/shared";
@@ -44,10 +46,10 @@ function pointerToken(value: string): string {
 }
 
 /**
- * Build an A2UI v1.0 surface for AskUserQuestion. The wire payload stays in
- * the pending action's `display.a2ui` bundle so the renderer can draw it with
- * the basic catalog and submit structured answers through existing pending
- * action endpoints.
+ * Build an official A2UI v1.0 basic-catalog surface for AskUserQuestion.
+ * Selectable options use ChoicePicker (bound to a string array) and free text
+ * uses TextField, so the payload validates against the published catalog
+ * schema and renders in any compliant A2UI renderer.
  */
 export function buildQuestionA2UI(
   surfaceId: string,
@@ -55,28 +57,29 @@ export function buildQuestionA2UI(
 ): QuestionA2UIBundle {
   const components: Array<Record<string, unknown>> = [];
   const rootChildren: string[] = [];
-  const variants: Record<string, Record<string, string>> = {};
-  const answers: Record<string, unknown> = {};
+  const answers: Record<string, string[]> = {};
   const freeText: Record<string, string> = {};
 
-  const titleId = `${safeId(surfaceId, "questions")}_title`;
-  const subtitleId = `${safeId(surfaceId, "questions")}_subtitle`;
+  const prefix = safeId(surfaceId, "questions");
+  const titleId = `${prefix}_title`;
+  const subtitleId = `${prefix}_subtitle`;
   components.push({
     id: titleId,
     component: "Text",
-    text: "Agent 需要你的确认",
-    variant: "title",
+    text: "## Agent 需要你的确认",
+    variant: "body",
   });
   components.push({
     id: subtitleId,
     component: "Text",
     text: "请选择或填写以下信息，提交后 Agent 会继续生成测试用例。",
-    variant: "body",
+    variant: "caption",
   });
   rootChildren.push(titleId, subtitleId);
 
   questions.forEach((question, index) => {
     const qKey = `q${index}`;
+    const token = pointerToken(question.id);
     const cardId = `${qKey}_card`;
     const columnId = `${qKey}_col`;
     const headerId = `${qKey}_header`;
@@ -86,8 +89,8 @@ export function buildQuestionA2UI(
     components.push({
       id: headerId,
       component: "Text",
-      text: question.header?.trim() || `问题 ${index + 1}`,
-      variant: "title",
+      text: `### ${question.header?.trim() || `问题 ${index + 1}`}`,
+      variant: "body",
     });
     components.push({
       id: promptId,
@@ -97,66 +100,40 @@ export function buildQuestionA2UI(
     });
     columnChildren.push(headerId, promptId);
 
-    variants[qKey] = {};
-    answers[question.id] = "";
-    freeText[question.id] = "";
-
     const options = Array.isArray(question.options) ? question.options : [];
-    if (question.multiSelect) {
-      const hintId = `${qKey}_multi_hint`;
-      components.push({
-        id: hintId,
-        component: "Text",
-        text: "可多选",
-        variant: "caption",
-      });
-      columnChildren.push(hintId);
-    }
-    options.forEach((option, optionIndex) => {
-      const optionKey = `o${optionIndex}`;
-      const buttonId = `${qKey}_opt_${optionIndex}`;
-      const labelId = `${qKey}_opt_${optionIndex}_label`;
-      variants[qKey]![optionKey] = "default";
-      const description = option.description?.trim() ? `\n${option.description.trim()}` : "";
-      components.push({
-        id: labelId,
-        component: "Text",
-        text: `${option.label}${option.recommended ? "（推荐）" : ""}${description}`,
-        variant: "body",
-      });
-      components.push({
-        id: buttonId,
-        component: "Button",
-        child: labelId,
-        variant: { "@path": `/variants/${qKey}/${optionKey}` },
-        action: {
-          event: {
-            name: "select_option",
-            userMessage: `选择 ${option.label}`,
-            context: {
-              questionId: question.id,
-              questionIndex: index,
-              optionLabel: option.label,
-              optionIndex,
-              multiSelect: question.multiSelect === true,
-              questionKey: qKey,
-              optionKey,
-            },
-          },
-        },
-      });
-      columnChildren.push(buttonId);
-    });
-
     const freeTextAllowed =
       question.sensitive !== true && question.allowFreeText !== false;
+    if (options.length > 0) {
+      answers[question.id] = [];
+      const choiceId = `${qKey}_choice`;
+      components.push({
+        id: choiceId,
+        component: "ChoicePicker",
+        label: question.multiSelect ? "可多选" : "请选择",
+        options: options.map((option) => {
+          const description = option.description?.trim()
+            ? ` — ${option.description.trim()}`
+            : "";
+          return {
+            label: `${option.label}${option.recommended ? "（推荐）" : ""}${description}`,
+            value: option.label,
+          };
+        }),
+        value: { "@path": `/answers/${token}` },
+        variant: question.multiSelect ? "multipleSelection" : "mutuallyExclusive",
+        displayStyle: "chips",
+      });
+      columnChildren.push(choiceId);
+    }
+
     if (freeTextAllowed) {
+      freeText[question.id] = "";
       const fieldId = `${qKey}_free_text`;
       components.push({
         id: fieldId,
         component: "TextField",
-        label: options.length ? "或输入你自己的回答" : "输入你的回答",
-        value: { "@path": `/freeText/${pointerToken(question.id)}` },
+        label: options.length ? "其他（可选，补充你自己的回答）" : "输入你的回答",
+        value: { "@path": `/freeText/${token}` },
         variant: "shortText",
       });
       columnChildren.push(fieldId);
@@ -186,8 +163,8 @@ export function buildQuestionA2UI(
     rootChildren.push(cardId);
   });
 
-  const submitLabelId = `${safeId(surfaceId, "questions")}_submit_label`;
-  const submitButtonId = `${safeId(surfaceId, "questions")}_submit`;
+  const submitLabelId = `${prefix}_submit_label`;
+  const submitButtonId = `${prefix}_submit`;
   components.push({
     id: submitLabelId,
     component: "Text",
@@ -210,7 +187,7 @@ export function buildQuestionA2UI(
       },
     },
   });
-  const submitRowId = `${safeId(surfaceId, "questions")}_submit_row`;
+  const submitRowId = `${prefix}_submit_row`;
   components.push({
     id: submitRowId,
     component: "Row",
@@ -232,7 +209,7 @@ export function buildQuestionA2UI(
       catalogId: A2UI_BASIC_CATALOG_ID,
       sendDataModel: true,
       components,
-      dataModel: { answers, freeText, variants },
+      dataModel: { answers, freeText },
     },
   } as unknown as A2UIMessage;
 
@@ -255,7 +232,12 @@ async function loadSessionSurfaces(
     const rows = await db
       .select({ payload: sessionEvents.payload })
       .from(sessionEvents)
-      .where(eq(sessionEvents.sessionId, sessionId))
+      .where(
+        and(
+          eq(sessionEvents.sessionId, sessionId),
+          eq(sessionEvents.type, "a2ui"),
+        ),
+      )
       .orderBy(asc(sessionEvents.seq));
     for (const row of rows) {
       const payload = row.payload as { messages?: unknown[] } | null;
@@ -275,13 +257,13 @@ const renderA2UIParams = Type.Object({
     minItems: 1,
     maxItems: 50,
     description:
-      "A2UI v1.0 agent-to-renderer messages. Each object has version '1.0' and exactly one of createSurface / updateComponents / updateDataModel / deleteSurface. Follow the A2UI basic catalog component names (Column, Row, Card, Text, Button, TextField, ChoicePicker, Divider, List).",
+      "A2UI v1.0 agent-to-renderer messages. Each object has version \"1.0\" and exactly one of createSurface / updateComponents / updateDataModel / deleteSurface. Follow the basic catalog schema in the tool description; invalid messages are rejected with actionable errors.",
   }),
 });
 
 /**
  * Let the agent render richer user-facing interfaces during test-case
- * test generation (progress cards, case summaries, selectable options, forms) using
+ * generation (progress cards, summaries, selectable options, forms) using
  * Google's declarative A2UI v1.0 protocol. No executable client code is sent.
  */
 export function createRenderA2UITool(
@@ -291,12 +273,33 @@ export function createRenderA2UITool(
   return {
     name: "render_a2ui",
     label: "Render A2UI surface",
-    description:
-      "Render or update a declarative A2UI v1.0 surface in the session UI (Google A2UI protocol) to communicate with the user during test-case generation. Send messages createSurface/updateComponents/updateDataModel/deleteSurface using basic catalog components. For interactive buttons, use action.event.name/context; user actions arrive back as messages. Prefer this over plain Markdown when presenting choices, summaries, review checklists or progress cards.",
+    description: [
+      "Render or update a declarative Google A2UI v1.0 surface in the session UI to communicate with the user during test-case generation. Send createSurface/updateComponents/updateDataModel/deleteSurface messages. User button actions arrive back as [A2UI action] JSON messages with resolved context. Prefer this over plain Markdown when presenting choices, summaries, review checklists or progress cards.",
+      "",
+      A2UI_BASIC_CATALOG_GUIDE,
+    ].join("\n"),
     parameters: renderA2UIParams,
     async execute(_toolCallId, params) {
       const messages = (params as { messages?: unknown[] }).messages ?? [];
       const existing = await loadSessionSurfaces(sessionId);
+      const validationErrors = validateA2UIMessages(existing, messages);
+      if (validationErrors.length > 0) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: false,
+                error: "invalid_a2ui_messages",
+                errors: validationErrors.slice(0, 15),
+                hint: `Fix the A2UI messages and retry. ${A2UI_BASIC_CATALOG_GUIDE}`,
+              }),
+            },
+          ],
+          details: { ok: false, errors: validationErrors },
+          isError: true,
+        } as never;
+      }
       const result = applyA2UIMessages(existing, messages);
       if (result.errors.length > 0) {
         return {
@@ -306,8 +309,8 @@ export function createRenderA2UITool(
               text: JSON.stringify({
                 ok: false,
                 error: "invalid_a2ui_messages",
-                errors: result.errors.slice(0, 10),
-                hint: "Each message must be {version:'1.0', createSurface|updateComponents|updateDataModel|deleteSurface:{...}}. Create a surface before updating it.",
+                errors: result.errors.slice(0, 15),
+                hint: "Each message must be {version:'1.0', createSurface|updateComponents|updateDataModel|deleteSurface:{...}}.",
               }),
             },
           ],
@@ -330,7 +333,7 @@ export function createRenderA2UITool(
               ok: true,
               renderedMessages: messages.length,
               surfaceIds: Object.keys(result.surfaces),
-              hint: "A2UI surface rendered. Keep the surface updated as work progresses; delete surfaces that are no longer relevant.",
+              hint: "A2UI surface rendered. Use updateComponents/updateDataModel to keep it updated; deleteSurface removes it when no longer relevant.",
             }),
           },
         ],

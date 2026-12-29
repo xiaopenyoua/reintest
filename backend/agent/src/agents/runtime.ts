@@ -98,6 +98,8 @@ export interface CreateRuntimeInput {
   depth?: number;
   /** Disable specialist delegation injection for single-agent test-generation turns. */
   disableDelegation?: boolean;
+  /** Enable Codex native multi-agent tools (multi_agent_v1) for experiment arms. */
+  nativeMultiAgent?: boolean;
   /** Deterministic gate consulted before every tool call (budget / gap rules). */
   toolCallGate?: (
     toolName: string,
@@ -168,6 +170,7 @@ export function buildSystemPrompt(input: {
   children: AgentSummary[];
   systemPromptSuffix?: string;
   depth?: number;
+  nativeMultiAgent?: boolean;
 }): string {
   const depth = input.depth ?? 0;
   const roster =
@@ -178,7 +181,7 @@ export function buildSystemPrompt(input: {
               `- ${child.key}: ${child.description || child.name}`,
           )
           .join("\n")}`
-      : depth === 0
+      : depth === 0 && !input.nativeMultiAgent
         ? "\n\nNo subagents are currently enabled in this workspace. Do the work yourself with your available tools; do not claim to delegate."
         : "";
   const skillHint = input.definition.skills?.length

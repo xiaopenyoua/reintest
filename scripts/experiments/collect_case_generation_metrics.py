@@ -379,6 +379,10 @@ def main() -> None:
                 sub["dataset"] = run.get("dataset", arm.get("dataset"))
                 sub["session_id"] = run["session_id"]
                 sub["project_id"] = run.get("project_id")
+                if run.get("status"):
+                    sub["status"] = run["status"]
+                if run.get("notes"):
+                    sub["notes"] = run["notes"]
                 arms.append(collect_arm(sub, wr))
         else:
             arms.append(collect_arm(arm, wr))

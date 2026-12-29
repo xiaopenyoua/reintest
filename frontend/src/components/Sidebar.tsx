@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   Activity,
   Bell,
@@ -298,6 +299,9 @@ export function Sidebar({
     workspace.name.toLowerCase().includes(workspaceText),
   );
   const [projectMenuId, setProjectMenuId] = useState<string | null>(null);
+  const [projectMenuAnchor, setProjectMenuAnchor] = useState<{ right: number; bottom: number; top: number } | null>(null);
+  const [projectMenuPos, setProjectMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -322,17 +326,46 @@ export function Sidebar({
     if (!projectMenuId) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (target && !target.closest(".recent-item")) setProjectMenuId(null);
+      if (target && !target.closest(".recent-item") && !target.closest(".project-menu")) setProjectMenuId(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setProjectMenuId(null);
     };
+    const onScroll = () => setProjectMenuId(null);
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
     };
+  }, [projectMenuId]);
+
+  useLayoutEffect(() => {
+    if (!projectMenuId || !projectMenuAnchor) return;
+    const el = projectMenuRef.current;
+    if (!el) return;
+    const width = el.offsetWidth || 210;
+    const height = el.offsetHeight || 0;
+    const margin = 8;
+    const left = Math.min(
+      Math.max(projectMenuAnchor.right - width, margin),
+      Math.max(margin, window.innerWidth - width - margin),
+    );
+    let top = projectMenuAnchor.bottom + 4;
+    if (top + height > window.innerHeight - margin) {
+      const above = projectMenuAnchor.top - 4 - height;
+      top = above >= margin ? above : Math.max(margin, window.innerHeight - height - margin);
+    }
+    setProjectMenuPos({ top, left });
+  }, [projectMenuId, projectMenuAnchor]);
+
+  useEffect(() => {
+    if (!projectMenuId) {
+      setProjectMenuAnchor(null);
+      setProjectMenuPos(null);
+    }
   }, [projectMenuId]);
 
   return (
@@ -452,41 +485,59 @@ export function Sidebar({
                   aria-expanded={projectMenuId === project.id}
                   onClick={(event) => {
                     event.stopPropagation();
-                    setProjectMenuId((current) => (current === project.id ? null : project.id));
+                    if (projectMenuId === project.id) {
+                      setProjectMenuId(null);
+                      return;
+                    }
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setProjectMenuPos(null);
+                    setProjectMenuAnchor({ right: rect.right, bottom: rect.bottom, top: rect.top });
+                    setProjectMenuId(project.id);
                   }}
                 >
                   <MoreHorizontal size={15} />
                 </button>
-                {projectMenuId === project.id && (
-                  <div className="project-menu" role="menu">
-                    <div className="project-menu-label">测试</div>
-                    <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "testCases"); }}>
-                      <ClipboardList size={14} /> 测试用例
-                    </button>
-                    <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "testRuns"); }}>
-                      <CalendarClock size={14} /> 测试运行
-                    </button>
-                    <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "insights"); }}>
-                      <Activity size={14} /> 洞察
-                    </button>
-                    <div className="project-menu-label">管理</div>
-                    <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "settings"); }}>
-                      <Settings size={14} /> 设置
-                    </button>
-                    <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "activity"); }}>
-                      <Activity size={14} /> 活动日志
-                    </button>
-                    <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "share"); }}>
-                      <Share2 size={14} /> 分享
-                    </button>
-                    <button className="danger" role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(project.id, "delete"); }}>
-                      <Trash2 size={14} /> 删除项目
-                    </button>
-                  </div>
-                )}
               </div>
             ))}
           </div>
+          {projectMenuId &&
+            createPortal(
+              <div
+                ref={projectMenuRef}
+                className="project-menu"
+                role="menu"
+                style={
+                  projectMenuPos
+                    ? { top: projectMenuPos.top, left: projectMenuPos.left }
+                    : { top: 0, left: 0, visibility: "hidden" }
+                }
+              >
+                <div className="project-menu-label">测试</div>
+                <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(projectMenuId, "testCases"); }}>
+                  <ClipboardList size={14} /> 测试用例
+                </button>
+                <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(projectMenuId, "testRuns"); }}>
+                  <CalendarClock size={14} /> 测试运行
+                </button>
+                <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(projectMenuId, "insights"); }}>
+                  <Activity size={14} /> 洞察
+                </button>
+                <div className="project-menu-label">管理</div>
+                <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(projectMenuId, "settings"); }}>
+                  <Settings size={14} /> 设置
+                </button>
+                <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(projectMenuId, "activity"); }}>
+                  <Activity size={14} /> 活动日志
+                </button>
+                <button role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(projectMenuId, "share"); }}>
+                  <Share2 size={14} /> 分享
+                </button>
+                <button className="danger" role="menuitem" onClick={() => { setProjectMenuId(null); onProjectAction?.(projectMenuId, "delete"); }}>
+                  <Trash2 size={14} /> 删除项目
+                </button>
+              </div>,
+              document.body,
+            )}
         </>
       ) : (
         <div className="sessions-block">

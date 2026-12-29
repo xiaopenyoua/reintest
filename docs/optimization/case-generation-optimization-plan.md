@@ -24,8 +24,17 @@
 | BASE-BOOKSTACK-R6 | bookstack | 57 | 64/67 | 0 | verified | 84.0 | 40.7 | 42 | 0.491 | 656 | 9.1 |
 | BASE-INVOICING-R6 | invoicing | 56 | 47/47 | 0 | blocked（Products/Tax 无 Purge） | 185.6 | 18.1 | 53 | 0.495 | 1152 | 9.2 |
 | BASE-REINPLAN-R6 | reinplan | 57 | 36/45 | 0 | verified | 134.8 | 25.4 | 7* | 0.391 | 943 | 9.5 |
+| QTY-01: Invoicing (v4) | invoicing | 55 | 43/44 | 0 | blocked（应用无 Purge） | 122.7 | 26.9 | 28 | 0.494 | 626 | 10.7 |
+| QTY-01: ReinPlan (v4) | reinplan | 19 | 34/38 | 0 | verified | 90.0 | 12.7 | 6* | 0.492 | 556 | 6.4 |
+| QTY-01: BookStack (v4) | bookstack | 55 | 70/71 | 0 | verified | 159.5 | 20.9 | 10* | 0.492 | 851 | 10.2 |
 
 \* ReinPlan 的 LLM 消息计数偏低是 usage 事件不完整，不作为模型调用量结论。
+
+QTY-01 Invoicing 的 v4 场景审计为 **93/A+**（43/43 verified 被引用、零红线；46 条多行为端到端场景）；相对 BASE-INVOICING-R6：用例数 55 vs 56 基本持平，但耗时 122.7 vs 185.6 min、吞吐 26.9 vs 18.1 cases/h（约 +49%），质量分 93 vs 91，且清理仍因应用无 Purge 如实 blocked。阶段耗时：到 inventory 5.2m、probing+cleanup 42.8m、到首条用例 61.6m、drafting 56.9m、review 4.2m。说明 v4 场景导向能提升吞吐与场景独立性，但清理 blocked 属于应用能力问题。
+
+QTY-01 ReinPlan 的 v4 场景审计为 **83/B**：19 条均为完整场景、零红线、cleanup verified，但数量 1.73× 未达 5× 门槛；低数量归因是**探索信息不足 + 应用侧阻断**为主（发布组件选择器无选项、工作流添加流程无响应，导致发布创建/状态流转、流程配置/审批 blocked），场景设计不足为次因；禁止用机械拆碎/重复静态检查凑数。相对 BASE-REINPLAN-R6：r6 的 57 条因拆碎/重复被 v4 审计判 Fail，本轮 19 条质量 83 分但数量未达标，说明后续需先解决探索/应用阻断与证据体量，再扩展独立场景。
+
+QTY-01 BookStack 的 v4 场景审计为 **96/A+**（70/71 verified 全覆盖、cleanup verified、零红线、4 条 Low 只读仅占 7%），55 条全部为完整业务链场景；但耗时 159.5 min 高于 r6 的 84.0 min（吞吐 20.9 vs 40.7 cases/h），归因是首轮探索/场景设计不足后补探（行为 32→71、场景 12→55）、2 次 Codex 自动上下文压缩以及审计期间 worker 重启导致的最大 10.2 min 静默/恢复；属于速度优化项而非质量问题。
 
 ### 1.2 阶段耗时（分钟，按事件时间计算）
 
@@ -137,11 +146,12 @@
 
 当前状态：
 - 4 个基线已完成（见 §1）。
-- `QTY-01`（Quality Bar v4 场景导向）已在三个数据集分别用全新项目/会话运行：
-  - invoicing `/projects/3add2043-3dec-470f-8140-740b1f99ecd5` session `763593f2-578f-4193-80a6-c07f7994aa84`
-  - bookstack `/projects/09017c06-244e-47d2-84c6-06a06484e889` session `60e02c14-b7d7-4072-95ee-69d920c1670f`
-  - reinplan `/projects/3d7d1438-fe83-45bc-a49e-eb3596479205` session `61cc0ba4-76a4-4d3b-98e7-1b48601eed85`
-- 其余实验臂按顺序执行：`SPD-01` → `QTY-02`/`SPD-02`/`SPD-03` → `QLT-01`/`QTY-03`/`COV-02` → `SPD-04/05` → `SPD-06` 组合验收。
+- `QTY-01`（Quality Bar v4 场景导向）三个数据集全部完成：Invoicing（55 条、93/A+、cleanup blocked、122.7 min）、BookStack（55 条、96/A+、cleanup verified、159.5 min）、ReinPlan（19 条、83/B、cleanup verified、90.0 min；应用阻断导致数量未达 5×）：
+  - invoicing `/projects/3add2043-3dec-470f-8140-740b1f99ecd5` session `763593f2-578f-4193-80a6-c07f7994aa84`（completed）
+  - bookstack `/projects/09017c06-244e-47d2-84c6-06a06484e889` session `60e02c14-b7d7-4072-95ee-69d920c1670f`（completed）
+  - reinplan `/projects/3d7d1438-fe83-45bc-a49e-eb3596479205` session `61cc0ba4-76a4-4d3b-98e7-1b48601eed85`（completed）
+- `QLT-01` 已落地的确定性部分：test-design contract 新增近似重复检测（标题/步骤/通过标准相似度，拒绝 batch 内或与已有用例近似重复），`mcp-server.ts` 支持取消进行中的 MCP tool call；`pnpm test` 通过。
+- 其余实验臂按顺序执行：`SPD-01` → `QTY-02`/`SPD-02`/`SPD-03` → `QLT-01` 独立 verifier 对比 → `QTY-03`/`COV-02` → `SPD-04/05` → `SPD-06` 组合验收。
 
 ## 8. 仅由人决定的主观项
 
@@ -161,3 +171,50 @@
 3. 实现 `SPD-02/SPD-03`（浏览器批量动作与工件优先上下文/缓存）并量化 token/步数/墙钟变化。
 4. 实现重复/拆碎检测与独立 verifier（`QLT-01`），将 v4 场景审计自动化进入闸门。
 5. 依次跑 `QTY-02/03/04`、`COV-02/03/04/05`、`SPD-04/05`，最后 `SPD-06` 组合在三个数据集完成 5× 与质量验收。
+
+
+## 10. 多 Agent 实验首批结论（2026-12-29，实测）
+
+已实现通用实验开关（按项目名 `EXP-MA-EXPLORE` / `EXP-MA-BOTH` 识别；主 Agent 获得 `list_agents`/`run_specialist` 并注入通用实验指令），并在真实全新项目上跑完两臂：
+
+| 实验臂 | 数据集 | 用例 | 行为 verified | 清理 | 耗时 | cases/h | 质量/备注 | 对比单 Agent QTY-01 基线 |
+|---|---|---:|---:|---|---:|---:|---|---|
+| QTY-01 单 Agent（基线） | Invoicing | 55 | 43/44 | blocked（应用无 Purge） | 122.7m | 26.9 | 93/A+ | — |
+| SPD-01 并行只读探索（MA-EXPLORE） | Invoicing | 16 | 39/39 | blocked | 79.8m | 12.0 | 约85/B，数量1.45×不达标 | 数量/质量/吞吐均下降 |
+| QTY-01 单 Agent（基线） | BookStack | 55 | 70/71 | verified | 159.5m | 20.9 | 96/A+ | — |
+| QTY-02 并行探索+并行起草（MA-BOTH） | BookStack | 19 | 39/39 | verified | 74.2m | 15.4 | 数量未达标；planner 起草未触发 | 数量/吞吐下降 |
+
+**关键根因（可复核证据）**：
+- 两臂的 4 个并行 `discovery` 子任务实际分别耗时 530s–1430s；父 Agent 的 `run_specialist` 调用在 **600s**（Codex MCP `tool_timeout_sec=600`）被 `timed out awaiting tools/call after 600s` 截断；子 Agent 之后才完成，输出未被主流程消费。
+- 子任务虽并行启动，但当前委派是**同步阻塞等待全部任务**，没有按完成粒度回收/增量写入工件，也没有子任务超时后的局部结果恢复；主 Agent 超时后降级为单 Agent 继续，反而损失 10 分钟左右并降低探索广度/场景数。
+- `EXP-MA-BOTH` 在清理 verified 后没有实际触发 planner map-reduce 起草（`run_specialist` 仅 1 次 discovery，`agent_run_started planner=0`），说明仅靠提示词无法可靠驱动多阶段多 Agent 编排。
+
+**结论**：当前这版多 Agent 实现**没有带来提量、提质、提速收益，反而显著回退**；不应替换单 Agent 架构。若未来继续推进多 Agent，必须先修底层编排（异步/持久化子任务、按任务独立超时与部分结果回收、完成即写入工件、确定性阶段闸门与预算控制），再按实验矩阵重新验证；在此之前真实架构应保持单 Agent（生成 orchestrator + heal healer；执行 executor），并清理未使用/遗留 Agent 展示。
+
+**补充复核（EXP-MA-BOTH-BookStack 最终报告）**：
+- 4 个 discovery 子任务耗时 530s/1013s/1134s/1172s；父 `run_specialist` 在 600s 超时返回错误，结果未被主 Agent 消费（无读取 brief/memory 事件），planner map-reduce 完全未触发（planner 运行数 0）；19 条用例全部由 orchestrator 自行起草并应用 v4。
+- 状态文件 `cleanup=verified`，但独立 DB 复核发现本会话残留 2 条未清理草稿页（BookStack `pages.id=438/439`，`draft=1`、`deleted_at=NULL`），说明当前清理验证只按自建 marker 搜索，无法发现无标题/未提交草稿页，存在清理一致性红线风险；多 Agent 超时后子 Agent 与主 Agent 并发操作同一站点还产生了额外草稿副作用。
+- 因此 QTY-02 实验臂按 Quality Bar v4 判定 **Fail**（质量分 80、数量 1.73×、清理不一致）；与单 Agent QTY-01 BookStack（55 条、96/A+、159.5m）及第 8 轮单 Agent 回归（24 条、质量 92、约 94m、320 browser_step）相比，多 Agent 没有收益且增加工具/浏览器调用与清理风险。
+
+
+## 11. Codex 原生 Subagent 实验（2026-12-29，R4，修正版）
+
+**修正说明**：前一版多 Agent 实验误将 Codex 原生 `multi_agent` 关闭（`CODEX_FEATURE_DISABLES`），实际仅测试了平台 MCP `run_specialist` 同步委派；该结论只适用于平台委派实现。随后修复并启用 Codex 原生 `multi_agent_v1`（`multi_agent = true`），补充 `_meta.threadId`/`itemId` 处理、原生子线程独立 browserKey 与只读强制，使用全局实验臂 `REINTEST_MULTI_AGENT_ARM=native` 保证首轮即启用（避免草稿项目名导致首轮未识别实验臂）。
+
+### EXP-MA-NATIVE-BookStack-R4（真实 Codex 原生 Subagent）
+
+- 项目 `8ad807f3-0fe5-46a1-8de3-05450162b0ce` / 会话 `ed4be06a-f0a1-467c-a47d-c3be098ad020`；全新 thread，`experimentArm:"native"`，`multi_agent = true`；平台 MCP `list_agents/run_specialist` 调用 0。
+- 原生调用：`native_spawnAgent` 4 次（4 个独立原生子线程）、`native_wait` 4 次（全部收到完整结构化结果并被主 Agent 消费）、`native_closeAgent` 4 次；子 Agent 探索总耗时约 3m54s（无超时），只读保护拒绝 2 次 browser click，未产生残留。
+- 结果：inventory 11 实体；行为 30 条（29 verified / 1 blocked）；cleanup verified 且独立 DB 复核无残留；13 条用例（plan v4 applied，聊天/plan/DB/文件一致）；质量分 **87/B**、零红线；数量 1.18× 未达 5×。
+- 耗时 **31m26s**（约为单 Agent 第 8 轮 94m26s 的 1/3），tools 207、browser 142、browser_step 292。
+- 关键观察：第一阶段原生并行只读探索真正生效且结果被消费；第二阶段原生 map-reduce 起草**未触发**（模型在清理后未 spawn 第二波子 Agent，直接自行起草），导致 verified 行为/场景数较少（29/13），数量未达标；低数量归因主因为探测深度不足 + 第二阶段未执行，而非拆碎/凑数。
+
+### 对比结论（BookStack）
+
+| 方案 | 用例 | verified 行为 | 耗时 | 质量 | 清理 | 多 Agent 实际情况 |
+|---|---:|---:|---:|---|---|---|
+| 单 Agent（round8 post-fix） | 24 | 43 | 94m26s | 92/质量达标但数量2.18× | verified | 无 |
+| 平台 MCP 委派（EXP-MA-BOTH） | 19 | 39 | 74m13s | 80 + 清理一致性红线 Fail | 状态 verified 但 DB 残留 2 草稿 | 4 discovery 同步超时 600s，结果未消费，planner=0 |
+| **Codex 原生 Subagent R4** | 13 | 29 | **31m26s** | 87/B，零红线 | verified 且 DB 复核无残留 | 4 原生 discovery 成功、结果被消费；第二波 drafting 未触发 |
+
+**当前结论**：Codex 原生 subagent **可用且并行探索明显提速**（同数据集约 1/3 墙钟、结果回收成功、无超时和残留），但当前实验结果中**没有证明它能提量/提质**——主要原因不是原生调度失效，而是第二阶段 map-reduce 起草未被模型执行、主 Agent 探测深度/场景数量不足。下一步若要验证原生多 Agent 的提量/提质价值，必须用确定性阶段闸门/指令强制第二阶段并行起草（并覆盖更多行为探测），再与单 Agent 对比；在此之前不能宣称多 Agent 已全面更优，也不能用旧平台委派失败否定 Codex 原生能力。

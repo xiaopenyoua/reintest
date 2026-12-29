@@ -96,12 +96,27 @@ export function createBrowserTool(
     description:
       "Drive the session's live browser (Browser Use transport with CDP fallback). Actions: open(url), snapshot(), click(ref), type(ref, text, submit?), screenshot(). Snapshots return stable element refs; click/type must use those refs (numbers, not '@ref' strings). Steps and screenshots stream to the Exploration panel.",
     parameters: params,
-    async execute(_toolCallId, input) {
+    async execute(_toolCallId, input, _signal, _onUpdate, ctx) {
       try {
         const raw = input as Record<string, unknown>;
         const rawAction = String(raw.action ?? "").trim();
         const actionParts = rawAction.split(/\s+/);
         const action = actionParts[0] ?? "";
+        const toolCtx = ctx && typeof ctx === "object" ? (ctx as Record<string, unknown>) : {};
+        const restrictReadOnly = toolCtx.restrictReadOnly === true;
+        if (restrictReadOnly && (action === "click" || action === "type")) {
+          throw new Error(
+            `native subagent browser is read-only; action "${action}" is blocked`,
+          );
+        }
+        const ctxThreadId =
+          typeof toolCtx.threadId === "string" ? toolCtx.threadId : "";
+        const ctxPrimaryThreadId =
+          typeof toolCtx.primaryThreadId === "string" ? toolCtx.primaryThreadId : "";
+        const effectiveBrowserKey =
+          ctxThreadId && ctxPrimaryThreadId && ctxThreadId !== ctxPrimaryThreadId
+            ? `${browserKey}:${ctxThreadId}`
+            : browserKey;
         if (raw.ref === undefined && actionParts[1]) raw.ref = actionParts[1];
         if (raw.ref === undefined && typeof raw.target === "string") raw.ref = raw.target;
         if (raw.ref === undefined && typeof raw.element === "string") raw.ref = raw.element;
@@ -119,11 +134,11 @@ export function createBrowserTool(
           case "open":
             if (typeof raw.url !== "string" || !raw.url) throw new Error("action=open requires url");
             await revealExplorationPanel(sessionId).catch(() => undefined);
-            snapshot = await openBrowser(sessionId, raw.url, browserKey, agentKey);
+            snapshot = await openBrowser(sessionId, raw.url, effectiveBrowserKey, agentKey);
             break;
           case "click":
             if (!Number.isFinite(refValue)) throw new Error("action=click requires ref (number, e.g. 43)");
-            snapshot = await clickBrowserRef(sessionId, refValue, browserKey);
+            snapshot = await clickBrowserRef(sessionId, refValue, effectiveBrowserKey);
             break;
           case "type":
             if (!Number.isFinite(refValue) || typeof raw.text !== "string") {
@@ -140,7 +155,7 @@ export function createBrowserTool(
           case "screenshot":
           case "snapshot":
           default:
-            snapshot = await readBrowser(sessionId, browserKey);
+            snapshot = await readBrowser(sessionId, effectiveBrowserKey);
             break;
         }
         return {

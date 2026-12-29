@@ -439,6 +439,21 @@ function FlowApiBridge({ onReady }: { onReady: (flow: any) => void }) {
   return null;
 }
 
+type CameraViewport = { x: number; y: number; zoom: number };
+type CameraPoint = { cx: number; cy: number; zoom: number };
+type CameraAnimation = {
+  raf: number;
+  startedAt: number;
+  duration: number;
+  from: CameraPoint;
+  to: CameraPoint;
+  done?: () => void;
+};
+
+function easeInOutCubic(t: number) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 function AutoCamera({
   pages,
   running,
@@ -462,6 +477,7 @@ function AutoCamera({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const timerRef = useRef<number | null>(null);
+  const animationRef = useRef<CameraAnimation | null>(null);
   const lastActive = useRef<string | null>(null);
   const lastFocusAt = useRef(0);
   const wasRunning = useRef(false);
@@ -474,21 +490,123 @@ function AutoCamera({
     timerRef.current = null;
   };
 
-  const overview = (duration: number, attempt = 0) => {
-    if (pausedRef.current) return;
-    const nodes = flow.getNodes();
+  const stopAnimation = () => {
+    const animation = animationRef.current;
+    if (!animation) return;
+    window.cancelAnimationFrame(animation.raf);
+    animationRef.current = null;
+  };
+
+  const stageRect = () => {
     const container = document.querySelector(".run-map-flow .react-flow") as
       | HTMLElement
       | null;
     const rect = container?.getBoundingClientRect();
     if (
-      !nodes.length ||
       !rect ||
       rect.width < 80 ||
       rect.height < 80 ||
       !Number.isFinite(rect.width) ||
       !Number.isFinite(rect.height)
     ) {
+      return null;
+    }
+    return rect;
+  };
+
+  const toCameraPoint = (
+    viewport: CameraViewport,
+    width: number,
+    height: number,
+  ): CameraPoint => ({
+    cx: (width / 2 - viewport.x) / Math.max(viewport.zoom, 0.0001),
+    cy: (height / 2 - viewport.y) / Math.max(viewport.zoom, 0.0001),
+    zoom: viewport.zoom,
+  });
+
+  const toViewport = (
+    camera: CameraPoint,
+    width: number,
+    height: number,
+  ): CameraViewport => ({
+    x: width / 2 - camera.cx * camera.zoom,
+    y: height / 2 - camera.cy * camera.zoom,
+    zoom: camera.zoom,
+  });
+
+  const flyTo = (
+    target: CameraViewport,
+    duration: number,
+    done?: () => void,
+  ) => {
+    if (pausedRef.current) return;
+    stopAnimation();
+    const rect = stageRect();
+    if (!rect) {
+      void flow.setViewport(target, { duration: 0 });
+      done?.();
+      return;
+    }
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (duration <= 0 || reduceMotion) {
+      void flow.setViewport(target, { duration: 0 });
+      done?.();
+      return;
+    }
+    const current = flow.getViewport() as CameraViewport;
+    const now =
+      typeof performance !== "undefined" ? performance.now() : Date.now();
+    const animation: CameraAnimation = {
+      raf: 0,
+      startedAt: now,
+      duration,
+      from: toCameraPoint(current, rect.width, rect.height),
+      to: toCameraPoint(target, rect.width, rect.height),
+      done,
+    };
+    animationRef.current = animation;
+    const tick = (frameTime: number) => {
+      if (animationRef.current !== animation) return;
+      if (pausedRef.current) {
+        animationRef.current = null;
+        return;
+      }
+      const frameRect = stageRect() ?? rect;
+      const raw = Math.min(
+        1,
+        Math.max(0, (frameTime - animation.startedAt) / animation.duration),
+      );
+      const eased = easeInOutCubic(raw);
+      const zoom =
+        animation.from.zoom *
+        Math.pow(
+          animation.to.zoom / Math.max(animation.from.zoom, 0.0001),
+          eased,
+        );
+      const cx = animation.from.cx + (animation.to.cx - animation.from.cx) * eased;
+      const cy = animation.from.cy + (animation.to.cy - animation.from.cy) * eased;
+      void flow.setViewport(toViewport({ cx, cy, zoom }, frameRect.width, frameRect.height), {
+        duration: 0,
+      });
+      if (raw < 1) {
+        animation.raf = window.requestAnimationFrame(tick);
+      } else {
+        animationRef.current = null;
+        const finish = animation.done;
+        finish?.();
+      }
+    };
+    animation.raf = window.requestAnimationFrame(tick);
+  };
+
+  const overview = (duration: number, attempt = 0) => {
+    if (pausedRef.current) return;
+    const nodes = flow.getNodes();
+    const rect = stageRect();
+    if (!nodes.length || !rect) {
       hasCamera.current = false;
       if (attempt < 12) {
         timerRef.current = window.setTimeout(
@@ -539,33 +657,32 @@ function AutoCamera({
       y: (viewHeight - height * zoom) / 2 - minY * zoom,
       zoom,
     };
-    // Apply immediately: a CSS/d3 transition started from a late timer can
-    // be ignored after a user wheel gesture, while a direct transform always
-    // brings the camera back to the run overview.
-    void flow.setViewport(target, { duration: 0 });
+    flyTo(target, duration);
   };
 
-  const focusNode = (page: string, duration: number) => {
+  const focusNode = (
+    page: string,
+    duration: number,
+    zoomBoost = 1,
+    done?: () => void,
+  ) => {
     if (pausedRef.current) return false;
     const node = flow.getNode(page);
     if (!node) return false;
-    const container = document.querySelector(".run-map-flow .react-flow") as
-      | HTMLElement
-      | null;
-    const rect = container?.getBoundingClientRect();
-    if (!rect || rect.width < 80 || rect.height < 80) return false;
+    const rect = stageRect();
+    if (!rect) return false;
     const viewWidth = rect.width;
     const width = node.measured?.width ?? 160;
     const height = node.measured?.height ?? 140;
-    // Match the competitor run camera: zoom onto the page the runtime agent
-    // is working on, then drift back to the full-run overview so the viewer
-    // keeps global context while the run progresses.
-    const zoom = Math.min(1.8, Math.max(1.05, (viewWidth * 0.38) / width));
+    const baseZoom = Math.min(1.8, Math.max(1.05, (viewWidth * 0.38) / width));
+    const zoom = Math.min(1.95, baseZoom * zoomBoost);
     onState("focus");
-    void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+    const target = {
+      x: rect.width / 2 - (node.position.x + width / 2) * zoom,
+      y: rect.height / 2 - (node.position.y + height / 2) * zoom,
       zoom,
-      duration: 0,
-    });
+    };
+    flyTo(target, duration, done);
     return true;
   };
 
@@ -574,6 +691,7 @@ function AutoCamera({
     lastKick.current = followKick;
     clearTimer();
     if (paused) {
+      stopAnimation();
       return;
     }
     if (kick) {
@@ -597,7 +715,12 @@ function AutoCamera({
       const elapsed = now - lastFocusAt.current;
       const runFocus = (page: string, attempt = 0) => {
         if (pausedRef.current) return;
-        if (!focusNode(page, 850)) {
+        const drift = () => {
+          if (pausedRef.current) return;
+          if (activeRef.current && activeRef.current !== page) return;
+          focusNode(page, 1800, 1.045);
+        };
+        if (!focusNode(page, 1050, 1, drift)) {
           if (attempt < 10) {
             timerRef.current = window.setTimeout(
               () => runFocus(page, attempt + 1),
@@ -606,7 +729,7 @@ function AutoCamera({
             return;
           }
           lastActive.current = null;
-          overview(800);
+          overview(900);
           return;
         }
         lastActive.current = page;
@@ -616,8 +739,8 @@ function AutoCamera({
         timerRef.current = window.setTimeout(() => {
           if (pausedRef.current) return;
           if (activeRef.current && activeRef.current !== page) return;
-          overview(1100);
-        }, 2300);
+          overview(1400);
+        }, 3200);
       };
       const wait = Math.max(80, 260 - elapsed);
       timerRef.current = window.setTimeout(() => {
@@ -628,7 +751,7 @@ function AutoCamera({
     if (!hasCamera.current) {
       lastActive.current = null;
       timerRef.current = window.setTimeout(() => {
-        if (!pausedRef.current) overview(700);
+        if (!pausedRef.current) overview(900);
       }, 220);
       return;
     }
@@ -636,12 +759,18 @@ function AutoCamera({
       wasRunning.current = false;
       lastActive.current = null;
       timerRef.current = window.setTimeout(() => {
-        if (!pausedRef.current) overview(900);
+        if (!pausedRef.current) overview(1100);
       }, 60);
     }
   }, [flow, key, running, activePage, onState, paused, followKick]);
 
-  useEffect(() => () => clearTimer(), []);
+  useEffect(
+    () => () => {
+      clearTimer();
+      stopAnimation();
+    },
+    [],
+  );
   return null;
 }
 
@@ -981,6 +1110,25 @@ export function RunMap({
   };
 
   const groundingView = useMemo(() => getGroundingEntries(stats), [stats]);
+  const activePage = useMemo(() => {
+    if (!running) return null;
+    let latest: ExecutionTouch | null = null;
+    for (const item of cases) {
+      if (item.status !== "running") continue;
+      for (const touch of item.touches ?? []) {
+        if (!touch.pageUrl) continue;
+        if (
+          !latest ||
+          touch.createdAt > latest.createdAt ||
+          (touch.createdAt === latest.createdAt && touch.seq > latest.seq)
+        ) {
+          latest = touch;
+        }
+      }
+    }
+    const page = latest?.pageUrl ? normalizePage(latest.pageUrl) : "";
+    return page || null;
+  }, [cases, running]);
 
   if (!graph.order.length) {
     if (running && groundingView) {
@@ -1126,26 +1274,6 @@ export function RunMap({
       });
     }
   }
-
-  const activePage = useMemo(() => {
-    if (!running) return null;
-    let latest: ExecutionTouch | null = null;
-    for (const item of cases) {
-      if (item.status !== "running") continue;
-      for (const touch of item.touches ?? []) {
-        if (!touch.pageUrl) continue;
-        if (
-          !latest ||
-          touch.createdAt > latest.createdAt ||
-          (touch.createdAt === latest.createdAt && touch.seq > latest.seq)
-        ) {
-          latest = touch;
-        }
-      }
-    }
-    const page = latest?.pageUrl ? normalizePage(latest.pageUrl) : "";
-    return page || null;
-  }, [cases, running]);
 
   const entryPages = new Set(groundingInfo.entryByCase.values());
   const fallbackTouch = cases

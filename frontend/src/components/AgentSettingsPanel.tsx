@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   BookOpen,
@@ -233,7 +233,7 @@ export function AgentSettingsPanel({
   const [catalog, setCatalog] = useState<AgentCatalogResponse | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get("agent");
-  const setSelectedId = (agentId: string | null) => {
+  const setSelectedId = useCallback((agentId: string | null) => {
     setSearchParams(
       (previous) => {
         const next = new URLSearchParams(previous);
@@ -243,7 +243,11 @@ export function AgentSettingsPanel({
       },
       { replace: true },
     );
-  };
+  }, [setSearchParams]);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  const dirtyRef = useRef(false);
+  const busyRef = useRef(false);
+  const loadingRef = useRef(false);
   const [draft, setDraft] = useState<AgentSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -252,6 +256,7 @@ export function AgentSettingsPanel({
   const [customModel, setCustomModel] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
 
   useEffect(() => {
     if (!createOpen) return;
@@ -262,8 +267,8 @@ export function AgentSettingsPanel({
     return () => window.removeEventListener("keydown", handler);
   }, [createOpen]);
 
-  const load = useCallback(async (refreshModels = false) => {
-    if (!workspaceId) return;
+  const load = useCallback(async (refreshModels = false, silent = false) => {
+    if (!workspaceId || loadingRef.current) return;
     if (preview) {
       const body = previewCatalog(workspaceId);
       setCatalog(body);
@@ -276,8 +281,11 @@ export function AgentSettingsPanel({
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError(null);
+    loadingRef.current = true;
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const response = await authFetch(
         `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/agents${
@@ -287,28 +295,76 @@ export function AgentSettingsPanel({
       if (!response.ok) throw new Error(`加载 Agent 失败：${response.status}`);
       const body = (await response.json()) as AgentCatalogResponse;
       setCatalog(body);
+      setLastSyncedAt(
+        new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+      );
+      const currentId = selectedIdRef.current;
       const current =
-        body.agents.find((agent) => agent.id === selectedId) ??
+        body.agents.find((agent) => agent.id === currentId) ??
         body.agents.find((agent) => agent.isOrchestrator) ??
         body.agents[0];
       if (current) {
-        setSelectedId(current.id);
-        setDraft(toDraft(current));
+        if (current.id !== currentId) {
+          setSelectedId(current.id);
+          if (!silent || !dirtyRef.current) {
+            setDraft(toDraft(current));
+          }
+        } else if (!silent || (!dirtyRef.current && !busyRef.current)) {
+          setDraft((previous) =>
+            previous && normalize(previous) === normalize(current)
+              ? previous
+              : toDraft(current),
+          );
+        }
       } else {
         setSelectedId(null);
         setDraft(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!silent) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      loadingRef.current = false;
+      if (!silent) setLoading(false);
     }
-  }, [workspaceId, selectedId, preview]);
+  }, [workspaceId, preview, setSelectedId]);
 
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  // Keep workspace Settings → Agent in sync with backend registry roll-forward
+  // and edits made by other admins. Never clobber an active edit or request.
+  useEffect(() => {
+    if (!workspaceId || preview) return;
+    const tick = () => {
+      if (document.visibilityState === "hidden") return;
+      if (dirtyRef.current || busyRef.current || loadingRef.current || createOpen) return;
+      void load(false, true);
+    };
+    const timer = window.setInterval(tick, 15_000);
+    const onFocus = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [workspaceId, preview, createOpen, load]);
 
   const updateCatalogAgent = (next: AgentSummary) => {
     setCatalog((previous) =>
@@ -327,6 +383,10 @@ export function AgentSettingsPanel({
   const dirty = Boolean(
     draft && original && normalize(draft) !== normalize(original),
   );
+
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
 
   const confirmDiscard = () =>
     !dirty || window.confirm("有未保存的修改，放弃并继续？");
@@ -626,6 +686,11 @@ export function AgentSettingsPanel({
         </div>
         <p className="agent-list-hint">
           这些定义属于当前工作区，工作区内所有项目的会话共用。修改只影响下一次运行。
+          {!preview && (
+            <span className="agent-sync-hint">
+              每 15 秒自动同步{lastSyncedAt ? ` · 上次 ${lastSyncedAt}` : ""}
+            </span>
+          )}
         </p>
       </aside>
 
@@ -661,6 +726,11 @@ export function AgentSettingsPanel({
                   {draft.system === "execution" ? "执行平面" : "编排平面"}
                 </span>
                 {draft.isBuiltin && <span className="badge badge-outline">内置</span>}
+                {draft.version > 0 && (
+                  <span className="badge badge-muted" title="内置 Agent 定义版本">
+                    v{draft.version}
+                  </span>
+                )}
               </div>
               <div className="agent-head-actions">
                 <label className="agent-switch agent-head-switch" title="启用或停用该 Agent">

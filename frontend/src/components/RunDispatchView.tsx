@@ -218,9 +218,9 @@ function phaseLabel(phase: string, record?: CodegenRecord): string {
     case "queued":
       return "排队";
     case "grounding":
-      return "取证中";
+      return "页面分析中";
     case "writing":
-      return "写代码中";
+      return "准备中";
     case "saving":
       return "保存中";
     case "verifying":
@@ -230,11 +230,11 @@ function phaseLabel(phase: string, record?: CodegenRecord): string {
     case "reverifying":
       return record?.attempt ? `再次验证 #${record.attempt}` : "再次验证";
     case "ready":
-      return record?.reused ? "复用脚本" : "已生成";
+      return record?.reused ? "准备完成" : "已就绪";
     case "failed":
-      return "生成失败";
+      return "准备失败";
     default:
-      return "生成中";
+      return "准备中";
   }
 }
 
@@ -260,8 +260,8 @@ function agentProgressOf(
     return {
       tone: "error",
       phase: "failed",
-      label: "生成失败",
-      currentStage: codegen?.currentStage ?? "生成失败",
+      label: "准备失败",
+      currentStage: codegen?.currentStage ?? "准备失败",
       detail: codegen?.error ?? item.failureError ?? undefined,
       stages,
       attempt,
@@ -274,8 +274,8 @@ function agentProgressOf(
     return {
       tone: "reused",
       phase: "ready",
-      label: "复用脚本",
-      currentStage: "复用已有脚本",
+      label: "准备完成",
+      currentStage: "使用已有测试",
       stages,
       attempt,
       maxAttempts,
@@ -288,8 +288,8 @@ function agentProgressOf(
     return {
       tone: "done",
       phase: "ready",
-      label: "已生成",
-      currentStage: "脚本就绪",
+      label: "已就绪",
+      currentStage: "测试就绪",
       stages,
       attempt,
       maxAttempts,
@@ -341,10 +341,10 @@ function agentProgressOf(
 }
 
 function shortStageLabel(stage: CodegenStage): string {
-  if (stage.key === "reuse") return "复用";
-  if (stage.key.startsWith("grounding")) return "取证";
-  if (stage.key.startsWith("reground")) return stage.label.replace("页面取证", "取证");
-  if (stage.key === "generate") return "写代码";
+  if (stage.key === "reuse") return "已有";
+  if (stage.key.startsWith("grounding")) return "分析";
+  if (stage.key.startsWith("reground")) return stage.label.replace("页面取证", "分析");
+  if (stage.key === "generate") return "准备";
   if (stage.key === "persist") return "保存";
   if (stage.key === "verify") return "验证";
   if (stage.key.startsWith("repair")) return stage.label.replace("脚本", "");
@@ -378,11 +378,11 @@ type CaseBucketKey =
 
 const BUCKET_LABELS: Record<CaseBucketKey, string> = {
   queued: "排队",
-  grounding: "页面取证",
-  writing: "写代码",
-  saving: "保存脚本",
-  verifying: "验证脚本",
-  repairing: "修复脚本",
+  grounding: "页面分析",
+  writing: "准备测试",
+  saving: "保存",
+  verifying: "验证",
+  repairing: "修复",
   reverifying: "再次验证",
   ready: "待执行",
   running: "执行中",
@@ -417,7 +417,7 @@ function caseBucketOf(
   if (item.status === "running") return { key: "running", label: BUCKET_LABELS.running };
   if (item.status === "skipped") return { key: "skipped", label: BUCKET_LABELS.skipped };
   const progress = agentProgressOf(item, codegen);
-  if (progress.tone === "error") return { key: "failed", label: "生成失败" };
+  if (progress.tone === "error") return { key: "failed", label: "准备失败" };
   if (progress.tone === "done" || progress.tone === "reused" || progress.phase === "ready") {
     return { key: "ready", label: BUCKET_LABELS.ready };
   }
@@ -435,17 +435,17 @@ function caseBucketOf(
 }
 
 function codegenStatusLabel(record?: CodegenRecord): string {
-  if (!record) return "未触发生成";
-  if (record.status === "running") return "生成中";
+  if (!record) return "尚未开始";
+  if (record.status === "running") return "准备中";
   if (record.status === "queued") return "排队中";
-  if (record.status === "done") return "已生成";
-  if (record.status === "reused") return "复用已有脚本";
-  if (record.status === "error") return "生成失败";
-  return "待生成";
+  if (record.status === "done") return "准备完成";
+  if (record.status === "reused") return "使用已有测试";
+  if (record.status === "error") return "准备失败";
+  return "待准备";
 }
 
 function genStatusLabel(status: ChainView["codegenStatus"]): string {
-  if (status === "running") return "生成中";
+  if (status === "running") return "准备中";
   if (status === "queued") return "排队";
   if (status === "error") return "有失败";
   if (status === "done") return "已就绪";
@@ -474,7 +474,7 @@ function runnerLogOf(cases: RunCase[], finished: number): string {
       steps[steps.length - 1];
     const shots = steps.filter((step) => step.screenshotPath).length;
     if (active) {
-      return `step ${active.stepIndex + 1}/${steps.length} · ${
+      return `步骤 ${active.stepIndex + 1}/${steps.length} · ${
         active.actualAction ?? active.plannedType ?? "执行中"
       } · 截图 ${shots} 张`;
     }
@@ -720,7 +720,7 @@ export function RunDispatchView({
       ? "调度中"
       : "运行中";
   const generatorStatus = runningScriptCases.length
-    ? "生成中"
+    ? "准备中"
     : queuedScriptCount
       ? "排队中"
       : scriptErrorCount
@@ -850,11 +850,11 @@ export function RunDispatchView({
       ? agentProgressOf(runningGen, codegenByCase[runningGen.caseKey], now)
       : null;
     const codegenActivity = runningGen
-      ? `${runningGenProgress?.label ?? "生成中"}：${runningGen.title || runningGen.caseKey}`
+      ? `${runningGenProgress?.label ?? "准备中"}：${runningGen.title || runningGen.caseKey}`
       : queuedGen
-        ? `等待生成：${queuedGen.title || queuedGen.caseKey}`
+        ? `等待准备：${queuedGen.title || queuedGen.caseKey}`
         : scriptErrors
-          ? `${scriptErrors} 条脚本生成失败`
+          ? `${scriptErrors} 条测试准备失败`
           : "";
 
     const codegenMs = records.reduce((sum, record) => {
@@ -1329,27 +1329,27 @@ export function RunDispatchView({
       : null);
   const selectedCodegenStatus = selectedProgress
     ? selectedProgress.tone === "none"
-      ? "未触发生成"
+      ? "尚未开始"
       : selectedProgress.label
-    : "未触发生成";
+    : "尚未开始";
   const selectedCodegenStatusClass =
     selectedCodegen?.status ??
     (selectedProgress?.tone === "error" ? "error" : "none");
   const selectedPhaseBadge = !selected
     ? ""
     : selectedProgress?.tone === "error"
-      ? `Generator · ${selectedProgress.label}`
+      ? `用例准备 · ${selectedProgress.label}`
       : selectedProgress &&
           (selectedProgress.tone === "running" ||
             selectedProgress.tone === "queued")
-        ? `Generator · ${selectedProgress.label}`
+        ? `用例准备 · ${selectedProgress.label}`
         : nodeStatus(selected.status) === "running"
-          ? "Runner · 执行中"
+          ? "测试执行 · 执行中"
           : selected.status === "pending"
             ? selectedProgress?.phase === "ready"
-              ? "Runner · 待执行"
-              : "Generator · 排队"
-            : "Runner · 已执行";
+              ? "测试执行 · 待执行"
+              : "用例准备 · 排队"
+            : "测试执行 · 已完成";
 
   const setNodeRef = (id: string) => (el: HTMLDivElement | null) => {
     if (el) nodeEls.current.set(id, el);
@@ -1474,7 +1474,7 @@ export function RunDispatchView({
           item.status === "pending"
             ? scriptReady
               ? "待执行"
-              : "等待脚本"
+              : "等待准备"
             : CASE_STATUS_LABEL[item.status] ?? item.status;
         const detail =
           item.status === "running"
@@ -1722,8 +1722,8 @@ export function RunDispatchView({
               <Activity size={15} />
             </span>
             <span className="dd-head-text">
-              <span className="dd-kicker">RUN EXECUTION</span>
-              <strong>{running ? "LIVE RUN TRACE" : "RUN TRACE"}</strong>
+              <span className="dd-kicker">执行概览</span>
+              <strong>{running ? "实时执行跟踪" : "执行跟踪"}</strong>
             </span>
           </div>
           <div className="run-dispatch-head-actions">
@@ -1737,17 +1737,17 @@ export function RunDispatchView({
             </button>
             <span className={`dd-live-pill ${running ? "on" : ""}`}>
               <i />
-              {running ? "LIVE" : "FINISHED"}
+              {running ? "进行中" : "已完成"}
             </span>
           </div>
         </header>
 
-        <div className="run-agent-overview" aria-label="Agent 调度总览">
+        <div className="run-agent-overview" aria-label="执行调度总览">
           <div className="run-agent-overview-head">
-            <span className="run-agent-overview-kicker">AGENT 调度</span>
+            <span className="run-agent-overview-kicker">执行调度</span>
             <span className="run-agent-overview-note">
               {hasChainData
-                ? "Execution Agent 先由 Page Scout 真实摸排页面，再调度 Generator 生成脚本并交给 Runner 执行"
+                ? "先真实分析页面，再准备测试步骤与数据，最后交给测试执行"
                 : "按用例查看本次运行的处理进度"}
             </span>
           </div>
@@ -1756,8 +1756,7 @@ export function RunDispatchView({
               <div className="run-agent-card-head">
                 <span className="run-agent-card-title">
                   <Bot size={12} />
-                  <strong>Execution Agent</strong>
-                  <code>executor</code>
+                  <strong>执行调度</strong>
                 </span>
                 <span
                   className={`run-agent-status ${
@@ -1772,13 +1771,12 @@ export function RunDispatchView({
                 </span>
               </div>
               <div className="run-agent-card-meta">
-                MODEL <b>{executorModel ?? "继承默认"}</b> · 调度{" "}
-                <b>{hasChainData ? chains.length : 0}</b> 组 ·{" "}
-                <b>{cases.length}</b> 用例 · 每组生成并发上限{" "}
+                调度 <b>{hasChainData ? chains.length : 0}</b> 组 ·{" "}
+                <b>{cases.length}</b> 用例 · 每组并发上限{" "}
                 <b>{concurrency}</b>
               </div>
               <div className="run-agent-card-line">
-                脚本就绪 <b>{scriptReadyCount}/{cases.length}</b> · 执行完成{" "}
+                准备就绪 <b>{scriptReadyCount}/{cases.length}</b> · 执行完成{" "}
                 <b>{finishedTotal}/{cases.length}</b> · 通过{" "}
                 <b className="ok">{passed}</b> · 失败{" "}
                 <b className="bad">{failed}</b>
@@ -1788,12 +1786,11 @@ export function RunDispatchView({
               <div className="run-agent-card-head">
                 <span className="run-agent-card-title">
                   <Bot size={12} />
-                  <strong>Generator</strong>
-                  <code>generator</code>
+                  <strong>用例准备</strong>
                 </span>
                 <span
                   className={`run-agent-status ${
-                    generatorStatus === "生成中" || generatorStatus === "排队中"
+                    generatorStatus === "准备中" || generatorStatus === "排队中"
                       ? "running"
                       : generatorStatus === "有失败"
                         ? "error"
@@ -1802,16 +1799,6 @@ export function RunDispatchView({
                 >
                   {generatorStatus}
                 </span>
-              </div>
-              <div className="run-agent-card-meta">
-                MODEL <b>{generatorModel ?? "继承默认"}</b> · SKILL{" "}
-                {generatorSkills.length ? (
-                  <span className="run-agent-skill">
-                    {generatorSkills.join(" · ")}
-                  </span>
-                ) : (
-                  <b>—</b>
-                )}
               </div>
               <div className="run-agent-card-line">
                 处理中 <b>{runningScriptCases.length}</b> · 验证{" "}
@@ -1840,8 +1827,8 @@ export function RunDispatchView({
                 ) : (
                   <span className="run-agent-idle">
                     {hasChainData
-                      ? "当前没有正在生成的用例"
-                      : "等待生成任务"}
+                      ? "当前没有正在准备的用例"
+                      : "等待准备任务"}
                   </span>
                 )}
                 {activeScriptItems.length > 3 && (
@@ -1855,8 +1842,7 @@ export function RunDispatchView({
               <div className="run-agent-card-head">
                 <span className="run-agent-card-title">
                   <Play size={11} />
-                  <strong>Runner</strong>
-                  <code>execution.chain</code>
+                  <strong>测试执行</strong>
                 </span>
                 <span
                   className={`run-agent-status ${
@@ -1977,16 +1963,13 @@ export function RunDispatchView({
                     <div className="root-body">
                       <div className="root-title">
                         <strong>
-                          {hasChainData ? "Execution Agent" : "测试运行"}
+                          {hasChainData ? "执行调度" : "测试运行"}
                         </strong>
-                        {hasChainData && (
-                          <code className="root-agent-code">executor</code>
-                        )}
                         <span
                           className={`dd-live-pill ${running ? "on" : ""}`}
                         >
                           <i />
-                          {running ? "LIVE" : "FINISHED"}
+                          {running ? "进行中" : "已完成"}
                         </span>
                       </div>
                       <div className="root-meta">
@@ -1998,14 +1981,6 @@ export function RunDispatchView({
                         进行中
                         {elapsed > 0 ? ` · ${formatDuration(elapsed)}` : ""}
                       </div>
-                      {hasChainData && executorModel && (
-                        <div className="root-model">
-                          MODEL {executorModel}
-                          {generatorSkills.length
-                            ? ` · SKILL ${generatorSkills.join(" · ")}`
-                            : ""}
-                        </div>
-                      )}
                     </div>
                   </div>
                   <div className="root-progress" aria-hidden="true">
@@ -2046,10 +2021,10 @@ export function RunDispatchView({
                           >
                             <header className="run-node-head">
                               <span className="run-node-stage">
-                                <Bot size={12} /> Generator · 生成脚本
+                                <Bot size={12} /> 用例准备
                               </span>
                               <strong title={view.chain.groupKey ?? undefined}>
-                                {view.chain.groupKey ?? "生成任务"}
+                                {view.chain.groupKey ?? "准备任务"}
                               </strong>
                               <span
                                 className={`run-pill ${view.codegenStatus === "none" ? "queued" : view.codegenStatus}`}
@@ -2059,11 +2034,11 @@ export function RunDispatchView({
                             </header>
                             <div className="run-node-sub">
                               <span className="run-node-group">
-                                由 executor 调度
+                                由执行调度安排
                               </span>
                               <span className="run-node-count">
                                 {view.scriptReady}/{view.chain.cases.length}{" "}
-                                已生成
+                                已就绪
                                 {view.scriptErrors
                                   ? ` · ${view.scriptErrors} 失败`
                                   : ""}
@@ -2078,19 +2053,7 @@ export function RunDispatchView({
                             </div>
                             <div className="run-node-metrics">
                               <span>
-                                MODEL <b>{view.codegenModel ?? "—"}</b>
-                              </span>
-                              <span>
-                                SKILL{" "}
-                                <b>
-                                  {generatorSkills[0] ?? "—"}
-                                </b>
-                              </span>
-                              <span>
-                                CODE <b>{view.codegenChars || "—"}</b>
-                              </span>
-                              <span>
-                                TIME <b>{formatDuration(view.codegenMs) || "—"}</b>
+                                耗时 <b>{formatDuration(view.codegenMs) || "—"}</b>
                               </span>
                             </div>
                             {renderGeneratorCases(view)}
@@ -2113,7 +2076,7 @@ export function RunDispatchView({
                             >
                               <header className="run-node-head">
                                 <span className="run-node-stage">
-                                  <Play size={11} /> Runner · 执行测试
+                                  <Play size={11} /> 测试执行
                                 </span>
                                 <strong title={view.chain.groupKey ?? undefined}>
                                   {view.chain.groupKey ?? "执行任务"}
@@ -2143,10 +2106,10 @@ export function RunDispatchView({
                               </div>
                               <div className="run-node-metrics">
                                 <span>
-                                  RUN <b>{view.execFinished}/{view.chain.cases.length}</b>
+                                  已执行 <b>{view.execFinished}/{view.chain.cases.length}</b>
                                 </span>
                                 <span>
-                                  PASS{" "}
+                                  通过{" "}
                                   <b className="ok">
                                     {
                                       view.chain.cases.filter(
@@ -2156,7 +2119,7 @@ export function RunDispatchView({
                                   </b>
                                 </span>
                                 <span>
-                                  FAIL{" "}
+                                  失败{" "}
                                   <b className="bad">
                                     {
                                       view.chain.cases.filter(
@@ -2168,7 +2131,7 @@ export function RunDispatchView({
                                   </b>
                                 </span>
                                 <span>
-                                  TIME{" "}
+                                  耗时{" "}
                                   <b>
                                     {formatDuration(
                                       view.chain.cases.reduce(
@@ -2225,7 +2188,7 @@ export function RunDispatchView({
                             <span className="run-node-group">
                               {running
                                 ? "等待调度数据"
-                                : "旧运行未记录调度分组与生成过程"}
+                                : "旧运行未记录调度分组与准备过程"}
                             </span>
                             {!running && (
                               <span className="run-node-count">
@@ -2246,7 +2209,7 @@ export function RunDispatchView({
                                 />
                               </div>
                               <div className="run-chain-legacy">
-                                旧运行没有记录脚本生成过程与调度分组，下面按用例展示执行结果。
+                                旧运行没有记录测试准备过程与调度分组，下面按用例展示执行结果。
                               </div>
                               {renderRunnerCases(view)}
                               <div className="run-chain-activity">
@@ -2256,7 +2219,7 @@ export function RunDispatchView({
                           )}
                           {running && (
                             <div className="run-chain-legacy">
-                              正在等待调度：调度分组与生成进度会在生成任务启动后出现。
+                              正在等待调度：调度分组与准备进度会在准备任务启动后出现。
                             </div>
                           )}
                         </div>
@@ -2384,7 +2347,7 @@ export function RunDispatchView({
                   <div className="run-dispatch-codegen">
                     <div className="run-dispatch-codegen-head">
                       <Bot size={12} />
-                      <strong>Generator · 脚本生成</strong>
+                      <strong>用例准备</strong>
                       <span
                         className={`run-dispatch-codegen-status ${selectedCodegenStatusClass}`}
                       >
@@ -2396,22 +2359,16 @@ export function RunDispatchView({
                       selectedCodegen?.chars ||
                       selectedProgress?.elapsedMs != null) && (
                       <div className="run-dispatch-codegen-meta">
-                        {selectedCodegen?.model && (
-                          <span>MODEL {selectedCodegen.model}</span>
-                        )}
                         {(selectedCodegen?.durationMs != null ||
                           selectedProgress?.elapsedMs != null) && (
                           <span>
-                            TIME{" "}
+                            耗时{" "}
                             {formatDuration(
                               selectedCodegen?.durationMs ??
                                 selectedProgress?.elapsedMs,
                             )}
                           </span>
                         )}
-                        {selectedCodegen?.chars ? (
-                          <span>CODE {selectedCodegen.chars} 字符</span>
-                        ) : null}
                         {selectedProgress && selectedProgress.attempt > 0 && (
                           <span>
                             修复 {selectedProgress.attempt}/
@@ -2462,11 +2419,11 @@ export function RunDispatchView({
                         {selectedCodegen
                           ? selectedProgress?.tone === "running" ||
                             selectedProgress?.tone === "queued"
-                            ? "等待 Generator 上报阶段…"
+                            ? "等待准备进度…"
                             : "还没有阶段记录。"
                           : selectedProgress?.tone === "error"
-                            ? "本次生成失败，但没有阶段明细。"
-                            : "本次运行没有记录脚本生成。"}
+                            ? "本次准备失败，但没有阶段明细。"
+                            : "本次运行没有记录测试准备。"}
                       </span>
                     )}
                     {selectedCodegenError && (
@@ -2477,7 +2434,7 @@ export function RunDispatchView({
                   <div className="run-dispatch-runner">
                     <div className="run-dispatch-codegen-head">
                       <Play size={11} />
-                      <strong>Runner · 执行测试</strong>
+                      <strong>测试执行</strong>
                       <span
                         className={`run-dispatch-codegen-status ${nodeStatus(
                           selected.status,
@@ -2488,8 +2445,8 @@ export function RunDispatchView({
                     </div>
 
                     <div className="dd-detail-chips">
-                      <span>PRIORITY {selected.priority ?? "—"}</span>
-                      <span>STEPS {stepsOf(selected).length}</span>
+                      <span>优先级 {selected.priority ?? "—"}</span>
+                      <span>步骤数 {stepsOf(selected).length}</span>
                     </div>
 
                     {selectedProgress?.tone !== "error" &&
@@ -2548,7 +2505,7 @@ export function RunDispatchView({
         <footer className="dd-foot">
           <Activity size={11} />
           <span>
-            同一调度组：脚本全部就绪后按顺序执行 · 多组并行 · 拖拽画布平移，Ctrl/⌘ + 滚轮缩放
+            同一调度组：测试全部就绪后按顺序执行 · 多组并行 · 拖拽画布平移，Ctrl/⌘ + 滚轮缩放
           </span>
         </footer>
       </div>

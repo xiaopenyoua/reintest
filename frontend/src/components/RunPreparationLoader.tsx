@@ -51,14 +51,14 @@ const C = 360;
 const PHASE_LABEL: Record<string, string> = {
   queued: "准备中",
   grounding: "写前页面摸排",
-  writing: "写代码",
-  saving: "保存脚本",
-  verifying: "实跑校验",
-  repairing: "修复脚本",
-  reverifying: "复验脚本",
-  ready: "脚本就绪",
-  failed: "生成失败",
-  generating: "生成中",
+  writing: "准备测试",
+  saving: "保存",
+  verifying: "验证",
+  repairing: "修复",
+  reverifying: "再次验证",
+  ready: "准备完成",
+  failed: "准备失败",
+  generating: "准备中",
 };
 
 const CASE_STATUS_LABEL: Record<string, string> = {
@@ -174,9 +174,9 @@ function chipTextFor(item: RunLoaderCase, record?: CodegenRecord) {
   if (record) {
     if (record.status === "running") return `${key} · ${PHASE_LABEL[phaseOf(record)]}`;
     if (record.status === "queued") return `${key} · 排队`;
-    if (record.status === "reused") return `${key} · 复用脚本`;
-    if (record.status === "done") return `${key} · 脚本就绪`;
-    if (record.status === "error") return `${key} · 生成失败`;
+    if (record.status === "reused") return `${key} · 使用已有测试`;
+    if (record.status === "done") return `${key} · 准备完成`;
+    if (record.status === "error") return `${key} · 准备失败`;
   }
   if (item.status === "running") {
     const live = describeLiveCase(item);
@@ -209,8 +209,8 @@ interface LiveActivityRecord {
 const LIVE_PHASE_FALLBACK: Record<string, string> = {
   preparing: "准备执行环境",
   auth: "注入登录态",
-  starting: "启动执行器",
-  running_script: "执行测试脚本",
+  starting: "启动执行",
+  running_script: "执行测试",
   browser: "启动浏览器",
   opening: "打开目标页面",
   step: "执行步骤",
@@ -319,7 +319,7 @@ export function deriveRunActivityView(
     detail =
       liveText ||
       fallback ||
-      (primary ? `等待执行器响应 · ${shortKey(primary.item.caseKey)}` : "");
+      (primary ? `等待执行响应 · ${shortKey(primary.item.caseKey)}` : "");
     const phaseStartedAt = live?.phaseStartedAt ?? live?.startedAt;
     if (phaseStartedAt) {
       elapsed = formatElapsed(now - new Date(phaseStartedAt).getTime());
@@ -332,44 +332,44 @@ export function deriveRunActivityView(
       phaseCounts.set(phase, (phaseCounts.get(phase) ?? 0) + 1);
     }
     const topPhase = [...phaseCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-    const stage = topPhase ? PHASE_LABEL[topPhase] : "生成中";
+    const stage = topPhase ? PHASE_LABEL[topPhase] : "准备中";
     const sample = runningEntries[0]?.item.caseKey;
-    label = "正在生成测试脚本";
+    label = "正在准备测试";
     detail = `${stage}${sample ? ` · ${shortKey(sample)}` : ""}${
       runningEntries.length > 1 ? ` 等 ${runningEntries.length} 条` : ""
     }`;
     count = `${readyRecords.length}/${records.length}`;
   } else if (queuedRecords.length > 0) {
-    label = "脚本生成排队中";
-    detail = `${queuedRecords.length} 条等待生成`;
+    label = "测试准备排队中";
+    detail = `${queuedRecords.length} 条等待准备`;
     count = `${readyRecords.length}/${records.length}`;
   } else if (settledCases > 0) {
     label = "正在执行测试用例";
     count = `${settledCases}/${total}`;
   } else if (hasCodegen && readyRecords.length + errorRecords.length >= records.length) {
     if (errorRecords.length > 0 && readyRecords.length === 0) {
-      label = "脚本生成失败";
-      detail = `${errorRecords.length} 条脚本失败`;
+      label = "测试准备失败";
+      detail = `${errorRecords.length} 条准备失败`;
       count = `${errorRecords.length}/${records.length}`;
     } else if (executionStatus === "dispatching") {
-      label = "正在构建执行链";
+      label = "正在安排执行任务";
       detail = classesRaw.length ? `${total} 条用例` : "";
-      count = classesRaw.length ? `${classesRaw.length} 个执行类` : `${total} 条用例`;
+      count = classesRaw.length ? `${classesRaw.length} 个执行组` : `${total} 条用例`;
     } else {
       label = "正在打开浏览器会话";
-      detail = `${readyRecords.length} 条脚本就绪`;
+      detail = `${readyRecords.length} 条测试就绪`;
       count = `${startedCases}/${total}`;
     }
   } else if (hasCodegen) {
-    label = "正在派发脚本生成任务";
+    label = "正在派发测试准备任务";
     detail = `${total} 条用例`;
     count = `${readyRecords.length}/${total}`;
   } else if (classesRaw.length > 0) {
-    label = runtimeMode ? "正在派生运行时测试任务" : "正在派发脚本生成任务";
-    detail = runtimeMode ? `${total} 条用例 · Runtime Agent` : `${total} 条用例`;
-    count = `${classesRaw.length} 个执行类`;
+    label = runtimeMode ? "正在准备测试任务" : "正在派发测试准备任务";
+    detail = `${total} 条用例`;
+    count = `${classesRaw.length} 个执行组`;
   } else if (executionStatus === "dispatching") {
-    label = "正在构建执行链";
+    label = "正在安排执行任务";
     detail = `${total} 条用例`;
     count = total ? `${total} 条用例` : "";
   } else if (total > 0) {
@@ -400,7 +400,7 @@ export function deriveRunActivityView(
     const id = String(index + 1).padStart(2, "0");
     const entry = ranked[index];
     if (!entry) {
-      return { id, chip: "IDLE · 等待用例", active: false };
+      return { id, chip: "空闲 · 等待用例", active: false };
     }
     const { item, record } = entry;
     const active =
@@ -790,7 +790,7 @@ export default function RunPreparationLoader({
               letterSpacing=".16em"
               fill="rgba(0,98,170,.42)"
             >
-              PRE-RUN · EXECUTION PLANE
+              运行前 · 测试准备中
             </text>
             <circle cx={664} cy={98} r={2.4} fill="#e11d48" opacity={0.8} />
             <circle

@@ -170,6 +170,9 @@ export async function executeRuntimeTool(
     onTerminate?: () => void;
     signal?: AbortSignal;
     toolCallId?: string;
+    threadId?: string;
+    primaryThreadId?: string | null;
+    restrictReadOnly?: boolean;
   },
 ): Promise<RuntimeToolResult> {
   const gate = context.gate?.(definition.name, args);
@@ -218,7 +221,11 @@ export async function executeRuntimeTool(
       args as never,
       context.signal,
       undefined,
-      undefined as never,
+      {
+        threadId: context.threadId,
+        primaryThreadId: context.primaryThreadId ?? null,
+        restrictReadOnly: context.restrictReadOnly === true,
+      } as never,
     );
     const content = resultToMcpContent(result);
     return {

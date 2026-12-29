@@ -879,6 +879,70 @@ const WRITE_KINDS = new Set([
 const CLEANUP_TEXT_PATTERN =
   /清理|清除|删除|归档|恢复|移除|不再出现|无记录|No records found|Successfully (deleted|purged|archived)|Purge|Cleanup/i;
 
+function normalizeSimilarityText(text: string | undefined): string {
+  return (text ?? "")
+    .toLowerCase()
+    .replace(/rt-\$?\{?timestamp\}?-[a-z0-9-]*/gi, " ")
+    .replace(/\$\{timestamp\}/gi, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function similarityBigrams(text: string): Set<string> {
+  const normalized = text.replace(/\s+/g, "");
+  const out = new Set<string>();
+  if (!normalized) return out;
+  if (normalized.length === 1) out.add(normalized);
+  for (let index = 0; index < normalized.length - 1; index += 1) {
+    out.add(normalized.slice(index, index + 2));
+  }
+  return out;
+}
+
+function textSimilarity(left: string | undefined, right: string | undefined): number {
+  const a = normalizeSimilarityText(left);
+  const b = normalizeSimilarityText(right);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const setA = similarityBigrams(a);
+  const setB = similarityBigrams(b);
+  if (!setA.size || !setB.size) return 0;
+  let intersection = 0;
+  for (const gram of setA) if (setB.has(gram)) intersection += 1;
+  return intersection / (setA.size + setB.size - intersection);
+}
+
+function caseFlowText(item: CaseContractInput): string {
+  return [
+    item.description ?? "",
+    ...(item.steps ?? []).map((step) => `${step.type}:${step.description}`),
+  ].join("\n");
+}
+
+function nearDuplicateReason(
+  incoming: CaseContractInput,
+  other: {
+    key?: string;
+    title?: string;
+    description?: string;
+    steps?: Array<{ type: string; description: string }>;
+    behaviorRefs?: string[];
+  },
+): string | null {
+  const titleSim = textSimilarity(incoming.title, other.title);
+  if (titleSim >= 0.96) return `标题几乎相同（相似度 ${titleSim.toFixed(2)}）`;
+  const flowSim = textSimilarity(caseFlowText(incoming), caseFlowText(other as CaseContractInput));
+  const descSim = textSimilarity(incoming.description, other.description);
+  if (titleSim >= 0.92 && flowSim >= 0.75) {
+    return `标题与步骤高度相似（标题 ${titleSim.toFixed(2)} / 流程 ${flowSim.toFixed(2)}）`;
+  }
+  if (flowSim >= 0.95 && descSim >= 0.9) {
+    return `步骤与通过标准几乎重复（流程 ${flowSim.toFixed(2)} / 描述 ${descSim.toFixed(2)}）`;
+  }
+  return null;
+}
+
 export interface CaseContractInput {
   key?: string;
   caseKey?: string;
@@ -909,8 +973,30 @@ export async function validateCaseContract(input: {
   const verifiedIds = (state?.behaviors ?? [])
     .filter((behavior) => behavior.status === "verified")
     .map((behavior) => behavior.id);
+  const acceptedIncoming: CaseContractInput[] = [];
   for (const [index, item] of input.cases.entries()) {
     const label = item.key || item.caseKey || `cases[${index}]`;
+    const selfKey = (item.caseKey ?? item.key ?? "").trim();
+    for (const other of state?.cases ?? []) {
+      if (input.mode === "update" && other.caseKey === selfKey) continue;
+      const reason = nearDuplicateReason(item, {
+        key: other.caseKey,
+        title: other.title,
+        behaviorRefs: other.behaviorRefs,
+      });
+      if (reason) {
+        return `${label}: 与现有用例 ${other.caseKey}「${other.title}」近似重复（${reason}）；请合并为一条完整 E2E 场景、改为不同前置/角色/数据变体/预期结果的独立场景，或用 update_test_cases 更新该用例，禁止用近似重复凑数量。`;
+      }
+    }
+    for (const other of acceptedIncoming) {
+      const otherKey = (other.caseKey ?? other.key ?? "").trim();
+      if (input.mode === "update" && otherKey === selfKey) continue;
+      const reason = nearDuplicateReason(item, other);
+      if (reason) {
+        return `${label}: 与同批用例 ${otherKey || "?"}「${other.title ?? ""}」近似重复（${reason}）；请合并或改写为独立业务场景，禁止用近似重复凑数量。`;
+      }
+    }
+    acceptedIncoming.push(item);
     if (item.description !== undefined && !PASS_CRITERION_CHECK.test(item.description)) {
       return `${label}: description 必须以「通过标准（What counts as a pass）：」开头并写整条用例的最终可观察判定条件。`;
     }

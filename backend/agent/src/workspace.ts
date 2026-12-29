@@ -1,7 +1,7 @@
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { spawn } from "node:child_process";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { desc, eq } from "drizzle-orm";
 import { agentSessions, repoSnapshots } from "@reintest/db";
 import { db } from "./db.js";
@@ -54,6 +54,65 @@ export async function ensureSessionWorkspace(sessionId: string): Promise<string>
   await mkdir(dir, { recursive: true });
   await mkdir(sessionDocsDir(sessionId), { recursive: true });
   return dir;
+}
+
+
+export interface MaterializedDocument {
+  name: string;
+  sourcePath: string;
+  relativePath: string;
+}
+
+/** Copy project-uploaded documents into the session workspace so the agent's
+ * path-restricted read/grep tools can actually open them. */
+export async function materializeUploadedDocuments(
+  sessionId: string,
+  documents: unknown,
+): Promise<MaterializedDocument[]> {
+  if (!Array.isArray(documents) || !documents.length) return [];
+  await ensureSessionWorkspace(sessionId);
+  const docsDir = sessionDocsDir(sessionId);
+  const used = new Set<string>();
+  const out: MaterializedDocument[] = [];
+  for (const raw of documents.slice(0, 30)) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as { name?: unknown; path?: unknown };
+    const sourcePath = typeof item.path === "string" ? item.path.trim() : "";
+    if (!sourcePath) continue;
+    try {
+      const info = await stat(sourcePath);
+      if (!info.isFile()) continue;
+    } catch {
+      continue;
+    }
+    const rawName =
+      typeof item.name === "string" && item.name.trim()
+        ? item.name.trim()
+        : basename(sourcePath);
+    const safeBase = rawName
+      .replace(/[^A-Za-z0-9._\-\u4e00-\u9fff ]/g, "_")
+      .replace(/^[.\s]+/, "")
+      .slice(0, 160) || basename(sourcePath);
+    let fileName = safeBase;
+    let counter = 2;
+    while (used.has(fileName)) {
+      const dot = safeBase.lastIndexOf(".");
+      fileName =
+        dot > 0
+          ? `${safeBase.slice(0, dot)}-${counter}${safeBase.slice(dot)}`
+          : `${safeBase}-${counter}`;
+      counter += 1;
+    }
+    used.add(fileName);
+    const target = join(docsDir, fileName);
+    await copyFile(sourcePath, target);
+    out.push({
+      name: rawName,
+      sourcePath,
+      relativePath: `docs/${fileName}`,
+    });
+  }
+  return out;
 }
 
 export function normalizeBranch(value: string | undefined | null): string | null {

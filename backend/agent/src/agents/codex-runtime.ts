@@ -250,8 +250,8 @@ class CodexAppServerProcess {
     this.child.stdin.write(`${JSON.stringify(value)}\n`);
   }
 
-  notify(method: string, params: Record<string, unknown> = {}) {
-    this.writeLine({ method, params });
+  notify(method: string, params?: Record<string, unknown>) {
+    this.writeLine(params === undefined ? { method } : { method, params });
   }
 
   request(
@@ -352,6 +352,7 @@ export async function createCodexRuntimeSession(
       children,
       systemPromptSuffix: input.systemPromptSuffix,
       depth: input.depth ?? 0,
+      nativeMultiAgent: input.nativeMultiAgent === true,
     }),
     buildSkillCatalog(input.definition.key),
     "\n\n## Tool naming\nAll Reintest platform and workspace tools are exposed through the MCP server `reintest`. Use those MCP tools for every action; do not use shell commands or modify files outside the provided workspace tools. The short tool names used in these instructions (for example `read`, `browser`, `create_test_cases`) are the MCP tool names.",
@@ -378,6 +379,7 @@ export async function createCodexRuntimeSession(
   let latestUsage: Record<string, unknown> | undefined;
   let disposed = false;
   let aborted = false;
+  let mcpStartupError: string | null = null;
   let initializing: Promise<void> | null = null;
 
   interface ActiveTurn {
@@ -566,6 +568,22 @@ export async function createCodexRuntimeSession(
       recordUsage(params);
       return;
     }
+    if (method === "mcpServer/startupStatus/updated") {
+      if (String(params.name ?? "") === CODEX_MCP_SERVER) {
+        const status = String(params.status ?? "");
+        if (status === "failed" || status === "cancelled") {
+          const detail = errorTextFromTurnError(params.error) || `status=${status}`;
+          mcpStartupError = `Codex MCP server "${CODEX_MCP_SERVER}" failed to start: ${detail}`;
+          if (activeTurn) {
+            activeTurn.lastError = mcpStartupError;
+            interruptActiveTurn();
+          }
+        } else if (status === "ready") {
+          mcpStartupError = null;
+        }
+      }
+      return;
+    }
     if (method === "error") {
       const error = errorTextFromTurnError(params.error);
       if (activeTurn && error) activeTurn.lastError = error;
@@ -600,6 +618,13 @@ export async function createCodexRuntimeSession(
       return;
     }
     if (method === "turn/started") {
+      const turn = activeTurn;
+      if (turn && (!params.threadId || String(params.threadId) === turn.threadId)) {
+        const startedTurn = (params.turn ?? {}) as Record<string, unknown>;
+        if (!turn.turnId && typeof startedTurn.id === "string") {
+          turn.turnId = startedTurn.id;
+        }
+      }
       reasoningItems.clear();
       activeReasoningId = null;
       return;
@@ -607,14 +632,34 @@ export async function createCodexRuntimeSession(
     if (method === "item/started" || method === "item/completed") {
       const item = (params.item ?? {}) as Record<string, unknown>;
       const turn = activeTurn;
-      if (turn && params.threadId && String(params.threadId) !== turn.threadId) {
-        return;
-      }
+      const itemThreadId = params.threadId ? String(params.threadId) : "";
+      const isPrimaryThread = !turn || !itemThreadId || itemThreadId === turn.threadId;
       const itemId = String(item.id ?? "");
       const itemType = String(item.type ?? "");
       if (method === "item/started") {
+        if (!isPrimaryThread) {
+          if (itemType === "mcpToolCall" && item.server === CODEX_MCP_SERVER) {
+            emitToolStart(itemId, String(item.tool ?? ""), item.arguments);
+          }
+          return;
+        }
         if (itemType === "mcpToolCall" && item.server === CODEX_MCP_SERVER) {
           emitToolStart(itemId, String(item.tool ?? ""), item.arguments);
+          return;
+        }
+        if (itemType === "collabAgentToolCall") {
+          emitToolStart(itemId, `native_${String(item.tool ?? "collab")}`, {
+            tool: item.tool,
+            receiverThreadIds: item.receiverThreadIds,
+            prompt: item.prompt,
+          });
+          return;
+        }
+        if (itemType === "subAgentActivity") {
+          emitToolStart(itemId, `native_subagent_${String(item.kind ?? "activity")}`, {
+            agentThreadId: item.agentThreadId,
+            agentPath: item.agentPath,
+          });
           return;
         }
         if (itemType === "commandExecution") {
@@ -642,6 +687,20 @@ export async function createCodexRuntimeSession(
         return;
       }
       // item/completed
+      if (!isPrimaryThread) {
+        if (itemType === "mcpToolCall" && item.server === CODEX_MCP_SERVER) {
+          const status = String(item.status ?? "");
+          const isError = status === "failed" || Boolean(item.error);
+          emitToolEnd(
+            itemId,
+            String(item.tool ?? ""),
+            isError,
+            { content: safeToolResultContent(item), isError },
+            typeof item.durationMs === "number" ? item.durationMs : undefined,
+          );
+        }
+        return;
+      }
       if (itemType === "reasoning") {
         const reasoningId =
           itemId || activeReasoningId || `reasoning-${++reasoningFallbackId}`;
@@ -657,6 +716,52 @@ export async function createCodexRuntimeSession(
           isError,
           { content: safeToolResultContent(item), isError },
           typeof item.durationMs === "number" ? item.durationMs : undefined,
+        );
+        return;
+      }
+      if (itemType === "collabAgentToolCall") {
+        const status = String(item.status ?? "");
+        const isError = status === "failed" || status === "interrupted";
+        emitToolEnd(
+          itemId,
+          `native_${String(item.tool ?? "collab")}`,
+          isError,
+          {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  tool: item.tool,
+                  status,
+                  receiverThreadIds: item.receiverThreadIds,
+                  agentsStates: item.agentsStates,
+                }),
+              },
+            ],
+            isError,
+          },
+          typeof item.durationMs === "number" ? item.durationMs : undefined,
+        );
+        return;
+      }
+      if (itemType === "subAgentActivity") {
+        emitToolEnd(
+          itemId,
+          `native_subagent_${String(item.kind ?? "activity")}`,
+          false,
+          {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  agentThreadId: item.agentThreadId,
+                  agentPath: item.agentPath,
+                  kind: item.kind,
+                }),
+              },
+            ],
+            isError: false,
+          },
         );
         return;
       }
@@ -734,17 +839,40 @@ export async function createCodexRuntimeSession(
           },
         });
       }
+      for (const [toolCallId, active] of [...activeTools.entries()]) {
+        emitToolEnd(
+          toolCallId,
+          active.toolName,
+          true,
+          {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  ok: false,
+                  error: "tool_call_interrupted",
+                  reason: "turn completed before tool call returned",
+                }),
+              },
+            ],
+            isError: true,
+          },
+        );
+      }
       activeTools.clear();
       for (const reasoningId of [...reasoningItems.keys()]) {
         endReasoning(reasoningId);
       }
       activeReasoningId = null;
       activeTurn = null;
+      const interrupted = aborted || status === "interrupted";
       emit({
         type: "agent_settled",
-        aborted: aborted || status === "interrupted",
+        aborted: interrupted,
       });
-      if (aborted || status === "interrupted") {
+      if (mcpStartupError && !aborted) {
+        turn.reject(new Error(mcpStartupError));
+      } else if (interrupted) {
         turn.resolve();
       } else if (status === "completed") {
         turn.resolve();
@@ -762,6 +890,8 @@ export async function createCodexRuntimeSession(
       mcpServer = await startRuntimeMcpServer(toolSet, {
         gate: input.toolCallGate,
         onTerminate: () => interruptActiveTurn(),
+        getPrimaryThreadId: () => threadId,
+        subagentReadOnly: input.nativeMultiAgent === true,
       });
       llmProxy = await startLlmOutputProxy(baseUrl, {
         maxOutputTokens: Number(process.env.CODEX_MAX_OUTPUT_TOKENS) || 32768,
@@ -793,7 +923,10 @@ export async function createCodexRuntimeSession(
         `[analytics]`,
         `enabled = false`,
         `[features]`,
-        ...CODEX_FEATURE_DISABLES.map((feature) => `${feature} = false`),
+        ...CODEX_FEATURE_DISABLES.filter(
+          (feature) => !(input.nativeMultiAgent === true && feature === "multi_agent"),
+        ).map((feature) => `${feature} = false`),
+        ...(input.nativeMultiAgent === true ? ["multi_agent = true"] : []),
       ].join("\n");
       await writeFile(join(codexHome, "config.toml"), `${config}\n`, "utf8");
       const childEnv: Record<string, string> = {
@@ -811,7 +944,10 @@ export async function createCodexRuntimeSession(
       app.notificationHandler = handleNotification;
       app.serverRequestHandler = async (method) => {
         if (method === "item/tool/requestUserInput") {
-          return { answers: [] };
+          // Codex's native request_user_input tool expects a map of question
+          // ids to answers. Reintest asks users through its own A2UI-backed
+          // AskUserQuestion MCP tool, so return a valid empty answer map here.
+          return { answers: {} };
         }
         return undefined;
       };
@@ -827,7 +963,7 @@ export async function createCodexRuntimeSession(
         },
         20_000,
       );
-      app.notify("initialized", {});
+      app.notify("initialized");
       const threadParams = {
         model: modelName,
         modelProvider: "reintest",
@@ -840,7 +976,7 @@ export async function createCodexRuntimeSession(
         try {
           const resumed = await app.request(
             "thread/resume",
-            { ...threadParams, threadId },
+            { ...threadParams, threadId, excludeTurns: true },
             30_000,
           );
           const thread = resumed.thread as Record<string, unknown> | undefined;
@@ -939,18 +1075,40 @@ export async function createCodexRuntimeSession(
     abort: async () => {
       aborted = true;
       const turn = activeTurn;
-      if (turn && app && turn.turnId) {
-        await app
-          .request(
-            "turn/interrupt",
-            { threadId: turn.threadId, turnId: turn.turnId },
-            3000,
-          )
-          .catch(() => undefined);
-      }
-      if (activeTurn) {
-        activeTurn.resolve();
+      if (!turn) return;
+      if (!app || !turn.turnId) {
         activeTurn = null;
+        turn.resolve();
+        return;
+      }
+      await app
+        .request(
+          "turn/interrupt",
+          { threadId: turn.threadId, turnId: turn.turnId },
+          3000,
+        )
+        .catch(() => undefined);
+      await new Promise<void>((resolveAbort) => {
+        if (activeTurn !== turn) {
+          resolveAbort();
+          return;
+        }
+        const originalResolve = turn.resolve;
+        const timer = setTimeout(() => {
+          if (activeTurn === turn) activeTurn = null;
+          originalResolve();
+          resolveAbort();
+        }, 5000);
+        timer.unref?.();
+        turn.resolve = () => {
+          clearTimeout(timer);
+          originalResolve();
+          resolveAbort();
+        };
+      });
+      if (activeTurn === turn) {
+        activeTurn = null;
+        turn.resolve();
       }
     },
     steer: (text: string) => {

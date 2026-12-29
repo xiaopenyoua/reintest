@@ -21,6 +21,8 @@ export interface CreateSessionOptions {
   agentRunId?: string;
   /** Disable specialist delegation (single-agent test-generation turn). */
   disableDelegation?: boolean;
+  /** Enable Codex native multi-agent tools for experiment arms. */
+  nativeMultiAgent?: boolean;
   /** Deterministic gate consulted before every tool call (orchestrator budget). */
   toolCallGate?: CreateRuntimeInput["toolCallGate"];
   /**
@@ -70,6 +72,7 @@ export async function createReintestSession(
     systemPromptSuffix: options.systemPromptSuffix,
     depth: 0,
     disableDelegation: options.disableDelegation,
+    nativeMultiAgent: options.nativeMultiAgent,
     toolCallGate: options.toolCallGate,
     onDelegate: (child, task) => {
       const count = delegationCounts.get(child.key) ?? 0;

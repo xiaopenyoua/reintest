@@ -1090,7 +1090,7 @@ body.resizing-columns, body.resizing-columns * {
 .recent-item:hover .recent-more, .recent-more[aria-expanded="true"] { opacity: 1; }
 .recent-more:hover { background: #2b2b2f; color: #fff; }
 .project-menu {
-  position: absolute; left: 18px; top: 30px; z-index: 50; width: 210px;
+  position: fixed; z-index: 200; width: 210px;
   background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
   box-shadow: 0 18px 50px rgba(0,0,0,.22); padding: 6px;
 }
@@ -3711,6 +3711,36 @@ button.insights-failure:hover { background: var(--surface-2); border-color: var(
 .a2ui-choice.selected { border-color: var(--text); box-shadow: 0 0 0 1px var(--text) inset; }
 .a2ui-checkbox { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; }
 .a2ui-image { max-width: 100%; border-radius: 8px; }
+.a2ui-image-icon { width: 24px; height: 24px; }
+.a2ui-image-avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
+.a2ui-image-smallFeature { width: 100px; height: 100px; object-fit: cover; }
+.a2ui-image-mediumFeature { max-width: 240px; }
+.a2ui-image-largeFeature { max-width: 100%; }
+.a2ui-image-header { width: 100%; max-height: 180px; object-fit: cover; }
+.a2ui-list { display: flex; gap: 8px; width: 100%; }
+.a2ui-list-vertical { flex-direction: column; }
+.a2ui-list-horizontal { flex-direction: row; flex-wrap: wrap; }
+.a2ui-button-borderless { border-color: transparent; background: transparent; padding-left: 4px; padding-right: 4px; }
+.a2ui-choice-list { display: flex; flex-direction: column; gap: 6px; }
+.a2ui-choice-row { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; }
+.a2ui-field-error { font-size: 12px; color: var(--red); }
+.a2ui-checkbox-wrap { display: flex; flex-direction: column; gap: 4px; }
+.a2ui-icon { display: inline-flex; align-items: center; font-size: 16px; line-height: 1; }
+.a2ui-video { width: 100%; max-height: 320px; border-radius: 8px; background: #000; }
+.a2ui-audio { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.a2ui-slider { width: 100%; }
+.a2ui-divider-vertical { display: inline-block; width: 1px; height: 1.4em; border-top: 0; border-left: 1px solid var(--border); margin: 0 4px; }
+.a2ui-tabs { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.a2ui-tab-list { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.a2ui-tab { border: 0; background: transparent; padding: 6px 10px; font: inherit; color: var(--text-faint); cursor: pointer; border-bottom: 2px solid transparent; }
+.a2ui-tab.active { color: var(--text-strong); border-bottom-color: var(--text-strong); font-weight: 600; }
+.a2ui-tab-panel { padding-top: 2px; }
+.a2ui-modal-trigger { display: inline-block; }
+.a2ui-modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(15, 15, 15, 0.38); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.a2ui-modal { position: relative; width: min(560px, 100%); max-height: 80vh; overflow: auto; background: var(--card); border: 1px solid var(--border-strong); border-radius: 14px; padding: 18px; box-shadow: var(--shadow); }
+.a2ui-modal-close { position: absolute; top: 10px; right: 10px; border: 0; background: transparent; color: var(--text-faint); font-size: 16px; cursor: pointer; }
+.a2ui-text-caption .markdown-body { font-size: 12px; color: var(--text-faint); }
+.a2ui-text .markdown-body { font-size: inherit; line-height: inherit; color: inherit; white-space: normal; }
 .pending-a2ui { display: flex; flex-direction: column; gap: 8px; }
 .a2ui-chat-card {
   margin: 8px 0;

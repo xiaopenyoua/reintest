@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import {
   applyA2UIMessages,
   getA2UIPointer,
@@ -10,6 +17,7 @@ import {
 import type { PendingQuestion } from "../pending";
 import type { AnswerPayload } from "../pending";
 import { looksLikeSecretInput, SECRET_CHAT_WARNING } from "../secret-guard";
+import { MarkdownText } from "./MarkdownText";
 
 export interface A2UIActionHelpers {
   model: unknown;
@@ -39,23 +47,105 @@ function textOf(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function resolveText(value: unknown, model: unknown): string {
-  return textOf(resolveA2UIValue(value, model));
+function resolveText(value: unknown, model: unknown, rootModel: unknown): string {
+  return textOf(resolveA2UIValue(value, model, rootModel));
 }
 
-function renderChildren(
+function cssAlignment(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  switch (value) {
+    case "start":
+      return "flex-start";
+    case "end":
+      return "flex-end";
+    case "center":
+      return "center";
+    case "stretch":
+      return "stretch";
+    case "spaceBetween":
+      return "space-between";
+    case "spaceAround":
+      return "space-around";
+    case "spaceEvenly":
+      return "space-evenly";
+    default:
+      return undefined;
+  }
+}
+
+function evaluateChecks(
   comp: A2UIComponent,
-  props: {
-    components: Record<string, A2UIComponent>;
-    model: unknown;
-    updateModel: (path: string, value: unknown) => void;
-    onAction?: (action: A2UIActionEvent, helpers: A2UIActionHelpers) => void;
-    surfaceId: string;
-    interactive: boolean;
-    depth: number;
-  },
-) {
-  const { components, model } = props;
+  model: unknown,
+  rootModel: unknown,
+): string[] {
+  const checks = comp["@checks"];
+  if (!Array.isArray(checks)) return [];
+  const errors: string[] = [];
+  for (const check of checks) {
+    if (!isRecord(check)) continue;
+    const result = resolveA2UIValue(check.condition, model, rootModel);
+    const valid =
+      typeof result === "boolean"
+        ? result
+        : isRecord(result)
+          ? result.valid === true
+          : Boolean(result);
+    if (!valid) {
+      errors.push(
+        typeof check.message === "string" && check.message
+          ? check.message
+          : "输入不符合校验要求",
+      );
+    }
+  }
+  return errors;
+}
+
+function safeMediaUrl(raw: string, kind: "image" | "video" | "audio"): string {
+  const url = raw.trim();
+  if (!url || /[\s\\]/.test(url) || url.startsWith("//")) return "";
+  if (/^https?:\/\//i.test(url)) {
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "http:" || parsed.protocol === "https:" ? url : "";
+    } catch {
+      return "";
+    }
+  }
+  if (url.startsWith("/") || url.startsWith("./") || url.startsWith("../")) return url;
+  if (/^data:/i.test(url)) {
+    const prefix = kind === "image" ? "data:image/" : kind === "video" ? "data:video/" : "data:audio/";
+    if (!url.toLowerCase().startsWith(prefix)) return "";
+    if (kind === "image" && /^data:image\/svg/i.test(url)) return "";
+    return url;
+  }
+  return "";
+}
+
+function withWeight(comp: A2UIComponent, node: ReactNode): ReactNode {
+  if (typeof comp.weight !== "number") return node;
+  return <div style={{ flexGrow: comp.weight, minWidth: 0 }}>{node}</div>;
+}
+
+function weightStyle(comp: A2UIComponent): CSSProperties {
+  return typeof comp.weight === "number" ? { flexGrow: comp.weight, minWidth: 0 } : {};
+}
+
+interface NodeContext {
+  components: Record<string, A2UIComponent>;
+  model: unknown;
+  rootModel: unknown;
+  updateModel: (path: string, value: unknown) => void;
+  onAction?: (action: A2UIActionEvent, helpers: A2UIActionHelpers) => void;
+  surfaceId: string;
+  catalogId: string;
+  sendDataModel: boolean;
+  interactive: boolean;
+  depth: number;
+}
+
+function renderChildren(comp: A2UIComponent, props: NodeContext): ReactNode {
+  const { components, model, rootModel } = props;
   const children = comp.children;
   if (Array.isArray(children)) {
     return children.map((childId) => (
@@ -66,125 +156,420 @@ function renderChildren(
       />
     ));
   }
-  if (isRecord(children) && typeof children.path === "string" && typeof children.componentId === "string") {
-    const list = getA2UIPointer(model, children.path);
+  if (
+    isRecord(children) &&
+    typeof children.path === "string" &&
+    typeof children.componentId === "string"
+  ) {
+    const path = children.path;
+    const list = getA2UIPointer(path.startsWith("/") ? rootModel : model, path);
     if (!Array.isArray(list)) return null;
     return list.map((item, index) => (
       <ComponentNode
         key={`${children.componentId}-${index}`}
         id={children.componentId as string}
         {...props}
-        // A list template creates an item scope; absolute bindings still work
-        // through the root data model. Scoped relative bindings are resolved
-        // against the item when it is an object.
-        model={isRecord(item) ? { ...(isRecord(model) ? model : {}), ...item } : model}
+        model={item}
       />
     ));
   }
   return null;
 }
 
+const ICON_GLYPHS: Record<string, string> = {
+  accountCircle: "◯",
+  add: "+",
+  arrowBack: "←",
+  arrowForward: "→",
+  attachFile: "📎",
+  calendarToday: "📅",
+  call: "☎",
+  camera: "📷",
+  check: "✓",
+  close: "✕",
+  delete: "🗑",
+  download: "⤓",
+  edit: "✎",
+  event: "📅",
+  error: "⚠",
+  fastForward: "⏩",
+  favorite: "♥",
+  favoriteOff: "♡",
+  folder: "📁",
+  help: "?",
+  home: "⌂",
+  info: "ℹ",
+  locationOn: "📍",
+  lock: "🔒",
+  lockOpen: "🔓",
+  mail: "✉",
+  menu: "☰",
+  moreHoriz: "⋯",
+  moreVert: "⋮",
+  notifications: "🔔",
+  notificationsOff: "🔕",
+  pause: "⏸",
+  payment: "💳",
+  person: "👤",
+  phone: "☎",
+  photo: "🖼",
+  play: "▶",
+  print: "🖨",
+  refresh: "↻",
+  search: "⌕",
+  send: "➤",
+  settings: "⚙",
+  share: "⇪",
+  shoppingCart: "🛒",
+  skipNext: "⏭",
+  skipPrevious: "⏮",
+  star: "★",
+  starHalf: "⯨",
+  starOff: "☆",
+  stop: "■",
+  upload: "⤒",
+  visibility: "👁",
+  visibilityOff: "🙈",
+  volumeDown: "🔉",
+  volumeMute: "🔇",
+  volumeOff: "🔇",
+  volumeUp: "🔊",
+  warning: "⚠",
+};
+
+function IconNode({ comp, ctx }: { comp: A2UIComponent; ctx: NodeContext }) {
+  const name = comp.name;
+  if (isRecord(name) && typeof name.svgPath === "string") {
+    const path = resolveText(name.svgPath, ctx.model, ctx.rootModel);
+    return (
+      <svg className="a2ui-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <path d={path} fill="currentColor" />
+      </svg>
+    );
+  }
+  const resolved = resolveText(name, ctx.model, ctx.rootModel);
+  return (
+    <span className="a2ui-icon" aria-label={resolved}>
+      {ICON_GLYPHS[resolved] ?? "•"}
+    </span>
+  );
+}
+
+function ChoicePickerNode({ comp, ctx }: { comp: A2UIComponent; ctx: NodeContext }) {
+  const { model, rootModel, updateModel, interactive } = ctx;
+  const [filter, setFilter] = useState("");
+  const valuePath =
+    isRecord(comp.value) && typeof comp.value["@path"] === "string"
+      ? String(comp.value["@path"])
+      : null;
+  const rawValue = resolveA2UIValue(comp.value, model, rootModel);
+  const selected = Array.isArray(rawValue)
+    ? rawValue.map((item) => textOf(item)).filter(Boolean)
+    : typeof rawValue === "string" && rawValue
+      ? [rawValue]
+      : [];
+  const multi = comp.variant === "multipleSelection";
+  const rawOptions = Array.isArray(comp.options) ? comp.options.filter(isRecord) : [];
+  const options = rawOptions
+    .map((option) => ({
+      label: resolveText(option.label ?? option.value, model, rootModel),
+      value: textOf(option.value ?? option.label),
+    }))
+    .filter(
+      (option) =>
+        !filter.trim() ||
+        option.label.toLowerCase().includes(filter.trim().toLowerCase()),
+    );
+  const update = (next: string[]) => {
+    if (valuePath) updateModel(valuePath, next);
+  };
+  const toggle = (value: string) => {
+    if (multi) {
+      update(selected.includes(value)
+        ? selected.filter((item) => item !== value)
+        : [...selected, value]);
+    } else {
+      update([value]);
+    }
+  };
+  const label = comp.label !== undefined ? resolveText(comp.label, model, rootModel) : "";
+  const errors = evaluateChecks(comp, model, rootModel);
+  const displayStyle = comp.displayStyle === "checkbox" ? "checkbox" : "chips";
+  return (
+    <div className="a2ui-field">
+      {label && (
+        <span className="a2ui-field-label">
+          {label}
+          {multi ? "（可多选）" : ""}
+        </span>
+      )}
+      {comp.filterable === true && (
+        <input
+          className="a2ui-input"
+          type="search"
+          placeholder="筛选选项…"
+          value={filter}
+          disabled={!interactive}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+      )}
+      {displayStyle === "checkbox" ? (
+        <div className="a2ui-choice-list">
+          {options.map((option) => {
+            const checked = selected.includes(option.value);
+            return (
+              <label key={option.value} className="a2ui-choice-row">
+                <input
+                  type={multi ? "checkbox" : "radio"}
+                  name={`${ctx.surfaceId}-${String(comp.id)}`}
+                  checked={checked}
+                  disabled={!interactive}
+                  onChange={() => toggle(option.value)}
+                />
+                <span>{option.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="a2ui-choices">
+          {options.map((option) => {
+            const checked = selected.includes(option.value);
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role={multi ? "checkbox" : "radio"}
+                aria-checked={checked}
+                className={`a2ui-choice ${checked ? "selected" : ""}`}
+                disabled={!interactive}
+                onClick={() => toggle(option.value)}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {errors.map((message, index) => (
+        <div key={index} className="a2ui-field-error">{message}</div>
+      ))}
+    </div>
+  );
+}
+
+function TabsNode({ comp, ctx }: { comp: A2UIComponent; ctx: NodeContext }) {
+  const [selected, setSelected] = useState(0);
+  const tabs = Array.isArray(comp.tabs) ? comp.tabs.filter(isRecord) : [];
+  if (!tabs.length) return null;
+  const active = tabs[Math.min(selected, tabs.length - 1)]!;
+  return (
+    <div className="a2ui-tabs" style={weightStyle(comp)}>
+      <div className="a2ui-tab-list" role="tablist">
+        {tabs.map((tab, index) => (
+          <button
+            key={index}
+            type="button"
+            role="tab"
+            aria-selected={index === selected}
+            className={`a2ui-tab ${index === selected ? "active" : ""}`}
+            onClick={() => setSelected(index)}
+          >
+            {resolveText(tab.title, ctx.model, ctx.rootModel)}
+          </button>
+        ))}
+      </div>
+      <div className="a2ui-tab-panel" role="tabpanel">
+        {typeof active.child === "string" && (
+          <ComponentNode id={active.child} {...ctx} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ModalNode({ comp, ctx }: { comp: A2UIComponent; ctx: NodeContext }) {
+  const [open, setOpen] = useState(false);
+  const trigger = typeof comp.trigger === "string" ? comp.trigger : null;
+  const content = typeof comp.content === "string" ? comp.content : null;
+  return (
+    <>
+      {trigger && (
+        <span
+          className="a2ui-modal-trigger"
+          onClickCapture={(event) => {
+            if (!open) {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(true);
+            }
+          }}
+        >
+          <ComponentNode id={trigger} {...ctx} />
+        </span>
+      )}
+      {open && content && (
+        <div className="a2ui-modal-backdrop" role="presentation" onClick={() => setOpen(false)}>
+          <div
+            className="a2ui-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="a2ui-modal-close"
+              aria-label="关闭"
+              onClick={() => setOpen(false)}
+            >
+              ✕
+            </button>
+            <ComponentNode id={content} {...ctx} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 function ComponentNode({
   id,
   components,
   model,
+  rootModel,
   updateModel,
   onAction,
   surfaceId,
+  catalogId,
+  sendDataModel,
   interactive,
   depth,
-}: {
-  id: string;
-  components: Record<string, A2UIComponent>;
-  model: unknown;
-  updateModel: (path: string, value: unknown) => void;
-  onAction?: (action: A2UIActionEvent, helpers: A2UIActionHelpers) => void;
-  surfaceId: string;
-  interactive: boolean;
-  depth: number;
-}) {
+}: NodeContext & { id: string }) {
   if (depth > 40) return null;
   const comp = components[id];
   if (!comp) return null;
-  const common = {
+  const ctx: NodeContext = {
     components,
     model,
+    rootModel,
     updateModel,
     onAction,
     surfaceId,
+    catalogId,
+    sendDataModel,
     interactive,
     depth: depth + 1,
   };
-  const style: CSSProperties = {};
-  if (typeof comp.justify === "string") style.justifyContent = comp.justify;
-  if (typeof comp.align === "string") style.alignItems = comp.align;
 
   switch (comp.component) {
     case "Text": {
-      const text = resolveText(comp.text, model);
-      const variant = String(resolveA2UIValue(comp.variant, model) ?? "body");
-      return <div className={`a2ui-text a2ui-text-${variant}`}>{text}</div>;
+      const text = resolveText(comp.text, model, rootModel);
+      const variant = comp.variant === "caption" ? "caption" : "body";
+      return (
+        <div className={`a2ui-text a2ui-text-${variant}`} style={weightStyle(comp)}>
+          <MarkdownText text={text} />
+        </div>
+      );
     }
     case "Card":
       return (
-        <div className="a2ui-card">
+        <div className="a2ui-card" style={weightStyle(comp)}>
           {typeof comp.child === "string" ? (
-            <ComponentNode id={comp.child} {...common} />
+            <ComponentNode id={comp.child} {...ctx} />
           ) : (
-            renderChildren(comp, common)
+            renderChildren(comp, ctx)
           )}
         </div>
       );
-    case "Column":
+    case "Column": {
+      const style: CSSProperties = {
+        ...weightStyle(comp),
+        justifyContent: cssAlignment(comp.justify),
+        alignItems: cssAlignment(comp.align),
+      };
       return (
         <div className="a2ui-column" style={style}>
-          {renderChildren(comp, common)}
+          {renderChildren(comp, ctx)}
         </div>
       );
-    case "Row":
+    }
+    case "Row": {
+      const style: CSSProperties = {
+        ...weightStyle(comp),
+        justifyContent: cssAlignment(comp.justify),
+        alignItems: cssAlignment(comp.align),
+      };
       return (
         <div className="a2ui-row" style={style}>
-          {renderChildren(comp, common)}
+          {renderChildren(comp, ctx)}
         </div>
       );
+    }
+    case "List": {
+      const direction = comp.direction === "horizontal" ? "horizontal" : "vertical";
+      const style: CSSProperties = {
+        ...weightStyle(comp),
+        alignItems: cssAlignment(comp.align),
+      };
+      return (
+        <div className={`a2ui-list a2ui-list-${direction}`} style={style}>
+          {renderChildren(comp, ctx)}
+        </div>
+      );
+    }
     case "Divider":
-      return <hr className="a2ui-divider" />;
+      return comp.axis === "vertical" ? (
+        <span className="a2ui-divider a2ui-divider-vertical" />
+      ) : (
+        <hr className="a2ui-divider" />
+      );
     case "Button": {
-      const variant = String(resolveA2UIValue(comp.variant, model) ?? "default");
+      const variant = typeof comp.variant === "string" ? comp.variant : "default";
       const event = isRecord(comp.action) && isRecord(comp.action.event)
         ? comp.action.event
         : null;
+      const errors = evaluateChecks(comp, model, rootModel);
       const handleClick = () => {
         if (!event || !interactive || !onAction) return;
         const context = isRecord(event.context)
-          ? (resolveA2UIValue(event.context, model) as Record<string, unknown>)
+          ? (resolveA2UIValue(event.context, model, rootModel) as Record<string, unknown>)
           : undefined;
+        const metadata: Record<string, unknown> = isRecord(event.metadata)
+          ? { ...event.metadata }
+          : {};
+        if (sendDataModel) metadata.a2uiRendererDataModel = rootModel;
         onAction(
           {
             name: typeof event.name === "string" ? event.name : "action",
             surfaceId,
+            catalogId,
             sourceComponentId: comp.id,
             timestamp: new Date().toISOString(),
             userMessage:
-              typeof event.userMessage === "string" ? event.userMessage : undefined,
+              event.userMessage !== undefined
+                ? resolveText(event.userMessage, model, rootModel)
+                : undefined,
             context,
+            ...(Object.keys(metadata).length ? { metadata } : {}),
           },
           { model, updateModel },
         );
       };
-      return (
+      return withWeight(
+        comp,
         <button
           type="button"
           className={`a2ui-button a2ui-button-${variant}`}
-          disabled={!interactive}
+          disabled={!interactive || errors.length > 0}
+          title={errors.join("；") || undefined}
           onClick={handleClick}
         >
           {typeof comp.child === "string" ? (
-            <ComponentNode id={comp.child} {...common} />
+            <ComponentNode id={comp.child} {...ctx} />
           ) : (
-            renderChildren(comp, common)
+            renderChildren(comp, ctx)
           )}
-        </button>
+        </button>,
       );
     }
     case "TextField": {
@@ -192,22 +577,44 @@ function ComponentNode({
         isRecord(comp.value) && typeof comp.value["@path"] === "string"
           ? String(comp.value["@path"])
           : null;
-      const value = resolveText(comp.value, model);
-      const label = typeof comp.label === "string" ? comp.label : undefined;
-      return (
+      const value = resolveText(comp.value, model, rootModel);
+      const label = comp.label !== undefined ? resolveText(comp.label, model, rootModel) : "";
+      const placeholder =
+        comp.placeholder !== undefined
+          ? resolveText(comp.placeholder, model, rootModel)
+          : undefined;
+      const variant = typeof comp.variant === "string" ? comp.variant : "shortText";
+      const errors = evaluateChecks(comp, model, rootModel);
+      const onChange = (next: string) => {
+        if (valuePath) updateModel(valuePath, next);
+      };
+      return withWeight(
+        comp,
         <label className="a2ui-field">
           {label && <span className="a2ui-field-label">{label}</span>}
-          <input
-            className="a2ui-input"
-            type="text"
-            value={value}
-            disabled={!interactive}
-            placeholder={typeof comp.placeholder === "string" ? comp.placeholder : undefined}
-            onChange={(changeEvent) => {
-              if (valuePath) updateModel(valuePath, changeEvent.target.value);
-            }}
-          />
-        </label>
+          {variant === "longText" ? (
+            <textarea
+              className="a2ui-input"
+              rows={3}
+              value={value}
+              disabled={!interactive}
+              placeholder={placeholder}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          ) : (
+            <input
+              className="a2ui-input"
+              type={variant === "obscured" ? "password" : variant === "number" ? "number" : "text"}
+              value={value}
+              disabled={!interactive}
+              placeholder={placeholder}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          )}
+          {errors.map((message, index) => (
+            <span key={index} className="a2ui-field-error">{message}</span>
+          ))}
+        </label>,
       );
     }
     case "CheckBox": {
@@ -215,106 +622,162 @@ function ComponentNode({
         isRecord(comp.value) && typeof comp.value["@path"] === "string"
           ? String(comp.value["@path"])
           : null;
-      const value = Boolean(resolveA2UIValue(comp.value, model));
-      const label = resolveText(comp.label, model);
-      return (
-        <label className="a2ui-checkbox">
-          <input
-            type="checkbox"
-            checked={value}
-            disabled={!interactive}
-            onChange={(changeEvent) => {
-              if (valuePath) updateModel(valuePath, changeEvent.target.checked);
-            }}
-          />
-          <span>{label}</span>
-        </label>
+      const value = Boolean(resolveA2UIValue(comp.value, model, rootModel));
+      const label = resolveText(comp.label, model, rootModel);
+      const errors = evaluateChecks(comp, model, rootModel);
+      return withWeight(
+        comp,
+        <div className="a2ui-checkbox-wrap">
+          <label className="a2ui-checkbox">
+            <input
+              type="checkbox"
+              checked={value}
+              disabled={!interactive}
+              onChange={(changeEvent) => {
+                if (valuePath) updateModel(valuePath, changeEvent.target.checked);
+              }}
+            />
+            <span>{label}</span>
+          </label>
+          {errors.map((message, index) => (
+            <span key={index} className="a2ui-field-error">{message}</span>
+          ))}
+        </div>,
       );
     }
-    case "ChoicePicker": {
+    case "ChoicePicker":
+      return withWeight(comp, <ChoicePickerNode comp={comp} ctx={ctx} />);
+    case "Slider": {
       const valuePath =
         isRecord(comp.value) && typeof comp.value["@path"] === "string"
           ? String(comp.value["@path"])
           : null;
-      const rawOptions = resolveA2UIValue(comp.options, model);
-      const options = Array.isArray(rawOptions)
-        ? rawOptions
-            .filter(isRecord)
-            .map((option) => ({
-              label: textOf(option.label ?? option.value),
-              value: textOf(option.value ?? option.label),
-            }))
-        : [];
-      const rawValue = resolveA2UIValue(comp.value, model);
-      const multi = Array.isArray(rawValue);
-      const selectedValues = multi
-        ? (rawValue as unknown[]).map((item) => textOf(item))
-        : [textOf(rawValue)];
-      const label = typeof comp.label === "string" ? comp.label : undefined;
-      if (multi) {
-        return (
-          <div className="a2ui-field">
-            {label && <span className="a2ui-field-label">{label}</span>}
-            <div className="a2ui-choices">
-              {options.map((option) => {
-                const selected = selectedValues.includes(option.value);
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className={`a2ui-choice ${selected ? "selected" : ""}`}
-                    disabled={!interactive}
-                    onClick={() => {
-                      if (!valuePath) return;
-                      const next = selected
-                        ? selectedValues.filter((item) => item !== option.value)
-                        : [...selectedValues, option.value];
-                      updateModel(valuePath, next);
-                    }}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        );
-      }
-      return (
+      const raw = Number(resolveA2UIValue(comp.value, model, rootModel));
+      const min = typeof comp.min === "number" ? comp.min : 0;
+      const max = typeof comp.max === "number" ? comp.max : 100;
+      const step = typeof comp.steps === "number" && comp.steps > 1
+        ? (max - min) / (comp.steps - 1)
+        : undefined;
+      const label = comp.label !== undefined ? resolveText(comp.label, model, rootModel) : "";
+      const errors = evaluateChecks(comp, model, rootModel);
+      return withWeight(
+        comp,
         <label className="a2ui-field">
-          {label && <span className="a2ui-field-label">{label}</span>}
-          <select
-            className="a2ui-input"
-            value={selectedValues[0] ?? ""}
+          {label && <span className="a2ui-field-label">{label}：{Number.isFinite(raw) ? raw : min}</span>}
+          <input
+            className="a2ui-slider"
+            type="range"
+            min={min}
+            max={max}
+            step={step ?? 1}
+            value={Number.isFinite(raw) ? raw : min}
             disabled={!interactive}
-            onChange={(changeEvent) => {
-              if (valuePath) updateModel(valuePath, changeEvent.target.value);
+            onChange={(event) => {
+              if (valuePath) updateModel(valuePath, Number(event.target.value));
             }}
-          >
-            <option value="">请选择…</option>
-            {options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+          {errors.map((message, index) => (
+            <span key={index} className="a2ui-field-error">{message}</span>
+          ))}
+        </label>,
       );
     }
-    case "Image": {
-      const src = resolveText(comp.url ?? comp.src, model);
-      if (!src) return null;
-      return <img className="a2ui-image" src={src} alt={resolveText(comp.alt, model)} />;
+    case "DateTimeInput": {
+      const valuePath =
+        isRecord(comp.value) && typeof comp.value["@path"] === "string"
+          ? String(comp.value["@path"])
+          : null;
+      const value = resolveText(comp.value, model, rootModel);
+      const label = comp.label !== undefined ? resolveText(comp.label, model, rootModel) : "";
+      const enableDate = comp.enableDate !== false;
+      const enableTime = comp.enableTime === true;
+      const inputType = enableDate && enableTime
+        ? "datetime-local"
+        : enableDate
+          ? "date"
+          : "time";
+      const displayValue = enableDate && enableTime
+        ? value.slice(0, 16)
+        : enableDate
+          ? value.slice(0, 10)
+          : value.slice(0, 8);
+      const errors = evaluateChecks(comp, model, rootModel);
+      return withWeight(
+        comp,
+        <label className="a2ui-field">
+          {label && <span className="a2ui-field-label">{label}</span>}
+          <input
+            className="a2ui-input"
+            type={inputType}
+            value={displayValue}
+            disabled={!interactive}
+            onChange={(event) => {
+              if (valuePath) updateModel(valuePath, event.target.value);
+            }}
+          />
+          {errors.map((message, index) => (
+            <span key={index} className="a2ui-field-error">{message}</span>
+          ))}
+        </label>,
+      );
     }
-    case "List":
-    case "Modal":
+    case "Icon":
+      return withWeight(comp, <IconNode comp={comp} ctx={ctx} />);
+    case "Image": {
+      const rawUrl = resolveText(comp.url, model, rootModel);
+      const src = safeMediaUrl(rawUrl, "image");
+      if (!src) return null;
+      const fit =
+        comp.fit === "contain" ||
+        comp.fit === "cover" ||
+        comp.fit === "none" ||
+        comp.fit === "scaleDown"
+          ? comp.fit
+          : "fill";
+      const variant = typeof comp.variant === "string" ? comp.variant : "mediumFeature";
+      return withWeight(
+        comp,
+        <img
+          className={`a2ui-image a2ui-image-${variant}`}
+          src={src}
+          alt={resolveText(comp.description ?? "", model, rootModel)}
+          style={{ objectFit: fit === "scaleDown" ? "scale-down" : fit }}
+        />,
+      );
+    }
+    case "Video": {
+      const src = safeMediaUrl(resolveText(comp.url, model, rootModel), "video");
+      if (!src) return null;
+      const poster = comp.posterUrl !== undefined
+        ? safeMediaUrl(resolveText(comp.posterUrl, model, rootModel), "image")
+        : "";
+      return withWeight(
+        comp,
+        <video className="a2ui-video" controls preload="metadata" src={src} poster={poster || undefined} />,
+      );
+    }
+    case "AudioPlayer": {
+      const src = safeMediaUrl(resolveText(comp.url, model, rootModel), "audio");
+      if (!src) return null;
+      return withWeight(
+        comp,
+        <div className="a2ui-audio">
+          {comp.description !== undefined && (
+            <span className="a2ui-field-label">{resolveText(comp.description, model, rootModel)}</span>
+          )}
+          <audio controls preload="metadata" src={src} />
+        </div>,
+      );
+    }
     case "Tabs":
-      return <div className="a2ui-group">{renderChildren(comp, common)}</div>;
+      return <TabsNode comp={comp} ctx={ctx} />;
+    case "Modal":
+      return <ModalNode comp={comp} ctx={ctx} />;
     default:
       return typeof comp.child === "string" ? (
-        <ComponentNode id={comp.child} {...common} />
+        <ComponentNode id={comp.child} {...ctx} />
       ) : (
-        <div className="a2ui-group">{renderChildren(comp, common)}</div>
+        <div className="a2ui-group">{renderChildren(comp, ctx)}</div>
       );
   }
 }
@@ -364,9 +827,12 @@ export function A2UIView({ messages, surfaceId, interactive = true, className, o
           id="root"
           components={surface.components}
           model={surface.dataModel}
+          rootModel={surface.dataModel}
           updateModel={updateModel}
           onAction={onAction}
           surfaceId={surface.surfaceId}
+          catalogId={surface.catalogId}
+          sendDataModel={surface.sendDataModel}
           interactive={interactive}
           depth={0}
         />
@@ -440,10 +906,13 @@ export function PendingA2UIQuestions({
       const freeText: Record<string, string> = {};
       for (const question of questions) {
         const rawAnswer = rawAnswers[question.id];
-        if (question.multiSelect && Array.isArray(rawAnswer)) {
+        if (Array.isArray(rawAnswer)) {
           const values = rawAnswer
             .filter((item): item is string => typeof item === "string" && Boolean(item.trim()));
-          if (values.length) answers[question.id] = values;
+          if (values.length) {
+            if (question.multiSelect) answers[question.id] = values;
+            else answers[question.id] = values[0]!;
+          }
         } else if (typeof rawAnswer === "string" && rawAnswer.trim()) {
           answers[question.id] = rawAnswer;
         }
@@ -459,9 +928,7 @@ export function PendingA2UIQuestions({
         }
       }
       const missing = questions.filter(
-        (question) =>
-          !answers[question.id] &&
-          !freeText[question.id],
+        (question) => !answers[question.id] && !freeText[question.id],
       );
       if (missing.length) {
         setLocalError(

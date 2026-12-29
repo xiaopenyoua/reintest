@@ -8,6 +8,7 @@ import {
 } from "./runtime-tools.js";
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
+const MCP_SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-06-18", "2025-03-26"]);
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -39,16 +40,37 @@ function jsonRpcError(
  * inside the agent worker, so browser sessions, pending actions and event logs
  * share one process with the runtime.
  */
+const NATIVE_SUBAGENT_DENY_TOOLS = new Set([
+  "record_inventory",
+  "record_behaviors",
+  "record_cleanup",
+  "create_test_cases",
+  "update_test_cases",
+  "create_project",
+  "update_environment",
+  "request_secret",
+  "AskUserQuestion",
+  "render_a2ui",
+  "control_panel",
+  "write_exploration_notes",
+  "write_project_memory",
+  "delete_project_memory",
+  "propose_project_memory",
+]);
+
 export async function startRuntimeMcpServer(
   toolSet: RuntimeToolSet,
   options: {
     gate?: Parameters<typeof executeRuntimeTool>[2]["gate"];
     onTerminate?: () => void;
+    getPrimaryThreadId?: () => string | null;
+    subagentReadOnly?: boolean;
   } = {},
 ): Promise<RuntimeMcpServer> {
   const toolsByName = new Map<string, ToolDefinition>(
     toolSet.tools.map((tool) => [tool.name, tool]),
   );
+  const activeCalls = new Map<string, AbortController>();
   const toolCatalog = toolSet.tools.map((tool) => ({
     name: tool.name,
     description: tool.description || tool.label || tool.name,
@@ -98,14 +120,26 @@ export async function startRuntimeMcpServer(
       const id = message?.id;
       const method = message?.method ?? "";
       const params = message?.params ?? {};
+      if (method === "notifications/cancelled") {
+        const requestId =
+          typeof params.requestId === "string" || typeof params.requestId === "number"
+            ? String(params.requestId)
+            : "";
+        if (requestId) activeCalls.get(requestId)?.abort();
+        hasNotification = true;
+        continue;
+      }
       if (method === "initialize") {
         const requested =
           typeof params.protocolVersion === "string"
             ? params.protocolVersion
             : MCP_PROTOCOL_VERSION;
+        const protocolVersion = MCP_SUPPORTED_PROTOCOL_VERSIONS.has(requested)
+          ? requested
+          : MCP_PROTOCOL_VERSION;
         responses.push(
           jsonRpcResult(id, {
-            protocolVersion: requested,
+            protocolVersion,
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: "reintest", version: "1.0.0" },
           }),
@@ -135,6 +169,40 @@ export async function startRuntimeMcpServer(
       }
       if (method === "tools/call") {
         const toolName = typeof params.name === "string" ? params.name : "";
+        const meta =
+          params._meta && typeof params._meta === "object" && !Array.isArray(params._meta)
+            ? (params._meta as Record<string, unknown>)
+            : {};
+        const metaThreadId =
+          typeof meta.threadId === "string" ? meta.threadId : undefined;
+        const primaryThreadId = options.getPrimaryThreadId?.() ?? null;
+        const isSubagentThread = Boolean(
+          metaThreadId && primaryThreadId && metaThreadId !== primaryThreadId,
+        );
+        if (
+          isSubagentThread &&
+          options.subagentReadOnly &&
+          NATIVE_SUBAGENT_DENY_TOOLS.has(toolName)
+        ) {
+          responses.push(
+            jsonRpcResult(id, {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    ok: false,
+                    error: "subagent_read_only",
+                    tool: toolName,
+                    message:
+                      "Native subagent threads are read-only: do not write state, plans, notes, memory, environments or UI; return findings to the parent agent.",
+                  }),
+                },
+              ],
+              isError: true,
+            }),
+          );
+          continue;
+        }
         const definition = toolsByName.get(toolName);
         if (!definition) {
           responses.push(
@@ -159,20 +227,49 @@ export async function startRuntimeMcpServer(
             ? (params.arguments as Record<string, unknown>)
             : {};
         const toolCallId =
-          typeof params._meta === "object" &&
-          params._meta &&
-          typeof (params._meta as { callId?: unknown }).callId === "string"
-            ? String((params._meta as { callId?: unknown }).callId)
-            : undefined;
+          typeof meta.callId === "string"
+            ? meta.callId
+            : typeof meta.itemId === "string"
+              ? meta.itemId
+              : undefined;
+        const callKey = String(id ?? "");
+        const controller = new AbortController();
+        if (callKey) activeCalls.set(callKey, controller);
         let result: RuntimeToolResult;
         try {
-          result = await executeRuntimeTool(definition, toolArgs, {
+          const execution = executeRuntimeTool(definition, toolArgs, {
             workspaceDir: toolSet.workspaceDir,
             skillPaths: toolSet.skillPaths,
             gate: options.gate,
             onTerminate: options.onTerminate,
             toolCallId,
+            signal: controller.signal,
+            threadId: metaThreadId,
+            primaryThreadId,
+            restrictReadOnly: Boolean(options.subagentReadOnly && isSubagentThread),
           });
+          const cancelled = new Promise<RuntimeToolResult>((resolve) => {
+            controller.signal.addEventListener(
+              "abort",
+              () =>
+                resolve({
+                  content: [
+                    {
+                      type: "text",
+                      text: JSON.stringify({
+                        ok: false,
+                        error: "tool_call_cancelled",
+                        tool: toolName,
+                      }),
+                    },
+                  ],
+                  isError: true,
+                }),
+              { once: true },
+            );
+          });
+          result = await Promise.race([execution, cancelled]);
+          execution.catch(() => undefined);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           result = {
@@ -188,6 +285,12 @@ export async function startRuntimeMcpServer(
             ],
             isError: true,
           };
+        } finally {
+          if (callKey) activeCalls.delete(callKey);
+        }
+        if (controller.signal.aborted) {
+          hasNotification = true;
+          continue;
         }
         responses.push(jsonRpcResult(id, result));
         continue;

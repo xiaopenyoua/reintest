@@ -77,6 +77,7 @@ import {
   type TranscriptNotice,
 } from "../components/ChatTranscript";
 import { RunsPanel, RunPanel } from "../components/project/RunsPanels";
+import RunErrorBoundary from "../components/RunErrorBoundary";
 import {
   InsightsPanel,
   ProjectActivityPanel,
@@ -722,18 +723,20 @@ export function ProjectPage({
     }
     if (view.kind !== "run") return null;
     return (
-      <RunPanel
-        runId={view.runId}
-        onOpenCase={(caseKey, title) =>
-          openPage({
-            id: `case:${caseKey}:${view.runId}`,
-            kind: "testCase",
-            caseKey,
-            runId: view.runId,
-            label: title,
-          })
-        }
-      />
+      <RunErrorBoundary key={view.runId}>
+        <RunPanel
+          runId={view.runId}
+          onOpenCase={(caseKey, title) =>
+            openPage({
+              id: `case:${caseKey}:${view.runId}`,
+              kind: "testCase",
+              caseKey,
+              runId: view.runId,
+              label: title,
+            })
+          }
+        />
+      </RunErrorBoundary>
     );
   };
 
@@ -1666,8 +1669,11 @@ export function ProjectPage({
                       name: action.name,
                       surfaceId: action.surfaceId,
                       sourceComponentId: action.sourceComponentId,
+                      catalogId: action.catalogId,
+                      timestamp: action.timestamp ?? new Date().toISOString(),
                       userMessage: action.userMessage,
                       context: action.context ?? {},
+                      ...(action.metadata ? { metadata: action.metadata } : {}),
                     })}`,
                     [],
                     null,
