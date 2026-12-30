@@ -1,8 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { createReadStream } from "node:fs";
 import { rm, stat } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, sep } from "node:path";
 import { Type } from "typebox";
 import { and, asc, eq, gt, isNull, notLike, or, sql } from "drizzle-orm";
 import {
@@ -33,20 +32,22 @@ import { requireWorkspaceRole } from "../auth.js";
 import { buildRepoSnapshot } from "../gitea.js";
 import {
   mergeDraftSourceInputs,
+  moveStagedDocumentsIntoProject,
   normalizeDocuments,
   normalizeRepoFullName,
   recordProjectSources,
 } from "../project-sources.js";
 import { kickQueuedJob, sendAgentControl, sendAgentRun, writeAgentRunJob } from "../queue.js";
 import {
-  absToStorageKey,
   apiSessionOutputsDir,
   apiSessionScopeKey,
   apiWorkspaceRoot,
+  projectScopeFor,
   sessionScopeFor,
   storageKeyToAbs,
 } from "../storage.js";
 import { deleteCodexThread } from "../codex-thread.js";
+import { ensureProjectCodexInitialized } from "../codex-project.js";
 
 const CreateDraftSessionBody = Type.Object({
   workspaceId: Type.Optional(Type.String({ format: "uuid" })),
@@ -190,6 +191,16 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
         return { project, session };
       });
 
+      await ensureProjectCodexInitialized({
+        workspaceId,
+        projectId: created.project.id,
+      }).catch((error) => {
+        request.log.warn(
+          { err: error, projectId: created.project.id },
+          "failed to initialize project codex directory",
+        );
+      });
+
       const response: CreateDraftSessionResponse = {
         session: toSummary(created.session),
         projectId: created.project.id,
@@ -234,6 +245,16 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
         })
         .returning();
       if (!session) return reply.code(500).send({ error: "create_failed" });
+
+      await ensureProjectCodexInitialized({
+        workspaceId: project.workspaceId,
+        projectId: project.id,
+      }).catch((error) => {
+        request.log.warn(
+          { err: error, projectId: project.id },
+          "failed to initialize project codex directory",
+        );
+      });
 
       return reply.code(201).send(toSummary(session));
     },
@@ -300,39 +321,27 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     // Delete DB rows first. session_events and pending_actions cascade.
     await db.delete(agentSessions).where(eq(agentSessions.id, sessionId));
 
-    const backendRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-    const legacySessionRoot = resolve(backendRoot, "agent", "data", "sessions") + sep;
     const workspaceRoot = apiWorkspaceRoot();
     if (runtimeSessionFile) {
-      if (resolve(runtimeSessionFile).startsWith(legacySessionRoot)) {
-        await rm(resolve(runtimeSessionFile), { force: true }).catch(() => undefined);
-      } else {
-        // New layout: runtime_session_file stores a relative storage key.
-        const abs = storageKeyToAbs(runtimeSessionFile);
-        if (abs && resolve(abs).startsWith(workspaceRoot + sep)) {
-          await rm(abs, { force: true }).catch(() => undefined);
-        }
+      // runtime_session_file stores a relative storage key under the data root.
+      const abs = storageKeyToAbs(runtimeSessionFile);
+      if (abs && abs.startsWith(`${workspaceRoot}${sep}`)) {
+        await rm(abs, { force: true }).catch(() => undefined);
       }
     }
-    await rm(resolve(backendRoot, "agent", "data", "exploration", sessionId), {
-      recursive: true,
-      force: true,
-    }).catch(() => undefined);
-    // New layout: removing the session scope deletes its temp docs, work state,
-    // outputs and any subagent codex homes; project scope stays intact.
+    // Removing the session scope deletes its temp docs, work state, outputs and
+    // any subagent codex homes; the shared project `.codex` stays intact.
     if (session.workspaceId) {
-      const sessionDir = resolve(
-        workspaceRoot,
-        apiSessionScopeKey(session.workspaceId, session.projectId ?? null, sessionId),
+      const scopeKey = apiSessionScopeKey(
+        session.workspaceId,
+        session.projectId ?? null,
+        sessionId,
       );
-      if (sessionDir.startsWith(workspaceRoot + sep)) {
+      const sessionDir = storageKeyToAbs(scopeKey);
+      if (sessionDir && sessionDir.startsWith(`${workspaceRoot}${sep}`)) {
         await rm(sessionDir, { recursive: true, force: true }).catch(() => undefined);
       }
     }
-    // Backward compatibility: legacy per-session UUID workspace.
-    await rm(resolve(workspaceRoot, sessionId), { recursive: true, force: true }).catch(
-      () => undefined,
-    );
     // Remove the Codex thread from the shared project CODEX_HOME when possible.
     await deleteCodexThread({
       workspaceId: session.workspaceId,
@@ -440,11 +449,39 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           text = buildSlashCommandPrompt(parsed.name, parsed.args);
         }
       }
-      const documents = normalizeDocuments(body.documents);
+      let documents = normalizeDocuments(body.documents);
       const repoFullName = normalizeRepoFullName(body.repoFullName);
 
       const session = await findSessionForOwner(sessionId, auth.user.id);
       if (!session) return reply.code(404).send({ error: "not_found" });
+
+      if (session.projectId) {
+        const scope = await projectScopeFor(db, session.projectId);
+        if (scope) {
+          await ensureProjectCodexInitialized({
+            workspaceId: scope.workspaceId,
+            projectId: session.projectId,
+          }).catch((error) => {
+            request.log.warn(
+              { err: error, projectId: session.projectId },
+              "failed to initialize project codex directory",
+            );
+          });
+          if (documents.some((doc) => doc.path.startsWith("tmp/"))) {
+            documents = await moveStagedDocumentsIntoProject(db, {
+              workspaceId: scope.workspaceId,
+              projectId: session.projectId,
+              documents,
+            }).catch((error) => {
+              request.log.warn(
+                { err: error, projectId: session.projectId },
+                "failed to move staged uploads into project",
+              );
+              return documents;
+            });
+          }
+        }
+      }
 
       let repoSnapshot: Awaited<ReturnType<typeof buildRepoSnapshot>> | null = null;
       if (repoFullName && session.projectId) {
@@ -631,34 +668,19 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       if (!/^[A-Za-z0-9._-]+\.(png|jpe?g|webp)$/i.test(fileName)) {
         return reply.code(400).send({ error: "invalid_file" });
       }
-      const legacyRoot = fileURLToPath(
-        new URL("../../../agent/data/exploration", import.meta.url),
-      );
       const scope = await sessionScopeFor(db, sessionId);
-      const candidates: string[] = [];
-      if (scope) {
-        candidates.push(
-          join(
-            apiSessionOutputsDir(scope.workspaceId, scope.projectId, sessionId),
-            "exploration",
-            fileName,
-          ),
-        );
-      }
-      candidates.push(join(legacyRoot, sessionId, fileName));
-      let filePath = candidates[0]!;
+      if (!scope) return reply.code(404).send({ error: "not_found" });
+      const filePath = join(
+        apiSessionOutputsDir(scope.workspaceId, scope.projectId, sessionId),
+        "exploration",
+        fileName,
+      );
       let found = false;
-      for (const candidate of candidates) {
-        try {
-          const info = await stat(candidate);
-          if (info.isFile()) {
-            filePath = candidate;
-            found = true;
-            break;
-          }
-        } catch {
-          // try next location
-        }
+      try {
+        const info = await stat(filePath);
+        found = info.isFile();
+      } catch {
+        found = false;
       }
       if (!found) return reply.code(404).send({ error: "not_found" });
       reply.header(

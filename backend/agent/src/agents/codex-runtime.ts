@@ -1,9 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import readline from "node:readline";
+import type { AgentSummary } from "@reintest/shared";
 import { env } from "../env.js";
+import type { SessionLayout } from "../storage-paths.js";
 import { ensureAgentWorkspace } from "../workspace.js";
 import {
   buildSystemPrompt,
@@ -22,6 +25,7 @@ import {
 import { startRuntimeMcpServer, type RuntimeMcpServer } from "./mcp-server.js";
 import { startLlmOutputProxy, type LlmOutputProxy } from "./llm-output-proxy.js";
 
+const SKILLS_ROOT = fileURLToPath(new URL("../../skills/", import.meta.url));
 const CODEX_MCP_SERVER = "reintest";
 const CODEX_FEATURE_DISABLES = [
   "shell_tool",
@@ -98,6 +102,60 @@ function reasoningTextFromItem(item: Record<string, unknown>): string {
   const summary = collect(item.summary);
   if (summary.trim()) return summary;
   return collect(item.content);
+}
+
+function renderAgentDefinitionMarkdown(agent: AgentSummary): string {
+  const quote = (value: string) => JSON.stringify(value);
+  return [
+    "---",
+    `key: ${quote(agent.key)}`,
+    `name: ${quote(agent.name)}`,
+    `description: ${quote(agent.description)}`,
+    `system: ${quote(agent.system)}`,
+    `model: ${agent.model ? quote(agent.model) : "null"}`,
+    `tools: [${agent.tools.map(quote).join(", ")}]`,
+    `skills: [${agent.skills.map(quote).join(", ")}]`,
+    `isOrchestrator: ${agent.isOrchestrator}`,
+    `enabled: ${agent.enabled}`,
+    `version: ${agent.version}`,
+    "---",
+    "",
+    agent.soul.trim(),
+    "",
+  ].join("\n");
+}
+
+/** Idempotently sync platform skills and current agent definitions into `.codex`. */
+async function syncProjectAgentAssets(
+  layout: SessionLayout,
+  agents: AgentSummary[],
+): Promise<void> {
+  const skillsTarget = join(layout.workspaceDir, "skills");
+  await mkdir(skillsTarget, { recursive: true });
+  const skillEntries = await readdir(SKILLS_ROOT, { withFileTypes: true }).catch(
+    () => [],
+  );
+  for (const entry of skillEntries) {
+    if (!entry.isDirectory()) continue;
+    const sourceDir = join(SKILLS_ROOT, entry.name);
+    const hasSkill = await stat(join(sourceDir, "SKILL.md"))
+      .then((info) => info.isFile())
+      .catch(() => false);
+    if (!hasSkill) continue;
+    const targetDir = join(skillsTarget, entry.name);
+    await mkdir(targetDir, { recursive: true });
+    await cp(sourceDir, targetDir, { recursive: true, force: true });
+  }
+  const agentsTarget = join(layout.workspaceDir, "agents");
+  await mkdir(agentsTarget, { recursive: true });
+  for (const agent of agents) {
+    const safeKey = agent.key.replace(/[^A-Za-z0-9._-]/g, "_");
+    await writeFile(
+      join(agentsTarget, `${safeKey}.md`),
+      renderAgentDefinitionMarkdown(agent),
+      "utf8",
+    );
+  }
 }
 
 interface PendingRequest {
@@ -322,6 +380,22 @@ class CodexAppServerProcess {
   }
 }
 
+async function stripCodexSystemSkills(codexHome: string): Promise<void> {
+  const systemDir = join(codexHome, "skills", ".system");
+  let entries: Array<{ name: string }> = [];
+  try {
+    entries = await readdir(systemDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.name === ".codex-system-skills.marker") continue;
+    await rm(join(systemDir, entry.name), { recursive: true, force: true }).catch(
+      () => undefined,
+    );
+  }
+}
+
 export async function createCodexRuntimeSession(
   input: CreateRuntimeInput,
 ): Promise<RuntimeSession> {
@@ -346,6 +420,12 @@ export async function createCodexRuntimeSession(
       ? resolve(env.sessionDir, "codex", sessionKey, "runs", runKey)
       : resolve(env.sessionDir, "codex", sessionKey);
   await mkdir(codexHome, { recursive: true });
+  if (layout) {
+    await syncProjectAgentAssets(
+      layout,
+      input.agents?.length ? input.agents : [input.definition],
+    );
+  }
 
   const children =
     !input.disableDelegation && canDelegate(input)
@@ -359,7 +439,7 @@ export async function createCodexRuntimeSession(
       depth: input.depth ?? 0,
       nativeMultiAgent: input.nativeMultiAgent === true,
     }),
-    buildSkillCatalog(input.definition.key),
+    buildSkillCatalog(input.definition.key, { projectSkills: Boolean(layout) }),
     "\n\n## Tool naming\nAll Reintest platform and workspace tools are exposed through the MCP server `reintest`. Use those MCP tools for every action; do not use shell commands or modify files outside the provided workspace tools. The short tool names used in these instructions (for example `read`, `browser`, `create_test_cases`) are the MCP tool names.",
   ].join("");
   const toolSet: RuntimeToolSet = buildRuntimeToolSet(input, workspaceDir, systemPrompt);
@@ -958,6 +1038,11 @@ export async function createCodexRuntimeSession(
         20_000,
       );
       app.notify("initialized");
+      // Codex bundles default skills under `skills/.system` and reinstalls them
+      // whenever the marker is missing. Reintest uses its own project skills
+      // under `skills/<key>`; strip the bundled skill folders but keep Codex's
+      // marker so it does not reinstall them on thread/turn start.
+      await stripCodexSystemSkills(codexHome).catch(() => undefined);
       // Per-run loopback proxy / MCP ports differ between sessions, so they are
       // passed as per-thread config overrides instead of being written into the
       // project-shared config.toml (which multiple sessions share concurrently).

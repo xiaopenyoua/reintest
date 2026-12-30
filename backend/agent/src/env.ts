@@ -18,7 +18,8 @@ export const env = {
   llmModel: process.env.LLM_MODEL ?? "DeepSeek-V4.1-Flash-1017",
   secretMasterKey: process.env.SECRET_MASTER_KEY ?? "",
   sessionDir: process.env.SESSION_DIR ?? "./data/sessions",
-  workspaceRoot: process.env.WORKSPACE_ROOT ?? "./data/workspaces",
+  workspaceRoot:
+    process.env.AGENT_DATA_ROOT ?? process.env.WORKSPACE_ROOT ?? "./data",
   sandboxEnabled: process.env.SANDBOX_ENABLED !== "false",
   sandboxImage: process.env.SANDBOX_IMAGE ?? "reintest-sandbox:local",
   sandboxNetwork: process.env.SANDBOX_NETWORK ?? "none",

@@ -63,6 +63,7 @@ import {
 } from "../project-sources.js";
 import { getPdfPageCount, preparePreviewPdf, renderPdfPage } from "../document-preview.js";
 import { resolveProjectDocumentPath } from "../storage.js";
+import { ensureProjectCodexInitialized } from "../codex-project.js";
 import { mirrorMemoryRowToFile, syncMemoryFilesFromDb } from "../memory-files.js";
 import {
   diffPlanCases,
@@ -396,6 +397,16 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           });
         }
         return created;
+      });
+
+      await ensureProjectCodexInitialized({
+        workspaceId: project.workspaceId,
+        projectId: project.id,
+      }).catch((error) => {
+        request.log.warn(
+          { err: error, projectId: project.id },
+          "failed to initialize project codex directory",
+        );
       });
 
       return reply.code(201).send(toSummary(project));
@@ -1005,6 +1016,15 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           summary: snapshot.summary,
         })
         .returning();
+      await ensureProjectCodexInitialized({
+        workspaceId: project.workspaceId,
+        projectId,
+      }).catch((error) => {
+        request.log.warn(
+          { err: error, projectId },
+          "failed to initialize project codex directory",
+        );
+      });
       await recordProjectSources(db, {
         projectId,
         repoFullName: snapshot.repoFullName,
@@ -1099,6 +1119,15 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     if (!documents.length) {
       return reply.code(400).send({ error: "documents_required" });
     }
+    await ensureProjectCodexInitialized({
+      workspaceId: project.workspaceId,
+      projectId,
+    }).catch((error) => {
+      request.log.warn(
+        { err: error, projectId },
+        "failed to initialize project codex directory",
+      );
+    });
     await recordProjectSources(db, {
       projectId,
       documents,
@@ -1939,6 +1968,8 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
   app.get("/v1/projects/:projectId/plan", async (request, reply) => {
     const auth = request.auth!;
     const { projectId } = request.params as { projectId: string };
+    const query = (request.query ?? {}) as { sessionId?: string };
+    const sessionId = query.sessionId?.trim() || undefined;
     const project = await findProjectForUser(projectId, auth.user.id);
     if (!project) return reply.code(404).send({ error: "not_found" });
 
@@ -1956,16 +1987,20 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       .from(planVersions)
       .where(eq(planVersions.planId, plan.id))
       .orderBy(desc(planVersions.version))
-      .limit(5);
-    const active = versions.find(
-      (version) => version.version === plan.activeVersion && version.status === "applied",
-    );
-    const newerProposed = versions.find(
-      (version) =>
-        version.status === "proposed" &&
-        version.version > (plan.activeVersion ?? 0),
-    );
-    const selected = newerProposed ?? active ?? versions[0];
+      .limit(100);
+    const active =
+      versions.find(
+        (version) => version.version === plan.activeVersion && version.status === "applied",
+      ) ?? versions.find((version) => version.status === "applied");
+    // Proposals are session-scoped: with sessionId only return that session's
+    // own pending proposal (never another concurrent session's proposal).
+    const newerProposed = versions.find((version) => {
+      if (version.status !== "proposed") return false;
+      if (!sessionId) return version.version > (plan.activeVersion ?? 0);
+      const strategy = (version.strategy ?? {}) as { sessionId?: unknown };
+      return strategy.sessionId === sessionId;
+    });
+    const selected = newerProposed ?? active ?? (sessionId ? undefined : versions[0]);
     if (!selected) {
       return { planVersionId: null, version: 0, status: "none", strategy: null, cases: [] };
     }

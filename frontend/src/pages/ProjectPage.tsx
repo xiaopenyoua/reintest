@@ -957,7 +957,12 @@ export function ProjectPage({
   useEffect(() => {
     if (isPreview || !projectId) return;
     void (async () => {
-      const response = await authFetch(`/api/v1/projects/${projectId}/plan`);
+      const planQuery = sessionId
+        ? `?sessionId=${encodeURIComponent(sessionId)}`
+        : "";
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/plan${planQuery}`,
+      );
       if (!response.ok) return;
       const data = (await response.json()) as {
         planVersionId?: string | null;
@@ -1021,7 +1026,7 @@ export function ProjectPage({
       }
       setRealPlan([...groups.values()]);
     })();
-  }, [projectId, isPreview, planEventSeq, planRefresh]);
+  }, [projectId, sessionId, isPreview, planEventSeq, planRefresh]);
 
   useEffect(() => {
     const last = [...events].reverse().find((event) => event.type === "panel_state");
@@ -1310,7 +1315,12 @@ export function ProjectPage({
         return;
       }
       try {
-        const response = await authFetch(`/api/v1/projects/${projectId}/plan`);
+        const planQuery = sessionId
+          ? `?sessionId=${encodeURIComponent(sessionId)}`
+          : "";
+        const response = await authFetch(
+          `/api/v1/projects/${projectId}/plan${planQuery}`,
+        );
         if (!response.ok) throw new Error(String(response.status));
         const planData = (await response.json()) as {
           planVersionId?: string | null;

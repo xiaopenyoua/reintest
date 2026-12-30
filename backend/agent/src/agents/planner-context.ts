@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
   agentSessions,
   planVersions,
@@ -31,6 +31,7 @@ export interface ActiveCoverageSnapshot {
 export async function loadActivePlanCoverage(
   projectId: string,
   includeSteps = false,
+  sessionId?: string,
 ): Promise<ActiveCoverageSnapshot> {
   const [plan] = await db
     .select()
@@ -49,7 +50,15 @@ export async function loadActivePlanCoverage(
     .where(
       and(
         eq(planVersions.planId, plan.id),
-        inArray(planVersions.status, ["applied", "proposed"]),
+        sessionId
+          ? or(
+              eq(planVersions.status, "applied"),
+              and(
+                eq(planVersions.status, "proposed"),
+                sql`${planVersions.strategy}->>'sessionId' = ${sessionId}`,
+              ),
+            )
+          : inArray(planVersions.status, ["applied", "proposed"]),
       ),
     )
     .orderBy(desc(planVersions.version))
@@ -141,6 +150,7 @@ export async function buildCoverageSnapshot(input: {
   const active = await loadActivePlanCoverage(
     input.projectId,
     Boolean(input.includeSteps),
+    input.sessionId,
   );
   let repoHistory: { inspected: boolean; items: string[] } = {
     inspected: false,
@@ -173,8 +183,9 @@ function clip(text: string, max: number): string {
 export async function buildCoverageDigest(
   projectId: string,
   budgetChars = 2_500,
+  sessionId?: string,
 ): Promise<string> {
-  const active = await loadActivePlanCoverage(projectId, false);
+  const active = await loadActivePlanCoverage(projectId, false, sessionId);
   if (!active.total) {
     return "Active coverage snapshot: no existing applied test cases in this project. Every proposed case should be new.";
   }
@@ -208,7 +219,7 @@ export async function coverageDigestForSession(
     .limit(1);
   if (!session?.projectId) return "";
   try {
-    return await buildCoverageDigest(session.projectId);
+    return await buildCoverageDigest(session.projectId, 2_500, sessionId);
   } catch (error) {
     console.error("[agent] failed to build coverage digest", error);
     return "";

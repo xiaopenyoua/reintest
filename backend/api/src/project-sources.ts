@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { resolve, sep } from "node:path";
+import { sep } from "node:path";
 import { and, asc, eq } from "drizzle-orm";
 import { environments, projectContext } from "@reintest/db";
 import type { DbLike } from "@reintest/queue";
@@ -15,17 +15,16 @@ import {
   projectDocsKey,
   projectDocumentKey,
   projectRelativeFromKey,
+  projectScopeKey,
 } from "@reintest/shared/storage-paths";
 import { writeProjectMemoryFile } from "@reintest/shared/project-memory-files";
 import {
   apiProjectRoot,
-  legacyUploadRoot,
+  cleanupEmptyStagingDirs,
   moveFileIntoProject,
   projectScopeFor,
   storageKeyToAbs,
 } from "./storage.js";
-
-const uploadRoot = legacyUploadRoot();
 
 export interface DraftSourceInputs {
   documents: ProjectDocumentRef[];
@@ -37,15 +36,9 @@ const EMPTY_DRAFT_INPUTS: DraftSourceInputs = {
   repoFullName: null,
 };
 
-function isInside(root: string, target: string): boolean {
-  const base = resolve(root);
-  const candidate = resolve(target);
-  return candidate.startsWith(base + sep);
-}
-
 function isAllowedDocumentPath(path: string): boolean {
-  if (isSafeStorageKey(path)) return true;
-  return path.startsWith("/") && isInside(uploadRoot, path);
+  if (!isSafeStorageKey(path)) return false;
+  return path.startsWith("workspaces/") || path.startsWith("tmp/");
 }
 
 export function normalizeDocuments(value: unknown): ProjectDocumentRef[] {
@@ -58,10 +51,9 @@ export function normalizeDocuments(value: unknown): ProjectDocumentRef[] {
     const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 200) : "";
     const rawPath = typeof raw.path === "string" ? raw.path.trim().slice(0, 1000) : "";
     if (!name || !rawPath || !isAllowedDocumentPath(rawPath)) continue;
-    const path = rawPath.startsWith("/") ? resolve(rawPath) : rawPath;
-    if (seen.has(path)) continue;
-    seen.add(path);
-    rows.push({ name, path });
+    if (seen.has(rawPath)) continue;
+    seen.add(rawPath);
+    rows.push({ name, path: rawPath });
   }
   return rows;
 }
@@ -209,15 +201,13 @@ async function relocateDocumentsIntoProject(
   if (!scope) return documents;
   const docsKey = projectDocsKey(scope.workspaceId, projectId);
   const out: ProjectDocumentRef[] = [];
+  let movedStaged = false;
   for (const doc of documents) {
     if (doc.path.startsWith(`${docsKey}/`)) {
-      const exists = storageKeyToAbs(doc.path);
-      if (exists) {
-        out.push(doc);
-        continue;
-      }
+      out.push(doc);
+      continue;
     }
-    const sourceAbs = doc.path.startsWith("/") ? doc.path : storageKeyToAbs(doc.path);
+    const sourceAbs = storageKeyToAbs(doc.path);
     if (!sourceAbs) {
       out.push(doc);
       continue;
@@ -231,8 +221,50 @@ async function relocateDocumentsIntoProject(
     const moved = await moveFileIntoProject(projectId, sourceAbs, targetKey, executor).catch(
       () => null,
     );
+    if (moved && doc.path.startsWith("tmp/")) movedStaged = true;
     out.push(moved ? { name: doc.name, path: moved } : doc);
   }
+  if (movedStaged) await cleanupEmptyStagingDirs(scope.workspaceId);
+  return out;
+}
+
+/**
+ * Move pre-initialization uploads (`tmp/...` staging keys) into the project
+ * `.codex/inputs/project-docs`. Direct project/session keys are left untouched.
+ */
+export async function moveStagedDocumentsIntoProject(
+  executor: DbLike,
+  input: { workspaceId: string; projectId: string; documents: ProjectDocumentRef[] },
+): Promise<ProjectDocumentRef[]> {
+  const { workspaceId, projectId } = input;
+  if (!input.documents.some((doc) => doc.path.startsWith("tmp/"))) {
+    return input.documents;
+  }
+  const out: ProjectDocumentRef[] = [];
+  let movedStaged = false;
+  for (const doc of input.documents) {
+    if (!doc.path.startsWith("tmp/")) {
+      out.push(doc);
+      continue;
+    }
+    const sourceAbs = storageKeyToAbs(doc.path);
+    if (!sourceAbs) {
+      out.push(doc);
+      continue;
+    }
+    const targetKey = projectDocumentKey(
+      workspaceId,
+      projectId,
+      randomUUID().slice(0, 8),
+      doc.name,
+    );
+    const moved = await moveFileIntoProject(projectId, sourceAbs, targetKey, executor).catch(
+      () => null,
+    );
+    if (moved) movedStaged = true;
+    out.push(moved ? { name: doc.name, path: moved } : doc);
+  }
+  if (movedStaged) await cleanupEmptyStagingDirs(workspaceId);
   return out;
 }
 
@@ -241,9 +273,8 @@ function projectDocumentDisplayPath(
   projectId: string,
   path: string,
 ): string {
-  if (workspaceId && !path.startsWith("/")) {
-    const projectKey = `ws--${workspaceId}/proj--${projectId}`;
-    return projectRelativeFromKey(projectKey, path);
+  if (workspaceId) {
+    return projectRelativeFromKey(projectScopeKey(workspaceId, projectId), path);
   }
   return path;
 }
@@ -402,14 +433,9 @@ export async function removeProjectDocument(
 
   const scope = await projectScopeFor(executor, input.projectId);
   if (scope) {
-    const abs = input.path.startsWith("/")
-      ? input.path
-      : storageKeyToAbs(input.path);
+    const abs = storageKeyToAbs(input.path);
     const projectRoot = apiProjectRoot(scope.workspaceId, input.projectId);
-    const allowed =
-      abs &&
-      (abs.startsWith(`${projectRoot}${sep}`) || isInside(uploadRoot, abs));
-    if (abs && allowed) {
+    if (abs && abs.startsWith(`${projectRoot}${sep}`)) {
       await rm(abs, { force: true }).catch(() => undefined);
     }
   }

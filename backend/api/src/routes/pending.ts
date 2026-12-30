@@ -38,6 +38,7 @@ import {
   recordProjectSources,
   stripDraftSourceInputs,
 } from "../project-sources.js";
+import { ensureProjectCodexInitialized } from "../codex-project.js";
 import { sendAgentRun } from "../queue.js";
 
 const MUTATION_ROLES = ["owner", "admin", "member"] as const;
@@ -851,6 +852,15 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             .code(409)
             .send({ error: "conflict", status: outcome.status });
         case "done": {
+          await ensureProjectCodexInitialized({
+            workspaceId: outcome.body.project.workspaceId,
+            projectId: outcome.body.project.id,
+          }).catch((error) => {
+            request.log.warn(
+              { err: error, projectId: outcome.body.project.id },
+              "failed to initialize project codex directory",
+            );
+          });
           const resumed = await enqueueResume(
             outcome.session,
             outcome.pending,

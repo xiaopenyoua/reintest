@@ -17,7 +17,7 @@ export function createWorkspaceSyncTool(sessionId: string): ToolDefinition<typeo
     name: "workspace_sync",
     label: "Sync the session workspace",
     description:
-      "Download the project's linked repository at the chosen branch into this session's private workspace, or switch an existing workspace to another branch. The branch is required on the first sync and must come from the conversation; if it is unclear, ask the user first. Later calls may omit it to keep the current branch.",
+      "Download the project's linked repository at the chosen branch into the shared project `.codex/inputs/repo` snapshot, or switch it to another branch. The branch is required on the first sync and must come from the conversation; if it is unclear, ask the user first. Later calls may omit it to keep the current branch.",
     parameters: params,
     async execute(_toolCallId, toolParams) {
       try {
@@ -25,7 +25,7 @@ export function createWorkspaceSyncTool(sessionId: string): ToolDefinition<typeo
         const text = [
           result.created ? "Workspace created." : "Workspace updated.",
           result.text,
-          "The workspace is private to this session. Use read/grep/find/ls to inspect it, and bash for git or project commands (sandboxed, workspace-only).",
+          "The repository snapshot is shared by all sessions of this project under inputs/repo. Use read/grep/find/ls to inspect it, and bash for git or project commands (sandboxed, workspace-only).",
         ].join("\n\n");
         return {
           content: [{ type: "text", text }],

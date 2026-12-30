@@ -39,9 +39,16 @@ export function skillKeyForReadPath(
   if (typeof value !== "string" || !value.trim()) return null;
   const normalized = value.trim().replace(/\\/g, "/");
   for (const key of skillsForAgentKey(agentKey)) {
-    const suffix = `/skills/${key}/SKILL.md`;
+    const relative = `skills/${key}/SKILL.md`;
     const absolute = join(SKILLS_ROOT, key, "SKILL.md").replace(/\\/g, "/");
-    if (normalized === absolute || normalized.endsWith(suffix)) return key;
+    if (
+      normalized === relative ||
+      normalized === `./${relative}` ||
+      normalized === absolute ||
+      normalized.endsWith(`/${relative}`)
+    ) {
+      return key;
+    }
   }
   return null;
 }

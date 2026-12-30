@@ -8,7 +8,13 @@ import { db, pool } from "../src/db.js";
 import { uploadRoutes } from "../src/routes/uploads.js";
 import { recordProjectSources, normalizeDocuments, removeProjectDocument } from "../src/project-sources.js";
 import { mirrorMemoryRowToFile } from "../src/memory-files.js";
-import { apiProjectDocsDir, apiProjectRoot } from "../src/storage.js";
+import {
+  apiProjectDir,
+  apiProjectDocsDir,
+  apiProjectRoot,
+  cleanupEmptyStagingDirs,
+  storageKeyToAbs,
+} from "../src/storage.js";
 import {
   projectScopeKey,
   sessionTempDocsKey,
@@ -93,6 +99,15 @@ try {
   );
   const projectDocAbs = join(apiProjectDocsDir(workspace.id, projectId), projectDoc.path.split("/").pop()!);
   assert((await stat(projectDocAbs)).isFile(), "project document file was not written");
+  const codexRoot = apiProjectRoot(workspace.id, projectId);
+  assert(
+    (await stat(join(codexRoot, "AGENTS.md"))).isFile(),
+    "project .codex/AGENTS.md was not initialized",
+  );
+  assert(
+    (await stat(join(codexRoot, "skills", "web-app-exploration", "SKILL.md"))).isFile(),
+    "project .codex skills were not copied",
+  );
 
   // 2) Session temporary upload lands under that session's temp-docs only.
   const sessionUpload = await app.inject({
@@ -113,10 +128,44 @@ try {
     `unexpected session temp path: ${sessionDoc.path}`,
   );
   assert(!sessionDoc.path.includes(otherSessionId), "session temp doc leaked to another session");
+  const sessionDocAbs = storageKeyToAbs(sessionDoc.path);
+  assert(sessionDocAbs && (await stat(sessionDocAbs)).isFile(), "session temp document was not written");
 
-  // 3) Source recording stores relative keys, mirrors memory file, lists relative path.
-  const normalized = normalizeDocuments([{ name: projectDoc.name, path: projectDoc.path }]);
-  assert(normalized.length === 1 && normalized[0]!.path === projectDoc.path, "normalizeDocuments rejected storage key");
+  // 2b) Workspace-only draft upload lands in data/tmp staging (relative key).
+  const stagedUpload = await app.inject({
+    method: "POST",
+    url: "/v1/uploads",
+    payload: {
+      name: "staged-draft.md",
+      mimeType: "text/markdown",
+      data: Buffer.from("staged-draft-marker").toString("base64"),
+      workspaceId: workspace.id,
+    },
+  });
+  assert(stagedUpload.statusCode === 201, `staged upload failed: ${stagedUpload.statusCode} ${stagedUpload.body}`);
+  const stagedDoc = stagedUpload.json() as { id: string; name: string; path: string };
+  assert(
+    stagedDoc.path.startsWith(`tmp/${workspace.id}/uploadtmp--`),
+    `unexpected staging path: ${stagedDoc.path}`,
+  );
+  const stagedAbs = storageKeyToAbs(stagedDoc.path);
+  assert(stagedAbs && (await stat(stagedAbs)).isFile(), "staged upload file was not written");
+  assert(
+    normalizeDocuments([{ name: stagedDoc.name, path: stagedDoc.path }]).length === 1,
+    "normalizeDocuments rejected staging key",
+  );
+  assert(
+    normalizeDocuments([{ name: "abs.txt", path: stagedAbs! }]).length === 0,
+    "normalizeDocuments accepted absolute path",
+  );
+
+  // 3) Source recording stores relative keys, moves staged uploads into
+  // `.codex/inputs/project-docs`, mirrors memory file, lists relative path.
+  const normalized = normalizeDocuments([
+    { name: projectDoc.name, path: projectDoc.path },
+    { name: stagedDoc.name, path: stagedDoc.path },
+  ]);
+  assert(normalized.length === 2, "normalizeDocuments rejected storage keys");
   await recordProjectSources(db, {
     projectId,
     environmentId: environment.id,
@@ -132,7 +181,23 @@ try {
     (updatedEnv?.variables as { sources?: { documents?: Array<{ path: string }> } } | null)
       ?.sources?.documents ?? []
   );
-  assert(storedDocs.length === 1 && storedDocs[0]!.path === projectDoc.path, "env did not store relative doc key");
+  assert(storedDocs.length === 2, "env did not store both document keys");
+  assert(
+    storedDocs.some((item) => item.path === projectDoc.path),
+    "env did not store relative project doc key",
+  );
+  const movedStaged = storedDocs.find((item) => item.path !== projectDoc.path);
+  assert(
+    movedStaged &&
+      movedStaged.path.startsWith(
+        `${projectScopeKey(workspace.id, projectId)}/inputs/project-docs/projectdoc--`,
+      ),
+    `staged upload was not moved into project docs: ${movedStaged?.path}`,
+  );
+  const movedStagedAbs = storageKeyToAbs(movedStaged.path);
+  assert(movedStagedAbs && (await stat(movedStagedAbs)).isFile(), "moved staged document missing");
+  const stagedStillExists = await stat(stagedAbs).catch(() => null);
+  assert(!stagedStillExists, "staged upload still exists after move");
   const sourceRows = await db
     .select()
     .from(projectContext)
@@ -141,6 +206,7 @@ try {
   assert(sourceRow, "source memory row missing");
   assert(sourceRow.content.includes("inputs/project-docs/"), `source memory not project-relative: ${sourceRow.content}`);
   assert(!sourceRow.content.includes("/Volumes/"), "source memory leaked absolute host path");
+  assert(!sourceRow.content.includes("tmp/"), "source memory leaked staging path");
   const memoryFiles = await db.select().from(projectContext).where(eq(projectContext.projectId, projectId));
   assert(memoryFiles.length > 0, "memory rows missing");
   const root = apiProjectRoot(workspace.id, projectId);
@@ -199,7 +265,8 @@ try {
   await db.delete(projectContext).where(eq(projectContext.projectId, projectId));
   await db.delete(environments).where(eq(environments.projectId, projectId));
   await db.delete(projects).where(eq(projects.id, projectId));
-  await rm(apiProjectRoot(workspace.id, projectId), { recursive: true, force: true }).catch(() => undefined);
+  await rm(apiProjectDir(workspace.id, projectId), { recursive: true, force: true }).catch(() => undefined);
+  await cleanupEmptyStagingDirs(workspace.id).catch(() => undefined);
   await pool.end();
 }
 process.exit(bug.done ? 0 : 1);

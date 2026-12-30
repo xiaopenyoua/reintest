@@ -35,11 +35,16 @@ export interface RuntimeToolResult {
   isError: boolean;
 }
 
-export function buildSkillCatalog(agentKey: string): string {
+export function buildSkillCatalog(
+  agentKey: string,
+  options: { projectSkills?: boolean } = {},
+): string {
   const lines: string[] = [];
   for (const key of skillsForAgentKey(agentKey)) {
     const info = AGENT_SKILL_CATALOG.find((skill) => skill.key === key);
-    const path = join(SKILLS_ROOT, key, "SKILL.md");
+    const path = options.projectSkills
+      ? `skills/${key}/SKILL.md`
+      : join(SKILLS_ROOT, key, "SKILL.md");
     lines.push(
       `- ${info?.name ?? key} (${key}): ${info?.description ?? ""}\n  SKILL.md: ${path}`,
     );

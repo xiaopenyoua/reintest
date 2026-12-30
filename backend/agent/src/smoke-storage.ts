@@ -40,20 +40,57 @@ try {
   const layoutB = await ensureAgentWorkspace(sessionB);
   assert(layoutA.workspaceDir === layoutB.workspaceDir, "sessions must share project workspace");
   assert(layoutA.codexHome === layoutB.codexHome, "sessions must share project CODEX_HOME");
+  assert(layoutA.codexHome === layoutA.workspaceDir, "CODEX_HOME must be the workspace root (.codex)");
+  assert(
+    layoutA.workspaceDir.endsWith(`/workspaces/${workspace.id}/${projectId}/.codex`),
+    `unexpected project .codex layout: ${layoutA.workspaceDir}`,
+  );
   assert(layoutA.workDir !== layoutB.workDir, "session work dirs must be isolated");
-  assert(layoutA.sessionRel === `sessions/sess--${sessionA}`, "sessionRel mismatch");
+  assert(layoutA.sessionRel === `workspace/sessions/sess--${sessionA}`, "sessionRel mismatch");
   const agents = await readFile(join(layoutA.workspaceDir, "AGENTS.md"), "utf8");
-  assert(agents.includes("inputs/project-docs/") && agents.includes("memory/"), "AGENTS.md contract missing");
+  assert(
+    agents.includes("inputs/project-docs/") &&
+      agents.includes("memory/") &&
+      agents.includes("workspace/sessions/sess--<sessionId>/") &&
+      agents.includes(".codex"),
+    "AGENTS.md contract missing",
+  );
+  const dirs = await readdir(layoutA.workspaceDir, { withFileTypes: true });
+  const dirNames = dirs.map((entry) => entry.name);
+  for (const required of ["AGENTS.md", "inputs", "memory", "skills", "agents", "runs", "workspace"]) {
+    assert(dirNames.includes(required), `missing .codex entry: ${required} (${dirNames.join(", ")})`);
+  }
 
-  // Path policy: project inputs/memory/current session allowed; other session and codex-home denied.
+  // Path policy: project platform dirs and current session allowed; Codex native state,
+  // other sessions and paths outside .codex denied.
   assert(await isAllowedPath(layoutA.workspaceDir, [], "inputs/project-docs/x.md", sessionA), "project docs denied");
+  assert(await isAllowedPath(layoutA.workspaceDir, [], "inputs/repo/routes/web.php", sessionA), "repo denied");
   assert(await isAllowedPath(layoutA.workspaceDir, [], "memory/x.md", sessionA), "memory denied");
+  assert(await isAllowedPath(layoutA.workspaceDir, [], "skills/web-app-exploration/SKILL.md", sessionA), "skills denied");
+  assert(await isAllowedPath(layoutA.workspaceDir, [], "agents/orchestrator.md", sessionA), "agents denied");
+  assert(await isAllowedPath(layoutA.workspaceDir, [], "AGENTS.md", sessionA), "AGENTS.md denied");
   assert(await isAllowedPath(layoutA.workspaceDir, [], `${layoutA.workRel}/.reintest/x.json`, sessionA), "own work denied");
+  assert(await isAllowedPath(layoutA.workspaceDir, [], `${layoutB.workRel}/.reintest/x.json`, sessionB), "own work denied for sessionB");
   assert(await isAllowedPath(layoutA.workspaceDir, [], `${layoutB.workRel}/.reintest/x.json`, sessionA) === false, "other session allowed");
-  assert(await isAllowedPath(layoutA.workspaceDir, [], "codex-home/config.toml", sessionA) === false, "codex-home allowed");
+  for (const denied of [
+    "config.toml",
+    "sessions/thread.jsonl",
+    "state_5.sqlite",
+    "thread_history_1.sqlite",
+    "logs_1.sqlite",
+    "tmp/scratch.txt",
+    "skills/.system/builtin/SKILL.md",
+    "runs/out.txt",
+    "workspace/sessions",
+  ]) {
+    assert(
+      await isAllowedPath(layoutA.workspaceDir, [], denied, sessionA) === false,
+      `codex/native path allowed: ${denied}`,
+    );
+  }
   assert(await isAllowedPath(layoutA.workspaceDir, [], "../../etc/passwd", sessionA) === false, "outside allowed");
 
-  // Uploaded doc resolution: storage key inside scope stays relative; no copies.
+  // Uploaded doc resolution: storage key inside .codex stays relative; no copies.
   const docKey = `${layoutA.projectKey}/inputs/project-docs/projectdoc--abc--prd.md`;
   await mkdir(layoutA.projectDocsDir, { recursive: true });
   await writeFile(join(layoutA.workspaceDir, "inputs/project-docs/projectdoc--abc--prd.md"), "doc-marker");
@@ -64,9 +101,20 @@ try {
   // Session temp doc isolated from another session's scope.
   const tempFileA = join(layoutA.tempDocsDir, "sessiontmp--t1--note.txt");
   await writeFile(tempFileA, "session-a-temp");
-  const tempKeyA = `${layoutA.projectKey}/sessions/sess--${sessionA}/temp-docs/sessiontmp--t1--note.txt`;
+  const tempKeyA = `${layoutA.projectKey}/workspace/sessions/sess--${sessionA}/temp-docs/sessiontmp--t1--note.txt`;
   const resolvedTemp = await materializeUploadedDocuments(sessionA, [{ name: "note.txt", path: tempKeyA }], "session");
   assert(resolvedTemp[0]?.relativePath === `${layoutA.sessionRel}/temp-docs/sessiontmp--t1--note.txt`, "temp doc relative path mismatch");
+
+  // Staged tmp keys and absolute legacy paths are never resolved.
+  const staged = await materializeUploadedDocuments(
+    sessionA,
+    [
+      { name: "staged.md", path: "tmp/w/uploadtmp--1--staged.md" },
+      { name: "abs.md", path: "/etc/hosts" },
+    ],
+    "project",
+  );
+  assert(staged.length === 0, "staged/absolute paths must not resolve");
 
   // Memory files are authoritative for agent reads.
   const written = await writeProjectMemory({
@@ -111,7 +159,7 @@ try {
     .limit(1);
   const { workspaceStorageRoot } = await import("./storage-paths.js");
   if (project) {
-    await rm(join(workspaceStorageRoot(), `ws--${project.workspaceId}`, `proj--${projectId}`), {
+    await rm(join(workspaceStorageRoot(), "workspaces", project.workspaceId, projectId), {
       recursive: true,
       force: true,
     }).catch(() => undefined);

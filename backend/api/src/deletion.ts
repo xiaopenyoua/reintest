@@ -9,16 +9,14 @@ import {
   jobOutbox,
   projects,
   schedules,
-  sessionEvents,
   workspaces,
 } from "@reintest/db";
 import type { DbLike } from "@reintest/queue";
 import { sendAgentControl } from "./queue.js";
 import {
-  apiProjectRoot,
+  apiProjectDir,
   apiSessionScopeKey,
   apiWorkspaceRoot,
-  legacyUploadRoot,
   storageKeyToAbs,
 } from "./storage.js";
 
@@ -34,7 +32,6 @@ export interface DeletionCleanup {
   sessions: CleanupSession[];
   executionIds: string[];
   artifactPaths: string[];
-  uploadPaths: string[];
   projectRoots: string[];
 }
 
@@ -52,61 +49,22 @@ function backendRoot(): string {
 function deletionRoots() {
   const root = backendRoot();
   return {
-    sessions: resolve(root, "agent", "data", "sessions"),
-    exploration: resolve(root, "agent", "data", "exploration"),
     workspaces: apiWorkspaceRoot(),
     executions: resolve(root, "runner", "midscene_run", "executions"),
     runnerRuns: resolve(root, "runner", "midscene_run"),
-    uploads: legacyUploadRoot(),
   };
 }
 
 function isInside(root: string, target: string): boolean {
   const base = resolve(root);
   const candidate = resolve(target);
-  return candidate === base || candidate.startsWith(base + sep);
+  return candidate === base || candidate.startsWith(`${base}${sep}`);
 }
 
 function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     value,
   );
-}
-
-function collectUploadPathStrings(value: unknown, found: Set<string>): void {
-  if (typeof value === "string") {
-    const pattern = /\/[^\s（）()"']*\/agent\/uploads\/[^\s（）()"']+/g;
-    for (const match of value.matchAll(pattern)) {
-      found.add(match[0]);
-    }
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) collectUploadPathStrings(item, found);
-    return;
-  }
-  if (value && typeof value === "object") {
-    for (const item of Object.values(value as Record<string, unknown>)) {
-      collectUploadPathStrings(item, found);
-    }
-  }
-}
-
-async function collectUploadPaths(db: DbLike, sessionIds: string[]): Promise<string[]> {
-  if (!sessionIds.length) return [];
-  const rows = await db
-    .select({ payload: sessionEvents.payload })
-    .from(sessionEvents)
-    .where(
-      and(
-        inArray(sessionEvents.sessionId, sessionIds),
-        sql`${sessionEvents.payload}::text like '%/agent/uploads/%'`,
-      ),
-    );
-  const found = new Set<string>();
-  for (const row of rows) collectUploadPathStrings(row.payload, found);
-  const uploadRoot = deletionRoots().uploads;
-  return [...found].filter((path) => isInside(uploadRoot, path));
 }
 
 function payloadIdCondition(field: string, ids: string[]) {
@@ -146,7 +104,6 @@ export function emptyCleanup(): DeletionCleanup {
     sessions: [],
     executionIds: [],
     artifactPaths: [],
-    uploadPaths: [],
     projectRoots: [],
   };
 }
@@ -155,7 +112,6 @@ export function mergeCleanup(target: DeletionCleanup, source: DeletionCleanup): 
   target.sessions.push(...source.sessions);
   target.executionIds.push(...source.executionIds);
   target.artifactPaths.push(...source.artifactPaths);
-  target.uploadPaths.push(...source.uploadPaths);
   target.projectRoots.push(...source.projectRoots);
 }
 
@@ -194,7 +150,6 @@ export async function deleteProjectRows(
         .from(artifacts)
         .where(inArray(artifacts.executionId, executionIds))
     : [];
-  const uploadPaths = await collectUploadPaths(tx, sessionIds);
 
   // Schedules targeting this project belong to the project's data.
   await tx
@@ -228,8 +183,7 @@ export async function deleteProjectRows(
     sessions: sessionRows,
     executionIds,
     artifactPaths: artifactRows.map((row) => row.path),
-    uploadPaths,
-    projectRoots: [apiProjectRoot(workspaceId, projectId)],
+    projectRoots: [apiProjectDir(workspaceId, projectId)],
   };
 }
 
@@ -252,7 +206,7 @@ export async function deleteWorkspaceRows(
   }
 
   // Sessions without a project still belong to the workspace and own local
-  // transcripts/workspaces that need cleanup too.
+  // transcripts/session scopes that need cleanup too.
   const remainingSessions = await tx
     .select({
       id: agentSessions.id,
@@ -269,7 +223,6 @@ export async function deleteWorkspaceRows(
       sessions: remainingSessions,
       executionIds: [],
       artifactPaths: [],
-      uploadPaths: await collectUploadPaths(tx, sessionIds),
       projectRoots: [],
     });
     await deleteOutboxRows(tx, { workspaceId, sessionIds });
@@ -294,46 +247,23 @@ export async function finalizeDeletionCleanup(cleanup: DeletionCleanup): Promise
       ),
     );
 
-    if (
-      session.runtimeSessionFile &&
-      isInside(roots.sessions, session.runtimeSessionFile)
-    ) {
-      tasks.push(
-        rm(resolve(session.runtimeSessionFile), { force: true }).catch(
-          () => undefined,
-        ),
-      );
-    } else if (session.runtimeSessionFile) {
+    if (session.runtimeSessionFile) {
       const abs = storageKeyToAbs(session.runtimeSessionFile);
       if (abs && isInside(roots.workspaces, abs)) {
         tasks.push(rm(abs, { force: true }).catch(() => undefined));
       }
     }
-    if (isUuid(session.id)) {
-      tasks.push(
-        rm(resolve(roots.exploration, session.id), {
-          recursive: true,
-          force: true,
-        }).catch(() => undefined),
+    if (session.workspaceId) {
+      const scopeKey = apiSessionScopeKey(
+        session.workspaceId,
+        session.projectId ?? null,
+        session.id,
       );
-      tasks.push(
-        rm(resolve(roots.workspaces, session.id), {
-          recursive: true,
-          force: true,
-        }).catch(() => undefined),
-      );
-      if (session.workspaceId) {
-        const scopeKey = apiSessionScopeKey(
-          session.workspaceId,
-          session.projectId ?? null,
-          session.id,
+      const sessionDir = storageKeyToAbs(scopeKey);
+      if (sessionDir && isInside(roots.workspaces, sessionDir)) {
+        tasks.push(
+          rm(sessionDir, { recursive: true, force: true }).catch(() => undefined),
         );
-        const sessionDir = resolve(roots.workspaces, scopeKey);
-        if (isInside(roots.workspaces, sessionDir)) {
-          tasks.push(
-            rm(sessionDir, { recursive: true, force: true }).catch(() => undefined),
-          );
-        }
       }
     }
   }
@@ -362,11 +292,6 @@ export async function finalizeDeletionCleanup(cleanup: DeletionCleanup): Promise
   for (const artifactPath of new Set(cleanup.artifactPaths)) {
     if (!isInside(roots.runnerRuns, artifactPath)) continue;
     tasks.push(rm(resolve(artifactPath), { force: true }).catch(() => undefined));
-  }
-
-  for (const uploadPath of new Set(cleanup.uploadPaths)) {
-    if (!isInside(roots.uploads, uploadPath)) continue;
-    tasks.push(rm(resolve(uploadPath), { force: true }).catch(() => undefined));
   }
 
   await Promise.all(tasks);

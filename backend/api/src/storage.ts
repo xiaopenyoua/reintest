@@ -1,5 +1,5 @@
-import { access, copyFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { access, copyFile, mkdir, rename, rmdir, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { agentSessions, projects } from "@reintest/db";
@@ -10,11 +10,12 @@ import {
   projectDocsKey,
   projectMemoryKey,
   projectScopeKey,
+  safeStorageId,
   sessionOutputsKey,
+  sessionScopeKey,
   sessionTempDocsKey,
   sessionWorkKey,
-  storageKeyJoin,
-  workspaceScopeKey,
+  stagingUploadKey,
 } from "@reintest/shared/storage-paths";
 import { db } from "./db.js";
 
@@ -22,38 +23,83 @@ function backendRoot(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 }
 
-export function apiWorkspaceRoot(): string {
-  const configured = process.env.WORKSPACE_ROOT;
-  if (configured) {
-    return configured.startsWith("/")
-      ? resolve(configured)
-      : resolve(backendRoot(), "agent", configured);
+/**
+ * Root directory for all agent data. Every storage key (from
+ * `@reintest/shared/storage-paths`) is relative to this directory:
+ *   workspaces/<workspaceId>/<projectId>/.codex   project agent home
+ *   tmp/<workspaceId>/uploadtmp--<id>--<name>     pre-init upload staging
+ */
+export function apiDataRoot(): string {
+  const agentDataRoot = (process.env.AGENT_DATA_ROOT ?? "").trim();
+  if (agentDataRoot) {
+    return agentDataRoot.startsWith("/")
+      ? resolve(agentDataRoot)
+      : resolve(backendRoot(), "agent", agentDataRoot);
   }
-  return resolve(backendRoot(), "agent", "data", "workspaces");
+  const workspaceRoot = (process.env.WORKSPACE_ROOT ?? "").trim();
+  if (workspaceRoot) {
+    const resolved = workspaceRoot.startsWith("/")
+      ? resolve(workspaceRoot)
+      : resolve(backendRoot(), "agent", workspaceRoot);
+    // WORKSPACE_ROOT historically pointed at the `workspaces` directory; the
+    // shared key contract is relative to its parent data root.
+    return basename(resolved) === "workspaces" ? dirname(resolved) : resolved;
+  }
+  return resolve(backendRoot(), "agent", "data");
 }
 
-export function legacyUploadRoot(): string {
-  return resolve(backendRoot(), "agent", "uploads");
+export function apiWorkspaceRoot(): string {
+  return join(apiDataRoot(), "workspaces");
+}
+
+export function apiTmpRoot(workspaceId?: string | null): string {
+  return workspaceId
+    ? join(apiDataRoot(), "tmp", safeStorageId(workspaceId))
+    : join(apiDataRoot(), "tmp");
+}
+
+export function apiStagingUploadKey(
+  uploadId: string,
+  name: string,
+  workspaceId?: string | null,
+): string {
+  return stagingUploadKey(uploadId, name, workspaceId || "draft");
+}
+
+/** Remove the (now empty) staging directory for a workspace after uploads moved. */
+export async function cleanupEmptyStagingDirs(
+  workspaceId?: string | null,
+): Promise<void> {
+  await rmdir(apiTmpRoot(workspaceId)).catch(() => undefined);
+  if (workspaceId) {
+    await rmdir(apiTmpRoot()).catch(() => undefined);
+  }
 }
 
 export function apiProjectScopeKey(workspaceId: string, projectId: string): string {
   return projectScopeKey(workspaceId, projectId);
 }
 
+/** Project agent root / CODEX_HOME: `<dataRoot>/workspaces/<ws>/<pid>/.codex`. */
 export function apiProjectRoot(workspaceId: string, projectId: string): string {
-  return join(apiWorkspaceRoot(), apiProjectScopeKey(workspaceId, projectId));
+  return join(apiDataRoot(), apiProjectScopeKey(workspaceId, projectId));
+}
+
+/** Project directory that contains `.codex` (removed as a unit on deletion). */
+export function apiProjectDir(workspaceId: string, projectId: string): string {
+  return dirname(apiProjectRoot(workspaceId, projectId));
 }
 
 export function apiProjectDocsDir(workspaceId: string, projectId: string): string {
-  return join(apiWorkspaceRoot(), projectDocsKey(workspaceId, projectId));
+  return join(apiDataRoot(), projectDocsKey(workspaceId, projectId));
 }
 
 export function apiProjectMemoryDir(workspaceId: string, projectId: string): string {
-  return join(apiWorkspaceRoot(), projectMemoryKey(workspaceId, projectId));
+  return join(apiDataRoot(), projectMemoryKey(workspaceId, projectId));
 }
 
 export function apiProjectCodexHome(workspaceId: string, projectId: string): string {
-  return join(apiWorkspaceRoot(), projectCodexHomeKey(workspaceId, projectId));
+  return join(apiDataRoot(), projectCodexHomeKey(workspaceId, projectId));
 }
 
 export function apiSessionScopeKey(
@@ -61,13 +107,7 @@ export function apiSessionScopeKey(
   projectId: string | null,
   sessionId: string,
 ): string {
-  return storageKeyJoin(
-    projectId
-      ? projectScopeKey(workspaceId, projectId)
-      : workspaceScopeKey(workspaceId),
-    "sessions",
-    `sess--${sessionId}`,
-  );
+  return sessionScopeKey(workspaceId, projectId, sessionId);
 }
 
 export function apiSessionTempDocsDir(
@@ -75,10 +115,7 @@ export function apiSessionTempDocsDir(
   projectId: string | null,
   sessionId: string,
 ): string {
-  return join(
-    apiWorkspaceRoot(),
-    sessionTempDocsKey(workspaceId, projectId, sessionId),
-  );
+  return join(apiDataRoot(), sessionTempDocsKey(workspaceId, projectId, sessionId));
 }
 
 export function apiSessionWorkDir(
@@ -86,7 +123,7 @@ export function apiSessionWorkDir(
   projectId: string | null,
   sessionId: string,
 ): string {
-  return join(apiWorkspaceRoot(), sessionWorkKey(workspaceId, projectId, sessionId));
+  return join(apiDataRoot(), sessionWorkKey(workspaceId, projectId, sessionId));
 }
 
 export function apiSessionOutputsDir(
@@ -94,19 +131,19 @@ export function apiSessionOutputsDir(
   projectId: string | null,
   sessionId: string,
 ): string {
-  return join(apiWorkspaceRoot(), sessionOutputsKey(workspaceId, projectId, sessionId));
+  return join(apiDataRoot(), sessionOutputsKey(workspaceId, projectId, sessionId));
 }
 
 export function storageKeyToAbs(key: string): string | null {
   if (!isSafeStorageKey(key)) return null;
-  const root = apiWorkspaceRoot();
+  const root = apiDataRoot();
   const abs = resolve(root, key);
   if (abs !== root && !abs.startsWith(`${root}${sep}`)) return null;
   return abs;
 }
 
 export function absToStorageKey(abs: string): string | null {
-  const root = apiWorkspaceRoot();
+  const root = apiDataRoot();
   const resolved = resolve(abs);
   if (resolved === root) return "";
   if (!resolved.startsWith(`${root}${sep}`)) return null;
@@ -149,8 +186,7 @@ export async function fileExists(path: string): Promise<boolean> {
   }
 }
 
-/** Resolve a project document reference (new storage key or legacy absolute
- * upload path) to an absolute path inside allowed roots. */
+/** Resolve a project document storage key to an absolute path inside `.codex`. */
 export async function resolveProjectDocumentPath(
   projectId: string,
   documentPath: string,
@@ -158,24 +194,12 @@ export async function resolveProjectDocumentPath(
 ): Promise<string | null> {
   const scope = await projectScopeFor(executor, projectId);
   if (!scope) return null;
+  if (!isSafeStorageKey(documentPath)) return null;
+  const abs = storageKeyToAbs(documentPath);
+  if (!abs) return null;
   const projectRoot = apiProjectRoot(scope.workspaceId, projectId);
-  if (isSafeStorageKey(documentPath)) {
-    const abs = storageKeyToAbs(documentPath);
-    if (!abs) return null;
-    if (abs !== projectRoot && !abs.startsWith(`${projectRoot}${sep}`)) return null;
-    return abs;
-  }
-  const legacyRoot = legacyUploadRoot();
-  const resolved = resolve(documentPath);
-  if (resolved !== legacyRoot && resolved.startsWith(`${legacyRoot}${sep}`)) {
-    try {
-      await access(resolved);
-      return resolved;
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  if (abs !== projectRoot && !abs.startsWith(`${projectRoot}${sep}`)) return null;
+  return abs;
 }
 
 export async function moveFileIntoProject(
@@ -193,6 +217,9 @@ export async function moveFileIntoProject(
   await mkdir(dirname(targetAbs), { recursive: true });
   try {
     await access(targetAbs);
+    if (resolve(sourceAbs) !== resolve(targetAbs)) {
+      await rm(resolve(sourceAbs), { force: true }).catch(() => undefined);
+    }
     return targetStorageKey;
   } catch {
     // not there yet

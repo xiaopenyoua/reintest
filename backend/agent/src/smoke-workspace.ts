@@ -67,11 +67,11 @@ try {
   }
   assert(rejected, "invalid branch was not rejected");
 
-  // A workspace directory with no session row is swept on worker startup.
+  // A workspace directory with no DB row is swept on worker startup.
   const orphanId = randomUUID();
-  const orphanDir = join(workspaceRoot(), orphanId);
-  await mkdir(join(orphanDir, "repo"), { recursive: true });
-  await writeFile(join(orphanDir, "repo", "marker.txt"), "orphan");
+  const orphanDir = join(workspaceRoot(), "workspaces", orphanId);
+  await mkdir(join(orphanDir, ".codex", "inputs", "repo"), { recursive: true });
+  await writeFile(join(orphanDir, ".codex", "inputs", "repo", "marker.txt"), "orphan");
   const swept = await cleanupOrphanWorkspaces();
   assert(swept >= 1, `orphan workspace was not swept: ${swept}`);
   const orphanStillExists = await stat(orphanDir).catch(() => null);

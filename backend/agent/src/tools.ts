@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
 import type { ToolDefinition } from "./tool-types.js";
-import { and, desc, eq, inArray, lt, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
   DEFAULT_ROLE_NAME,
@@ -1879,13 +1879,20 @@ async function submitCaseProposal(input: {
     // Merge with the latest pending proposal (001): a Planner may submit
     // several create_test_cases calls in one session; later calls must build
     // on the earlier proposal instead of silently replacing its cases.
+    // Proposals are session-scoped: merge only with the applied baseline or
+    // the current session's own pending proposal, never with another session's
+    // proposal running concurrently in the same project.
+    const ownProposalFilter = sql`${planVersions.strategy}->>'sessionId' = ${input.sessionId}`;
     const [active] = await tx
       .select()
       .from(planVersions)
       .where(
         and(
           eq(planVersions.planId, plan.id),
-          inArray(planVersions.status, ["applied", "proposed"]),
+          or(
+            eq(planVersions.status, "applied"),
+            and(eq(planVersions.status, "proposed"), ownProposalFilter),
+          ),
         ),
       )
       .orderBy(desc(planVersions.version))
@@ -2372,7 +2379,7 @@ async function submitCaseProposal(input: {
         planId: plan.id,
         version,
         hash,
-        strategy: { categories: [...categories.values()] },
+        strategy: { categories: [...categories.values()], sessionId: input.sessionId },
         status: "proposed",
       })
       .returning();
@@ -2386,6 +2393,7 @@ async function submitCaseProposal(input: {
         and(
           eq(planVersions.planId, plan.id),
           eq(planVersions.status, "proposed"),
+          sql`${planVersions.strategy}->>'sessionId' = ${input.sessionId}`,
           ne(planVersions.id, created.id),
         ),
       );
@@ -3149,6 +3157,7 @@ export function createSaveTestCodeTool(
             and(
               eq(planVersions.planId, plan.id),
               eq(planVersions.status, "proposed"),
+              sql`${planVersions.strategy}->>'sessionId' = ${sessionId}`,
             ),
           )
           .orderBy(desc(planVersions.version))

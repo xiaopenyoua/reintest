@@ -9,9 +9,12 @@ import { requireWorkspaceRole } from "../auth.js";
 import {
   projectDocumentKey,
   sessionTempDocumentKey,
-  stagingUploadKey,
 } from "@reintest/shared/storage-paths";
-import { writeBufferToStorageKey } from "../storage.js";
+import { ensureProjectCodexInitialized } from "../codex-project.js";
+import {
+  apiStagingUploadKey,
+  writeBufferToStorageKey,
+} from "../storage.js";
 
 const UploadBody = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 200 }),
@@ -50,6 +53,7 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
       const documentId = randomUUID().slice(0, 8);
       let key: string | null = null;
       let workspaceId: string | null = null;
+      let ensureProjectId: string | null = null;
 
       if (body.scope === "project" && body.projectId) {
         const [project] = await db
@@ -59,6 +63,7 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
           .limit(1);
         if (!project) return reply.code(404).send({ error: "project_not_found" });
         workspaceId = project.workspaceId;
+        ensureProjectId = body.projectId;
         key = projectDocumentKey(workspaceId, body.projectId, documentId, name);
       } else if (body.sessionId) {
         const [session] = await db
@@ -71,6 +76,7 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
           .limit(1);
         if (!session) return reply.code(404).send({ error: "session_not_found" });
         workspaceId = session.workspaceId;
+        ensureProjectId = session.projectId;
         key = sessionTempDocumentKey(
           workspaceId,
           session.projectId,
@@ -80,7 +86,7 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
         );
       } else if (body.workspaceId) {
         workspaceId = body.workspaceId;
-        key = stagingUploadKey(documentId, name);
+        key = apiStagingUploadKey(documentId, name, workspaceId);
       } else {
         return reply.code(400).send({ error: "scope_required" });
       }
@@ -92,6 +98,18 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
       ]);
       if (!membership) return reply.code(403).send({ error: "forbidden" });
       if (!key) return reply.code(400).send({ error: "invalid_scope" });
+
+      if (ensureProjectId && workspaceId) {
+        await ensureProjectCodexInitialized({
+          workspaceId,
+          projectId: ensureProjectId,
+        }).catch((error) => {
+          request.log.warn(
+            { err: error, projectId: ensureProjectId },
+            "failed to initialize project codex directory",
+          );
+        });
+      }
 
       await writeBufferToStorageKey(key, buffer);
       return reply.code(201).send({
