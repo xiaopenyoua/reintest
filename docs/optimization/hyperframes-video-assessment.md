@@ -70,14 +70,14 @@
 | `录屏2026-12-23-生成用例.mov` | H.264 / yuv420p / 2302×1290 / 容器标称 59.94 fps（60000/1001），**实际 VFR**：均帧约 52.07 fps（160308/3079），53,436 帧 | 1026.33 s（约 17:06） | 400.6 MB | 无 | TestSprite 英文界面：Setup / Exploration / Plan、Exploration Notes、`Claude Opus 5.5`、tokens / credits 计数等 |
 | `录屏2026-12-23-运行测试.mov` | H.264 / yuv420p / 2302×1290 / 容器标称 59.94 fps（60000/1001），**实际 VFR**：均帧约 53.65 fps（3614000/67369），18,070 帧 | 336.85 s（约 5:37） | 345.3 MB | 无 | TestSprite 运行页：地图视图、`Connect GitHub CI/CD`、测试面板、失败分类与 Auto-heal 等 |
 
-- 判定依据：界面语言为英文、出现 TestSprite 特有的 `Connect GitHub CI/CD` / `View Test Cases` / credits / `Claude Opus 5.5` 等元素；运行项目为 `react.invoicing.co/demo`（Invoice Ninja Demo）。Reintest 的实际界面为中文（侧栏「首页 / 所有项目 / 测试列表 / 测试排期 / 设置」，项目页为「设置 / 探索 / 计划」），两者不是同一产品（对照 `docs/web-portal/` 的实机截图即可确认）。
+- 判定依据：界面语言为英文、出现 TestSprite 特有的 `Connect GitHub CI/CD` / `View Test Cases` / credits / `Claude Opus 5.5` 等元素；运行项目为 `react.invoicing.co/demo`（Invoice Ninja Demo）。Reintest 的实际界面为中文（侧栏「首页 / 所有项目 / 测试列表 / 测试排期 / 设置」，项目页为「设置 / 探索 / 计划」），两者不是同一产品（对照 `packages/docs/web-portal/` 的实机截图即可确认）。
 - 素材日期 2026-12-23，Reintest 文档与截图对应 2026-12-30 源码；两段素材均为**可变帧率（VFR）且无音轨**（逐帧 pts 含大量丢帧间隔：生成用例 17 ms 间隔 47,897 个、33 ms 3,791 个、50 ms 711 个；运行测试 17 ms 16,745 个、33 ms 1,025 个）。
 - **结论与红线**：这两段录屏只能作为竞品功能/交互参考与流程对照，**绝不可作为 Reintest 宣传片或教程片的画面素材**（会造成品牌与产品误导，并涉及第三方 UI/内容版权）。若保留在仓库，应仅在内部研究文档引用；制作 Reintest 视频时不要把它们放进工程或时间线。
 
 ### 2.2 Reintest 可用的真实素材现状
 
-- **实机截图**：`docs/web-portal/assets/screenshots/` 现有 26 张 1440 宽 WebP 截图，覆盖首页看板、所有项目、新建项目、项目设置、环境与角色、探索/笔记、测试计划、测试用例、运行列表、地图 / 调度 / 列表视图、步骤回放、洞察、测试列表 / 详情 / 排期、设置 / Agent / API Key、成员、活动日志等。
-- **文档短片**：`docs/web-portal/assets/videos/` 现有 4 支 1280×720@30fps、含配乐与字幕的 MP4（product-tour 约 59s、generate-cases 约 30s、run-and-replay 约 39s、automation-and-admin 约 43s），由本地脚本基于上述实机截图 + 推拉/聚焦高亮/光标点击/转场 + 合成配乐生成，已嵌入 `docs/web-portal/` 的应用内文档站点。
+- **实机截图**：`packages/docs/web-portal/assets/screenshots/` 现有 26 张 1440 宽 WebP 截图，覆盖首页看板、所有项目、新建项目、项目设置、环境与角色、探索/笔记、测试计划、测试用例、运行列表、地图 / 调度 / 列表视图、步骤回放、洞察、测试列表 / 详情 / 排期、设置 / Agent / API Key、成员、活动日志等。
+- **文档短片**：`packages/docs/web-portal/assets/videos/` 现有 4 支 1280×720@30fps、含配乐与字幕的 MP4（product-tour 约 59s、generate-cases 约 30s、run-and-replay 约 39s、automation-and-admin 约 43s），由本地脚本基于上述实机截图 + 推拉/聚焦高亮/光标点击/转场 + 合成配乐生成，已嵌入 `packages/docs/web-portal/` 的应用内文档站点。
 - **可直接用于 HyperFrames 工程的素材**：上述截图与短片（`<img>` / `<video>` 输入、或作为分镜与取景参考）；若需要真实交互镜头（等待、滚动、菜单展开、表单填写），需用 browser-skill 重新录制 Reintest 本身（1920×1080 或 2560×1440、30/60 fps CFR、演示账号、干净数据、隐藏通知与书签栏、脱敏）。
 - 隐私与质量：截图中的示例项目名、环境地址与角色账号均来自本地演示实例；正式片如需公开，应按脱敏清单替换或打码，并对录制账号使用专用演示数据。
 
@@ -97,11 +97,11 @@
 
 ### 2.4 推荐素材处理流程
 
-1. **镜头清单**：从 `docs/web-portal/assets/screenshots/` 与 4 支短片里选镜头，或为动态流程写补录脚本（页面路径、操作步骤、目标区域、等待点、脱敏项）；不要用根目录两段 TestSprite 录屏作为 Reintest 画面。
+1. **镜头清单**：从 `packages/docs/web-portal/assets/screenshots/` 与 4 支短片里选镜头，或为动态流程写补录脚本（页面路径、操作步骤、目标区域、等待点、脱敏项）；不要用根目录两段 TestSprite 录屏作为 Reintest 画面。
 2. **补录真实 Reintest 流程**：用 browser-skill 在 1920×1080 或 2560×1440、30/60 fps CFR、演示账号与干净数据下录制；关闭通知与书签栏；同一套录屏可同时产出文档截图、封面帧与教程片段。
 3. **切片段与归一化**：`ffmpeg -ss <hh:mm:ss> -i <remuxed.mp4> -t <秒> -vf "scale=1920:1080:flags=lanczos,fps=30" -c:v libx264 -crf 16 -preset medium -an clips/xxx.mp4`；放 `assets/clips/` 便于缓存、审片与版本管理（调研底稿 §3.2、§9.3）。
 4. **工程内引用**：`<video class="clip" src="assets/clips/xxx.mp4" data-start="..." data-duration="..." data-media-start="..." muted playsinline>`（或 `<img>` 引入截图）；叠加层独立 `data-start`/`z-index`；旁白/BGM 用独立 `<audio id ...>`。
-5. **复用文档资产**：HyperFrames 生成的封面帧、GIF 或短片若需要进入文档站点，按 `docs/web-portal/README.md` 的约定放入 `docs/web-portal/assets/` 并运行 `pnpm docs:build`。
+5. **复用文档资产**：HyperFrames 生成的封面帧、GIF 或短片若需要进入文档站点，按 `packages/docs/web-portal/README.md` 的约定放入 `packages/docs/web-portal/assets/` 并运行 `pnpm docs:build`。
 
 ## 3. 宣传视频方案（60–90 秒）
 
@@ -116,7 +116,7 @@
 
 | 时间 | 段落 | 画面与素材来源 | 文案 / 旁白要点 | 动效 / 组件建议 |
 |---|---|---|---|---|
-| 0–6 s | Hook（约 8%） | 真实 UI 快切：待审用例列表 / 运行地图节点 / 步骤回放画面（用 `docs/web-portal/assets/screenshots/` 实机截图或补录，需核对当前 UI） | 「Web 测试，不该从写脚本开始。」（待定） | 大标题 + 快速推近 + `whip-pan-cut`；首帧不空；不用提示框打字开场 |
+| 0–6 s | Hook（约 8%） | 真实 UI 快切：待审用例列表 / 运行地图节点 / 步骤回放画面（用 `packages/docs/web-portal/assets/screenshots/` 实机截图或补录，需核对当前 UI） | 「Web 测试，不该从写脚本开始。」（待定） | 大标题 + 快速推近 + `whip-pan-cut`；首帧不空；不用提示框打字开场 |
 | 6–15 s | Tension（约 12%） | 抽象排版/真实界面灰阶片段（不伪造产品 UI）：手写用例、页面改版、脚本失效的节奏剪辑 | 「找入口、验规则、清数据；页面一改，脚本又失效。」 | `kinetic-type-swap`/快切 + 低饱和调色；音乐压低制造停顿 |
 | 15–21 s | Reveal（约 8%） | 品牌背景 + Logo/Wordmark；产品名出现 | 「Reintest：用对话，让 Agent 探索、生成并运行端到端测试。」 | `logo-sting`/`titlecard-lockup`；容器 morph 进入下一段 |
 | 21–51 s | Proof（约 40%，3–5 个动作） | ① 对话输入目标与确认卡（实机截图/补录，参考 generate-cases 短片）；② 探索页签/Exploration Notes/行为证据/清理验证步骤卡；③ 计划页签提案与 diff；④ 运行地图（节点/边/扫描带）；⑤ 步骤回放/元素框选/截图证据 | 每动作一句短句：「说清要测的业务」「Agent 在真实页面验证行为并清理自建数据」「先审阅，再应用」「真实浏览器执行，每一步有证据」 | `browser-device-stage` + `ui-focus-zoom` + `marker-highlight`/`hw-callout-circle` + `cursor-zoom-follow`；等待段 2–4× 快进并标注；不用冻结截图平移冒充动作 |
@@ -135,8 +135,8 @@
 ### 3.4 前置素材与工作量
 
 - **品牌**：Logo/Wordmark 矢量；可商用中文 woff2（按品牌/法务确认）；品牌色基线可参考 `frontend/src/styles.css`（`--blue: #0062aa`、`--text: #1a1917`、`--sidebar: #0d0d0d`、`--surface-2: #fbfbfa`、`--green: #047857`、`--amber: #b45309`、`--red: #be123c`，**以正式 VI 为准**）；Slogan 与中英文定名。
-- **真实 UI 素材**：从 `docs/web-portal/assets/` 的 26 张实机截图与 4 支短片选取，并补录动态流程：首页「测试看板」、新建项目/环境与安全卡片（隐去凭据）、生成用例关键镜头、运行地图与步骤回放、失败分析/洞察；录制规范：1920×1080 或 2560×1440、30/60 fps CFR、演示项目/干净数据、隐藏书签栏与系统通知。根目录两段 2026-12-23 录屏是 TestSprite 竞品参考，不得用于 Reintest 成片。
-- **旁白、字幕与音乐**：中文终稿（按 3–3.5 字/秒，60 秒约 180–210 字、90 秒约 270–310 字）；正式片建议真人录音（48 kHz WAV）或 HeyGen Voice Turbo；字幕由 `transcribe --language zh --model medium` 生成后人工校对，术语以 `docs/web-portal/concepts/key-terms.md` 为准；1 首科技/克制电子 BGM（确认商用授权；Openverse CC BY 需署名）+ 5–8 个转场/点击/成功音效（内置 19 个 SFX 或自备）。所有能力名、数字、文案须对照当前产品与文档。
+- **真实 UI 素材**：从 `packages/docs/web-portal/assets/` 的 26 张实机截图与 4 支短片选取，并补录动态流程：首页「测试看板」、新建项目/环境与安全卡片（隐去凭据）、生成用例关键镜头、运行地图与步骤回放、失败分析/洞察；录制规范：1920×1080 或 2560×1440、30/60 fps CFR、演示项目/干净数据、隐藏书签栏与系统通知。根目录两段 2026-12-23 录屏是 TestSprite 竞品参考，不得用于 Reintest 成片。
+- **旁白、字幕与音乐**：中文终稿（按 3–3.5 字/秒，60 秒约 180–210 字、90 秒约 270–310 字）；正式片建议真人录音（48 kHz WAV）或 HeyGen Voice Turbo；字幕由 `transcribe --language zh --model medium` 生成后人工校对，术语以 `packages/docs/web-portal/concepts/key-terms.md` 为准；1 首科技/克制电子 BGM（确认商用授权；Openverse CC BY 需署名）+ 5–8 个转场/点击/成功音效（内置 19 个 SFX 或自备）。所有能力名、数字、文案须对照当前产品与文档。
 
 | 阶段 | 内容 | 估算（首次 / 后续） |
 |---|---|---|
@@ -151,7 +151,7 @@
 
 ### 4.1 系列与文档映射
 
-| 集 | 标题（示例） | 对应产品流程 | 时长 | 主要关联文档（`docs/web-portal/`） |
+| 集 | 标题（示例） | 对应产品流程 | 时长 | 主要关联文档（`packages/docs/web-portal/`） |
 |---|---|---|---|---|
 | 0 | 2 分钟总览：Reintest 是什么、能做什么 | 首页 → 输入目标 → 生成用例 → 运行 → 回放/结果 | 1.5–2.5 min | `getting-started/{overview,quickstart}.md`、`concepts/testing-lifecycle.md` |
 | 1 | 上手：创建项目、环境与角色凭据 | 新建项目 / 环境 / 安全卡片录入凭据 | 3–5 min | `core/web/new-project-setup.md`、`core/web/pending-cards.md`、`project-settings/environments.md` |
@@ -160,7 +160,7 @@
 | 4 | 质量看板与洞察 | 首页测试看板、项目果园、项目洞察 | 2–3 min | `results/{dashboard,insights}.md` |
 | 5 | 进阶（按需）：多角色/多环境、测试列表与排期 | 视功能成熟度与文档落地情况决定 | 3–5 min | `concepts/permissions-and-visibility.md`、`project-settings/environments.md` |
 
-> 截至本次检查（2026-12-30），`docs/web-portal/` 有 39 篇正文页 + `README.md`（共 40 个 Markdown 文件），并配套 `assets/screenshots/`（26 张）与 `assets/videos/`（4 支短片），应用内文档站点已由 `pnpm docs:build` 生成到 `frontend/public/docs/`；教程章节映射以当前文档为准。
+> 截至本次检查（2026-12-30），`packages/docs/web-portal/` 有 39 篇正文页 + `README.md`（共 40 个 Markdown 文件），并配套 `assets/screenshots/`（26 张）与 `assets/videos/`（4 支短片），应用内文档站点已由 `pnpm docs:build` 生成到 `packages/docs/dist/`，再由前端 Vite 插件挂载到 `/docs/`；教程章节映射以当前文档为准。
 
 ### 4.2 重点单集章节设计
 
@@ -168,7 +168,7 @@
 
 | 章节 | 时长 | 章节目标 | 录屏内容与操作步骤 | 叠加标注 / 字幕 / 章节卡 |
 |---|---|---|---|---|
-| 0 开场 | 0:00–0:20 | 展示最终成果，建立预期 | 计划页签与测试用例列表的结果镜头（用 `docs/web-portal/assets/screenshots/test-plan-proposal.webp` / `test-cases.webp` 或补录） | 章节卡「第 2 集 · 生成测试用例」；1–2 秒结果钩子；首帧不空 |
+| 0 开场 | 0:00–0:20 | 展示最终成果，建立预期 | 计划页签与测试用例列表的结果镜头（用 `packages/docs/web-portal/assets/screenshots/test-plan-proposal.webp` / `test-cases.webp` 或补录） | 章节卡「第 2 集 · 生成测试用例」；1–2 秒结果钩子；首帧不空 |
 | 1 新建项目与描述目标 | 0:20–1:40 | 说清入口与输入方式 | 侧栏「最近项目」→「新建项目」→「粘贴应用地址或描述你想测试的内容」→ 确认卡「创建项目」→ 项目页 | `ui-focus-zoom` 推近输入框与确认卡；`marker-highlight` 标关键按钮；字幕强调「先确认再创建」；章节卡 |
 | 2 Agent 探索真实页面 | 1:40–3:10 | 理解探索与探索笔记 | 对话输入测试目标；右侧「探索」页签展示实时画面、`Exploration Notes`、「已打开页面」「已读取页面」；步骤卡「记录应用清单」；等待段 2–4× 快进并标「×4 加速」 | `browser-device-stage` + `ui-focus-zoom` 到探索笔记；`hw-callout-circle` 圈出关键页面/实体；字幕按 `key-terms.md` 用词；章节卡 |
 | 3 行为验证与清理闸门 | 3:10–4:40 | 解释为何先验证、清理再写用例 | 步骤卡「记录行为证据」「记录清理验证」「读取测试设计进度」；展示 `verified/partial/blocked/missing`、`${TIMESTAMP}` 前缀与清理后复查；说明覆盖缺口或清理 pending/stale 会拦截提交 | `flowchart` 叠加「探测 → 清理 → 起草」；`marker-checklist-card`；字幕强调「只有 verified 行为能引用」；章节卡「3 · 行为证据与清理闸门」 |
@@ -178,16 +178,16 @@
 
 | 章节 | 时长 | 章节目标 | 录屏内容与操作步骤 | 叠加标注 / 字幕 / 章节卡 |
 |---|---|---|---|---|
-| 0 开场 | 0:00–0:20 | 展示运行结果全貌 | 运行详情地图视图 + 通过/失败状态真实镜头（用 `docs/web-portal/assets/screenshots/run-map.webp` 或补录运行中的真实地图） | 章节卡「第 3 集 · 运行与回放」；1–2 秒结果钩子；首帧不空 |
+| 0 开场 | 0:00–0:20 | 展示运行结果全貌 | 运行详情地图视图 + 通过/失败状态真实镜头（用 `packages/docs/web-portal/assets/screenshots/run-map.webp` 或补录运行中的真实地图） | 章节卡「第 3 集 · 运行与回放」；1–2 秒结果钩子；首帧不空 |
 | 1 发起运行与确认环境 | 0:20–1:20 | 说明运行入口与环境确认 | 「计划」页签「应用并运行 {N} 条测试」→ 环境对话框 →「运行 · HH:mm」页签；切换运行详情「列表视图」「地图视图」「运行调度」 | `ui-focus-zoom` 到环境对话框；`marker-highlight` 标页签；字幕解释三种视图；章节卡 |
 | 2 地图视图看执行过程 | 1:20–2:50 | 读懂页面地图与实时活动 | 地图视图：页面节点、迁移边线、扫描带、触摸光标、测试标题药丸、失败红圈/底部信息条与自动运镜；等待段 2–3× 快进；行为细节对照 `docs/optimization/run-map-camera-and-activity-bar.md`（录制前核对当前实现） | `cursor-zoom-follow` 跟随聚焦页面；`browser-device-stage`；`hw-callout-circle` 圈节点/边线；字幕解释「页面」与「操作」；章节卡 |
 | 3 步骤回放与元素框选 | 2:50–4:10 | 学会用步骤回放复盘 | 用例详情「预览」页签 → 左侧测试计划、右侧步骤回放/录屏回放 → 逐步查看截图、元素框选、运镜与断言结果 | `ui-focus-zoom` 到步骤列表与截图；`comparison-split` 对比步骤说明与实际画面；`hw-box-label` 标元素框选；章节卡 |
 | 4 失败分析与修复 | 4:10–5:50 | 区分失败原因、走修复闭环并引导下一集 | 运行详情头部「让 Agent 看看」→ 查看 `Expected / Actual / Observations / Error / Cause / Fix` → 审阅修复提案并确认 → 验证运行；必要时「重跑失败」「重跑全部」确认是否偶发；片尾引导下一集「质量看板与洞察」与文档 | `hw-callout-circle` 标诊断字段；`marker-checklist-card` 列「先重跑、再看诊断、后应用修复」；字幕提醒修复需确认；`cta-lockup` 片尾；章节卡 |
 
-### 4.3 与 `docs/web-portal/` 的互相引用及通用规范
+### 4.3 与 `packages/docs/web-portal/` 的互相引用及通用规范
 
-- **视频 → 文档**：每集片尾和每章章节卡给出对应文档路径/短链（如第 2 集 → `core/web/test-plan-proposal.md`、`core/web/behavior-evidence-cleanup.md`）；简介/置顶评论列章节时间戳与文档链接；术语与界面文案一律以 `concepts/key-terms.md` 与 `docs/web-portal/` 各页为准。
-- **文档 → 视频与同源素材**：在相关页（如 `getting-started/quickstart.md`、`core/web/test-plan-proposal.md`、`core/web/runs-and-views.md`）加入「配套视频」链接与时间戳；一次补录同时服务视频与文档（截图/时间码/步骤表共用）；时间码表与术语表回写 `video/scripts/` 与文档对应页。`docs/web-portal/` 现已使用 `assets/screenshots/`（WebP）与 `assets/videos/`（MP4，含配乐与字幕），文档站点支持 `<figure>` 图片/视频；若后续要嵌 GIF/封面帧，封面帧可用 `npx hyperframes snapshot --at <t>` 导出 PNG，GIF 用 `npx hyperframes render --format gif`（或外部工具转换），再放入 `docs/web-portal/assets/` 并运行 `pnpm docs:build`（调研底稿 §6.1、§6.4）。
+- **视频 → 文档**：每集片尾和每章章节卡给出对应文档路径/短链（如第 2 集 → `core/web/test-plan-proposal.md`、`core/web/behavior-evidence-cleanup.md`）；简介/置顶评论列章节时间戳与文档链接；术语与界面文案一律以 `concepts/key-terms.md` 与 `packages/docs/web-portal/` 各页为准。
+- **文档 → 视频与同源素材**：在相关页（如 `getting-started/quickstart.md`、`core/web/test-plan-proposal.md`、`core/web/runs-and-views.md`）加入「配套视频」链接与时间戳；一次补录同时服务视频与文档（截图/时间码/步骤表共用）；时间码表与术语表回写 `video/scripts/` 与文档对应页。`packages/docs/web-portal/` 现已使用 `assets/screenshots/`（WebP）与 `assets/videos/`（MP4，含配乐与字幕），文档站点支持 `<figure>` 图片/视频；若后续要嵌 GIF/封面帧，封面帧可用 `npx hyperframes snapshot --at <t>` 导出 PNG，GIF 用 `npx hyperframes render --format gif`（或外部工具转换），再放入 `packages/docs/web-portal/assets/` 并运行 `pnpm docs:build`（调研底稿 §6.1、§6.4）。
 - **通用规范**：录屏等待 2–4× 快进并显示「×N 加速」角标；点击前镜头到位、光标放大并同帧触发下一状态；关键数字/按钮推近 1.6–2×，1080p 文字 ≥ 26 px 等效；每章 1.5–2.5 秒章节卡；字幕每行 ≤ 21 中文字符并满足 `line_unread`；BGM 压人声以下（`data-fx-carve`、`normalize-audio`）；先出时间码脚本（步骤 | 画面起止秒 | 鼠标目标区域 | 旁白文本 | 字幕关键词 | 加速倍率 | 是否需特写/重录 | 脱敏项）再录屏与做工程（调研底稿 §6.3–6.4）。
 
 ## 5. 运行前提、风险与本地健全性检查
@@ -249,9 +249,9 @@
 ### 7.1 分阶段下一步
 
 1. **阶段 0：环境与验证（0.5 天，一次性）**：建立 `video/`（或独立 repo `reintest-video/`；原始大录屏不进 Git）；固定 `hyperframes@0.10.82`；安装 skills（Codex：`npx hyperframes skills update`；Claude Code：插件市场）；`doctor --json` 保存输出并关闭遥测；跑最小模板 `npx hyperframes init demo --skip-skills` + 中文字体 + 1 段录屏 → `lint`/`check --json`/`snapshot --at 1,3`/`render --quality draft`，记录耗时、worker 数、capture 模式与内存峰值（需实测）；验证中文 `transcribe --language zh --model medium` 与 `tts ... --voice zf_xiaobei` 及其他中文音色 ID 试听，定旁白路线。
-2. **阶段 1：30–60 秒 POC（0.5–1 天）**：用 `docs/web-portal/assets/` 的实机截图与短片（或补录 2–3 段真实 Reintest 流程），做「Hook → Reveal → Proof → CTA」4 场景；加中文标题、动效、光标标注、BGM、试音旁白与字幕；产出工程 + `SPEC.md` + `REVIEW.md` + 1080p30 `looks` MP4 + 1 页实测记录。
+2. **阶段 1：30–60 秒 POC（0.5–1 天）**：用 `packages/docs/web-portal/assets/` 的实机截图与短片（或补录 2–3 段真实 Reintest 流程），做「Hook → Reveal → Proof → CTA」4 场景；加中文标题、动效、光标标注、BGM、试音旁白与字幕；产出工程 + `SPEC.md` + `REVIEW.md` + 1080p30 `looks` MP4 + 1 页实测记录。
 3. **阶段 2：补录干净 UI 素材（0.5–1 天）**：统一 1920×1080 或 2560×1440、30/60 fps CFR、演示项目/账号、干净数据、关闭通知与书签栏；覆盖首页测试看板、新建项目/环境/安全卡片、生成用例全流程、运行（地图/步骤回放/失败分析）、洞察/结果；准备脱敏清单与时间码脚本，可同时产出文档截图/封面帧。
-4. **阶段 3：定稿旁白/字幕/音乐并制作宣传片（1.5–2.5 天）与教程试点（2–3 天）**：先定稿旁白（真人优先；POC 用 Kokoro；外采评估 HeyGen Voice Turbo/ElevenLabs 等）、字幕校对与 BGM/SFX 授权；宣传片按 §3.2 七段迭代 2–4 轮；教程优先做第 2 集「生成用例」（与文档的 generate-cases 短片对应，优先补录完整流程），沉淀 `brand-kit` 后再批量做其余集；把「新录屏 → 时间码表 → ffmpeg 切片段 → 工程 → lint/check/snapshot → 审片 → 渲染 → 校验」固化为脚本与模板，并与 `docs/web-portal/` 同步引用。
+4. **阶段 3：定稿旁白/字幕/音乐并制作宣传片（1.5–2.5 天）与教程试点（2–3 天）**：先定稿旁白（真人优先；POC 用 Kokoro；外采评估 HeyGen Voice Turbo/ElevenLabs 等）、字幕校对与 BGM/SFX 授权；宣传片按 §3.2 七段迭代 2–4 轮；教程优先做第 2 集「生成用例」（与文档的 generate-cases 短片对应，优先补录完整流程），沉淀 `brand-kit` 后再批量做其余集；把「新录屏 → 时间码表 → ffmpeg 切片段 → 工程 → lint/check/snapshot → 审片 → 渲染 → 校验」固化为脚本与模板，并与 `packages/docs/web-portal/` 同步引用。
 
 ### 7.2 建议的 `video/` 目录与渲染脚本
 
@@ -297,7 +297,7 @@ npx hyperframes@0.10.82 transcribe video/clips/gen-01.mp4 --language zh --model 
 
 1. **旁白路线**：真人配音（正式片推荐）vs HeyGen Voice Turbo（免费额度有限）vs 本地 Kokoro（免费；CLI 默认列表仅 1 个中文女声 `zf_xiaobei`，Kokoro 共 54 音色可通过 `--voice` 指定其他中文/男声音色 ID，需实测；POC 可用）。
 2. **是否开 Pro**：仅为宣传/教程片**不需要**；仅当需要 Reverse-any-video/Style templates/Studio Reference 或大量云渲染时考虑（$25/月）。
-3. **是否投资补录/重录**：是否补录 Reintest 真实流程视频（1920×1080 或 2560×1440、30/60 fps CFR、干净数据）；现有 `docs/web-portal/assets/` 的 26 张截图与 4 支短片是否满足镜头需求。注意根目录两段 2026-12-23 录屏是 TestSprite 竞品参考素材，不可用于 Reintest 成片；建议至少补录一套「干净版」关键流程，供宣传、教程与文档共用。
+3. **是否投资补录/重录**：是否补录 Reintest 真实流程视频（1920×1080 或 2560×1440、30/60 fps CFR、干净数据）；现有 `packages/docs/web-portal/assets/` 的 26 张截图与 4 支短片是否满足镜头需求。注意根目录两段 2026-12-23 录屏是 TestSprite 竞品参考素材，不可用于 Reintest 成片；建议至少补录一套「干净版」关键流程，供宣传、教程与文档共用。
 4. **成片规格与投放平台**：1080p30（默认推荐）vs 60fps/4K；教程是否制作 4:4:4 母版；平台（官网/B 站/公众号/YouTube）决定字幕、响度、画幅与时长。
 5. **工具边界**：是否允许用剪映/ffmpeg 做长录屏粗剪；是否接受 Git 管理的视频工程（建议独立 repo）；审片负责人与质量门（`check --json` + `snapshot --review` + 人工 P0/P1）。
 
@@ -306,4 +306,4 @@ npx hyperframes@0.10.82 transcribe video/clips/gen-01.mp4 --language zh --model 
 - 调研底稿：`/tmp/reintest-docs/research/hyperframes.md`（含 2026-12-30 的 GitHub API、npm、定价页抓取、`ffprobe` 与源码摘录）；本机复核命令：`node --version`、`npm --version`、`ffmpeg -version`、`ffprobe` 检查两段 `.mov`、`df -h`、`npm view hyperframes@0.10.82 version license engines.node dist.unpackedSize`。
 - 源码/文档核对：`/tmp/reintest-docs/hyperframes-src`（`README.md`、`docs/faq.mdx`、`docs/concepts/determinism.mdx`、`docs/reference/html-schema.mdx`、`docs/packages/cli.mdx`、`docs/guides/{with-codex,with-claude-code,hyperframes-vs-remotion,rendering}.mdx`、`docs/prompting/editing-existing-videos.mdx`、`skills/hyperframes/SKILL.md`、`skills/hyperframes/references/types/{launch,explainer}.md`、`skills/hyperframes/references/story.md`、`packages/cli/package.json`、`packages/cli/src/tts/manager.ts`、`packages/cli/src/browser/manager.ts`）。
 - 官方链接：<https://github.com/heygen-com/hyperframes>、<https://hyperframes.heygen.com/>、<https://hyperframes.studio/pricing>、<https://hyperframes.heygen.com/examples>。
-- 项目内相关文件：`docs/web-portal/README.md`、`docs/web-portal/getting-started/{overview,quickstart}.md`、`docs/web-portal/concepts/{key-terms,testing-lifecycle}.md`、`docs/web-portal/core/web/*.md`、`docs/web-portal/results/{dashboard,insights}.md`、`docs/optimization/run-map-camera-and-activity-bar.md`、`frontend/src/styles.css`、根目录 `录屏2026-12-23-生成用例.mov` 与 `录屏2026-12-23-运行测试.mov`（抽帧确认是 TestSprite 竞品参考录屏，非 Reintest 素材）、`docs/web-portal/assets/{screenshots,videos}/`、`scripts/build-docs.mjs`。
+- 项目内相关文件：`packages/docs/web-portal/README.md`、`packages/docs/web-portal/getting-started/{overview,quickstart}.md`、`packages/docs/web-portal/concepts/{key-terms,testing-lifecycle}.md`、`packages/docs/web-portal/core/web/*.md`、`packages/docs/web-portal/results/{dashboard,insights}.md`、`docs/optimization/run-map-camera-and-activity-bar.md`、`frontend/src/styles.css`、根目录 `录屏2026-12-23-生成用例.mov` 与 `录屏2026-12-23-运行测试.mov`（抽帧确认是 TestSprite 竞品参考录屏，非 Reintest 素材）、`packages/docs/web-portal/assets/{screenshots,videos}/`、`packages/docs/scripts/build-docs.mjs`。

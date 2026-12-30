@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { docsSitePlugin } from "../packages/docs/scripts/vite-plugin.mjs";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), docsSitePlugin()],
   envDir: "..",
   server: {
     host: "0.0.0.0",

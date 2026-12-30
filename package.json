@@ -28,6 +28,7 @@
     "test:skill": "pnpm --filter @reintest/api test:skill",
     "db:generate": "pnpm --filter @reintest/db generate",
     "db:migrate": "pnpm --filter @reintest/db migrate",
-    "docs:build": "node scripts/build-docs.mjs"
+    "docs:build": "pnpm --filter @reintest/docs build",
+    "docs:dev": "pnpm --filter @reintest/docs dev"
   }
 }
