@@ -33,6 +33,11 @@
 
 > **提示**：步骤卡和探索页签配合使用。对话里的步骤卡告诉你这一轮一共做了哪些浏览器步骤和其他工具步骤；探索页签展示当前步骤的实况画面、整段探索的笔记与页面覆盖。想同时看对话和画面，可以拖动两列之间的分隔条调整左列宽度（宽度保存在当前浏览器）。
 
+<figure>
+  <img src="../../assets/screenshots/exploration-live.webp" alt="探索页签：Live 浏览器与 Exploration Notes" loading="lazy" />
+  <figcaption><strong>图：</strong>「探索」页签：顶部是「Live」实时浏览器画面，下方是「Exploration Notes」与已打开页面，Agent 的每一步都会被实时记录。</figcaption>
+</figure>
+
 ## 浏览器状态
 
 | 状态 | 什么时候显示 | 画布与说明条 |

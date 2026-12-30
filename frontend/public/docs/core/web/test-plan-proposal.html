@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>测试用例提案与「计划」页签 · Reintest 文档</title>
+  <meta name="description" content="审阅 diff、勾选语义、仅应用、应用并运行、拒绝与 Form/YAML 编辑" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../../docs.css" />
+</head>
+<body class="" data-root="../../" data-page="core/web/test-plan-proposal.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="./new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="./agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="./pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="./exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="./behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="./multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link is-active" href="./test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="./managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="./test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="./execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="./runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="./run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="./step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="./project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../../index.html">文档</a><span class="sep">/</span><span>测试设计与用例</span><span class="sep">/</span><span class="current">测试用例提案与「计划」页签</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="测试用例提案与计划页签">测试用例提案与「计划」页签</h1>
+<blockquote>
+<p>Agent 提交的用例会先以提案出现在「计划」页签；你审阅、勾选并决定仅应用还是应用并运行，确认前现有用例不会改变。</p>
+</blockquote>
+<p><strong>适用</strong>：需要审阅、修改、应用测试用例提案的用户。</p>
+<h2 id="计划从哪里来">计划从哪里来</h2>
+<p>「计划」页签展示当前项目的测试计划版本，位于项目页右侧面板（面板整体结构见 <a href="./project-workspace.html">所有项目与项目页导览</a>）。以下入口会触发 Agent 生成或提交用例提案：</p>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>你做什么</th>
+<th>会发生什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>对话</td>
+<td>发送“帮我规划测试”或说明要覆盖的模块</td>
+<td>Agent 在完成探索、验证与清理后提交一份新的待审提案</td>
+</tr>
+<tr>
+<td>斜杠命令 <code>/plan</code></td>
+<td>在输入框输入 <code>/plan</code> 并发送（可追加重点模块）</td>
+<td>向 Agent 发送规划指令，其余同对话入口</td>
+</tr>
+<tr>
+<td>「计划」页签空态</td>
+<td>点击「规划测试」</td>
+<td>向对话发送「帮我为这个项目规划测试」</td>
+</tr>
+<tr>
+<td>「测试用例」页签</td>
+<td>点击「添加更多测试」</td>
+<td>向对话发送「请为这个项目补充更多测试用例，覆盖还没测到的关键路径和边界情况」</td>
+</tr>
+</tbody>
+</table>
+<p>每次 Agent 提交都会生成一个新的待审提案版本。<strong>同一项目同时只有一个待审提案</strong>，新提案会把旧提案归档；任何提案在应用前都不影响当前已应用的测试用例。</p>
+<p>有提案待确认时，对话输入框上方会出现计划变更卡（见“拒绝整份提案”），输入框会禁用并显示占位「请先处理上方的测试计划变更」。处理完提案之前，无法继续发送普通对话消息。</p>
+<h2 id="界面导览">界面导览</h2>
+<p>「计划」页签有四种界面状态：</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>何时出现</th>
+<th>界面特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>空态</td>
+<td>当前没有可展示的用例（通常是项目还没有任何计划版本）</td>
+<td>摘要「未编写」、文案「还没有测试计划」与按钮「规划测试」</td>
+</tr>
+<tr>
+<td>提案态</td>
+<td>当前版本已提交待你确认</td>
+<td>工具栏显示 diff 与勾选框，按钮「仅应用」「应用并运行 N 条测试」</td>
+</tr>
+<tr>
+<td>已应用态</td>
+<td>当前版本已应用</td>
+<td>工具栏显示用例集数量，按钮「编辑测试计划」「运行 N 条测试」</td>
+</tr>
+<tr>
+<td>编辑态</td>
+<td>你在已应用态点击「编辑测试计划」</td>
+<td>顶部「Form」「YAML」页签与「取消」「保存」按钮</td>
+</tr>
+</tbody>
+</table>
+<h3 id="空态">空态</h3>
+<p>摘要条显示「未编写」，信息气泡说明测试计划在应用前只是提案、每条用例包含目标与步骤、可在编辑器中用 Form 或 YAML 批量修改。正文显示「还没有测试计划」以及：</p>
+<blockquote>
+<p><em>「Agent 读取应用后会把计划写在这里。在你应用之前，Reintest 上不会有任何变化。」</em></p>
+</blockquote>
+<p>点击「规划测试」会向对话发送规划请求。若当前会话有等待处理的待确认卡片，该按钮不可用。</p>
+<figure>
+  <img src="../../assets/screenshots/test-plan-proposal.webp" alt="计划页签：按用例集分组的测试用例" loading="lazy" />
+  <figcaption><strong>图：</strong>「计划」页签按用例集分组展示测试用例与步骤数；有新提案时顶部提供「仅应用」与「应用并运行 N 条测试」。</figcaption>
+</figure>
+
+<h2 id="提案态">提案态</h2>
+<p>提案态是你审阅新用例的地方，从上到下依次是工具栏、用例集分组和用例行。</p>
+<p><strong>工具栏</strong></p>
+<ul>
+<li>左侧统计：<code>{total} 条测试 · +{total} 条来自本次会话</code>。</li>
+<li>存在已应用版本作为基线时，统计右侧显示 diff：<code>+N 新增 ~N 修改 −N 删除 N 未变</code>，表示本次提案相对当前已应用版本的新增、修改、删除与未变数量。</li>
+<li>信息气泡写着「应用前这里是提案，勾选后才会写入项目。应用后每条用例都带有目标与步骤；用例集右上角的菜单可以重命名或删除。」——其中前半句与实际行为有差异，见下节“勾选与应用的语义”。</li>
+<li>主按钮：「仅应用」与「应用并运行 {N} 条测试」，其中 N 是当前勾选的用例数；未勾选任何用例时禁用。</li>
+<li>当项目配置了<strong>多个环境</strong>时，工具栏还会出现「环境」下拉，用于预选本次运行使用哪个环境。</li>
+</ul>
+<p><strong>用例集与用例行</strong></p>
+<table>
+<thead>
+<tr>
+<th>元素</th>
+<th>你看到什么</th>
+<th>你能做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用例集复选框</td>
+<td>全选/全不选本组用例</td>
+<td>切换本组勾选状态</td>
+</tr>
+<tr>
+<td>用例集标题</td>
+<td>组名、<code>{N} 条测试</code>、<code>· +{N}</code> 计数、「新用例」标签</td>
+<td>只读</td>
+</tr>
+<tr>
+<td>用例行复选框</td>
+<td>默认已勾选</td>
+<td>取消本次不想运行的用例</td>
+</tr>
+<tr>
+<td>优先级色点与标题</td>
+<td>标题、「新」标签、「新增」/「修改」标签、<code>{N} 步</code>、展开箭头</td>
+<td>点击行主体展开/收起</td>
+</tr>
+<tr>
+<td>展开内容</td>
+<td>「目标」全文与「步骤」有序列表；操作步骤标 <code>✻</code>，断言步骤标 <code>⚑</code></td>
+<td>只读核对文案、金额与状态</td>
+</tr>
+<tr>
+<td>无目标且无步骤的行</td>
+<td>无展开箭头</td>
+<td>无法展开</td>
+</tr>
+</tbody>
+</table>
+<p>提案态<strong>没有编辑按钮，也没有「拒绝」按钮</strong>。需要修改用例时，先应用提案再到已应用态编辑（见「编辑测试计划」）；需要拒绝整份提案时，只能在对话中的计划变更卡操作。</p>
+<blockquote>
+<p><strong>注意</strong>：提案中的「新」与「新用例」标签会显示在提案行的对应位置；相对已应用版本的精确变化以工具栏的 <code>+N 新增 ~N 修改 −N 删除 N 未变</code> 与行内「新增」「修改」标签为准。</p>
+</blockquote>
+<h2 id="勾选与应用的语义">勾选与应用的语义</h2>
+<blockquote>
+<p><strong>注意</strong>：勾选只决定「应用并运行」时<strong>本次运行哪些用例</strong>；无论「仅应用」还是「应用并运行」，写入项目的都是<strong>整份提案版本</strong>。</p>
+</blockquote>
+<p>具体规则：</p>
+<ul>
+<li>未勾选的用例<strong>也会随版本写入已应用计划</strong>，出现在「测试用例」页签中；它们只是不在本次运行中执行。</li>
+<li>界面信息气泡里的「勾选后才会写入项目」与实际行为不一致，以本页说明为准。</li>
+<li>在「计划」页签点「仅应用」后，通知里的「已保存 N 条测试用例」按勾选数统计，但整份版本都已生效。</li>
+<li>想单独运行未勾选的用例，可在「测试用例」页签勾选后使用「运行选中」（见 <a href="./managing-test-cases.html">测试用例列表、编辑与运行入口</a>）。</li>
+</ul>
+<h2 id="审阅并应用的步骤">审阅并应用的步骤</h2>
+<p><strong>1. 打开「计划」页签</strong> 在对话中的计划变更卡点击「查看变更」，或在右侧面板页签选择「计划」。 <strong>你会看到</strong>：工具栏显示测试总数与 diff，下面按用例集列出用例；对话中的计划变更卡仍停在上方。</p>
+<p><strong>2. 审阅并勾选</strong> 点击任意用例行展开，核对「目标」与「步骤」中的页面文案、金额、状态与清理步骤；取消勾选本次不想运行的用例，或点击用例集复选框整组取消。 <strong>你会看到</strong>：行背景取消选中高亮；工具栏主按钮上的条数随勾选数量变化（如「应用并运行 4 条测试」）；全部取消时两个按钮禁用。</p>
+<p><strong>3. 应用</strong></p>
+<ul>
+<li>点击「仅应用」。 <strong>你会看到</strong>：顶部 Toast「计划已应用」；对话里出现通知「已保存 N 条测试用例，Agent 正在总结…」（带「查看计划」链接），随后 Agent 在对话中总结已应用的用例集与用例；「计划」页签切换为已应用态。</li>
+<li>或点击「应用并运行 N 条测试」，在随后弹出的环境对话框确认环境（见下节）。 <strong>你会看到</strong>：顶部 Toast「计划已应用，测试开始运行」（带「查看运行」动作），自动打开新的「运行 · HH:mm」页签；对话通知先显示「测试运行已开始…」，运行结束后更新为「运行完成 · X 通过[ · Y 失败]」并带「查看运行」链接。</li>
+</ul>
+<p>若应用失败，顶部会出现 Toast <code>应用计划失败：{原因}</code>，计划保持不变。</p>
+<h2 id="应用时的环境规则">应用时的环境规则</h2>
+<p>运行类操作需要指定环境。不同入口的确认方式如下：</p>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>项目已有环境时</th>
+<th>项目没有任何环境时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「计划」页签「应用并运行 N 条测试」</td>
+<td>弹出环境对话框：「Environment:」+ 环境下拉 + 确认按钮「Run {N} selected」；即使只有一个环境也会确认一次</td>
+<td>依次提示「这个项目还没有测试环境，请先在设置里添加环境」与「请先在测试用例或编辑测试计划页面选择测试环境」，并中止</td>
+</tr>
+<tr>
+<td>已应用态「运行 N 条测试」</td>
+<td>弹出环境对话框，确认按钮为「Run all {N}」</td>
+<td>同上，并中止</td>
+</tr>
+<tr>
+<td>「计划」页签「仅应用」</td>
+<td>不弹环境对话框，不需要环境</td>
+<td>可直接应用</td>
+</tr>
+<tr>
+<td>对话计划变更卡「应用并运行 N 条测试」</td>
+<td><strong>不弹环境对话框</strong>，直接使用当前会话选中的环境（默认第一个环境）</td>
+<td>提示「请先在测试用例或编辑测试计划页面选择测试环境」并中止</td>
+</tr>
+</tbody>
+</table>
+<p>在环境对话框里点击确认按钮才算开始；点击对话框外区域或按 Esc 会取消，此时不会应用也不会运行，并出现提示「请先在测试用例或编辑测试计划页面选择测试环境」。项目有多个环境时，你也可以先在提案态工具栏的「环境」下拉里预选，对话框会以它作为初始值。</p>
+<h2 id="拒绝整份提案">拒绝整份提案</h2>
+<p>拒绝入口<strong>只在对话中的计划变更卡</strong>上：「计划」页签里没有「拒绝」按钮。计划变更卡标题为「✳ {N} 条测试变更待应用」（初始生成时 N 为整份计划数量，增量生成时 N 为新增与修改数量），说明为「来自本次会话的 Agent。应用前现有测试保持不变。」，按钮依次为「查看变更」「拒绝」「仅应用」「应用并运行 {N} 条测试」。卡片上的「应用并运行」会应用整份提案，并运行本次提案新增或修改的用例；未改动的保留用例仍随整份版本应用，但不在本次运行中执行。</p>
+<p>点击「拒绝」后：</p>
+<ul>
+<li>顶部 Toast「已拒绝计划变更」；</li>
+<li>该提案版本归档，计划变更卡消失，输入框恢复可用；</li>
+<li>系统会向 Agent 发送一条说明（「我拒绝了这次计划变更。请说明你打算如何调整计划，等待我的进一步指示。」），Agent 会据此在对话中说明打算如何调整计划；之后可按 <a href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a> 的方向补充要求；</li>
+<li>已应用的测试用例不受影响。</li>
+</ul>
+<h2 id="已应用态">已应用态</h2>
+<p>应用后，「计划」页签切换为已应用态：</p>
+<ul>
+<li>工具栏统计为 <code>{total} 条测试 · {N} 个用例集</code>；按钮为「编辑测试计划」与主按钮「运行 {total} 条测试」。</li>
+<li>「运行 {total} 条测试」会应用当前计划版本并运行全部用例（同样弹出环境对话框，按钮为 <code>Run all {N}</code>）。</li>
+<li>每个用例集右上角有 <code>⋯</code>（提示「用例集操作」）菜单：
+<ul>
+<li>「重命名」：标题位置变为内联输入框，可点「保存」「取消」，按 Enter 保存、按 Esc 取消；保存立即写入当前版本。</li>
+<li>「删除用例集」：弹出确认框，标题「删除用例集」，正文「将删除用例集「{标题}」及其中的 {N} 条测试，此操作不可撤销。」（空组为「将删除用例集「{标题}」。」）；确认后立即删除，Toast「已删除用例集「{标题}」及 {N} 条测试」（空组为「已删除用例集「{标题}」」），失败时提示「删除用例集失败，请重试」。</li>
+</ul></li>
+<li>用例行不再有复选框，仍可展开查看「目标」与「步骤」。</li>
+</ul>
+<blockquote>
+<p><strong>警告</strong>：「删除用例集」会立即删除该组及其中的全部用例，无法撤销；若只想修改内容，请使用「编辑测试计划」。</p>
+</blockquote>
+<h2 id="编辑测试计划">编辑测试计划</h2>
+<p>「编辑测试计划」按钮<strong>只在已应用态出现</strong>。从「测试用例」页签点「编辑测试计划」时：若当前是已应用版本，会打开「计划」页签并直接进入编辑态；若当前是待审提案，则只打开「计划」页签展示提案列表，不会进入编辑态。</p>
+<p>编辑态顶部显示 <code>{N} 条测试 · {M} 个用例集</code> 与提示「编辑后点击保存才会写入项目；Form 和 YAML 是同一份计划数据的两种视图。步骤中普通行是操作，<code>assert:</code> 开头是断言。」。右上角有两个按钮：</p>
+<ul>
+<li>「取消」：没有改动时直接退出；有改动时弹出确认框「放弃修改」/「还有未保存的修改，确定离开编辑吗？」/「放弃」「取消」。</li>
+<li>「保存」：没有改动时禁用；保存中显示「保存中…」；成功后退出编辑态并 Toast「测试计划已保存」。</li>
+</ul>
+<p><strong>保存直接写入当前已应用版本</strong>，不需要再点「仅应用」或「应用并运行」，但<strong>不会自动触发运行</strong>；要运行请退出编辑后点「运行 {total} 条测试」，或在「测试用例」页签运行。</p>
+<h2 id="form视图">「Form」视图</h2>
+<p>Form 视图按用例集列出可编辑的用例：</p>
+<table>
+<thead>
+<tr>
+<th>控件</th>
+<th>文案 / 位置</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>组名输入框</td>
+<td>用例集标题位置</td>
+<td>直接修改组名；旁边显示 <code>{N} 条测试 · 新增</code> 或 <code>已有</code></td>
+</tr>
+<tr>
+<td>用例集菜单</td>
+<td><code>⋯</code>（提示「用例集操作」）</td>
+<td>「添加测试」「重命名用例集」「删除用例集」</td>
+</tr>
+<tr>
+<td>用例折叠行</td>
+<td>优先级色点、标题或「未命名测试」、<code>{N} 步</code></td>
+<td>点击展开/收起</td>
+</tr>
+<tr>
+<td><code>Priority</code></td>
+<td>下拉</td>
+<td><code>High</code> / <code>Medium</code> / <code>Low</code></td>
+</tr>
+<tr>
+<td><code>Name</code></td>
+<td>输入框，占位「测试名称」</td>
+<td>名称不能为空</td>
+</tr>
+<tr>
+<td><code>Goal</code></td>
+<td>多行输入框，占位「这个测试通过时必须为真」</td>
+<td>对应界面上的「目标」</td>
+</tr>
+<tr>
+<td>步骤行</td>
+<td>左侧图标按钮、输入框、删除按钮</td>
+<td>图标按钮在断言/操作间切换（提示「断言（点击改为操作）」/「操作（点击改为断言）」）；输入框占位「步骤描述」；删除按钮提示「删除步骤」</td>
+</tr>
+<tr>
+<td><code>+ Add Step</code></td>
+<td>步骤列表底部</td>
+<td>追加一条操作步骤</td>
+</tr>
+<tr>
+<td><code>Delete Test</code></td>
+<td>用例底部</td>
+<td>从草稿中删除该用例，保存后生效</td>
+</tr>
+<tr>
+<td>「添加测试」「添加用例集」</td>
+<td>组内底部 / 页面底部</td>
+<td>新增默认名为「新测试」的用例或「新用例集」的分组</td>
+</tr>
+</tbody>
+</table>
+<p>在 Form 视图里删除用例集时，确认框正文为「将删除用例集「{标题}」及其中的 {N} 条测试，保存后生效。」，确认后仅从草稿移除，顶部提示「已从计划中移除用例集「{标题}」，保存后生效」。所有 Form 修改在点击「保存」前都不会写入项目。</p>
+<h2 id="yaml视图">「YAML」视图</h2>
+<p>YAML 视图是一个等宽文本框，默认内容包含英文注释说明与当前计划（<code>useCases</code> → <code>useCase</code>、<code>slug</code>、<code>testCases</code> → <code>id</code>、<code>priority</code>、<code>name</code>、<code>description</code>、<code>steps</code>；普通行是操作，<code>assert: …</code> 是断言）。表单与 YAML 是同一份数据的两种视图：切到 YAML 时会按当前表单生成文本；切回 Form 时会先解析 YAML，格式不合法会显示错误并停留在 YAML 视图。</p>
+<p>保存时平台会解析 YAML 并兼容以下写法：</p>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>兼容字段 / 写法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>顶层</td>
+<td><code>useCases</code>（列表）、<code>useCase</code>，或顶层 <code>testCases</code></td>
+</tr>
+<tr>
+<td>用例集</td>
+<td><code>title</code> 或 <code>name</code>；<code>slug</code> 或 <code>id</code>（省略时自动生成）</td>
+</tr>
+<tr>
+<td>用例</td>
+<td><code>key</code> 或 <code>id</code>（省略时自动生成）；<code>title</code> 或 <code>name</code>；<code>priority</code> 或 <code>severity</code>；<code>goal</code> 或 <code>description</code></td>
+</tr>
+<tr>
+<td>步骤</td>
+<td>字符串列表，或按换行拆分的字符串；字符串以 <code>assert:</code>、<code>assertion:</code>、<code>断言:</code> 开头视为断言，否则为操作；对象形式 <code>{ type, description }</code>（或 <code>text</code> / <code>assert</code>）</td>
+</tr>
+<tr>
+<td>优先级</td>
+<td><code>P0</code>/<code>P1</code>/<code>P2</code>、小写 <code>high</code>/<code>medium</code>/<code>low</code>、<code>高</code>/<code>中</code>/<code>低</code> 归一为 <code>High</code>/<code>Medium</code>/<code>Low</code>；其他值按 <code>Medium</code> 处理</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：YAML 中 <code>priority</code> 的归一化只识别上表取值。默认导出的 <code>High</code>/<code>Low</code> 等首字母大写写法不在识别列表里，保存时会被当作 <code>Medium</code>。用 YAML 修改并保存后，建议回到 Form 视图或「测试用例」列表核对优先级；需要时在 Form 中重新选择 <code>High</code>/<code>Low</code> 再保存。</p>
+</blockquote>
+<p>保存前的结构校验会在顶部显示以下错误之一，并停留在编辑态：</p>
+<ul>
+<li>「YAML 里至少需要一个 useCases 或 useCase」</li>
+<li>「用例集名称不能为空」</li>
+<li>「测试名称不能为空」</li>
+<li>「测试 key 重复，请检查 YAML」</li>
+<li>「当前计划版本不可编辑，请刷新后重试」</li>
+<li>「计划已被更新，请刷新后重试」（保存时版本已变化，需刷新后重做）</li>
+</ul>
+<blockquote>
+<p><strong>限制</strong>：YAML 只做结构解析（字段、步骤类型与优先级归一），不校验断言强弱、也不模拟运行；用例质量仍需你在审阅时把关（标准见 <a href="./test-case-contract.html">测试用例怎么写才算合格</a>）。</p>
+</blockquote>
+<h2 id="限制与边界">限制与边界</h2>
+<blockquote>
+<p><strong>限制</strong>：编辑测试计划只在已应用态可用；保存直接写入当前已应用版本（版本状态仍为已应用），不需要再点「仅应用」或「应用并运行」，但也不会自动触发运行——要运行请点「运行 {total} 条测试」，或到「测试用例」页签运行。</p>
+</blockquote>
+<ul>
+<li>同一项目同时只有一个待审提案；新提交会归档旧提案，不能并行审阅多份提案。</li>
+<li>编辑只在已应用态可用；保存直接写入当前已应用版本，不会自动运行，也不产生新的待审提案。</li>
+<li>「运行 {total} 条测试」应用的是当前计划版本并运行<strong>全部</strong>用例，不只是修改过的用例。</li>
+<li>「应用并运行」的勾选只影响本次运行的用例范围，不影响写入项目的用例集合。</li>
+<li>提案审阅与编辑中都没有「拒绝」；拒绝整份提案只在对话计划变更卡。</li>
+<li>信息气泡中的「勾选后才会写入项目」是界面旧文案，与实际的整版本应用行为不一致。</li>
+</ul>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="计划页签显示未编写或还没有测试计划">计划页签显示「未编写」或「还没有测试计划」</h3>
+<p>说明当前没有可展示的用例（通常是项目还没有任何计划版本）。可以等待 Agent 提交提案，或直接点击空态里的「规划测试」；若该按钮不可用，先处理对话中上方的待确认卡片。</p>
+<h3 id="为什么应用并运行是灰色的或点了没有反应">为什么「应用并运行」是灰色的或点了没有反应</h3>
+<ol type="1">
+<li>没有勾选任何用例：「仅应用」与「应用并运行 N 条测试」都会禁用，勾选至少一条即可。</li>
+<li>没有可应用的计划版本：需要先让 Agent 提交提案并应用，或从对话重新生成计划。</li>
+<li>项目没有配置环境：点击后会在顶部提示缺少测试环境并中止，需要先到「设置 → 环境」添加环境。</li>
+<li>计划版本已变化或不可用：应用失败会显示 <code>应用计划失败：…</code>，刷新页面后重试。</li>
+</ol>
+<h3 id="取消勾选的用例去哪了">取消勾选的用例去哪了</h3>
+<p>它们仍然随整份提案版本写入了已应用计划，出现在「测试用例」页签；只是在本次「应用并运行」中没有执行。之后可以在「测试用例」页签勾选后运行，或等下次应用并运行时再勾选。</p>
+<h3 id="编辑测试计划保存后为什么没有自动运行">编辑测试计划保存后为什么没有自动运行</h3>
+<p>无论用 Form 还是 YAML，保存都只把修改直接写入当前已应用版本（Toast「测试计划已保存」），不会触发运行。需要运行请点已应用态的「运行 {total} 条测试」，或到「测试用例」页签运行。</p>
+<h3 id="提示计划已被更新请刷新后重试怎么办">提示「计划已被更新，请刷新后重试」怎么办</h3>
+<p>说明保存时当前版本已不是最新的已应用版本（例如 Agent 刚提交了新提案或被其他操作更新）。刷新页面，重新打开「计划」页签与编辑态，确认当前版本后重新修改保存。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./test-case-contract.html">测试用例怎么写才算合格</a>：了解提案中每条用例应满足的通过标准、步骤、清理与引用规则。</li>
+<li><a href="./managing-test-cases.html">测试用例列表、编辑与运行入口</a>：应用后在「测试用例」页签手工维护用例、单条运行或批量选择运行。</li>
+<li><a href="./runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a>：查看应用并运行后创建的运行、进度与结果。</li>
+<li><a href="./behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a>：理解 Agent 为什么必须先在真实页面验证与清理，才能提交提案。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./multi-role-testing.html"><span class="page-nav-label">← 上一篇 · 测试设计与用例</span><span class="page-nav-title">多角色与权限差异测试</span></a>
+<a class="page-nav-card next" href="./managing-test-cases.html"><span class="page-nav-label">下一篇 · 测试设计与用例 →</span><span class="page-nav-title">测试用例列表、编辑与运行入口</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/core/web/test-plan-proposal.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%AE%A1%E5%88%92%E4%BB%8E%E5%93%AA%E9%87%8C%E6%9D%A5">计划从哪里来</a></li>
+<li><a href="#%E7%95%8C%E9%9D%A2%E5%AF%BC%E8%A7%88">界面导览</a></li>
+<li class="toc-h3"><a href="#%E7%A9%BA%E6%80%81">空态</a></li>
+<li><a href="#%E6%8F%90%E6%A1%88%E6%80%81">提案态</a></li>
+<li><a href="#%E5%8B%BE%E9%80%89%E4%B8%8E%E5%BA%94%E7%94%A8%E7%9A%84%E8%AF%AD%E4%B9%89">勾选与应用的语义</a></li>
+<li><a href="#%E5%AE%A1%E9%98%85%E5%B9%B6%E5%BA%94%E7%94%A8%E7%9A%84%E6%AD%A5%E9%AA%A4">审阅并应用的步骤</a></li>
+<li><a href="#%E5%BA%94%E7%94%A8%E6%97%B6%E7%9A%84%E7%8E%AF%E5%A2%83%E8%A7%84%E5%88%99">应用时的环境规则</a></li>
+<li><a href="#%E6%8B%92%E7%BB%9D%E6%95%B4%E4%BB%BD%E6%8F%90%E6%A1%88">拒绝整份提案</a></li>
+<li><a href="#%E5%B7%B2%E5%BA%94%E7%94%A8%E6%80%81">已应用态</a></li>
+<li><a href="#%E7%BC%96%E8%BE%91%E6%B5%8B%E8%AF%95%E8%AE%A1%E5%88%92">编辑测试计划</a></li>
+<li><a href="#form%E8%A7%86%E5%9B%BE">「Form」视图</a></li>
+<li><a href="#yaml%E8%A7%86%E5%9B%BE">「YAML」视图</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E8%BE%B9%E7%95%8C">限制与边界</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E8%AE%A1%E5%88%92%E9%A1%B5%E7%AD%BE%E6%98%BE%E7%A4%BA%E6%9C%AA%E7%BC%96%E5%86%99%E6%88%96%E8%BF%98%E6%B2%A1%E6%9C%89%E6%B5%8B%E8%AF%95%E8%AE%A1%E5%88%92">计划页签显示「未编写」或「还没有测试计划」</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E5%BA%94%E7%94%A8%E5%B9%B6%E8%BF%90%E8%A1%8C%E6%98%AF%E7%81%B0%E8%89%B2%E7%9A%84%E6%88%96%E7%82%B9%E4%BA%86%E6%B2%A1%E6%9C%89%E5%8F%8D%E5%BA%94">为什么「应用并运行」是灰色的或点了没有反应</a></li>
+<li class="toc-h3"><a href="#%E5%8F%96%E6%B6%88%E5%8B%BE%E9%80%89%E7%9A%84%E7%94%A8%E4%BE%8B%E5%8E%BB%E5%93%AA%E4%BA%86">取消勾选的用例去哪了</a></li>
+<li class="toc-h3"><a href="#%E7%BC%96%E8%BE%91%E6%B5%8B%E8%AF%95%E8%AE%A1%E5%88%92%E4%BF%9D%E5%AD%98%E5%90%8E%E4%B8%BA%E4%BB%80%E4%B9%88%E6%B2%A1%E6%9C%89%E8%87%AA%E5%8A%A8%E8%BF%90%E8%A1%8C">编辑测试计划保存后为什么没有自动运行</a></li>
+<li class="toc-h3"><a href="#%E6%8F%90%E7%A4%BA%E8%AE%A1%E5%88%92%E5%B7%B2%E8%A2%AB%E6%9B%B4%E6%96%B0%E8%AF%B7%E5%88%B7%E6%96%B0%E5%90%8E%E9%87%8D%E8%AF%95%E6%80%8E%E4%B9%88%E5%8A%9E">提示「计划已被更新，请刷新后重试」怎么办</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../../docs.js"></script>
+</body>
+</html>

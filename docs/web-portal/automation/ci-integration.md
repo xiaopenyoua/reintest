@@ -12,6 +12,11 @@ Reintest 提供与网页端相同的受保护 REST 接口：用 `X-API-Key` 请�
 
 > **注意**：API 密钥以创建者身份工作，权限等同创建者在该工作区的角色。建议用最小权限的成员账号创建密钥，按用途拆分并定期轮换；不要把密钥写进仓库、日志或构建产物。
 
+<figure>
+  <img src="../assets/screenshots/settings-api-keys.webp" alt="设置 → API 密钥" loading="lazy" />
+  <figcaption><strong>图：</strong>「设置 → API 密钥」：创建、查看最近使用并吊销工作区 API 密钥；密钥只在创建时一次性展示。</figcaption>
+</figure>
+
 ## 先拿到三个值
 
 调用时把密钥放进 `X-API-Key` 请求头。用变量 `REINTEST_API_BASE` 表示 API 地址前缀（例如 `https://your-reintest.example.com/api`，请按实际部署替换），用 `$REINTEST_API_KEY` 表示密钥。

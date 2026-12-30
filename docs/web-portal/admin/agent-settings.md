@@ -11,6 +11,11 @@
 - Agent 定义属于当前工作区，工作区内所有项目的会话共用。
 - 有未保存修改时：切换左侧其他 Agent 或点「刷新」会弹出确认框「有未保存的修改，放弃并继续？」；切到其他设置页签会弹出「Agent 有未保存的修改，放弃并切换到其他设置？」；关闭浏览器标签页时浏览器也会拦截提示。
 
+<figure>
+  <img src="../assets/screenshots/settings-agent.webp" alt="设置 → Agent：Agent 列表与主 Agent 配置" loading="lazy" />
+  <figcaption><strong>图：</strong>「设置 → Agent」：左侧是当前工作区的 Agent 定义（主 Agent 与各专项 Agent），右侧可编辑用途描述、模型、Soul、工具与 Skill 编排。</figcaption>
+</figure>
+
 ## 界面导览
 
 页面分为左栏列表和右栏编辑器。

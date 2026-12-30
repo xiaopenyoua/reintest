@@ -32,6 +32,11 @@
 
 右侧「设置」页签的环境行会按角色显示账号标签：默认角色显示「默认角色」，配置了账号的角色显示 `admin · ••••1234` 样式，未配置则显示 `admin · 未配置`；既没有定义角色也没有保存账号时，显示英文 `No test account`。如果环境只保存过账号而没有显式定义角色，列表刷新后服务端会按默认角色返回，显示为「默认角色 · ••••{末四位}」；`{username} · ••••{末四位}` 只在账号刚保存、环境列表尚未刷新的短暂时刻出现。多角色环境行尾按钮是「管理账号」，单角色环境是「添加测试账号」或「更新测试账号」。
 
+<figure>
+  <img src="../assets/screenshots/environment-dialog.webp" alt="环境编辑对话框：角色、测试账号与变量" loading="lazy" />
+  <figcaption><strong>图：</strong>环境编辑对话框：Name、Website URL，Roles 角色定义，Test Accounts 按角色加密保存的测试账号，以及自定义变量。</figcaption>
+</figure>
+
 ## 环境编辑对话框
 
 点击「新建环境」打开 `New Environment`；点击已有环境行打开 `Edit Environment`。这两个对话框的标题、字段名与主按钮为英文，其余说明与校验提示大多为中文，部分空态与占位为英文（如 `No custom variables yet.`、`Not set`、`e.g. test@example.com`）。
@@ -56,6 +61,11 @@
 | `Password` | 密码输入框，未设置占位 `Not set`，已设置占位「已设置（末四位 xxxx），输入新密码以更新」 | 输入新密码即覆盖旧密码，不会回显旧密码 |
 | 「移除账号」 | 仅在已保存账号时出现 | 需要该角色已存在于服务端 |
 | 「保存账号」 | 提交该角色账号 | 用户名和密码都填写且角色已保存到环境后可用 |
+
+<figure>
+  <img src="../assets/screenshots/project-settings-environment.webp" alt="项目设置 → 环境" loading="lazy" />
+  <figcaption><strong>图：</strong>项目「设置 → 环境」：列出全部环境及其地址与账号状态，可新建环境，或进入环境对话框编辑角色与账号。</figcaption>
+</figure>
 
 ## 操作步骤
 

@@ -61,6 +61,11 @@ Reintest 的提醒与历史全部在站内完成，分三处：侧栏顶部的�
 
 > **注意**：排期配置了「通知收件人（站内）」时，该排期触发的运行通知只出现在收件人的通知面板里；未选收件人时，工作区所有成员都能看到。项目活动日志与运行详情本身不受收件人限制。
 
+<figure>
+  <img src="../assets/screenshots/project-activity.webp" alt="项目活动日志" loading="lazy" />
+  <figcaption><strong>图：</strong>项目「活动日志」：按时间倒序记录测试计划应用、测试运行与会话等操作及其结果。</figcaption>
+</figure>
+
 ## 项目活动日志
 
 项目活动日志汇总某个项目内的运行、会话和操作审计。入口有三处：项目模式侧栏底部的「活动日志」、侧栏项目行 `⋯` 菜单的「活动日志」、直接访问 `/{workspaceId}/projects/{projectId}/activity`。

@@ -43,6 +43,11 @@
 
 会话刚开始且还没有任何事件时，消息流显示空态「会话已开始，等待 Agent……」。Agent 通过声明式 A2UI 渲染的卡片（探索摘要、范围选择、计划进度等）会显示在消息流末尾，可以直接点击按钮或提交表单。
 
+<figure>
+  <img src="../../assets/screenshots/exploration-live.webp" alt="项目会话：对话区与右侧探索面板" loading="lazy" />
+  <figcaption><strong>图：</strong>项目会话界面：左侧对话区展示消息、步骤卡、实时状态与输入框；右侧面板展示「探索」页签与「跟随 Agent」控制。</figcaption>
+</figure>
+
 ## 实时状态卡与步骤卡
 
 | 状态标签 | 何时显示 |

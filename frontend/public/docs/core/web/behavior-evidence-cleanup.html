@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>行为证据、清理验证与测试设计进度 · Reintest 文档</title>
+  <meta name="description" content="Agent 写用例前的行为验证、清理验证闸门与覆盖追踪" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../../docs.css" />
+</head>
+<body class="" data-root="../../" data-page="core/web/behavior-evidence-cleanup.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="./new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="./agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="./pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="./exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link is-active" href="./behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="./multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="./test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="./managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="./test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="./execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="./runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="./run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="./step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="./project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../../index.html">文档</a><span class="sep">/</span><span>测试设计与用例</span><span class="sep">/</span><span class="current">行为证据、清理验证与测试设计进度</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="行为证据清理验证与测试设计进度">行为证据、清理验证与测试设计进度</h1>
+<blockquote>
+<p>Agent 在提交用例前会先列清单、验证真实行为、清理探索时创建的数据；本页解释这些规则以及你会看到的现象。</p>
+</blockquote>
+<p><strong>适用</strong>：想理解 Agent 为什么先探索、验证和清理，以及为什么有时还不能提交用例的用户。</p>
+<h2 id="这一页回答什么">这一页回答什么</h2>
+<p>Reintest 要求每条测试用例都建立在真实页面行为之上，并且不能把测试数据留在你的业务系统里。为此，Agent 在生成待审用例提案前会按固定顺序完成几件事：理解目标（intake）、记录应用清单（inventory）、验证行为（probing）、清理探索数据（cleanup）、编写用例（drafting）、检查覆盖（review）。只有行为证据、主导航覆盖和清理验证都就绪，平台才允许 Agent 提交用例提案。</p>
+<p>这些规则<strong>没有独立的面板</strong>。界面不会展示行为编号或里程碑表格，它们通过对话、步骤卡、探索笔记与计划提案体现。你不需要手动填写任何内容，只需要在审阅提案时知道 Agent 的工作依据。</p>
+<h3 id="界面读法表">界面读法表</h3>
+<table>
+<thead>
+<tr>
+<th>界面元素</th>
+<th>位置</th>
+<th>你看到什么</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>步骤卡「记录应用清单」</td>
+<td>对话流</td>
+<td>Agent 整理页面、实体与可用操作</td>
+<td>应用清单（inventory）已更新</td>
+</tr>
+<tr>
+<td>步骤卡「记录行为证据」</td>
+<td>对话流</td>
+<td>Agent 记录已验证或受阻的行为</td>
+<td>行为证据台账（probing）更新中</td>
+</tr>
+<tr>
+<td>步骤卡「记录清理验证」</td>
+<td>对话流</td>
+<td>Agent 删除自建记录并复查各视图</td>
+<td>清理验证（cleanup）完成或如实受阻</td>
+</tr>
+<tr>
+<td>步骤卡「读取测试设计进度」</td>
+<td>对话流</td>
+<td>读取当前缺口、清理与覆盖情况</td>
+<td>Agent 在自查下一步（review / 自查）</td>
+</tr>
+<tr>
+<td>「探索」页签</td>
+<td>右侧面板</td>
+<td>实时画面、<code>Exploration Notes</code>、已打开页面</td>
+<td>可核对 Agent 是否真的访问了某模块</td>
+</tr>
+<tr>
+<td>对话中的受阻说明</td>
+<td>左侧对话</td>
+<td>Agent 用中文说明哪项验证不了、为什么</td>
+<td>行为或清理被记为受阻，而非已验证</td>
+</tr>
+<tr>
+<td>「计划」页签提案</td>
+<td>右侧面板</td>
+<td>每条用例的「目标」与操作/断言步骤</td>
+<td>提案建立在已验证行为之上</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：修复请求（例如在运行详情点「让 Agent 看看」）走专项修复流程，不受本页所述提交闸门约束。</p>
+</blockquote>
+<h2 id="为什么要有这一步">为什么要有这一步</h2>
+<ul>
+<li><strong>防止凭想象写用例</strong>：只有经过真实浏览器验证的行为（<code>verified</code>）才能被用例引用作为断言依据；没看到过的金额、状态、按钮文案不会出现在断言里。</li>
+<li><strong>防止测试污染业务数据</strong>：探索阶段如果需要写入，只会创建带唯一前缀（<code>${TIMESTAMP}</code>）的自建记录；写用例前必须把这些记录清理掉并确认消失，或者如实记录无法清理的原因。</li>
+<li><strong>防止漏测整个模块</strong>：Agent 打开应用时会自动记录主导航里的同源链接；每个主导航路由都必须对应到清单里某个实体的列表、创建或详情路由，否则不能提交用例。</li>
+</ul>
+<h2 id="测试设计的-6-个里程碑">测试设计的 6 个里程碑</h2>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>含义</th>
+<th>你会在哪里感知</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>intake</td>
+<td>理解你的目标、应用地址、范围与阻塞假设</td>
+<td>你发送的第一条消息与 Agent 的确认/提问</td>
+</tr>
+<tr>
+<td>inventory</td>
+<td>记录页面、核心与次要实体、真实可用操作与能力</td>
+<td>步骤卡「记录应用清单」、探索笔记、Agent 对话总结</td>
+</tr>
+<tr>
+<td>probing</td>
+<td>在真实浏览器里验证「必需行为」，记录证据或受阻原因</td>
+<td>步骤卡「记录行为证据」、Agent 说明已探索的流程</td>
+</tr>
+<tr>
+<td>cleanup</td>
+<td>删除探索时创建的自建数据，并按视图确认消失</td>
+<td>步骤卡「记录清理验证」、Agent 的清理说明</td>
+</tr>
+<tr>
+<td>drafting</td>
+<td>把已验证行为写成待审用例提案</td>
+<td>对话中的计划变更卡、「计划」页签的提案列表</td>
+</tr>
+<tr>
+<td>review</td>
+<td>检查是否所有已验证行为都被用例引用、引用是否有效</td>
+<td>Agent 的自查总结与「计划」页签提案</td>
+</tr>
+</tbody>
+</table>
+<p>这些进度由 Agent 自动推进，你无需打开任何内部文件。界面只在步骤卡、对话、探索笔记和计划提案中间接体现当前处于哪个阶段；如果某个阶段卡住，Agent 通常会直接在对话里说明还缺什么。</p>
+<h2 id="应用清单与必需行为">应用清单与必需行为</h2>
+<p>Agent 会先记录<strong>核心（core）<strong>与</strong>次要（secondary）<strong>实体/模块，以及它们的列表、创建、详情路由、页面上真实存在的 Actions 和观察到的能力（例如创建、列表、编辑、删除、计算、状态流转、搜索筛选、选择器、转换、冲销、未保存守卫、报表、跨实体等）。平台据此推导出</strong>必需行为</strong>，例如：</p>
+<ul>
+<li>具备创建能力的核心实体，必须有一条已验证的创建行为；有列表的必须有读取行为。</li>
+<li>具备编辑、删除、计算、状态流转能力的实体，必须有对应的已验证行为；页面上出现「转换」「克隆」「合并」等操作时，还会要求验证转换行为。</li>
+<li>全局行为按应用实际观察到的能力要求验证一次，例如表单校验/负向、搜索与筛选、选择器预填、实体转换、删除回退、未保存离开守卫、报表汇总、跨实体一致等，具体取决于应用实际具备的能力；登录/会话与清理则有单独的记录与验证约束。</li>
+<li>次要实体可以写明跳过原因；否则只要有列表，就至少需要一条读取验证。</li>
+</ul>
+<p>平台不会强迫每个应用都生成固定数量的行为——必需清单取决于 Agent 在该应用里实际观察到的页面与能力。</p>
+<h2 id="行为证据状态">行为证据状态</h2>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+<th>对用例的影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>verified</code></td>
+<td>有具体页面证据（URL、观察到的值、前后变化、Toast 等）</td>
+<td>可被用例引用，也必须在用例中被覆盖</td>
+</tr>
+<tr>
+<td><code>partial</code></td>
+<td>只验证了一部分，证据不完整</td>
+<td>仍算缺口，会提示 Agent 继续探测</td>
+</tr>
+<tr>
+<td><code>blocked</code></td>
+<td>被登录、权限、外部服务或环境阻碍，并写明原因</td>
+<td>不伪装为已验证；会在提案与总结中如实说明</td>
+</tr>
+<tr>
+<td><code>missing</code></td>
+<td>必需行为尚未验证</td>
+<td>会被列为缺口，阻止 Agent 提交创建用例</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：只有 <code>verified</code> 的行为能被用例引用。<code>blocked</code> 不是失败，也不等于跳过——它表示平台如实记录了这个能力在当前条件下无法验证，你可以补充凭据或环境后再让 Agent 重试。</p>
+</blockquote>
+<h2 id="清理验证">清理验证</h2>
+<p>Agent 在探索阶段只对自己的自建数据执行写入、修改或删除（带唯一前缀 <code>RT-${TIMESTAMP}-…</code> 这类标记），不会修改或删除站点里的既有业务数据。完成写入探测后，Agent 需要：</p>
+<ol type="1">
+<li><strong>清理</strong>：删除或归档自建记录。如果应用默认是软删除，还必须在 Deleted/Archived 视图执行 Purge（永久删除）或等价操作。</li>
+<li><strong>按视图复查</strong>：对每个自建标记，在相关视图（如 Active 列表、Deleted/Archived 视图）确认记录已不出现。</li>
+<li><strong>登记验证结果</strong>：全部标记都确认消失后，清理状态才算已验证；如果确实没有清理入口，Agent 会如实记为受阻并写明原因。</li>
+</ol>
+<p>清理状态与对应的用户动作：</p>
+<table>
+<thead>
+<tr>
+<th>清理状态</th>
+<th>含义</th>
+<th>你该做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>已验证</td>
+<td>自建数据已清理，并在相关视图确认消失</td>
+<td>可继续审阅 Agent 提交的用例提案</td>
+</tr>
+<tr>
+<td>无需清理</td>
+<td>本次探索没有创建任何数据，也没有写类验证行为</td>
+<td>无需处理</td>
+</tr>
+<tr>
+<td>受阻</td>
+<td>没有可用清理路径，Agent 已写明残留记录与原因</td>
+<td>决定是否接受该说明，或在可处理后让它重新清理</td>
+</tr>
+<tr>
+<td>待验证</td>
+<td>仍有自建记录未清理或未复查</td>
+<td>等待 Agent 完成；不要中途打断清理过程</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>提示</strong>：清理验证完成后，如果你又在对话里让 Agent 新建了数据，验证会失效并回到待验证状态，Agent 需要重新清理并复查消失后才能提交新用例。</p>
+</blockquote>
+<h2 id="导航覆盖守卫">导航覆盖守卫</h2>
+<p>Agent 用真实浏览器打开应用时，浏览器快照会自动记录主导航区域（顶部导航、侧边栏等）里的同源链接。除登录/认证相关路径、带 <code>create</code>/<code>new</code>/<code>edit</code>/<code>import</code>/<code>export</code> 的路径以及首页、<code>/dashboard</code> 外，每个主导航路由都必须匹配到清单中某个实体的列表、创建或详情路由。</p>
+<p>只要还有未映射的主导航路由，平台就会阻止 Agent 提交用例，并在拦截说明里列出这些路由。即使某个模块不在本次测试范围，也要把对应实体及其路由登记进清单并写明跳过原因；仅写跳过原因而不登记路由仍会被拦截。这是为了避免整个菜单模块被漏测。</p>
+<blockquote>
+<p><strong>提示</strong>：如果你发现侧栏里某个菜单一直没有被探索，直接告诉 Agent“请先探索并覆盖XX模块”即可；如果该模块确实不在本次测试范围，让它把模块设为次要、登记对应路由并写明跳过原因。</p>
+</blockquote>
+<h2 id="前置闸门与覆盖追踪">前置闸门与覆盖追踪</h2>
+<p>当 Agent 还不能提交用例时，它会收到一条可执行的拦截说明，并在对话中继续处理。常见阻断如下：</p>
+<table>
+<thead>
+<tr>
+<th>阻断情形</th>
+<th>用户可读的原因</th>
+<th>你可以怎么配合</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>行为缺口未关闭</td>
+<td>必需行为仍为 <code>missing</code>/<code>partial</code>，清单尚未建立或尚未记录任何行为</td>
+<td>等待 Agent 补探测；或回复让它优先验证某个模块；受阻的让它如实记为受阻</td>
+</tr>
+<tr>
+<td>主导航路由未映射</td>
+<td>主导航里有菜单没有对应实体的列表/创建/详情路由（只写跳过原因不够）</td>
+<td>告诉 Agent 这个模块是否要测；要测就补进清单并验证，不测就设为次要、登记对应路由并写明跳过原因</td>
+</tr>
+<tr>
+<td>清理验证待完成</td>
+<td>探索时自建的数据还没清理，或清理后复查时记录仍出现在相关视图中</td>
+<td>等 Agent 完成删除/Purge 与复查；确实清不掉的让它如实记录受阻</td>
+</tr>
+<tr>
+<td>覆盖检查未通过</td>
+<td>有已验证行为还没有被任何用例引用，或用例引用了无效/未验证的行为</td>
+<td>让 Agent 补齐覆盖或用例引用；只有 <code>verified</code> 行为可以被引用</td>
+</tr>
+</tbody>
+</table>
+<p>前三种会直接拦住 Agent 提交新用例提案；最后一种是 review 阶段的覆盖检查，会出现在 Agent 的自查和状态里，直到所有已验证行为都被用例引用、且没有无效引用。</p>
+<blockquote>
+<p><strong>注意</strong>：这些阻断不是系统错误，而是平台在保证每条待审用例都基于真实证据、可复现且不污染数据。</p>
+</blockquote>
+<h2 id="你如何配合与检查">你如何配合与检查</h2>
+<ol type="1">
+<li><strong>核对探索范围</strong>：打开「探索」页签，看「已打开页面」与 <code>Exploration Notes</code> 是否覆盖了你关心的核心模块；没覆盖就在对话里指出模块名。</li>
+<li><strong>补充业务规则与预期</strong>：Agent 验证不了“正确金额应该是多少”这类业务规则时，直接告诉它规则与预期，它会据此写断言。</li>
+<li><strong>提供登录或环境条件</strong>：遇到无法登录、权限不足或缺少测试环境时，补充环境/测试账号，或让 Agent 把这些行为如实记为受阻。</li>
+<li><strong>审阅提案时核对证据</strong>：在「计划」页签展开每条用例，对照「目标」与操作/断言步骤里的真实文案、金额与状态，确认它们确实来自你看到过的页面行为（写法标准见 <a href="./test-case-contract.html">测试用例怎么写才算合格</a>）。</li>
+</ol>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：界面不展示行为编号、里程碑面板或清理清单，也不能手工编辑这些记录；你无法直接操作「行为证据」，只能通过对话让 Agent 补充、重试或如实记录受阻。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：受阻的行为与清理限制不会被隐藏为「已完成」。处理提案时把这些说明当作真实缺口来审阅，而不是把它当成已经验证通过。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="为什么-agent-反复说还有行为没有验证">为什么 Agent 反复说「还有行为没有验证」？</h3>
+<p>说明清单里仍有 <code>missing</code> 或 <code>partial</code> 的必需行为，平台在关闭缺口前会拦住新用例提案。常见原因是某个菜单模块尚未打开、表单校验或状态流转只验证了一半，或者某些行为被记为受阻。可以让 Agent 先补探测；如果确实无法验证，要求它如实记录受阻原因后再提交。</p>
+<h3 id="测试数据会不会留在我的应用里">测试数据会不会留在我的应用里？</h3>
+<p>正常情况下不会。Agent 只创建带唯一前缀的自建记录，并在提交用例前删除（软删则 Purge）后按视图确认消失。如果应用没有可用清理入口，Agent 会如实记为受阻并在总结中说明残留的记录与原因，避免假装已经清理干净。</p>
+<h3 id="为什么有些功能显示受阻而不是跳过">为什么有些功能显示受阻而不是跳过？</h3>
+<p>受阻表示 Agent 实际尝试过，但被登录、权限、外部依赖或环境限制挡住；跳过表示按范围排除。受阻行为会保留原因，不会被写成已验证，也不会被当作不存在。你补充测试账号或环境后，可以再让它重试。</p>
+<h3 id="我能不能直接让它跳过探索写用例">我能不能直接让它跳过探索写用例？</h3>
+<p>平台的提交闸门会拦住缺少清单、行为验证、导航覆盖或清理验证的提案，所以直接跳过通常只会让 Agent 继续回到探索步骤。想加快进度的有效做法是：提供测试账号/环境、直接补充业务规则与预期，或者明确告诉 Agent 哪些模块不测（稳妥地写为次要、登记对应路由并说明跳过原因），让它把无法验证的行为如实记为受阻。</p>
+<h3 id="清理验证完成后我又让它新建了数据会怎样">清理验证完成后我又让它新建了数据会怎样？</h3>
+<p>清理验证会失效并回到待验证状态。平台会检测到新的自建记录，Agent 需要再次删除（含 Purge）并复查各视图，确认消失后才能提交新用例。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./test-plan-proposal.html">测试用例提案与「计划」页签</a>：看看通过闸门后的用例如何出现在提案中，以及如何审阅、应用与应用并运行。</li>
+<li><a href="./test-case-contract.html">测试用例怎么写才算合格</a>：理解「目标」、操作/断言步骤、唯一前缀、清理闭环与行为引用的具体写法。</li>
+<li><a href="./exploration-notes.html">探索与探索笔记</a>：核对 Agent 打开了哪些页面、记录了哪些探索笔记。</li>
+<li><a href="../../concepts/testing-lifecycle.html">测试生命周期与里程碑</a>：从更高层看探索、提案、运行、失败修复与回归的完整流程。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./prompting-agent.html"><span class="page-nav-label">← 上一篇 · 项目创建与 Agent 对话</span><span class="page-nav-title">与 Agent 沟通：提示写法与修改已有用例</span></a>
+<a class="page-nav-card next" href="./multi-role-testing.html"><span class="page-nav-label">下一篇 · 测试设计与用例 →</span><span class="page-nav-title">多角色与权限差异测试</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/core/web/behavior-evidence-cleanup.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%BF%99%E4%B8%80%E9%A1%B5%E5%9B%9E%E7%AD%94%E4%BB%80%E4%B9%88">这一页回答什么</a></li>
+<li class="toc-h3"><a href="#%E7%95%8C%E9%9D%A2%E8%AF%BB%E6%B3%95%E8%A1%A8">界面读法表</a></li>
+<li><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E6%9C%89%E8%BF%99%E4%B8%80%E6%AD%A5">为什么要有这一步</a></li>
+<li><a href="#%E6%B5%8B%E8%AF%95%E8%AE%BE%E8%AE%A1%E7%9A%84-6-%E4%B8%AA%E9%87%8C%E7%A8%8B%E7%A2%91">测试设计的 6 个里程碑</a></li>
+<li><a href="#%E5%BA%94%E7%94%A8%E6%B8%85%E5%8D%95%E4%B8%8E%E5%BF%85%E9%9C%80%E8%A1%8C%E4%B8%BA">应用清单与必需行为</a></li>
+<li><a href="#%E8%A1%8C%E4%B8%BA%E8%AF%81%E6%8D%AE%E7%8A%B6%E6%80%81">行为证据状态</a></li>
+<li><a href="#%E6%B8%85%E7%90%86%E9%AA%8C%E8%AF%81">清理验证</a></li>
+<li><a href="#%E5%AF%BC%E8%88%AA%E8%A6%86%E7%9B%96%E5%AE%88%E5%8D%AB">导航覆盖守卫</a></li>
+<li><a href="#%E5%89%8D%E7%BD%AE%E9%97%B8%E9%97%A8%E4%B8%8E%E8%A6%86%E7%9B%96%E8%BF%BD%E8%B8%AA">前置闸门与覆盖追踪</a></li>
+<li><a href="#%E4%BD%A0%E5%A6%82%E4%BD%95%E9%85%8D%E5%90%88%E4%B8%8E%E6%A3%80%E6%9F%A5">你如何配合与检查</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88-agent-%E5%8F%8D%E5%A4%8D%E8%AF%B4%E8%BF%98%E6%9C%89%E8%A1%8C%E4%B8%BA%E6%B2%A1%E6%9C%89%E9%AA%8C%E8%AF%81">为什么 Agent 反复说「还有行为没有验证」？</a></li>
+<li class="toc-h3"><a href="#%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE%E4%BC%9A%E4%B8%8D%E4%BC%9A%E7%95%99%E5%9C%A8%E6%88%91%E7%9A%84%E5%BA%94%E7%94%A8%E9%87%8C">测试数据会不会留在我的应用里？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%9C%89%E4%BA%9B%E5%8A%9F%E8%83%BD%E6%98%BE%E7%A4%BA%E5%8F%97%E9%98%BB%E8%80%8C%E4%B8%8D%E6%98%AF%E8%B7%B3%E8%BF%87">为什么有些功能显示受阻而不是跳过？</a></li>
+<li class="toc-h3"><a href="#%E6%88%91%E8%83%BD%E4%B8%8D%E8%83%BD%E7%9B%B4%E6%8E%A5%E8%AE%A9%E5%AE%83%E8%B7%B3%E8%BF%87%E6%8E%A2%E7%B4%A2%E5%86%99%E7%94%A8%E4%BE%8B">我能不能直接让它跳过探索写用例？</a></li>
+<li class="toc-h3"><a href="#%E6%B8%85%E7%90%86%E9%AA%8C%E8%AF%81%E5%AE%8C%E6%88%90%E5%90%8E%E6%88%91%E5%8F%88%E8%AE%A9%E5%AE%83%E6%96%B0%E5%BB%BA%E4%BA%86%E6%95%B0%E6%8D%AE%E4%BC%9A%E6%80%8E%E6%A0%B7">清理验证完成后我又让它新建了数据会怎样？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../../docs.js"></script>
+</body>
+</html>

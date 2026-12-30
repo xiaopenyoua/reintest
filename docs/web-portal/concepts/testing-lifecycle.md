@@ -7,7 +7,7 @@
 ## 总览图
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["新建项目 / 新建会话"] --> B["探索与验证行为"]
     B --> C["清理自建数据"]
     C --> D["提交用例提案（待审）"]

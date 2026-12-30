@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>个人资料与外观 · Reintest 文档</title>
+  <meta name="description" content="个人资料只读信息、工作区角色与浅色/深色外观" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="admin/profile-and-appearance.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="./workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="./sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link is-active" href="./profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="./api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="./agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>工作区与管理</span><span class="sep">/</span><span class="current">个人资料与外观</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="个人资料与外观">个人资料与外观</h1>
+<blockquote>
+<p>个人资料页只读展示你的账号信息与各工作区角色；外观入口在当前浏览器切换浅色或深色主题。</p>
+</blockquote>
+<p><strong>适用</strong>：想确认自己的登录方式、所属工作区与角色，或切换界面浅色/深色主题的用户。</p>
+<h2 id="这一页回答什么">这一页回答什么</h2>
+<p>个人资料与外观都在左下角用户菜单里：个人资料打开 <code>/{workspaceId}/profile</code>，只读展示账号与工作区角色；外观直接展开「浅色」「深色」两个选项，点击后立即切换并保存在当前浏览器。本页讲清两者显示什么、能改什么以及限制。</p>
+<p>工作区切换、创建与设置见 <a href="./workspaces.html">工作区与成员管理</a>，角色权限含义见 <a href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>。</p>
+<h2 id="入口">入口</h2>
+<table>
+<thead>
+<tr>
+<th>想做什么</th>
+<th>入口</th>
+<th>地址 / 行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>查看个人资料</td>
+<td>点击左下角用户区打开用户菜单 → 「个人资料」</td>
+<td>打开 <code>/{workspaceId}/profile</code></td>
+</tr>
+<tr>
+<td>切换外观</td>
+<td>点击左下角用户区打开用户菜单 → 「外观」</td>
+<td>展开「浅色」「深色」子项，点击立即生效</td>
+</tr>
+</tbody>
+</table>
+<h2 id="个人资料页">个人资料页</h2>
+<p>在用户菜单点击「个人资料」进入 <code>/{workspaceId}/profile</code>，页面副文为「查看你的账号信息，以及在各个工作区里的角色。」</p>
+<table>
+<thead>
+<tr>
+<th>区域</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>账号卡顶部</td>
+<td>头像首字母、显示名称、邮箱（未提供时显示「未提供邮箱」）</td>
+</tr>
+<tr>
+<td>「显示名称」</td>
+<td>你在 Keycloak 中的姓名，缺失时显示用户名或「用户」</td>
+</tr>
+<tr>
+<td>「邮箱」</td>
+<td>账号邮箱，未提供时显示 <code>—</code></td>
+</tr>
+<tr>
+<td>「登录方式」</td>
+<td>固定显示「Keycloak 单点登录」</td>
+</tr>
+<tr>
+<td>「工作区数量」</td>
+<td>你所属的工作区个数</td>
+</tr>
+<tr>
+<td>「工作区与角色」</td>
+<td>副文「你可以在左下角用户菜单里切换工作区。」；逐个列出工作区头像、名称、原始英文角色与当前工作区徽标「当前」；没有工作区时显示「还没有工作区。」</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>限制</strong>：个人资料页只读，不提供修改姓名、邮箱、头像或密码的入口；这些信息由 Keycloak 管理。</p>
+</blockquote>
+<h2 id="个人资料用户菜单与工作区设置的分工">个人资料、用户菜单与工作区设置的分工</h2>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>显示/修改什么</th>
+<th>是否可编辑</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用户菜单「个人资料」</td>
+<td>账号信息（显示名称、邮箱、登录方式）与你在各工作区的原始英文角色</td>
+<td>只读；账号信息由 Keycloak 管理</td>
+</tr>
+<tr>
+<td>用户菜单「外观」</td>
+<td>「浅色」「深色」主题，立即生效并保存在当前浏览器</td>
+<td>可切换主题</td>
+</tr>
+<tr>
+<td>用户菜单「切换工作区」</td>
+<td>搜索并切换当前工作区，显示中文角色标签</td>
+<td>可切换</td>
+</tr>
+<tr>
+<td>工作区设置「常规」</td>
+<td>当前工作区名称、工作区 ID、你的角色、删除工作区</td>
+<td>改名与删除仅 <code>owner</code>/<code>admin</code> 可执行</td>
+</tr>
+</tbody>
+</table>
+<h2 id="账号信息由谁管理">账号信息由谁管理</h2>
+<table>
+<thead>
+<tr>
+<th>信息</th>
+<th>来源</th>
+<th>能否在 Reintest 修改</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>显示名称、邮箱、头像、密码</td>
+<td>Keycloak 账号</td>
+<td>否；请在 Keycloak 侧修改或联系部署方</td>
+</tr>
+<tr>
+<td>工作区与角色</td>
+<td>部署方在后台建立的工作区成员关系</td>
+<td>否；成员列表与角色在界面中只读</td>
+</tr>
+<tr>
+<td>当前工作区切换</td>
+<td>左下角用户菜单「切换工作区」</td>
+<td>可以切换；每个工作区数据互相隔离</td>
+</tr>
+<tr>
+<td>浅色 / 深色主题</td>
+<td>当前浏览器本地存储</td>
+<td>可以在用户菜单「外观」切换</td>
+</tr>
+</tbody>
+</table>
+<h2 id="操作步骤">操作步骤</h2>
+<p><strong>1. 查看个人资料与工作区角色</strong></p>
+<p>点击左下角用户区打开用户菜单，点击「个人资料」。</p>
+<p><strong>你会看到</strong>：页面副文「查看你的账号信息，以及在各个工作区里的角色。」；账号卡显示显示名称、邮箱、固定为「Keycloak 单点登录」的「登录方式」与「工作区数量」；「工作区与角色」逐项列出工作区名称、原始英文角色与当前工作区的「当前」徽标。</p>
+<p><strong>2. 切换浅色或深色外观</strong></p>
+<p>点击左下角用户区打开用户菜单，点击「外观」，再选择「浅色」或「深色」。</p>
+<p><strong>你会看到</strong>：菜单项右侧显示当前主题「浅色」或「深色」；点击后展开「浅色」「深色」两个子项，选择后整站配色立即切换，菜单关闭，同一浏览器下次打开时沿用上次选择；默认主题是浅色。</p>
+<blockquote>
+<p><strong>注意</strong>：主题选择保存在当前浏览器本地，不随账号同步到其他浏览器或设备；换浏览器或设备后会回到默认浅色。</p>
+</blockquote>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：个人资料页不能编辑显示名称、邮箱、头像或密码，也不能退出其他设备上的登录；修改账号信息请在 Keycloak 侧进行。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：外观只提供「浅色」「深色」两套主题，没有跟随系统、字体大小、语言切换或更多配色选项；界面本身为中英混排，没有语言切换。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：用户菜单头部的「免费版」是固定占位文案，当前没有套餐或计费功能；它不属于个人资料信息。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="我想改显示名称或邮箱在哪里改">我想改显示名称或邮箱，在哪里改？</h3>
+<p>个人资料页是只读的，界面不提供修改入口；显示名称、邮箱、头像与密码由 Keycloak 管理，请联系部署方或负责账号的同事在 Keycloak 侧调整。</p>
+<h3 id="为什么换了浏览器后主题变回浅色">为什么换了浏览器后主题变回浅色？</h3>
+<p>主题保存在当前浏览器本地，不随账号同步到其他浏览器或设备；在新浏览器里重新从用户菜单选择「外观」即可。</p>
+<h3 id="个人资料里的角色是中文还是英文">个人资料里的角色是中文还是英文？</h3>
+<p>「工作区与角色」显示原始英文值 <code>owner</code>、<code>admin</code>、<code>member</code>、<code>viewer</code>；侧栏的工作区切换器则显示中文「所有者」「管理员」「成员」「只读」。两者一一对应。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./workspaces.html">工作区与成员管理</a>：切换工作区、查看工作区设置与成员列表。</li>
+<li><a href="./sharing.html">分享项目：链接复制与访问范围</a>：了解项目分享弹窗与链接访问范围。</li>
+<li><a href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>：核对四种工作区角色的能力差异。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./sharing.html"><span class="page-nav-label">← 上一篇 · 工作区与管理</span><span class="page-nav-title">分享项目：链接复制与访问范围</span></a>
+<a class="page-nav-card next" href="./api-keys.html"><span class="page-nav-label">下一篇 · 工作区与管理 →</span><span class="page-nav-title">API 密钥</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/admin/profile-and-appearance.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%BF%99%E4%B8%80%E9%A1%B5%E5%9B%9E%E7%AD%94%E4%BB%80%E4%B9%88">这一页回答什么</a></li>
+<li><a href="#%E5%85%A5%E5%8F%A3">入口</a></li>
+<li><a href="#%E4%B8%AA%E4%BA%BA%E8%B5%84%E6%96%99%E9%A1%B5">个人资料页</a></li>
+<li><a href="#%E4%B8%AA%E4%BA%BA%E8%B5%84%E6%96%99%E7%94%A8%E6%88%B7%E8%8F%9C%E5%8D%95%E4%B8%8E%E5%B7%A5%E4%BD%9C%E5%8C%BA%E8%AE%BE%E7%BD%AE%E7%9A%84%E5%88%86%E5%B7%A5">个人资料、用户菜单与工作区设置的分工</a></li>
+<li><a href="#%E8%B4%A6%E5%8F%B7%E4%BF%A1%E6%81%AF%E7%94%B1%E8%B0%81%E7%AE%A1%E7%90%86">账号信息由谁管理</a></li>
+<li><a href="#%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4">操作步骤</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E6%88%91%E6%83%B3%E6%94%B9%E6%98%BE%E7%A4%BA%E5%90%8D%E7%A7%B0%E6%88%96%E9%82%AE%E7%AE%B1%E5%9C%A8%E5%93%AA%E9%87%8C%E6%94%B9">我想改显示名称或邮箱，在哪里改？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%8D%A2%E4%BA%86%E6%B5%8F%E8%A7%88%E5%99%A8%E5%90%8E%E4%B8%BB%E9%A2%98%E5%8F%98%E5%9B%9E%E6%B5%85%E8%89%B2">为什么换了浏览器后主题变回浅色？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%AA%E4%BA%BA%E8%B5%84%E6%96%99%E9%87%8C%E7%9A%84%E8%A7%92%E8%89%B2%E6%98%AF%E4%B8%AD%E6%96%87%E8%BF%98%E6%98%AF%E8%8B%B1%E6%96%87">个人资料里的角色是中文还是英文？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

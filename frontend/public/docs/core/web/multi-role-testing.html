@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>多角色与权限差异测试 · Reintest 文档</title>
+  <meta name="description" content="同环境多角色配置、分角色取证、角色 chip 审阅、按角色运行与排错" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../../docs.css" />
+</head>
+<body class="" data-root="../../" data-page="core/web/multi-role-testing.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="./new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="./agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="./pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="./exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="./behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link is-active" href="./multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="./test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="./managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="./test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="./execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="./runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="./run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="./step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="./project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../../index.html">文档</a><span class="sep">/</span><span>测试设计与用例</span><span class="sep">/</span><span class="current">多角色与权限差异测试</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="多角色与权限差异测试">多角色与权限差异测试</h1>
+<blockquote>
+<p>在同一个环境里为 <code>admin</code>、<code>member</code> 等身份分别保存测试账号，让 Agent 分角色探索取证、写出带角色区分的用例，并在运行时按用例角色自动登录验证权限差异。</p>
+</blockquote>
+<p><strong>适用</strong>：被测应用有管理员、普通成员、只读用户等多种身份，需要验证「谁能看、谁能改、谁不能操作」的用户与实施同学。</p>
+<h2 id="这一页回答什么">这一页回答什么</h2>
+<p>多角色测试用来回答：同一个应用里，不同身份看到的菜单、可执行的操作与页面提示有什么差别。Reintest 当前推荐的做法是<strong>单环境多角色</strong>：一个环境（一套被测部署）里定义多个环境角色（例如 <code>admin</code>、<code>member</code>），每个角色有自己的测试账号；Agent 按角色分别探索并记录行为证据，用例声明自己运行所需的环境角色，运行时自动注入该角色的账号登录并执行。</p>
+<p>本页覆盖：什么时候需要多角色、如何配置角色与账号、如何向 Agent 提权限差异需求、如何审阅多角色用例、如何运行与排错。环境字段的完整参考见 <a href="../../project-settings/environments.html">环境与角色账号</a>。</p>
+<blockquote>
+<p><strong>注意</strong>：这里说的「角色」是<strong>环境角色</strong>（被测应用里的身份），不是工作区角色（Reintest 里的所有者/管理员/成员/只读）。两者互不影响，详见 <a href="../../concepts/key-terms.html#工作区项目与环境">核心术语</a>。</p>
+</blockquote>
+<h2 id="什么时候需要多角色">什么时候需要多角色</h2>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>推荐做法</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同一套被测部署有多个身份（如 <code>admin</code> 与 <code>member</code>）</td>
+<td><strong>同一环境内配置多个角色</strong></td>
+<td>不用为每个角色建环境；用例的 <code>role</code> 匹配环境角色，运行时自动选账号</td>
+</tr>
+<tr>
+<td>不同部署（如测试环境与预发环境）</td>
+<td>一个项目建多个环境</td>
+<td>每个环境有独立的 <code>Website URL</code>、角色与账号；一次运行只选一个环境</td>
+</tr>
+<tr>
+<td>只有一个身份或无需登录</td>
+<td>保留默认角色（<code>default</code>）</td>
+<td>用例可省略角色，运行时使用默认角色账号</td>
+</tr>
+<tr>
+<td>跨角色业务流程（admin 创建 → member 验证 → admin 清理）</td>
+<td>同一环境多角色，拆成按角色区分的多条用例</td>
+<td>各条用例通过依赖关系串联并按逆序清理</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：旧做法里也可以为每个身份单独建一个环境再切换环境运行，但当前 Agent 的单环境多角色模型、用例角色匹配与权限差异证据都按「同一环境内多个角色」设计，推荐直接用环境编辑对话框的 <code>Roles</code> 配置。</p>
+</blockquote>
+<figure>
+  <img src="../../assets/screenshots/environment-dialog.webp" alt="环境对话框：角色定义与按角色保存的测试账号" loading="lazy" />
+  <figcaption><strong>图：</strong>环境对话框：在 Roles 中定义 admin、member 等角色，并在 Test Accounts 中为每个角色分别保存加密的测试账号。</figcaption>
+</figure>
+
+<h2 id="配置角色与账号">配置角色与账号</h2>
+<h3 id="在环境编辑对话框中配置">在环境编辑对话框中配置</h3>
+<p><strong>1. 为环境添加角色</strong> 在项目设置「环境」页签点击环境行打开 <code>Edit Environment</code>（或点「新建环境」打开 <code>New Environment</code>），在 <code>Roles</code> 下方输入框（占位「新角色名称，例如 admin」）填写角色名，点击「添加角色」；按需填写角色说明，点击 <code>Save</code>。 <strong>你会看到</strong>：<code>Roles</code> 区显示 <code>{N} 个角色</code>；新增角色的账号卡下方提示「先保存环境以应用新增角色，再配置账号」；保存后重新点击环境行打开，才能为它保存账号。</p>
+<p><strong>2. 为每个角色保存账号</strong> 重新打开该环境的 <code>Edit Environment</code>，在对应角色的 <code>Test Accounts</code> 账号卡填写 <code>Username</code> 与 <code>Password</code>，点击「保存账号」。 <strong>你会看到</strong>：账号卡状态变为「已保存账号 · {username} · 末四位 xxxx」；环境列表的徽标变为「账号已设置 · 末四位 xxxx」。</p>
+<p><strong>3. 新建环境时一并保存</strong> 在 <code>New Environment</code> 中先添加角色，再填写各角色账号卡，点击 <code>Save</code>；账号卡下方提示「保存环境时会一并保存已填写的角色账号。」。</p>
+<h3 id="让-agent-通过安全卡片收集角色账号">让 Agent 通过安全卡片收集角色账号</h3>
+<p>也可以直接向 Agent 提多角色任务，由 Agent 声明角色并逐个弹出安全卡收集凭据（推荐让 Agent 这样做，避免在对话里传密码）：</p>
+<ul>
+<li>Agent 会针对每个角色分别发起安全卡片；卡片标题如「输入测试账号密码（admin）」，字段标签带角色名（「测试账号用户名（admin）」「测试账号密码（admin）」）。</li>
+<li>卡片上的加密说明为「密码仅提交到服务端并加密写入当前环境的「{角色}」角色，不会出现在对话、事件、日志或 Agent 上下文中。」；点「保存密码」后只显示用户名与密码末四位。</li>
+<li>如果环境里还没有这个角色，Agent 请求凭据时会把该角色追加到环境角色列表中；之后可在 <code>Edit Environment</code> 核对 <code>Roles</code> 与账号状态。</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：角色名不区分大小写去重（例如 <code>Admin</code> 与 <code>admin</code> 视为同一角色）；每个环境至少要保留 1 个角色。保存环境后，该环境会成为当前会话与后续运行的环境选择。</p>
+</blockquote>
+<h2 id="向-agent-提权限差异需求">向 Agent 提权限差异需求</h2>
+<p>用自然语言把「哪些角色、验证什么差异、如何清理」一次说清。例如在项目对话里发送：</p>
+<pre class="text"><code>请分别用 admin 和 member 登录，验证只有 admin 能在「客户」列表看到并执行「删除」；member 看不到删除入口或操作后收到无权限提示。
+请记录两个角色的权限差异证据并写进用例，测试数据使用唯一前缀，完成后由 admin 清理。</code></pre>
+<p>Agent 接到这类请求后通常会：</p>
+<ol type="1">
+<li>读取当前环境与已配置角色；如果缺少角色或账号，分别发起问题卡（确认范围/角色名）与按角色的安全卡片；</li>
+<li>用各角色分别登录并探测页面，记录「管理员可见/可操作」与「普通成员不可见/被拒绝」等行为证据；</li>
+<li>将不同角色的权限场景写成独立用例，按角色标注；跨角色流程拆成多条依赖链；</li>
+<li>清理自建数据（跨角色链按依赖逆序，由最后操作的角色或管理员执行），再提交待审用例提案。</li>
+</ol>
+<p>你会看到的卡片与审阅入口分别见 <a href="./pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a> 与 <a href="./test-plan-proposal.html">测试用例提案与「计划」页签</a>。更多可直接复制的提示写法见 <a href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a>。</p>
+<blockquote>
+<p><strong>提示</strong>：如果某个角色的账号确实拿不到，Agent 会把对应权限行为记为受阻并写明原因，而不是编造权限差异；补齐账号后可让 Agent 重新验证。</p>
+</blockquote>
+<figure>
+  <img src="../../assets/screenshots/test-cases.webp" alt="测试用例列表中的角色标记" loading="lazy" />
+  <figcaption><strong>图：</strong>测试用例列表中的每条用例会显示角色标记（例如「角色: admin」「角色: member」），审阅时据此确认各角色权限差异是否被覆盖。</figcaption>
+</figure>
+
+<h2 id="审阅多角色用例">审阅多角色用例</h2>
+<table>
+<thead>
+<tr>
+<th>你看到什么</th>
+<th>含义</th>
+<th>审阅时核对什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>角色 chip「角色: admin」</td>
+<td>该用例运行在环境角色 <code>admin</code> 下；角色为 <code>default</code> 时显示「角色: 默认角色」</td>
+<td>角色名与环境 <code>Roles</code> 中配置的一致；用例的权限断言与该角色匹配</td>
+</tr>
+<tr>
+<td>用例列表与用例详情的角色 chip</td>
+<td>只读展示，当前界面不可编辑</td>
+<td>若要改角色，让 Agent 通过更新提案修改（见 <a href="./prompting-agent.html">与 Agent 沟通</a>）</td>
+</tr>
+<tr>
+<td>多条按角色区分的用例</td>
+<td>不同角色/权限结果各自成场景</td>
+<td>每条用例的通过标准是否写清该角色「应看到/可操作/被拒绝」的精确终态</td>
+</tr>
+<tr>
+<td>跨角色依赖与清理步骤</td>
+<td>一条用例依赖另一条用例创建或配置的数据</td>
+<td>清理按依赖逆序，由有权限的角色（或管理员）执行；清理后断言检查记录从相关视图消失</td>
+</tr>
+<tr>
+<td>权限差异断言</td>
+<td>例如回复「无权限」「看不到按钮」「列表为空」等真实观察到的结果</td>
+<td>断言来自实际探测到的界面文案或状态，不是猜测</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：Agent 生成的行为证据与清理状态仍然有提交闸门；多角色任务的探索、清理与用例提交遵循 <a href="./behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a> 的规则。探针数据只允许针对本次会话自建的带唯一前缀记录。</p>
+</blockquote>
+<h2 id="运行与验证">运行与验证</h2>
+<ul>
+<li><strong>启动运行</strong>：按常规入口运行（「运行选中」「全部运行」「应用并运行」或测试列表等），在环境对话框或当前环境里选择配置了多角色的那个环境。</li>
+<li><strong>按角色注入账号</strong>：运行时按每条用例声明的环境角色匹配该角色的测试账号；角色名匹配不区分大小写，并忽略空格、下划线、连字符与「角色/账号/账户/用户/role/account/user」后缀，建议仍与环境里配置的名称完全一致。若声明的角色与环境角色都不匹配且不是 <code>default</code>，运行时可能回退使用环境的默认角色账号，导致权限断言失败，请先核对角色名。</li>
+<li><strong>独立登录上下文</strong>：每条用例使用独立的浏览器上下文；同一角色的登录态会缓存复用（默认有效期约 30 分钟，滑动续期，取决于部署配置），不同角色各用各的账号缓存。</li>
+<li><strong>未登录基线</strong>：以「全新未登录」「清除 Cookie」等作为第一步描述的用例按未登录上下文执行，不注入账号。</li>
+<li><strong>缺少账号时</strong>：若环境已配置测试账号（需要登录），而所选角色没有完整的用户名与密码，运行失败信息会提示「角色「{角色}」缺少测试账号。请在项目 Setup 中为该角色添加完整的用户名和密码。」；为该角色补齐账号后重跑。</li>
+</ul>
+<blockquote>
+<p><strong>限制</strong>：一条用例只使用一个环境角色登录；同一用例内不能在角色之间切换。跨角色业务流程必须拆成多条用例并声明依赖，运行时按调度组串行执行。</p>
+</blockquote>
+<h2 id="排错">排错</h2>
+<table>
+<thead>
+<tr>
+<th>你看到的提示 / 现象</th>
+<th>可能原因</th>
+<th>处理方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>environment_required</code> 或弹出环境选择框</td>
+<td>项目有多个环境，但运行入口没有指定环境</td>
+<td>在环境对话框中选择；测试列表可为项目固定环境</td>
+</tr>
+<tr>
+<td>用例没有角色 chip，或显示「角色: 默认角色」</td>
+<td>环境只配置了默认角色，或用例没有声明角色</td>
+<td>在 <code>Edit Environment</code> 的 <code>Roles</code> 添加角色并保存账号；让 Agent 更新用例的角色</td>
+</tr>
+<tr>
+<td>运行失败提示角色缺少测试账号</td>
+<td>该角色未保存完整用户名与密码，或账号保存失败</td>
+<td>重新打开环境编辑对话框为该角色保存账号；或让 Agent 重新弹出该角色的安全卡</td>
+</tr>
+<tr>
+<td>角色权限断言失败，但页面像是以另一个身份打开的</td>
+<td>用例声明的角色名与环境中配置的不一致，运行时回退到了默认角色</td>
+<td>核对角色名（建议完全一致）；必要时让 Agent 更新用例</td>
+</tr>
+<tr>
+<td>登录失败并被归类为环境问题</td>
+<td>测试账号口令错误、被锁定，或登录依赖 SSO、验证码、多因素认证</td>
+<td>确认账号可在无痕窗口登录；不支持自动化的登录方式需改用可自动登录的测试账号</td>
+</tr>
+<tr>
+<td>跨角色流程中间步骤失败，或清理后仍有残留</td>
+<td>前置用例未完成、依赖链断裂，或清理角色无权限</td>
+<td>查看依赖步骤与清理说明；让 Agent 按依赖逆序由有权限角色重新清理</td>
+</tr>
+</tbody>
+</table>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：当前一个环境至少要保留 1 个角色；角色名不区分大小写去重，不能为空。环境编辑对话框与安全卡都只负责凭据，不改变被测应用里的真实权限。</p>
+</blockquote>
+<ul>
+<li>工作区角色（<code>owner</code> / <code>admin</code> / <code>member</code> / <code>viewer</code>）只决定谁能在 Reintest 里查看或修改环境与用例；只有 <code>owner</code>、<code>admin</code>、<code>member</code> 可以编辑环境与保存凭据，<code>viewer</code> 只能查看。</li>
+<li>用例的角色 chip 当前只读，界面不提供角色切换下拉；修改角色需让 Agent 提交更新提案。</li>
+<li>多角色凭据与其他测试账号一样加密保存，页面只显示用户名与密码末四位；不要在对话、问题卡或笔记里发送密码。</li>
+<li>平台不支持单条用例内的角色切换、自动退出/切换账号，也不支持 SSO、验证码或多因素认证的自动化；需要「登出后访问」的用例请写成以未登录基线开始。</li>
+</ul>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="为什么要在一个环境里配置多个角色而不是每个角色建一个环境">为什么要在一个环境里配置多个角色，而不是每个角色建一个环境？</h3>
+<p>当前 Agent 按「单环境多角色」模型工作：角色、凭据与用例的 <code>role</code> 都在同一个环境内匹配，权限差异证据与跨角色依赖链也能在同一环境里串联；为每个角色单独建环境反而要在环境之间切换，用例的 <code>role</code> 也失去意义。多环境仍用于不同部署（测试/预发等）。</p>
+<h3 id="安全卡片会弹出几次">安全卡片会弹出几次？</h3>
+<p>Agent 通常为每个需要凭据的角色各弹一次安全卡，卡片标题与字段带角色名；一次只等待一张卡片。若某个角色的账号已经保存，Agent 可能不会重复请求。</p>
+<h3 id="已有的用例能改角色吗">已有的用例能改角色吗？</h3>
+<p>当前界面不能编辑角色 chip。可以沿用原 <code>caseKey</code> 在对话里让 Agent 通过更新提案修改角色并保留原用例意图，再在「计划」页签审阅应用；详见 <a href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a>。</p>
+<h3 id="只有管理员能清理的数据普通成员用例该怎么收尾">只有管理员能清理的数据，普通成员用例该怎么收尾？</h3>
+<p>把清理步骤放在有权限的角色用例里（例如跨角色链的最后一条由 admin 执行删除与复查），并在清理断言中确认 Active 与 Deleted/Archived 视图都没有残留；不要为普通成员编造不存在的删除权限。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="../../project-settings/environments.html">环境与角色账号</a>：查看 <code>Roles</code>、<code>Test Accounts</code>、登录页 URL 与校验错误的完整字段参考。</li>
+<li><a href="./pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a>：了解按角色弹出安全卡时的字段、按钮与提交结果。</li>
+<li><a href="./test-case-contract.html">测试用例怎么写才算合格</a>：核对角色、通过标准、清理闭环与关系元数据的写法要求。</li>
+<li><a href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a>：按权限差异、边界与负向场景设计可复制的提示。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./behavior-evidence-cleanup.html"><span class="page-nav-label">← 上一篇 · 测试设计与用例</span><span class="page-nav-title">行为证据、清理验证与测试设计进度</span></a>
+<a class="page-nav-card next" href="./test-plan-proposal.html"><span class="page-nav-label">下一篇 · 测试设计与用例 →</span><span class="page-nav-title">测试用例提案与「计划」页签</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/core/web/multi-role-testing.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%BF%99%E4%B8%80%E9%A1%B5%E5%9B%9E%E7%AD%94%E4%BB%80%E4%B9%88">这一页回答什么</a></li>
+<li><a href="#%E4%BB%80%E4%B9%88%E6%97%B6%E5%80%99%E9%9C%80%E8%A6%81%E5%A4%9A%E8%A7%92%E8%89%B2">什么时候需要多角色</a></li>
+<li><a href="#%E9%85%8D%E7%BD%AE%E8%A7%92%E8%89%B2%E4%B8%8E%E8%B4%A6%E5%8F%B7">配置角色与账号</a></li>
+<li class="toc-h3"><a href="#%E5%9C%A8%E7%8E%AF%E5%A2%83%E7%BC%96%E8%BE%91%E5%AF%B9%E8%AF%9D%E6%A1%86%E4%B8%AD%E9%85%8D%E7%BD%AE">在环境编辑对话框中配置</a></li>
+<li class="toc-h3"><a href="#%E8%AE%A9-agent-%E9%80%9A%E8%BF%87%E5%AE%89%E5%85%A8%E5%8D%A1%E7%89%87%E6%94%B6%E9%9B%86%E8%A7%92%E8%89%B2%E8%B4%A6%E5%8F%B7">让 Agent 通过安全卡片收集角色账号</a></li>
+<li><a href="#%E5%90%91-agent-%E6%8F%90%E6%9D%83%E9%99%90%E5%B7%AE%E5%BC%82%E9%9C%80%E6%B1%82">向 Agent 提权限差异需求</a></li>
+<li><a href="#%E5%AE%A1%E9%98%85%E5%A4%9A%E8%A7%92%E8%89%B2%E7%94%A8%E4%BE%8B">审阅多角色用例</a></li>
+<li><a href="#%E8%BF%90%E8%A1%8C%E4%B8%8E%E9%AA%8C%E8%AF%81">运行与验证</a></li>
+<li><a href="#%E6%8E%92%E9%94%99">排错</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E5%9C%A8%E4%B8%80%E4%B8%AA%E7%8E%AF%E5%A2%83%E9%87%8C%E9%85%8D%E7%BD%AE%E5%A4%9A%E4%B8%AA%E8%A7%92%E8%89%B2%E8%80%8C%E4%B8%8D%E6%98%AF%E6%AF%8F%E4%B8%AA%E8%A7%92%E8%89%B2%E5%BB%BA%E4%B8%80%E4%B8%AA%E7%8E%AF%E5%A2%83">为什么要在一个环境里配置多个角色，而不是每个角色建一个环境？</a></li>
+<li class="toc-h3"><a href="#%E5%AE%89%E5%85%A8%E5%8D%A1%E7%89%87%E4%BC%9A%E5%BC%B9%E5%87%BA%E5%87%A0%E6%AC%A1">安全卡片会弹出几次？</a></li>
+<li class="toc-h3"><a href="#%E5%B7%B2%E6%9C%89%E7%9A%84%E7%94%A8%E4%BE%8B%E8%83%BD%E6%94%B9%E8%A7%92%E8%89%B2%E5%90%97">已有的用例能改角色吗？</a></li>
+<li class="toc-h3"><a href="#%E5%8F%AA%E6%9C%89%E7%AE%A1%E7%90%86%E5%91%98%E8%83%BD%E6%B8%85%E7%90%86%E7%9A%84%E6%95%B0%E6%8D%AE%E6%99%AE%E9%80%9A%E6%88%90%E5%91%98%E7%94%A8%E4%BE%8B%E8%AF%A5%E6%80%8E%E4%B9%88%E6%94%B6%E5%B0%BE">只有管理员能清理的数据，普通成员用例该怎么收尾？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../../docs.js"></script>
+</body>
+</html>

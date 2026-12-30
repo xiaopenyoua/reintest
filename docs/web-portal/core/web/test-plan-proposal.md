@@ -38,6 +38,11 @@
 
 点击「规划测试」会向对话发送规划请求。若当前会话有等待处理的待确认卡片，该按钮不可用。
 
+<figure>
+  <img src="../../assets/screenshots/test-plan-proposal.webp" alt="计划页签：按用例集分组的测试用例" loading="lazy" />
+  <figcaption><strong>图：</strong>「计划」页签按用例集分组展示测试用例与步骤数；有新提案时顶部提供「仅应用」与「应用并运行 N 条测试」。</figcaption>
+</figure>
+
 ## 提案态
 
 提案态是你审阅新用例的地方，从上到下依次是工具栏、用例集分组和用例行。

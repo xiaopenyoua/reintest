@@ -4,6 +4,11 @@
 
 **适用**：希望让回归自动运行、在发版前或过夜发现回归的用户与实施同学。
 
+<figure>
+  <video controls preload="metadata" poster="../assets/videos/automation-and-admin-poster.webp" src="../assets/videos/automation-and-admin.mp4"></video>
+  <figcaption><strong>视频：</strong>测试列表、排期与团队设置（约 43 秒，含配乐与字幕）：测试列表 → 测试列表详情 → 测试排期 → 新建排期 → 工作区设置 → Agent 设置 → API 密钥 → 环境与角色 → 成员与权限。</figcaption>
+</figure>
+
 ## 这一页回答什么
 
 测试排期（Schedule）是一条定时规则：在指定时区的时间点，自动运行一个测试列表或整个项目当前生效的测试用例。排期支持「每小时」「每天」「每周」三种频率、连续零通过自动暂停、站内通知收件人以及最近运行历史。入口在侧栏「测试排期」（地址 `/{workspaceId}/test-schedules`）。
@@ -23,6 +28,11 @@
 | 「无需手动触发」 | 「按小时、每天或每周自动运行。」 |
 | 「质量随时间变化」 | 「通过率会逐次对比，缓慢下滑能在发版前被发现。」 |
 | 「过夜发现回归」 | 「昨天通过、今天失败的用例，早上就在等你了。」 |
+
+<figure>
+  <img src="../assets/screenshots/test-schedules.webp" alt="测试排期页空态" loading="lazy" />
+  <figcaption><strong>图：</strong>「测试排期」页：说明按小时 / 每天 / 每周自动运行测试列表或整个项目；尚无排期时显示空态与「新建排期」入口。</figcaption>
+</figure>
 
 ## 排期表
 
@@ -45,6 +55,11 @@
 - 未配置自动暂停：启用时为「点击暂停」，暂停时为「点击启用」。
 
 > **注意**：每次点击状态按钮切换或在编辑弹窗保存，都会把「下次运行」从当前时间重新计算。暂停后不会自动恢复，需要你手动点击状态按钮重新启用，或修改自动暂停阈值后再手动启用。
+
+<figure>
+  <img src="../assets/screenshots/schedule-create.webp" alt="新建排期对话框" loading="lazy" />
+  <figcaption><strong>图：</strong>「新建排期」对话框：名称、目标（测试列表或项目）、频率、连续零通过自动暂停、通知收件人（站内）、时区与时间。</figcaption>
+</figure>
 
 ## 新建与编辑排期
 

@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>环境与角色账号 · Reintest 文档</title>
+  <meta name="description" content="多环境、环境内多角色、测试账号凭据与自定义变量" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="project-settings/environments.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link is-active" href="./environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="./project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="./general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="./run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>项目设置</span><span class="sep">/</span><span class="current">环境与角色账号</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="环境与角色账号">环境与角色账号</h1>
+<blockquote>
+<p>一个环境是一套被测部署的地址、自定义变量与按角色分开的测试账号；本页讲如何创建、编辑与删除环境。</p>
+</blockquote>
+<p><strong>适用</strong>：准备让 Agent 探索应用或运行测试，需要配置被测地址、测试账号与角色，或排查「未设置测试账号」的用户与实施同学。</p>
+<h2 id="是什么与入口">是什么与入口</h2>
+<p>环境（Environment）描述测哪一套部署：一个 <code>Website URL</code>（被测应用地址）、可选的自定义变量，以及按角色分开保存的测试账号。一个项目可以有一个或多个环境，例如测试环境与预发环境。同一部署下的多套账号（例如 <code>admin</code> 与 <code>member</code>）通过同一环境里的多个环境角色区分，不需要为每个角色新建环境。测试运行与 Agent 探索都围绕某个环境进行。</p>
+<table>
+<thead>
+<tr>
+<th>想做什么</th>
+<th>入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>管理项目环境</td>
+<td>项目页右侧「设置」页签 → 「环境 N」区右上角「管理」；或项目侧栏「设置」→ 页签「环境」</td>
+</tr>
+<tr>
+<td>直接打开页面</td>
+<td><code>/projects/:projectId/settings/environment</code>（带工作区前缀时为 <code>/{workspaceId}/projects/:projectId/settings/environment</code>）</td>
+</tr>
+<tr>
+<td>编辑某个环境</td>
+<td>在「环境」页签点击环境行，或在右侧「设置」页签点击环境行</td>
+</tr>
+<tr>
+<td>快速录入单角色账号</td>
+<td>右侧「设置」页签环境行尾的「添加测试账号」或「更新测试账号」</td>
+</tr>
+<tr>
+<td>管理多角色账号</td>
+<td>环境行尾的「管理账号」（多角色环境），打开环境编辑对话框</td>
+</tr>
+</tbody>
+</table>
+<h3 id="界面导览">界面导览</h3>
+<p>项目设置「环境」页签的头部显示 <code>{N} 个环境</code> 与说明「每个环境都有自己的地址和测试账号。」，右侧是「新建环境」按钮。</p>
+<table>
+<thead>
+<tr>
+<th>区域 / 元素</th>
+<th>你看到什么</th>
+<th>含义 / 该做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>环境行</td>
+<td>环境名、地址（未填时显示「还没有环境地址」）</td>
+<td>点击整行打开 <code>Edit Environment</code> 对话框</td>
+</tr>
+<tr>
+<td>账号徽标</td>
+<td>「账号已设置」或「账号已设置 · 末四位 xxxx」；否则「未设置测试账号」</td>
+<td>表示该环境是否已有测试账号；末四位来自已保存的密码</td>
+</tr>
+<tr>
+<td>「移除」链接</td>
+<td>仅在「账号已设置」时出现</td>
+<td>移除该环境首个角色的测试账号（先弹确认框）</td>
+</tr>
+<tr>
+<td>行尾箭头</td>
+<td><code>›</code> 图标</td>
+<td>点击整行即进入编辑</td>
+</tr>
+<tr>
+<td>空态</td>
+<td>「还没有环境。添加一个后，运行会使用它的地址。」</td>
+<td>点击「新建环境」创建第一个环境</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：右侧「设置」页签在没有任何环境时显示「还没有环境，点击新建环境」，但该文案旁没有按钮。请点击该区域右上角「管理」进入项目设置「环境」页签，再点「新建环境」。</p>
+</blockquote>
+<p>右侧「设置」页签的环境行会按角色显示账号标签：默认角色显示「默认角色」，配置了账号的角色显示 <code>admin · ••••1234</code> 样式，未配置则显示 <code>admin · 未配置</code>；既没有定义角色也没有保存账号时，显示英文 <code>No test account</code>。如果环境只保存过账号而没有显式定义角色，列表刷新后服务端会按默认角色返回，显示为「默认角色 · ••••{末四位}」；<code>{username} · ••••{末四位}</code> 只在账号刚保存、环境列表尚未刷新的短暂时刻出现。多角色环境行尾按钮是「管理账号」，单角色环境是「添加测试账号」或「更新测试账号」。</p>
+<figure>
+  <img src="../assets/screenshots/environment-dialog.webp" alt="环境编辑对话框：角色、测试账号与变量" loading="lazy" />
+  <figcaption><strong>图：</strong>环境编辑对话框：Name、Website URL，Roles 角色定义，Test Accounts 按角色加密保存的测试账号，以及自定义变量。</figcaption>
+</figure>
+
+<h2 id="环境编辑对话框">环境编辑对话框</h2>
+<p>点击「新建环境」打开 <code>New Environment</code>；点击已有环境行打开 <code>Edit Environment</code>。这两个对话框的标题、字段名与主按钮为英文，其余说明与校验提示大多为中文，部分空态与占位为英文（如 <code>No custom variables yet.</code>、<code>Not set</code>、<code>e.g. test@example.com</code>）。</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+<th>默认值 / 可选值</th>
+<th>限制与说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Name</code></td>
+<td>环境名称</td>
+<td>新建为空，占位 <code>default</code></td>
+<td>必填，最长 60 字符；名称留空时 <code>Save</code> 不可点击</td>
+</tr>
+<tr>
+<td><code>Website URL</code></td>
+<td>被测应用的地址，即运行时打开的入口</td>
+<td>新建为空，占位 <code>https://example.com/</code></td>
+<td>最长 500 字符；可留空，界面显示「还没有环境地址」</td>
+</tr>
+<tr>
+<td><code>Roles</code></td>
+<td>该环境下的账号角色列表</td>
+<td>新建默认含一个「默认角色」（<code>default</code>）</td>
+<td>至少要保留 1 个角色；角色名不区分大小写去重</td>
+</tr>
+<tr>
+<td><code>Test Accounts</code></td>
+<td>每个角色一张账号卡，分别为该角色保存用户名与密码</td>
+<td>每个角色初始为「未配置」</td>
+<td>凭据只保存在服务端；页面只显示用户名与密码末四位</td>
+</tr>
+<tr>
+<td><code>Custom Variables</code></td>
+<td>环境级键值变量（<code>KEY</code> / <code>value</code>）</td>
+<td>空，空态显示 <code>No custom variables yet.</code></td>
+<td>不属于凭据，不保证传入执行引擎，详见下文</td>
+</tr>
+<tr>
+<td><code>Delete</code> / <code>Cancel</code> / <code>Save</code></td>
+<td>删除环境（仅编辑时出现）、关闭、保存</td>
+<td>—</td>
+<td>保存中 <code>Save</code> 显示「保存中…」</td>
+</tr>
+</tbody>
+</table>
+<p><code>Roles</code> 区显示 <code>{N} 个角色</code> 与说明「为同一环境下的不同账号角色命名（例如 admin、member）。用例可按角色使用对应账号运行；不设置角色时使用默认角色。」每个角色行有角色显示名、说明输入框（占位「角色说明（可选）」）与删除按钮；角色只剩 1 个时删除按钮禁用。</p>
+<p><code>Test Accounts</code> 区副标为「按角色分别保存，凭据仅存服务端」，说明为「Agent 的浏览器和项目的测试运行会按角色用对应账号登录。请使用专门的测试账号。」每张账号卡包含：</p>
+<table>
+<thead>
+<tr>
+<th>元素</th>
+<th>你看到什么</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>账号状态</td>
+<td>「读取中…」、「已保存账号 · {username} · 末四位 xxxx」或「未配置」</td>
+<td>表示该角色当前是否已保存凭据</td>
+</tr>
+<tr>
+<td><code>Username</code></td>
+<td>输入框，占位 <code>e.g. test@example.com</code></td>
+<td>登录用户名或邮箱</td>
+</tr>
+<tr>
+<td><code>Password</code></td>
+<td>密码输入框，未设置占位 <code>Not set</code>，已设置占位「已设置（末四位 xxxx），输入新密码以更新」</td>
+<td>输入新密码即覆盖旧密码，不会回显旧密码</td>
+</tr>
+<tr>
+<td>「移除账号」</td>
+<td>仅在已保存账号时出现</td>
+<td>需要该角色已存在于服务端</td>
+</tr>
+<tr>
+<td>「保存账号」</td>
+<td>提交该角色账号</td>
+<td>用户名和密码都填写且角色已保存到环境后可用</td>
+</tr>
+</tbody>
+</table>
+<figure>
+  <img src="../assets/screenshots/project-settings-environment.webp" alt="项目设置 → 环境" loading="lazy" />
+  <figcaption><strong>图：</strong>项目「设置 → 环境」：列出全部环境及其地址与账号状态，可新建环境，或进入环境对话框编辑角色与账号。</figcaption>
+</figure>
+
+<h2 id="操作步骤">操作步骤</h2>
+<p><strong>1. 新建环境</strong> 在项目设置「环境」页签点击「新建环境」，在 <code>New Environment</code> 对话框中填写 <code>Name</code>（例如 <code>staging</code>）与 <code>Website URL</code>（例如 <code>https://app.example.com/</code>），按需添加角色或变量，点击 <code>Save</code>。 <strong>你会看到</strong>：对话框关闭，环境列表出现新环境；列表徽标为「未设置测试账号」，地址显示为你填写的 URL。在项目设置页保存后，该环境同时成为当前会话与后续运行选用的环境。</p>
+<p><strong>2. 添加角色并保存角色账号</strong> 在已有环境的 <code>Edit Environment</code> 对话框中，在 <code>Roles</code> 下方输入框（占位「新角色名称，例如 admin」）填写角色名，点击「添加角色」；按需填写角色说明。点击 <code>Save</code> 保存环境以应用新角色。重新打开该环境行，在对应角色账号卡填写 <code>Username</code> 与 <code>Password</code>，点击「保存账号」。 <strong>你会看到</strong>：新增角色出现在列表中，其账号卡下方显示提示「先保存环境以应用新增角色，再配置账号」；环境保存并重新打开后，填写用户名和密码并点「保存账号」，账号卡状态变为「已保存账号 · {username} · 末四位 xxxx」，随后环境行徽标变为「账号已设置 · 末四位 xxxx」。</p>
+<p><strong>3. 新建环境时一并保存角色账号</strong> 在 <code>New Environment</code> 对话框中，先添加需要的角色，再在对应账号卡填写 <code>Username</code> 与 <code>Password</code>，点击 <code>Save</code>。 <strong>你会看到</strong>：新建态的账号卡下方显示「保存环境时会一并保存已填写的角色账号。」；点击 <code>Save</code> 后对话框关闭，环境列表中的徽标直接显示「账号已设置 · 末四位 xxxx」。</p>
+<p><strong>4. 编辑或删除环境</strong> 在环境列表点击某个环境行，修改 <code>Name</code>、<code>Website URL</code>、角色或变量，点击 <code>Save</code>；要删除时点击左下角红色 <code>Delete</code>。 <strong>你会看到</strong>：保存后对话框关闭并刷新列表。点 <code>Delete</code> 后会弹出确认框，标题「删除环境」，正文「确定删除「{name}」吗？该环境的测试账号和变量会一并删除。」，按钮「删除」；确认后对话框关闭，该环境从列表消失。</p>
+<p><strong>5. 从列表中移除测试账号</strong> 在项目设置「环境」页签，点击环境行右侧「移除」，在浏览器确认框「确定移除这个测试账号吗？」中确认。 <strong>你会看到</strong>：环境行徽标从「账号已设置」变回「未设置测试账号」，行尾「移除」链接消失。该操作移除的是该环境首个角色的账号；多角色环境请进入编辑对话框按角色点「移除账号」。</p>
+<p><strong>6. 单角色环境快速录入账号</strong> 在右侧「设置」页签的环境行点击「添加测试账号」（未配置）或「更新测试账号」（已配置），在弹窗中填写「用户名」与「密码」，点击「保存」。 <strong>你会看到</strong>：弹窗底部说明「凭据只保存在服务端，使用 AES-256-GCM 加密；页面只显示用户名和密码后四位。」。保存后弹窗关闭，环境列表刷新后，未显式定义角色的环境按默认角色显示为「默认角色 · ••••{末四位}」（刷新前短暂显示 <code>{username} · ••••{末四位}</code>），已定义单角色的环境显示该角色（例如 <code>admin · ••••{末四位}</code>）。多角色环境请改用「管理账号」进入环境编辑对话框，该弹窗不提供角色选择。</p>
+<h2 id="多角色端到端示例admin--member">多角色端到端示例（admin + member）</h2>
+<p>同一套部署需要验证管理员与普通成员的权限差异时，推荐在<strong>同一个环境内</strong>配置多个角色；完整流程与排错见 <a href="../core/web/multi-role-testing.html">多角色与权限差异测试</a>。最短路径如下：</p>
+<ol type="1">
+<li>在项目设置「环境」页签打开环境的 <code>Edit Environment</code>，在 <code>Roles</code> 输入 <code>admin</code>，点「添加角色」，再以同样方式添加 <code>member</code>，点击 <code>Save</code> 保存环境；至少保留 1 个角色（可以保留原有的默认角色，也可以删除它）。用例需要声明角色才能匹配到对应账号。</li>
+<li>重新打开该环境，在 <code>Test Accounts</code> 中分别为 <code>admin</code> 与 <code>member</code> 填写 <code>Username</code> 与 <code>Password</code>，各自点击「保存账号」。也可以在新建环境时一并填写并 <code>Save</code>；或直接向 Agent 提多角色需求，让 Agent 为每个角色分别弹出安全卡片收集凭据。</li>
+<li>在对话里发送需求，例如「分别用 admin 和 member 登录，验证只有 admin 能删除客户，member 看不到入口或收到无权限提示；记录权限差异证据并写用例，完成后由 admin 清理」，并按角色处理安全卡与问题卡。</li>
+<li>审阅提案时核对每条用例的角色 chip（「角色: admin」「角色: member」）、权限差异断言与逆序清理步骤，再按常规入口选择该环境运行。运行时按每条用例的角色注入对应账号，每条用例使用独立浏览器上下文。</li>
+</ol>
+<blockquote>
+<p><strong>注意</strong>：角色是环境内的身份，不是工作区角色；工作区角色（<code>owner</code>/<code>admin</code>/<code>member</code>/<code>viewer</code>）决定谁能配置环境与凭据。角色名不区分大小写去重；用例声明的角色名应与 <code>Roles</code> 中配置的名称一致（忽略大小写与「角色/账号/account」等后缀），否则运行时可能回退到默认角色。</p>
+</blockquote>
+<h2 id="安全卡片与登录页-url">安全卡片与登录页 URL</h2>
+<p>密码的录入有两条路径：</p>
+<ol type="1">
+<li><strong>安全卡片</strong>：Agent 需要测试账号密码时会发起安全卡片（默认标题「输入测试账号密码」，副标「安全卡片 · 加密直存」）。卡片上可填写「测试账号用户名」「测试账号密码」和「登录页 URL（可选）」，按钮为「暂不」与「保存密码」。提交后页面提示「测试账号凭据已加密保存」，密码直接写入绑定环境（以及绑定的角色）的加密凭据，不会出现在对话、事件、日志或 Agent 上下文中。安全卡片的完整交互见 <a href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a>。</li>
+<li><strong>环境编辑对话框与账号弹窗</strong>：如上一节所述，在服务端以 AES-256-GCM 加密保存；页面只回显用户名与密码末四位。</li>
+</ol>
+<p><strong>登录页 URL</strong>：登录页地址可以随环境记录。它出现在安全卡片的「登录页 URL（可选）」输入框；创建项目确认提案的右侧「设置」页签中，如果 Agent 已提议了登录页地址，也会显示「登录页 URL（可选）」输入框供修改。运行时浏览器 Agent 或测试运行在有账号时会尝试自动登录：打开登录页 URL（未配置时使用 <code>Website URL</code>），查找用户名/邮箱与密码输入框并提交。</p>
+<blockquote>
+<p><strong>注意</strong>：自动登录基于用户名/密码表单。如果登录过程依赖单点登录（SSO）、多因素验证或验证码，自动登录可能失败并被归类为环境问题；这类情况下请先确认能否使用专门的账号密码，排查方法见 <a href="../troubleshooting.html">故障排查</a>。</p>
+</blockquote>
+<h2 id="自定义变量">自定义变量</h2>
+<p><code>Custom Variables</code> 区用于保存非凭据的键值对，例如区域、租户名称或功能开关。点击 <code>Add Variable</code> 新增一行，分别填写 <code>KEY</code> 与 <code>value</code>，右侧垃圾桶按钮（<code>删除变量</code>）可移除该行；保存时会对 <code>value</code> 尝试按 JSON 解析，解析成功则按结构化的值保存，否则按字符串保存。</p>
+<blockquote>
+<p><strong>限制</strong>：<code>Custom Variables</code> 不会自动注入执行引擎。出于安全，只有部署方白名单放行的变量名才会传给执行引擎，默认只放行极少数兼容变量名，且变量名中带有 <code>password</code>、<code>secret</code>、<code>token</code>、<code>api_key</code> 等敏感词的条目一律不会注入，也不会出现在环境列表与 Agent 上下文中；也不存在 <code>VAR_{key}</code> 形式的占位符替换。凭据请一律通过测试账号保存，不要写进自定义变量。</p>
+</blockquote>
+<h2 id="运行时如何使用环境">运行时如何使用环境</h2>
+<ul>
+<li><strong>「计划」页签的运行入口</strong>：项目有至少一个环境时，点「应用并运行 {N} 条测试」（确认按钮「Run {N} selected」）或「运行 {N} 条测试」（确认按钮「Run all {N}」）会弹出环境选择框（标签「Environment:」+ 环境下拉 + 确认按钮），即使只有一个环境也会让你确认一次；「仅应用」不弹此框。</li>
+<li><strong>测试用例列表的运行入口</strong>：项目有至少一个环境时，点「运行选中 {N}」或「全部运行 {N}」会弹出环境选择框，确认按钮分别为「运行选中的 {N} 条用例」与「Run all {N}」；在测试用例编辑弹窗点「运行此用例」也会弹出该框，确认按钮为「运行这条测试用例」。</li>
+<li><strong>对话计划变更卡的「应用并运行 {N} 条测试」</strong>：不弹环境选择框，直接使用当前会话选中的环境（默认第一个环境）。各入口的完整对照见 <a href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</li>
+<li><strong>项目还没有环境时</strong>：需要环境的运行入口会提示「这个项目还没有测试环境，请先在设置里添加环境」或「请先在测试用例或编辑测试计划页面选择测试环境」，并中止本次运行；「计划」页签的「仅应用」仍可直接应用。</li>
+<li><strong>用例详情「运行此用例」</strong>：直接使用当前选中的环境（默认或第一个环境），不弹出选择框；项目没有环境时不会运行，也不显示提示。</li>
+<li><strong>测试列表</strong>：按列表为各项目固定的环境运行；未固定环境的项目，单环境会自动选中，多环境项目会失败并告警，见 <a href="../automation/test-lists.html">测试列表</a>。</li>
+<li><strong>测试排期</strong>：排期不提供环境选择，依赖测试列表的固定环境，或按环境名 <code>default</code> 精确匹配，见 <a href="../automation/test-schedules.html">测试排期</a>。</li>
+</ul>
+<p>选中的环境会同步为当前会话环境（有会话时），Agent 在探索与规划时使用的地址、变量和测试账号都来自这个环境。多角色环境下，用例可按所需角色使用对应账号运行；用例详情中的角色标签显示为「角色: {角色名}」。</p>
+<h2 id="校验与错误">校验与错误</h2>
+<table>
+<thead>
+<tr>
+<th>你看到的提示</th>
+<th>出现位置</th>
+<th>原因与处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「至少需要一个角色」</td>
+<td>环境编辑对话框</td>
+<td>角色列表为空。保留至少一个角色后再保存</td>
+</tr>
+<tr>
+<td><code>角色「{name}」已存在</code></td>
+<td>环境编辑对话框</td>
+<td>添加角色时与现有角色重名（不区分大小写）。换一个名称</td>
+</tr>
+<tr>
+<td><code>角色「{name}」重复</code></td>
+<td>环境编辑对话框</td>
+<td>保存时发现重复角色名。删除重复项后重试</td>
+</tr>
+<tr>
+<td><code>角色「{x}」填写密码时需同时填写用户名</code></td>
+<td>环境编辑对话框</td>
+<td>某个角色填了密码但没填用户名。补齐用户名</td>
+</tr>
+<tr>
+<td><code>角色「{x}」填写用户名时需同时填写密码</code></td>
+<td>新建环境对话框</td>
+<td>新建环境时某个角色只填了用户名。补填密码或清空用户名</td>
+</tr>
+<tr>
+<td>「请填写用户名和密码」</td>
+<td>账号弹窗 / 角色账号卡</td>
+<td>提交账号时缺少用户名或密码</td>
+</tr>
+<tr>
+<td>「先保存环境以应用新增角色，再配置账号」</td>
+<td>新增角色的账号卡</td>
+<td>新添加的角色尚未保存到服务端。先点击 <code>Save</code> 保存环境，再重新打开配置账号</td>
+</tr>
+<tr>
+<td>「保存环境失败（{status}）」</td>
+<td>环境编辑对话框</td>
+<td>服务端拒绝了保存（如权限不足、名称过长）。按状态码排查后重试</td>
+</tr>
+<tr>
+<td><code>环境已保存，但角色「{x}」账号保存失败（{status}）</code></td>
+<td>环境编辑对话框</td>
+<td>环境本身已保存，但随环境一起提交的某个角色账号失败。重新打开该环境补存账号</td>
+</tr>
+<tr>
+<td>「保存失败（{status}）」 / 「移除失败（{status}）」</td>
+<td>角色账号卡</td>
+<td>单个账号的保存或移除失败。检查必填项与权限</td>
+</tr>
+<tr>
+<td>「保存失败：{status}」</td>
+<td>单角色账号弹窗</td>
+<td>同上；权限为 <code>owner</code>、<code>admin</code>、<code>member</code> 才可写入</td>
+</tr>
+<tr>
+<td>「删除环境失败」</td>
+<td>环境编辑对话框</td>
+<td>删除请求失败，环境仍保留。可稍后重试</td>
+</tr>
+</tbody>
+</table>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>警告</strong>：删除环境不可恢复，且会一并删除该环境的测试账号凭据与自定义变量。已有测试用例与历史运行记录不会被删除，但后续运行不能再选择该环境。删除前请确认没有其他成员正在使用该环境。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：环境编辑对话框的标题、字段名与主要按钮为英文（<code>New Environment</code>、<code>Edit Environment</code>、<code>Name</code>、<code>Website URL</code>、<code>Roles</code>、<code>Test Accounts</code>、<code>Custom Variables</code>、<code>Add Variable</code>、<code>Delete</code>、<code>Cancel</code>、<code>Save</code>），部分占位与空态也为英文（<code>e.g. test@example.com</code>、<code>Not set</code>、<code>No custom variables yet.</code>、<code>KEY</code> / <code>value</code>）；说明与校验提示大多为中文。</p>
+</blockquote>
+<ul>
+<li>界面没有把某个环境单独设为当前环境的按钮。在项目设置「环境」页签保存环境后，该环境会被设为当前会话与运行的环境选择；也可在测试用例列表的「运行环境」下拉（环境数大于 1 时出现）切换。</li>
+<li>密码只会保存到服务端，不回显、不进入对话与项目记忆；页面仅展示用户名与密码末四位。</li>
+<li>环境不提供自动刷新 Token 或可配置的认证模板；仅支持通过账号密码表单自动登录。</li>
+<li>单角色环境的快捷账号弹窗不提供角色选择；多角色环境请使用环境编辑对话框。</li>
+<li>项目环境的主要写操作（新建、编辑、删除、保存账号）要求工作区角色为 <code>owner</code>、<code>admin</code> 或 <code>member</code>，只读成员（<code>viewer</code>）只能查看。</li>
+</ul>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="为什么环境列表显示未设置测试账号或-no-test-account">为什么环境列表显示「未设置测试账号」或 <code>No test account</code>？</h3>
+<p>说明该环境（或对应角色）还没有保存用户名和密码。点击环境行进入 <code>Edit Environment</code> 对话框，在 <code>Test Accounts</code> 中为角色填写 <code>Username</code> 和 <code>Password</code> 并保存；单角色环境也可以在右侧「设置」页签点「添加测试账号」。多角色环境中只要每个角色都未配置，环境行就显示「未设置测试账号」。</p>
+<h3 id="保存账号时提示先保存环境以应用新增角色再配置账号怎么办">保存账号时提示「先保存环境以应用新增角色，再配置账号」怎么办？</h3>
+<p>新添加的角色只存在于当前对话框里，还没写入服务端。先点击底部的 <code>Save</code> 保存环境（名称、地址、角色与已填写账号会一起保存），关闭后重新点击环境行打开对话框，再为该角色点击「保存账号」。</p>
+<h3 id="多环境运行时提示-environment_required-或弹出环境选择框怎么选">多环境运行时提示 <code>environment_required</code> 或弹出环境选择框，怎么选？</h3>
+<p>多环境项目必须显式指定环境。从「计划」页签的「应用并运行」「运行 {N} 条测试」、测试用例列表的「运行选中」「全部运行」或测试用例编辑弹窗的「运行此用例」发起运行时，会弹出「Environment:」选择框，选好后点确认按钮即可；对话计划变更卡的「应用并运行 {N} 条测试」不弹此框，直接使用当前会话选中的环境。从接口或测试列表发起的运行若未指定环境，会返回 <code>environment_required</code> 或 <code>environment_not_found</code>。在测试列表里可以为每个项目固定一个环境，避免每次选择，见 <a href="../automation/test-lists.html">测试列表</a>。</p>
+<h3 id="删除环境会影响已有的测试用例和运行记录吗">删除环境会影响已有的测试用例和运行记录吗？</h3>
+<p>不会。已有用例、历史运行与报告继续保留，只是后续运行不能再选择该环境。该环境的测试账号与自定义变量会随环境一并删除，且不可恢复。</p>
+<h3 id="我在-custom-variables-里填的变量为什么没有生效">我在 <code>Custom Variables</code> 里填的变量为什么没有生效？</h3>
+<p>自定义变量默认不会传入执行引擎，只有部署方白名单放行的变量名会生效，且包含 <code>password</code>、<code>secret</code>、<code>token</code>、<code>api_key</code> 等敏感词的变量一律被拒绝。请先确认变量名是否在部署白名单中；凭据类信息请改用测试账号，而不是自定义变量。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="../core/web/multi-role-testing.html">多角色与权限差异测试</a>：按角色配置账号、向 Agent 提权限差异需求、审阅并按角色运行。</li>
+<li><a href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a>：了解安全卡片如何按环境与角色收集密码。</li>
+<li><a href="./project-context.html">项目来源与项目记忆（项目上下文）</a>：配置项目文档、代码仓库与项目记忆，让 Agent 更准确地理解被测应用。</li>
+<li><a href="./run-settings.html">运行设置：Step timeout 与 Device</a>：为单条用例设置步骤超时与设备选项。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="../results/insights.html"><span class="page-nav-label">← 上一篇 · 总览与洞察</span><span class="page-nav-title">项目洞察</span></a>
+<a class="page-nav-card next" href="./project-context.html"><span class="page-nav-label">下一篇 · 项目设置 →</span><span class="page-nav-title">项目来源与项目记忆（项目上下文）</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/project-settings/environments.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E6%98%AF%E4%BB%80%E4%B9%88%E4%B8%8E%E5%85%A5%E5%8F%A3">是什么与入口</a></li>
+<li class="toc-h3"><a href="#%E7%95%8C%E9%9D%A2%E5%AF%BC%E8%A7%88">界面导览</a></li>
+<li><a href="#%E7%8E%AF%E5%A2%83%E7%BC%96%E8%BE%91%E5%AF%B9%E8%AF%9D%E6%A1%86">环境编辑对话框</a></li>
+<li><a href="#%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4">操作步骤</a></li>
+<li><a href="#%E5%A4%9A%E8%A7%92%E8%89%B2%E7%AB%AF%E5%88%B0%E7%AB%AF%E7%A4%BA%E4%BE%8Badmin--member">多角色端到端示例（admin + member）</a></li>
+<li><a href="#%E5%AE%89%E5%85%A8%E5%8D%A1%E7%89%87%E4%B8%8E%E7%99%BB%E5%BD%95%E9%A1%B5-url">安全卡片与登录页 URL</a></li>
+<li><a href="#%E8%87%AA%E5%AE%9A%E4%B9%89%E5%8F%98%E9%87%8F">自定义变量</a></li>
+<li><a href="#%E8%BF%90%E8%A1%8C%E6%97%B6%E5%A6%82%E4%BD%95%E4%BD%BF%E7%94%A8%E7%8E%AF%E5%A2%83">运行时如何使用环境</a></li>
+<li><a href="#%E6%A0%A1%E9%AA%8C%E4%B8%8E%E9%94%99%E8%AF%AF">校验与错误</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E7%8E%AF%E5%A2%83%E5%88%97%E8%A1%A8%E6%98%BE%E7%A4%BA%E6%9C%AA%E8%AE%BE%E7%BD%AE%E6%B5%8B%E8%AF%95%E8%B4%A6%E5%8F%B7%E6%88%96-no-test-account">为什么环境列表显示「未设置测试账号」或 No test account ？</a></li>
+<li class="toc-h3"><a href="#%E4%BF%9D%E5%AD%98%E8%B4%A6%E5%8F%B7%E6%97%B6%E6%8F%90%E7%A4%BA%E5%85%88%E4%BF%9D%E5%AD%98%E7%8E%AF%E5%A2%83%E4%BB%A5%E5%BA%94%E7%94%A8%E6%96%B0%E5%A2%9E%E8%A7%92%E8%89%B2%E5%86%8D%E9%85%8D%E7%BD%AE%E8%B4%A6%E5%8F%B7%E6%80%8E%E4%B9%88%E5%8A%9E">保存账号时提示「先保存环境以应用新增角色，再配置账号」怎么办？</a></li>
+<li class="toc-h3"><a href="#%E5%A4%9A%E7%8E%AF%E5%A2%83%E8%BF%90%E8%A1%8C%E6%97%B6%E6%8F%90%E7%A4%BA-environment_required-%E6%88%96%E5%BC%B9%E5%87%BA%E7%8E%AF%E5%A2%83%E9%80%89%E6%8B%A9%E6%A1%86%E6%80%8E%E4%B9%88%E9%80%89">多环境运行时提示 environment_required 或弹出环境选择框，怎么选？</a></li>
+<li class="toc-h3"><a href="#%E5%88%A0%E9%99%A4%E7%8E%AF%E5%A2%83%E4%BC%9A%E5%BD%B1%E5%93%8D%E5%B7%B2%E6%9C%89%E7%9A%84%E6%B5%8B%E8%AF%95%E7%94%A8%E4%BE%8B%E5%92%8C%E8%BF%90%E8%A1%8C%E8%AE%B0%E5%BD%95%E5%90%97">删除环境会影响已有的测试用例和运行记录吗？</a></li>
+<li class="toc-h3"><a href="#%E6%88%91%E5%9C%A8-custom-variables-%E9%87%8C%E5%A1%AB%E7%9A%84%E5%8F%98%E9%87%8F%E4%B8%BA%E4%BB%80%E4%B9%88%E6%B2%A1%E6%9C%89%E7%94%9F%E6%95%88">我在 Custom Variables 里填的变量为什么没有生效？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

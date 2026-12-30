@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>故障排查 · Reintest 文档</title>
+  <meta name="description" content="按症状组织的登录、探索、卡片、计划、运行、修复、排期等问题处理" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./docs.css" />
+</head>
+<body class="" data-root="./" data-page="troubleshooting.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="./index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="./index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="./getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="./getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="./concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="./concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="./concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="./core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="./core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="./core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="./core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="./core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="./core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="./core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="./core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="./core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="./core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="./core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="./core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="./core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="./core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="./core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="./results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="./core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="./results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="./project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="./project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="./project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="./project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="./automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="./automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="./automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="./automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="./automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="./admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="./admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="./admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="./admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="./admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="./faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link is-active" href="./troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="./index.html">文档</a><span class="sep">/</span><span>常见问题与排障</span><span class="sep">/</span><span class="current">故障排查</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="故障排查">故障排查</h1>
+<blockquote>
+<p>遇到卡住或报错时，先按这里的症状找到最可能的原因与处理动作；每条都给可执行步骤，不需要你改代码或看内部日志。</p>
+</blockquote>
+<p><strong>适用</strong>：在登录、创建项目、对话探索、待确认卡片、应用计划、运行、失败修复、测试列表、测试排期或项目来源配置中遇到报错、无响应或结果与预期不符的用户与实施同学。</p>
+<h2 id="先做这几件事">先做这几件事</h2>
+<blockquote>
+<p><strong>提示</strong>：多数没反应或报错先由外部原因引起；先按下面几项排除，再进入对应症状小节。</p>
+</blockquote>
+<ol type="1">
+<li>确认当前工作区正确：点击侧栏底部用户区，用「切换工作区」核对工作区名称与角色；不同工作区的数据彼此隔离。</li>
+<li>确认对话输入框上方没有等待你的卡片或计划变更：它们会锁定输入框并改变占位文案。</li>
+<li>确认被测应用地址从部署环境与浏览器所在环境都能访问（内网/VPN、HTTPS 证书、登录页可达）。</li>
+<li>刷新页面或换一个新标签页重试一次；网络瞬断常会在刷新后恢复。</li>
+<li>记录现象再求助：报错原文、项目名、会话标题或运行 ID、操作时间与最近一步操作；不要附带密码、Token 或 API 密钥。</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>你看到的现象</th>
+<th>优先确认</th>
+<th>对应小节</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>页面显示「登录失败」或「你还没有工作空间，请先创建工作区」</td>
+<td>访问地址、工作区与账号角色</td>
+<td>登录与工作区</td>
+</tr>
+<tr>
+<td>输入框变灰、卡片没反应或对话停住</td>
+<td>待确认卡片、状态卡与错误文本</td>
+<td>Agent 对话与待确认卡片</td>
+</tr>
+<tr>
+<td>探索页签没有画面、页面打不开</td>
+<td>应用地址可达性与登录方式</td>
+<td>探索与浏览器</td>
+</tr>
+<tr>
+<td>「应用并运行」失败、编辑保存报错</td>
+<td>环境、勾选、YAML 与版本</td>
+<td>计划与用例</td>
+</tr>
+<tr>
+<td>运行停在准备或运行中、报告或录像缺失</td>
+<td>运行阶段、产物与视图说明</td>
+<td>运行与结果</td>
+</tr>
+<tr>
+<td>「让 Agent 看看」或 <code>/failures</code> 没有按预期推进</td>
+<td>失败用例、修复状态行与预算</td>
+<td>失败分析修复</td>
+</tr>
+<tr>
+<td>测试列表只跑了一部分项目、排期到点没运行</td>
+<td>项目环境固定、<code>default</code> 环境与暂停状态</td>
+<td>测试列表与排期</td>
+</tr>
+<tr>
+<td>上传、预览、仓库、项目记忆、<code>/setup</code> 报错</td>
+<td>文件大小、转换工具、Gitea 与版本冲突</td>
+<td>上下文、文档与仓库</td>
+</tr>
+</tbody>
+</table>
+<h2 id="登录与工作区">登录与工作区</h2>
+<h3 id="登录页显示登录失败">登录页显示「登录失败」</h3>
+<p>常见原因是访问地址与部署方配置的前端访问地址（含协议、主机与端口）不一致，或部署环境的 Keycloak 服务不可达。先确认你打开的地址与部署方要求完全一致，并确认 Keycloak 可达后重试；页面会显示具体错误信息，仍失败时把错误原文交给实施同学检查访问地址与 Keycloak 回调地址配置。</p>
+<h3 id="提示你还没有工作空间请先创建工作区">提示「你还没有工作空间，请先创建工作区」</h3>
+<p>当前账号还没有任何工作区成员关系。首次登录时系统会自动创建名为「Personal」的工作区并把你设为所有者；如果没有出现，可点击侧栏底部用户区，再点「创建工作区」，在弹窗填写「工作区名称」后点「创建」。首页也会提示「还没有工作空间，请先在侧栏创建或切换工作区。」；创建失败时页面提示「创建工作区失败：{status}」，把状态码与时间交给实施同学检查账号与成员关系。</p>
+<h3 id="切换工作区后找不到原来的项目">切换工作区后找不到原来的项目</h3>
+<p>项目、测试列表、排期、Agent 设置与 API 密钥都属于各自工作区，页面路径以 <code>/{workspaceId}</code> 开头，不同工作区数据隔离。点击侧栏底部用户区 →「切换工作区」，在列表中搜索并选回原工作区；或到「所有项目」按名称查找。详见 <a href="./concepts/permissions-and-visibility.html">角色、权限与可见范围</a>。</p>
+<h3 id="保存或新建时提示没有权限或-403">保存或新建时提示没有权限或 <code>403</code></h3>
+<p>常见原因按可能性：1. 你在当前工作区的角色是只读（<code>viewer</code>）；2. 操作需要所有者或管理员（删除项目、修改工作区名称、删除工作区、管理 Agent）；3. 账号不属于该工作区。先到「设置 → 常规」查看「你的角色」，再请有权限的同事操作；多数写按钮对所有角色可见，点击后才由服务端拒绝。删除项目时失败提示为「删除项目失败：403」。权限差异见 <a href="./concepts/permissions-and-visibility.html#权限矩阵">角色、权限与可见范围</a>。</p>
+<h2 id="agent-对话与待确认卡片">Agent 对话与待确认卡片</h2>
+<h3 id="新建项目页提示创建失败请稍后重试输入内容已保留">新建项目页提示「创建失败，请稍后重试；输入内容已保留。」</h3>
+<p>原因是创建会话或发送首条消息时网络或接口瞬断。你的输入内容仍在输入框中，直接再次发送即可；若已有会话里消息旁显示「发送失败」或上方显示「消息发送失败，请重试。」，点消息旁或提示里的「重试」。反复失败时刷新页面并确认登录态有效，再检查服务是否可访问。</p>
+<h3 id="输入框变灰占位显示请先回答上方卡片请先处理上方的测试计划变更或请先在安全卡片中保存凭据">输入框变灰，占位显示「请先回答上方卡片」「请先处理上方的测试计划变更」或「请先在安全卡片中保存凭据」</h3>
+<p>会话中有等待你处理的确认卡、安全卡或待应用的计划变更，输入框被有意锁定。按占位提示完成上方卡片或计划变更：卡片可确认或点「暂不」；计划变更可点「仅应用」或「应用并运行」。问题卡等待时占位为「输入你的回答」，可直接输入；提交后输入框可能短暂显示「Agent 正在继续……」，等新事件到达或约 60 秒自动解锁。详见 <a href="./core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a>。</p>
+<h3 id="卡片提示这张卡片已不在等待中下面显示的是最新状态">卡片提示「这张卡片已不在等待中，下面显示的是最新状态。」</h3>
+<p>卡片已在其他窗口或标签页被提交、拒绝，当前页面拿到的状态已过期。查看消息流里是否已出现「你的确认」「你的回答」或「你的决定」结果卡；若卡片已消失且输入框恢复，直接继续对话，否则刷新页面查看最新状态。</p>
+<h3 id="发送消息时提示内容看起来像密码或密钥">发送消息时提示内容看起来像密码或密钥</h3>
+<p>页面会拦截并提示「这看起来像密码或密钥。请不要在对话里发送密码，稍后会在安全卡片中直接输入并加密保存。」。删除消息里的密码或 Token；等待安全卡片出现（或让 Agent 重新请求凭据），只在安全卡片中填写测试账号与密码。凭据不要发在聊天框、问题卡自由文本或笔记里。</p>
+<h3 id="状态卡长时间停在正在思考或正在等待模型响应">状态卡长时间停在「正在思考…」或「正在等待模型响应…」</h3>
+<p>连续几秒没有新事件时，状态卡会从「正在思考…」变为「正在等待模型响应…」，下方补充「模型仍在推理或压缩上下文，已等待 {时长}」；这是模型在推理或压缩上下文的正常等待。展开「实时处理过程」查看最近的处理记录（工具调用、浏览器步骤与模型回复摘要），长任务请等待；若整轮连续约 10 分钟没有任何模型、工具或流式事件，系统会自动停止并显示「Agent 运行出错」及无活动说明（时长取决于部署配置），重新发消息即可继续。达到探索调用上限时 Agent 会转入收尾，仍可记录进度、清理数据并提交用例。</p>
+<h3 id="agent-突然停止显示已停止本次运行">Agent 突然停止，显示「已停止本次运行」</h3>
+<p>你按了 Esc、点了停止按钮或输入区上方的「Esc 停止」，这一轮对话被中止。输入框恢复后直接发送消息继续（例如「继续」或说明下一步需要做什么）；若它总在同一页面操作处停下，检查该页面是否有登录失效、验证码或权限不足等环境限制。停止只中止 Agent 对话，不会取消已经创建的测试运行；如果停止前 Agent 正在写入数据，可到应用里检查是否残留带唯一前缀的自建记录。详见 <a href="./core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a>。</p>
+<h3 id="出现红色卡片agent-运行出错">出现红色卡片「Agent 运行出错」</h3>
+<p>这一轮异常结束，错误文本显示在卡片内；常见原因是模型网关或网络异常、被测应用不可达、凭据无效，或触发无活动自动停止。先阅读错误文本：网络或网关问题重试、重发消息通常可恢复；环境或账号问题先修环境再继续；反复出现时把错误原文、时间与会话标题交给实施同学。</p>
+<h3 id="会话打开后一直显示会话已开始等待-agent">会话打开后一直显示「会话已开始，等待 Agent……」</h3>
+<p>事件流还没有收到任何运行事件，或 Agent 启动延迟。等待几秒后刷新页面；仍然为空时重新发送一条消息触发运行。每次都在此处停住时，检查服务端 Agent 进程与模型网关是否正常（交给实施同学）。</p>
+<h2 id="探索与浏览器">探索与浏览器</h2>
+<h3 id="探索页签一直显示未打开或等待-agent-打开应用">探索页签一直显示「未打开」或「等待 Agent 打开应用」</h3>
+<p>Agent 尚未启动浏览器，或被测应用地址从执行环境不可达。确认对话里的实时状态卡与步骤卡正在更新；确认应用地址可从部署环境访问（内网/VPN、证书、DNS），地址有误时到「项目设置 → 环境」修改 <code>Website URL</code>；然后重新发消息让 Agent 打开应用。详见 <a href="./core/web/exploration-notes.html">探索与探索笔记</a>。</p>
+<h3 id="浏览器画面停在最后一步或状态显示浏览器已关闭">浏览器画面停在最后一步，或状态显示「浏览器已关闭」</h3>
+<p>浏览器空闲约 30 分钟会自动关闭（取决于部署配置），本轮运行结束时也会关闭。在会话里重新发送消息，Agent 会重新打开浏览器；已访问过的页面与「Exploration Notes」仍保留在探索页签。需要尽快排障时，先核对当前步骤标题与页面状态。</p>
+<h3 id="页面打不开超时或登录页进不去">页面打不开、超时或登录页进不去</h3>
+<p>常见原因按可能性：1. 被测应用地址不可达，或需要 VPN/内网；2. HTTPS 证书无效；3. 页面要求 SSO、验证码或多因素认证；4. 测试账号无权限或凭据已失效。先在部署环境侧确认地址可达、证书有效，用无痕窗口验证同一账号能正常登录；再到「项目设置 → 环境」检查 <code>Website URL</code> 与测试账号用户名/密码；登录页 URL 在安全卡片或新建项目确认卡的「设置」页签中填写「登录页 URL（可选）」，未配置时自动登录使用 <code>Website URL</code>。SSO、验证码与多因素认证无法自动处理，会被归类为环境问题。详见 <a href="./project-settings/environments.html">环境与角色账号</a>。</p>
+<h3 id="agent-反复重试同一个操作或被安全守卫阻止">Agent 反复重试同一个操作，或被安全守卫阻止</h3>
+<p>内置生成 Agent 只允许修改或删除本次会话自己创建的带唯一前缀数据，破坏性操作未检测到自建标记时会被浏览器安全守卫拒绝；页面元素未加载或账号无权限也会导致重复尝试。确认当前页面视图里能看到 Agent 创建的记录，确认账号有权执行该操作；需要更多账号时通过安全卡片补充凭据，或在对话里把范围限定到可操作的模块。</p>
+<h3 id="探索页签代码区提示还没有关联仓库">探索页签代码区提示「还没有关联仓库」</h3>
+<p>这是正常空态：项目尚未关联 Gitea 仓库，或 Agent 还没读取过代码。在探索页签代码区点「添加」打开「从 Gitea 添加代码」弹窗选择仓库，或到「项目设置 → 上下文 → 代码仓库」关联；关联后「代码」区只显示仓库名，不列出具体文件。详见 <a href="./project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a>。</p>
+<h2 id="计划与用例">计划与用例</h2>
+<h3 id="计划页签显示未编写或还没有测试计划">计划页签显示「未编写」或「还没有测试计划」</h3>
+<p>当前没有可展示的用例，通常是项目还没有计划版本。等待 Agent 提交提案，或点击空态里的「规划测试」；该按钮不可用时，先处理对话中上方的待确认卡片。详见 <a href="./core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</p>
+<h3 id="点应用并运行没反应或提示缺少测试环境">点「应用并运行」没反应或提示缺少测试环境</h3>
+<p>常见原因按可能性：1. 没有勾选任何用例，「仅应用」与「应用并运行」均禁用；2. 项目没有任何环境，会先提示「这个项目还没有测试环境，请先在设置里添加环境」；3. 取消环境对话框，会提示「请先在测试用例或编辑测试计划页面选择测试环境」；4. 计划没有可应用版本或版本已变化，提示「应用计划失败：{原因}」。处理：勾选至少一条用例；到「项目设置 → 环境」新建环境并填写 <code>Website URL</code>；在多环境对话框中选择环境并确认（只有一个环境也会确认一次）；刷新后重试。详见 <a href="./core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</p>
+<h3 id="编辑计划保存时提示yaml-里至少需要一个-usecases-或-usecase测试名称不能为空等">编辑计划保存时提示「YAML 里至少需要一个 useCases 或 useCase」「测试名称不能为空」等</h3>
+<p>YAML 结构或必填字段不合法时，平台停留在编辑态并显示错误。按提示补齐 <code>useCases</code>、<code>useCase</code> 或 <code>testCases</code>，填写用例集名称与用例标题，并确保 <code>key</code> 不重复（「测试 key 重复，请检查 YAML」）。保存成功后 Toast 显示「测试计划已保存」。详见 <a href="./core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</p>
+<h3 id="保存编辑时提示当前计划版本不可编辑请刷新后重试或计划已被更新请刷新后重试">保存编辑时提示「当前计划版本不可编辑，请刷新后重试」或「计划已被更新，请刷新后重试」</h3>
+<p>当前版本已不是最新的已应用版本，通常是另一个窗口已把其他计划版本应用或归档，导致你正在编辑的版本不再处于当前已应用状态。刷新页面，重新打开「计划」页签与编辑态，核对当前内容后重新修改保存；避免多窗口同时编辑同一计划。</p>
+<h3 id="编辑测试计划保存后为什么没有运行">编辑测试计划保存后为什么没有运行</h3>
+<p>保存直接写入当前已应用版本（不产生新提案），不会自动触发运行。退出编辑后点击已应用态的「运行 {total} 条测试」，或到「测试用例」页签运行所需用例。详见 <a href="./core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</p>
+<h3 id="提案态找不到编辑测试计划或拒绝按钮">提案态找不到「编辑测试计划」或「拒绝」按钮</h3>
+<p>设计如此：编辑只在已应用态出现；拒绝整份提案只在对话中的计划变更卡上。要改提案，让 Agent 更新提案或先应用再到已应用态编辑；要拒绝整份提案，在对话计划变更卡点「拒绝」。详见 <a href="./core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</p>
+<h3 id="侧栏测试用例测试运行点不动">侧栏「测试用例」「测试运行」点不动</h3>
+<p>项目模式侧栏中，用例或运行数量为 0 时对应导航项显示「未开始」且不可点击。先应用测试计划（「仅应用」或「应用并运行」）让用例写入项目，或产生一次测试运行后再进入；也可通过侧栏项目行 <code>⋯</code> 菜单中的「测试用例」「测试运行」打开对应页面。详见 <a href="./core/web/project-workspace.html">所有项目与项目页导览</a>。</p>
+<h3 id="点全部运行没有反应">点「全部运行」没有反应</h3>
+<p>常见原因是计划还没有可应用的版本，或当前正在应用计划、已有运行在启动。确认「计划」页签存在已应用版本且「测试用例」中有用例；注意「全部运行」运行的是整个计划，而不是当前筛选结果，只想运行部分用例请勾选后点「运行选中 {N}」。详见 <a href="./core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a>。</p>
+<h2 id="运行与结果">运行与结果</h2>
+<h3 id="运行一直停在准备阶段">运行一直停在准备阶段</h3>
+<p>运行开始前会先做用例准备，地图视图显示「准备中」「准备测试」等阶段标签，底部活动条播报当前用例、步骤与动作；首次运行或复杂页面可能较慢。观察活动条与阶段标签是否有进展，同时确认被测应用没有卡在弹窗或加载；长时间完全没有变化时，把运行 ID 与开始时间交给实施同学检查 Runner 与浏览器资源。当前不能取消运行，只能等待完成或超时。</p>
+<h3 id="运行长时间运行中没有变化">运行长时间「运行中」没有变化</h3>
+<p>运行时浏览器 Agent 正在逐步执行，单条用例执行超时约 40 分钟（取决于部署配置，超时后自动结束并记录失败）。查看地图视图活动条、「运行调度」页签或用例状态是否在更新，确认被测应用没有卡在弹窗或加载；当前不支持取消运行，请等待完成或超时。怀疑 Runner 卡住时，把运行 ID 与时间交给实施同学检查。</p>
+<h3 id="地图视图显示这次运行的步骤里没有出现可识别的页面地址因此无法绘制页面地图">地图视图显示「这次运行的步骤里没有出现可识别的页面地址，因此无法绘制页面地图。」</h3>
+<p>本次运行的步骤没有产出可识别的页面 URL，例如运行在打开浏览器前就失败，或步骤没有发生页面导航。切到「列表视图」查看每条用例的结果与失败原因，再到用例详情查看「分析」、截图与「运行日志」，修正环境或应用问题后重跑。详见 <a href="./core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a>。</p>
+<h3 id="列表视图底部上一页--1--下一页点不动">列表视图底部「上一页 · 1 · 下一页」点不动</h3>
+<p>这是静态占位文本，当前列表视图不支持分页。使用上方「搜索测试」与「运行状态」筛选查找用例。详见 <a href="./core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a>。</p>
+<h3 id="用例详情控制台一直是空的">用例详情「控制台」一直是空的</h3>
+<p>平台尚未接入浏览器控制台日志采集，「控制台」固定显示「本次运行没有记录控制台日志。」，这不是故障。请查看「运行日志」、步骤截图与录屏回放。详见 <a href="./core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a>。</p>
+<h3 id="用例详情预览显示运行录像加载失败">用例详情预览显示「运行录像加载失败。」</h3>
+<p>只有本次运行产出视频产物时，播放器控制条才会出现「步骤回放」与「录屏回放」切换按钮；录像产物请求失败时，当前步骤有回放截图会优先显示截图（页面上不显示错误文案），没有可显示截图时舞台才显示「运行录像加载失败。」。视频元素本身没有独立的加载失败提示，遇到黑屏可刷新页面或切回「步骤回放」。刚结束的运行可稍等后刷新重试；仍无内容时确认该运行是否正常产出视频文件（交给实施同学）。</p>
+<h3 id="找不到查看报告按钮">找不到「查看报告」按钮</h3>
+<p>只有本次运行已产出报告产物且处于完成或失败等终态时，运行详情头部才显示「查看报告」；全部通过但已有报告时也会显示。看不到按钮说明该运行尚无报告产物或仍在运行；先查看地图视图、列表视图与用例回放，等待运行结束后再确认。</p>
+<h2 id="失败分析修复">失败分析修复</h2>
+<h3 id="点让-agent-看看提示这次运行没有失败用例无需修复">点「让 Agent 看看」提示「这次运行没有失败用例，无需修复。」</h3>
+<p>该运行没有状态为失败的用例（可能全部通过或只有阻塞），不需要修复。回到测试运行列表按结果筛选「有失败」，确认你打开的是需要处理的运行；详情与重跑见 <a href="./core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+<h3 id="提示这些失败用例已有修复在进行中请继续等待">提示「这些失败用例已有修复在进行中，请继续等待。」</h3>
+<p>这些失败用例已有一条正在分析、验证或等待确认的修复记录，同一用例同一时间只允许一个活跃修复。到修复会话或原运行失败区域查看状态行，等待流程结束或在等待确认时处理修改方案。其他启动失败时按钮提示「无法启动自动修复，请稍后重试。」；<code>/failures</code> 还可能提示「没有权限分析失败用例」或「无法启动失败分析，请稍后重试」。</p>
+<h3 id="修复状态一直显示n-条修改方案待你确认">修复状态一直显示「{N} 条修改方案待你确认」</h3>
+<p>修改方案已由 Agent 提交，等待你确认。在修复会话底部的计划变更卡点「应用并运行 {N} 条测试」，或点「查看变更」到「计划」页签审阅后应用；不同意就点「拒绝」。只点「仅应用」不会产生验证运行。详见 <a href="./core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+<h3 id="状态行显示n-条修复后验证未通过可再次让-agent-看看">状态行显示「{N} 条修复后验证未通过，可再次让 Agent 看看。」</h3>
+<p>修改方案应用后的验证运行未通过。打开「查看修复验证运行 →」与修复会话查看分析和失败证据，再决定重新点「让 Agent 看看」（会获得新的修复预算）或人工修订用例；同一请求最多进行 2 轮修复。详见 <a href="./core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+<h3 id="状态行显示n-条修复达到上限建议人工介入">状态行显示「{N} 条修复达到上限，建议人工介入。」</h3>
+<p>达到了修复轮次或重复失败签名上限。查看验证运行与修复会话里的 <code>Error</code>、<code>Cause</code>、<code>Fix</code> 分析，按结论人工修订用例，或在确认根因变化后重新发起一轮修复；每次重新发起仍受 2 轮上限约束。详见 <a href="./core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+<h3 id="修复验证通过了但原运行仍显示失败">修复验证通过了，但原运行仍显示失败</h3>
+<p>原运行是一次独立快照，不会因为后续验证通过而改写。点击原运行失败区域的「查看修复验证运行 →」，或到测试运行列表查看来源显示「修复验证」的新运行。详见 <a href="./core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+<h3 id="failures-提示最近的运行没有失败用例无需分析或未找到匹配的失败用例关键词"><code>/failures</code> 提示「最近的运行没有失败用例，无需分析」或「未找到匹配的失败用例：{关键词}」</h3>
+<p>第一条表示最近 20 次运行里没有带失败且已结束的运行；第二条表示关键词没有匹配到该运行的失败用例 <code>caseKey</code> 或标题（不区分大小写）。去掉关键词让平台分析全部失败用例，或改用更短的标题片段重试；也可以先在测试运行列表确认存在失败的运行。详见 <a href="./core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+<h2 id="测试列表与排期">测试列表与排期</h2>
+<h3 id="列表运行后只看到部分项目的运行">列表运行后只看到部分项目的运行</h3>
+<p>测试列表按项目分别创建运行，同一次操作里多个项目的运行互不合并。没有产生运行的项目通常是因为：有多个环境而列表停在「默认环境」未固定环境、项目没有任何环境，或项目没有可执行用例。多项目运行从列表详情触发时会提示「已创建 {N} 个项目的运行（共 {M} 条用例），可到各项目的测试运行里查看。」；从列表卡片点「运行这个列表」时会直接打开第一个项目的运行详情。到列表「测试用例」页签为该项目选择环境下拉后重试，并到各项目「测试运行」查看。详见 <a href="./automation/test-lists.html">测试列表</a>。</p>
+<h3 id="排期到点没有运行历史也为空">排期到点没有运行，历史也为空</h3>
+<p>常见原因按可能性：1. 排期处于「已暂停」，包括手动暂停与被连续零通过自动暂停；2. 时区或时间设置与预期不符；3. 目标不存在或没有可执行用例（测试列表为空，或项目没有已应用计划的用例）；4. 没有匹配到环境——排期不提供环境选择，目标为整个项目或未固定环境的测试列表时，会按环境名 <code>default</code> 精确匹配项目环境，而新建项目的默认环境名通常是 <code>Default</code>（大小写不同），匹配不到时不会创建运行。先检查状态按钮与悬停提示中的连续零通过计数、核对时区和时间、打开「历史」确认记录；为测试列表固定环境，或在项目里新建名为 <code>default</code> 的环境。详见 <a href="./automation/test-schedules.html">测试排期</a>。</p>
+<h3 id="点排期立即运行提示运行失败400">点排期「立即运行」提示「运行失败：400」</h3>
+<p>通常是目标没有可运行用例（项目尚无已应用计划的用例，或测试列表为空），或上面所说的环境未匹配。确认目标列表有条目或项目有已应用用例，并为列表固定环境或准备名为 <code>default</code> 的环境后重试。成功后页面打开返回的第一个运行；多项目列表会为每个项目各建一个运行，页面只打开第一个，其余到各项目「测试运行」查看。</p>
+<h3 id="排期通知只有部分人看到">排期通知只有部分人看到</h3>
+<p>排期配置了「通知收件人（站内）」时，站内通知只对选中的收件人可见；不选择任何收件人时，工作区所有成员都能看到。该设置只影响站内通知，不会发送邮件。详见 <a href="./automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a>。</p>
+<h3 id="编辑排期时改不了目标">编辑排期时改不了目标</h3>
+<p>设计如此：目标在创建时固定，编辑时目标下拉禁用。需要换目标时，点「新建排期」选择新目标创建排期，再删除或暂停旧排期。详见 <a href="./automation/test-schedules.html">测试排期</a>。</p>
+<h3 id="删除排期后之前的运行记录还在吗">删除排期后，之前的运行记录还在吗</h3>
+<p>仍在。排期历史对应的运行记录保存在各项目下，可在对应项目的「测试运行」查看；删除排期只影响后续自动触发，不会删除已有运行。详见 <a href="./automation/test-schedules.html">测试排期</a>。</p>
+<h2 id="上下文文档与仓库">上下文、文档与仓库</h2>
+<h3 id="上传项目文档失败">上传项目文档失败</h3>
+<p>常见原因按可能性：单文件超过 8MB（超过时提示「上传失败：413」）、文件为空。压缩或拆分文件后重试；上传后若提示「保存项目文档失败：{status}」，刷新页面确认文档列表后重试。详见 <a href="./project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a>。</p>
+<blockquote>
+<p><strong>注意</strong>：一次最多保留 20 份项目文档，超出部分会被直接忽略且不会给出提示（多环境项目按环境分别合并）；需要更多文档时可分批上传或合并文件。</p>
+</blockquote>
+<h3 id="文档无法预览提示该文件类型暂不支持在线预览">文档无法预览，提示「该文件类型暂不支持在线预览。」</h3>
+<p>Markdown、文本类与图片可直接预览；PDF 分页预览依赖服务端 Python 环境中的 PyMuPDF 渲染器，<code>.doc</code>、<code>.docx</code> 需先由服务端转换工具（LibreOffice、pandoc 或无头浏览器）转换为 PDF 再分页预览。对应的渲染或转换依赖缺失、失败时，页面会显示不支持。PDF 仍无法预览时，可把内容转为 Markdown 或纯文本后重新上传；<code>.doc</code>、<code>.docx</code> 可先转换为 PDF 再上传；仍失败时把文件名与时间交给实施同学检查对应的渲染/转换依赖。详见 <a href="./project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a>。</p>
+<h3 id="代码仓库列表为空或提示没有找到仓库">代码仓库列表为空或提示「没有找到仓库。」</h3>
+<p>常见原因是部署方未配置 Gitea，或 Gitea 地址/访问 Token 不可达、权限不足，当前账号看不到任何仓库；弹窗也可能直接显示加载错误文本（如 <code>Gitea 500</code>）。关闭弹窗后重新打开重试，并请部署方确认 Gitea 全局配置与仓库访问权限。详见 <a href="./project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a>。</p>
+<h3 id="新建项目页提示创建项目页面仅支持-setup-指令">新建项目页提示「创建项目页面仅支持 /setup 指令。」</h3>
+<p>新建项目页只接受 <code>/setup</code> 命令（可带补充说明），其他斜杠命令请在已有项目的对话里使用。去掉命令，改用普通文字描述要测试的应用与重点，或只输入 <code>/setup</code> 后再补充说明。详见 <a href="./core/web/new-project-setup.html">新建项目与「设置」页签</a>。</p>
+<h3 id="保存项目记忆时提示这条记忆已被其他修改更新请刷新后再试">保存项目记忆时提示「这条记忆已被其他修改更新，请刷新后再试。」</h3>
+<p>你编辑期间其他成员或 Agent 更新了同一条记忆（版本冲突）。刷新页面并重新打开上下文面板，查看最新内容后再编辑保存。只有启用状态的记忆会注入 Agent；「待确认」「已拒绝」「可能过期」「已归档」的条目不会生效，可点「显示全部状态」查看并按需处理。详见 <a href="./project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a>。</p>
+<h2 id="仍然无法解决">仍然无法解决</h2>
+<p>按下面清单整理信息后交给实施同学，不需要你修改数据库或服务器文件：</p>
+<ul>
+<li>问题发生的时间（大致即可）与所在页面路径。</li>
+<li>工作区名、项目名；对话问题附会话标题；运行或修复问题附运行 ID。</li>
+<li>报错原文（文字或截图）与最近的几步操作。</li>
+<li>浏览器类型（Chrome、Safari、Firefox）与网络环境（是否使用 VPN/内网）。</li>
+<li>不要附带密码、Token、API 密钥或内网地址等敏感信息。</li>
+</ul>
+<p>实施同学可以核查部署依赖（PostgreSQL、Redis、Keycloak、模型网关、Runner 与浏览器、沙箱 Docker、Gitea）以及服务端日志。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./faq.html">常见问题（FAQ）</a>：确认某件事是否支持、行为是否符合预期。</li>
+<li><a href="./core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>：系统了解重跑、失败分析与修复状态。</li>
+<li><a href="./concepts/permissions-and-visibility.html">角色、权限与可见范围</a>：核对权限、会话私有与共享范围。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./faq.html"><span class="page-nav-label">← 上一篇 · 常见问题与排障</span><span class="page-nav-title">常见问题（FAQ）</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/troubleshooting.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="./index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E5%85%88%E5%81%9A%E8%BF%99%E5%87%A0%E4%BB%B6%E4%BA%8B">先做这几件事</a></li>
+<li><a href="#%E7%99%BB%E5%BD%95%E4%B8%8E%E5%B7%A5%E4%BD%9C%E5%8C%BA">登录与工作区</a></li>
+<li class="toc-h3"><a href="#%E7%99%BB%E5%BD%95%E9%A1%B5%E6%98%BE%E7%A4%BA%E7%99%BB%E5%BD%95%E5%A4%B1%E8%B4%A5">登录页显示「登录失败」</a></li>
+<li class="toc-h3"><a href="#%E6%8F%90%E7%A4%BA%E4%BD%A0%E8%BF%98%E6%B2%A1%E6%9C%89%E5%B7%A5%E4%BD%9C%E7%A9%BA%E9%97%B4%E8%AF%B7%E5%85%88%E5%88%9B%E5%BB%BA%E5%B7%A5%E4%BD%9C%E5%8C%BA">提示「你还没有工作空间，请先创建工作区」</a></li>
+<li class="toc-h3"><a href="#%E5%88%87%E6%8D%A2%E5%B7%A5%E4%BD%9C%E5%8C%BA%E5%90%8E%E6%89%BE%E4%B8%8D%E5%88%B0%E5%8E%9F%E6%9D%A5%E7%9A%84%E9%A1%B9%E7%9B%AE">切换工作区后找不到原来的项目</a></li>
+<li class="toc-h3"><a href="#%E4%BF%9D%E5%AD%98%E6%88%96%E6%96%B0%E5%BB%BA%E6%97%B6%E6%8F%90%E7%A4%BA%E6%B2%A1%E6%9C%89%E6%9D%83%E9%99%90%E6%88%96-403">保存或新建时提示没有权限或 403</a></li>
+<li><a href="#agent-%E5%AF%B9%E8%AF%9D%E4%B8%8E%E5%BE%85%E7%A1%AE%E8%AE%A4%E5%8D%A1%E7%89%87">Agent 对话与待确认卡片</a></li>
+<li class="toc-h3"><a href="#%E6%96%B0%E5%BB%BA%E9%A1%B9%E7%9B%AE%E9%A1%B5%E6%8F%90%E7%A4%BA%E5%88%9B%E5%BB%BA%E5%A4%B1%E8%B4%A5%E8%AF%B7%E7%A8%8D%E5%90%8E%E9%87%8D%E8%AF%95%E8%BE%93%E5%85%A5%E5%86%85%E5%AE%B9%E5%B7%B2%E4%BF%9D%E7%95%99">新建项目页提示「创建失败，请稍后重试；输入内容已保留。」</a></li>
+<li class="toc-h3"><a href="#%E8%BE%93%E5%85%A5%E6%A1%86%E5%8F%98%E7%81%B0%E5%8D%A0%E4%BD%8D%E6%98%BE%E7%A4%BA%E8%AF%B7%E5%85%88%E5%9B%9E%E7%AD%94%E4%B8%8A%E6%96%B9%E5%8D%A1%E7%89%87%E8%AF%B7%E5%85%88%E5%A4%84%E7%90%86%E4%B8%8A%E6%96%B9%E7%9A%84%E6%B5%8B%E8%AF%95%E8%AE%A1%E5%88%92%E5%8F%98%E6%9B%B4%E6%88%96%E8%AF%B7%E5%85%88%E5%9C%A8%E5%AE%89%E5%85%A8%E5%8D%A1%E7%89%87%E4%B8%AD%E4%BF%9D%E5%AD%98%E5%87%AD%E6%8D%AE">输入框变灰，占位显示「请先回答上方卡片」「请先处理上方的测试计划变更」或「请先在安全卡片中保存凭据」</a></li>
+<li class="toc-h3"><a href="#%E5%8D%A1%E7%89%87%E6%8F%90%E7%A4%BA%E8%BF%99%E5%BC%A0%E5%8D%A1%E7%89%87%E5%B7%B2%E4%B8%8D%E5%9C%A8%E7%AD%89%E5%BE%85%E4%B8%AD%E4%B8%8B%E9%9D%A2%E6%98%BE%E7%A4%BA%E7%9A%84%E6%98%AF%E6%9C%80%E6%96%B0%E7%8A%B6%E6%80%81">卡片提示「这张卡片已不在等待中，下面显示的是最新状态。」</a></li>
+<li class="toc-h3"><a href="#%E5%8F%91%E9%80%81%E6%B6%88%E6%81%AF%E6%97%B6%E6%8F%90%E7%A4%BA%E5%86%85%E5%AE%B9%E7%9C%8B%E8%B5%B7%E6%9D%A5%E5%83%8F%E5%AF%86%E7%A0%81%E6%88%96%E5%AF%86%E9%92%A5">发送消息时提示内容看起来像密码或密钥</a></li>
+<li class="toc-h3"><a href="#%E7%8A%B6%E6%80%81%E5%8D%A1%E9%95%BF%E6%97%B6%E9%97%B4%E5%81%9C%E5%9C%A8%E6%AD%A3%E5%9C%A8%E6%80%9D%E8%80%83%E6%88%96%E6%AD%A3%E5%9C%A8%E7%AD%89%E5%BE%85%E6%A8%A1%E5%9E%8B%E5%93%8D%E5%BA%94">状态卡长时间停在「正在思考…」或「正在等待模型响应…」</a></li>
+<li class="toc-h3"><a href="#agent-%E7%AA%81%E7%84%B6%E5%81%9C%E6%AD%A2%E6%98%BE%E7%A4%BA%E5%B7%B2%E5%81%9C%E6%AD%A2%E6%9C%AC%E6%AC%A1%E8%BF%90%E8%A1%8C">Agent 突然停止，显示「已停止本次运行」</a></li>
+<li class="toc-h3"><a href="#%E5%87%BA%E7%8E%B0%E7%BA%A2%E8%89%B2%E5%8D%A1%E7%89%87agent-%E8%BF%90%E8%A1%8C%E5%87%BA%E9%94%99">出现红色卡片「Agent 运行出错」</a></li>
+<li class="toc-h3"><a href="#%E4%BC%9A%E8%AF%9D%E6%89%93%E5%BC%80%E5%90%8E%E4%B8%80%E7%9B%B4%E6%98%BE%E7%A4%BA%E4%BC%9A%E8%AF%9D%E5%B7%B2%E5%BC%80%E5%A7%8B%E7%AD%89%E5%BE%85-agent">会话打开后一直显示「会话已开始，等待 Agent……」</a></li>
+<li><a href="#%E6%8E%A2%E7%B4%A2%E4%B8%8E%E6%B5%8F%E8%A7%88%E5%99%A8">探索与浏览器</a></li>
+<li class="toc-h3"><a href="#%E6%8E%A2%E7%B4%A2%E9%A1%B5%E7%AD%BE%E4%B8%80%E7%9B%B4%E6%98%BE%E7%A4%BA%E6%9C%AA%E6%89%93%E5%BC%80%E6%88%96%E7%AD%89%E5%BE%85-agent-%E6%89%93%E5%BC%80%E5%BA%94%E7%94%A8">探索页签一直显示「未打开」或「等待 Agent 打开应用」</a></li>
+<li class="toc-h3"><a href="#%E6%B5%8F%E8%A7%88%E5%99%A8%E7%94%BB%E9%9D%A2%E5%81%9C%E5%9C%A8%E6%9C%80%E5%90%8E%E4%B8%80%E6%AD%A5%E6%88%96%E7%8A%B6%E6%80%81%E6%98%BE%E7%A4%BA%E6%B5%8F%E8%A7%88%E5%99%A8%E5%B7%B2%E5%85%B3%E9%97%AD">浏览器画面停在最后一步，或状态显示「浏览器已关闭」</a></li>
+<li class="toc-h3"><a href="#%E9%A1%B5%E9%9D%A2%E6%89%93%E4%B8%8D%E5%BC%80%E8%B6%85%E6%97%B6%E6%88%96%E7%99%BB%E5%BD%95%E9%A1%B5%E8%BF%9B%E4%B8%8D%E5%8E%BB">页面打不开、超时或登录页进不去</a></li>
+<li class="toc-h3"><a href="#agent-%E5%8F%8D%E5%A4%8D%E9%87%8D%E8%AF%95%E5%90%8C%E4%B8%80%E4%B8%AA%E6%93%8D%E4%BD%9C%E6%88%96%E8%A2%AB%E5%AE%89%E5%85%A8%E5%AE%88%E5%8D%AB%E9%98%BB%E6%AD%A2">Agent 反复重试同一个操作，或被安全守卫阻止</a></li>
+<li class="toc-h3"><a href="#%E6%8E%A2%E7%B4%A2%E9%A1%B5%E7%AD%BE%E4%BB%A3%E7%A0%81%E5%8C%BA%E6%8F%90%E7%A4%BA%E8%BF%98%E6%B2%A1%E6%9C%89%E5%85%B3%E8%81%94%E4%BB%93%E5%BA%93">探索页签代码区提示「还没有关联仓库」</a></li>
+<li><a href="#%E8%AE%A1%E5%88%92%E4%B8%8E%E7%94%A8%E4%BE%8B">计划与用例</a></li>
+<li class="toc-h3"><a href="#%E8%AE%A1%E5%88%92%E9%A1%B5%E7%AD%BE%E6%98%BE%E7%A4%BA%E6%9C%AA%E7%BC%96%E5%86%99%E6%88%96%E8%BF%98%E6%B2%A1%E6%9C%89%E6%B5%8B%E8%AF%95%E8%AE%A1%E5%88%92">计划页签显示「未编写」或「还没有测试计划」</a></li>
+<li class="toc-h3"><a href="#%E7%82%B9%E5%BA%94%E7%94%A8%E5%B9%B6%E8%BF%90%E8%A1%8C%E6%B2%A1%E5%8F%8D%E5%BA%94%E6%88%96%E6%8F%90%E7%A4%BA%E7%BC%BA%E5%B0%91%E6%B5%8B%E8%AF%95%E7%8E%AF%E5%A2%83">点「应用并运行」没反应或提示缺少测试环境</a></li>
+<li class="toc-h3"><a href="#%E7%BC%96%E8%BE%91%E8%AE%A1%E5%88%92%E4%BF%9D%E5%AD%98%E6%97%B6%E6%8F%90%E7%A4%BAyaml-%E9%87%8C%E8%87%B3%E5%B0%91%E9%9C%80%E8%A6%81%E4%B8%80%E4%B8%AA-usecases-%E6%88%96-usecase%E6%B5%8B%E8%AF%95%E5%90%8D%E7%A7%B0%E4%B8%8D%E8%83%BD%E4%B8%BA%E7%A9%BA%E7%AD%89">编辑计划保存时提示「YAML 里至少需要一个 useCases 或 useCase」「测试名称不能为空」等</a></li>
+<li class="toc-h3"><a href="#%E4%BF%9D%E5%AD%98%E7%BC%96%E8%BE%91%E6%97%B6%E6%8F%90%E7%A4%BA%E5%BD%93%E5%89%8D%E8%AE%A1%E5%88%92%E7%89%88%E6%9C%AC%E4%B8%8D%E5%8F%AF%E7%BC%96%E8%BE%91%E8%AF%B7%E5%88%B7%E6%96%B0%E5%90%8E%E9%87%8D%E8%AF%95%E6%88%96%E8%AE%A1%E5%88%92%E5%B7%B2%E8%A2%AB%E6%9B%B4%E6%96%B0%E8%AF%B7%E5%88%B7%E6%96%B0%E5%90%8E%E9%87%8D%E8%AF%95">保存编辑时提示「当前计划版本不可编辑，请刷新后重试」或「计划已被更新，请刷新后重试」</a></li>
+<li class="toc-h3"><a href="#%E7%BC%96%E8%BE%91%E6%B5%8B%E8%AF%95%E8%AE%A1%E5%88%92%E4%BF%9D%E5%AD%98%E5%90%8E%E4%B8%BA%E4%BB%80%E4%B9%88%E6%B2%A1%E6%9C%89%E8%BF%90%E8%A1%8C">编辑测试计划保存后为什么没有运行</a></li>
+<li class="toc-h3"><a href="#%E6%8F%90%E6%A1%88%E6%80%81%E6%89%BE%E4%B8%8D%E5%88%B0%E7%BC%96%E8%BE%91%E6%B5%8B%E8%AF%95%E8%AE%A1%E5%88%92%E6%88%96%E6%8B%92%E7%BB%9D%E6%8C%89%E9%92%AE">提案态找不到「编辑测试计划」或「拒绝」按钮</a></li>
+<li class="toc-h3"><a href="#%E4%BE%A7%E6%A0%8F%E6%B5%8B%E8%AF%95%E7%94%A8%E4%BE%8B%E6%B5%8B%E8%AF%95%E8%BF%90%E8%A1%8C%E7%82%B9%E4%B8%8D%E5%8A%A8">侧栏「测试用例」「测试运行」点不动</a></li>
+<li class="toc-h3"><a href="#%E7%82%B9%E5%85%A8%E9%83%A8%E8%BF%90%E8%A1%8C%E6%B2%A1%E6%9C%89%E5%8F%8D%E5%BA%94">点「全部运行」没有反应</a></li>
+<li><a href="#%E8%BF%90%E8%A1%8C%E4%B8%8E%E7%BB%93%E6%9E%9C">运行与结果</a></li>
+<li class="toc-h3"><a href="#%E8%BF%90%E8%A1%8C%E4%B8%80%E7%9B%B4%E5%81%9C%E5%9C%A8%E5%87%86%E5%A4%87%E9%98%B6%E6%AE%B5">运行一直停在准备阶段</a></li>
+<li class="toc-h3"><a href="#%E8%BF%90%E8%A1%8C%E9%95%BF%E6%97%B6%E9%97%B4%E8%BF%90%E8%A1%8C%E4%B8%AD%E6%B2%A1%E6%9C%89%E5%8F%98%E5%8C%96">运行长时间「运行中」没有变化</a></li>
+<li class="toc-h3"><a href="#%E5%9C%B0%E5%9B%BE%E8%A7%86%E5%9B%BE%E6%98%BE%E7%A4%BA%E8%BF%99%E6%AC%A1%E8%BF%90%E8%A1%8C%E7%9A%84%E6%AD%A5%E9%AA%A4%E9%87%8C%E6%B2%A1%E6%9C%89%E5%87%BA%E7%8E%B0%E5%8F%AF%E8%AF%86%E5%88%AB%E7%9A%84%E9%A1%B5%E9%9D%A2%E5%9C%B0%E5%9D%80%E5%9B%A0%E6%AD%A4%E6%97%A0%E6%B3%95%E7%BB%98%E5%88%B6%E9%A1%B5%E9%9D%A2%E5%9C%B0%E5%9B%BE">地图视图显示「这次运行的步骤里没有出现可识别的页面地址，因此无法绘制页面地图。」</a></li>
+<li class="toc-h3"><a href="#%E5%88%97%E8%A1%A8%E8%A7%86%E5%9B%BE%E5%BA%95%E9%83%A8%E4%B8%8A%E4%B8%80%E9%A1%B5--1--%E4%B8%8B%E4%B8%80%E9%A1%B5%E7%82%B9%E4%B8%8D%E5%8A%A8">列表视图底部「上一页 · 1 · 下一页」点不动</a></li>
+<li class="toc-h3"><a href="#%E7%94%A8%E4%BE%8B%E8%AF%A6%E6%83%85%E6%8E%A7%E5%88%B6%E5%8F%B0%E4%B8%80%E7%9B%B4%E6%98%AF%E7%A9%BA%E7%9A%84">用例详情「控制台」一直是空的</a></li>
+<li class="toc-h3"><a href="#%E7%94%A8%E4%BE%8B%E8%AF%A6%E6%83%85%E9%A2%84%E8%A7%88%E6%98%BE%E7%A4%BA%E8%BF%90%E8%A1%8C%E5%BD%95%E5%83%8F%E5%8A%A0%E8%BD%BD%E5%A4%B1%E8%B4%A5">用例详情预览显示「运行录像加载失败。」</a></li>
+<li class="toc-h3"><a href="#%E6%89%BE%E4%B8%8D%E5%88%B0%E6%9F%A5%E7%9C%8B%E6%8A%A5%E5%91%8A%E6%8C%89%E9%92%AE">找不到「查看报告」按钮</a></li>
+<li><a href="#%E5%A4%B1%E8%B4%A5%E5%88%86%E6%9E%90%E4%BF%AE%E5%A4%8D">失败分析修复</a></li>
+<li class="toc-h3"><a href="#%E7%82%B9%E8%AE%A9-agent-%E7%9C%8B%E7%9C%8B%E6%8F%90%E7%A4%BA%E8%BF%99%E6%AC%A1%E8%BF%90%E8%A1%8C%E6%B2%A1%E6%9C%89%E5%A4%B1%E8%B4%A5%E7%94%A8%E4%BE%8B%E6%97%A0%E9%9C%80%E4%BF%AE%E5%A4%8D">点「让 Agent 看看」提示「这次运行没有失败用例，无需修复。」</a></li>
+<li class="toc-h3"><a href="#%E6%8F%90%E7%A4%BA%E8%BF%99%E4%BA%9B%E5%A4%B1%E8%B4%A5%E7%94%A8%E4%BE%8B%E5%B7%B2%E6%9C%89%E4%BF%AE%E5%A4%8D%E5%9C%A8%E8%BF%9B%E8%A1%8C%E4%B8%AD%E8%AF%B7%E7%BB%A7%E7%BB%AD%E7%AD%89%E5%BE%85">提示「这些失败用例已有修复在进行中，请继续等待。」</a></li>
+<li class="toc-h3"><a href="#%E4%BF%AE%E5%A4%8D%E7%8A%B6%E6%80%81%E4%B8%80%E7%9B%B4%E6%98%BE%E7%A4%BAn-%E6%9D%A1%E4%BF%AE%E6%94%B9%E6%96%B9%E6%A1%88%E5%BE%85%E4%BD%A0%E7%A1%AE%E8%AE%A4">修复状态一直显示「{N} 条修改方案待你确认」</a></li>
+<li class="toc-h3"><a href="#%E7%8A%B6%E6%80%81%E8%A1%8C%E6%98%BE%E7%A4%BAn-%E6%9D%A1%E4%BF%AE%E5%A4%8D%E5%90%8E%E9%AA%8C%E8%AF%81%E6%9C%AA%E9%80%9A%E8%BF%87%E5%8F%AF%E5%86%8D%E6%AC%A1%E8%AE%A9-agent-%E7%9C%8B%E7%9C%8B">状态行显示「{N} 条修复后验证未通过，可再次让 Agent 看看。」</a></li>
+<li class="toc-h3"><a href="#%E7%8A%B6%E6%80%81%E8%A1%8C%E6%98%BE%E7%A4%BAn-%E6%9D%A1%E4%BF%AE%E5%A4%8D%E8%BE%BE%E5%88%B0%E4%B8%8A%E9%99%90%E5%BB%BA%E8%AE%AE%E4%BA%BA%E5%B7%A5%E4%BB%8B%E5%85%A5">状态行显示「{N} 条修复达到上限，建议人工介入。」</a></li>
+<li class="toc-h3"><a href="#%E4%BF%AE%E5%A4%8D%E9%AA%8C%E8%AF%81%E9%80%9A%E8%BF%87%E4%BA%86%E4%BD%86%E5%8E%9F%E8%BF%90%E8%A1%8C%E4%BB%8D%E6%98%BE%E7%A4%BA%E5%A4%B1%E8%B4%A5">修复验证通过了，但原运行仍显示失败</a></li>
+<li class="toc-h3"><a href="#failures-%E6%8F%90%E7%A4%BA%E6%9C%80%E8%BF%91%E7%9A%84%E8%BF%90%E8%A1%8C%E6%B2%A1%E6%9C%89%E5%A4%B1%E8%B4%A5%E7%94%A8%E4%BE%8B%E6%97%A0%E9%9C%80%E5%88%86%E6%9E%90%E6%88%96%E6%9C%AA%E6%89%BE%E5%88%B0%E5%8C%B9%E9%85%8D%E7%9A%84%E5%A4%B1%E8%B4%A5%E7%94%A8%E4%BE%8B%E5%85%B3%E9%94%AE%E8%AF%8D">/failures 提示「最近的运行没有失败用例，无需分析」或「未找到匹配的失败用例：{关键词}」</a></li>
+<li><a href="#%E6%B5%8B%E8%AF%95%E5%88%97%E8%A1%A8%E4%B8%8E%E6%8E%92%E6%9C%9F">测试列表与排期</a></li>
+<li class="toc-h3"><a href="#%E5%88%97%E8%A1%A8%E8%BF%90%E8%A1%8C%E5%90%8E%E5%8F%AA%E7%9C%8B%E5%88%B0%E9%83%A8%E5%88%86%E9%A1%B9%E7%9B%AE%E7%9A%84%E8%BF%90%E8%A1%8C">列表运行后只看到部分项目的运行</a></li>
+<li class="toc-h3"><a href="#%E6%8E%92%E6%9C%9F%E5%88%B0%E7%82%B9%E6%B2%A1%E6%9C%89%E8%BF%90%E8%A1%8C%E5%8E%86%E5%8F%B2%E4%B9%9F%E4%B8%BA%E7%A9%BA">排期到点没有运行，历史也为空</a></li>
+<li class="toc-h3"><a href="#%E7%82%B9%E6%8E%92%E6%9C%9F%E7%AB%8B%E5%8D%B3%E8%BF%90%E8%A1%8C%E6%8F%90%E7%A4%BA%E8%BF%90%E8%A1%8C%E5%A4%B1%E8%B4%A5400">点排期「立即运行」提示「运行失败：400」</a></li>
+<li class="toc-h3"><a href="#%E6%8E%92%E6%9C%9F%E9%80%9A%E7%9F%A5%E5%8F%AA%E6%9C%89%E9%83%A8%E5%88%86%E4%BA%BA%E7%9C%8B%E5%88%B0">排期通知只有部分人看到</a></li>
+<li class="toc-h3"><a href="#%E7%BC%96%E8%BE%91%E6%8E%92%E6%9C%9F%E6%97%B6%E6%94%B9%E4%B8%8D%E4%BA%86%E7%9B%AE%E6%A0%87">编辑排期时改不了目标</a></li>
+<li class="toc-h3"><a href="#%E5%88%A0%E9%99%A4%E6%8E%92%E6%9C%9F%E5%90%8E%E4%B9%8B%E5%89%8D%E7%9A%84%E8%BF%90%E8%A1%8C%E8%AE%B0%E5%BD%95%E8%BF%98%E5%9C%A8%E5%90%97">删除排期后，之前的运行记录还在吗</a></li>
+<li><a href="#%E4%B8%8A%E4%B8%8B%E6%96%87%E6%96%87%E6%A1%A3%E4%B8%8E%E4%BB%93%E5%BA%93">上下文、文档与仓库</a></li>
+<li class="toc-h3"><a href="#%E4%B8%8A%E4%BC%A0%E9%A1%B9%E7%9B%AE%E6%96%87%E6%A1%A3%E5%A4%B1%E8%B4%A5">上传项目文档失败</a></li>
+<li class="toc-h3"><a href="#%E6%96%87%E6%A1%A3%E6%97%A0%E6%B3%95%E9%A2%84%E8%A7%88%E6%8F%90%E7%A4%BA%E8%AF%A5%E6%96%87%E4%BB%B6%E7%B1%BB%E5%9E%8B%E6%9A%82%E4%B8%8D%E6%94%AF%E6%8C%81%E5%9C%A8%E7%BA%BF%E9%A2%84%E8%A7%88">文档无法预览，提示「该文件类型暂不支持在线预览。」</a></li>
+<li class="toc-h3"><a href="#%E4%BB%A3%E7%A0%81%E4%BB%93%E5%BA%93%E5%88%97%E8%A1%A8%E4%B8%BA%E7%A9%BA%E6%88%96%E6%8F%90%E7%A4%BA%E6%B2%A1%E6%9C%89%E6%89%BE%E5%88%B0%E4%BB%93%E5%BA%93">代码仓库列表为空或提示「没有找到仓库。」</a></li>
+<li class="toc-h3"><a href="#%E6%96%B0%E5%BB%BA%E9%A1%B9%E7%9B%AE%E9%A1%B5%E6%8F%90%E7%A4%BA%E5%88%9B%E5%BB%BA%E9%A1%B9%E7%9B%AE%E9%A1%B5%E9%9D%A2%E4%BB%85%E6%94%AF%E6%8C%81-setup-%E6%8C%87%E4%BB%A4">新建项目页提示「创建项目页面仅支持 /setup 指令。」</a></li>
+<li class="toc-h3"><a href="#%E4%BF%9D%E5%AD%98%E9%A1%B9%E7%9B%AE%E8%AE%B0%E5%BF%86%E6%97%B6%E6%8F%90%E7%A4%BA%E8%BF%99%E6%9D%A1%E8%AE%B0%E5%BF%86%E5%B7%B2%E8%A2%AB%E5%85%B6%E4%BB%96%E4%BF%AE%E6%94%B9%E6%9B%B4%E6%96%B0%E8%AF%B7%E5%88%B7%E6%96%B0%E5%90%8E%E5%86%8D%E8%AF%95">保存项目记忆时提示「这条记忆已被其他修改更新，请刷新后再试。」</a></li>
+<li><a href="#%E4%BB%8D%E7%84%B6%E6%97%A0%E6%B3%95%E8%A7%A3%E5%86%B3">仍然无法解决</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="./docs.js"></script>
+</body>
+</html>

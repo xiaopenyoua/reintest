@@ -23,6 +23,11 @@
 
 > **注意**：旧做法里也可以为每个身份单独建一个环境再切换环境运行，但当前 Agent 的单环境多角色模型、用例角色匹配与权限差异证据都按「同一环境内多个角色」设计，推荐直接用环境编辑对话框的 `Roles` 配置。
 
+<figure>
+  <img src="../../assets/screenshots/environment-dialog.webp" alt="环境对话框：角色定义与按角色保存的测试账号" loading="lazy" />
+  <figcaption><strong>图：</strong>环境对话框：在 Roles 中定义 admin、member 等角色，并在 Test Accounts 中为每个角色分别保存加密的测试账号。</figcaption>
+</figure>
+
 ## 配置角色与账号
 
 ### 在环境编辑对话框中配置
@@ -67,6 +72,11 @@ Agent 接到这类请求后通常会：
 你会看到的卡片与审阅入口分别见 [待确认卡片：确认卡、问题卡与安全卡](pending-cards.md) 与 [测试用例提案与「计划」页签](test-plan-proposal.md)。更多可直接复制的提示写法见 [与 Agent 沟通：提示写法与修改已有用例](prompting-agent.md)。
 
 > **提示**：如果某个角色的账号确实拿不到，Agent 会把对应权限行为记为受阻并写明原因，而不是编造权限差异；补齐账号后可让 Agent 重新验证。
+
+<figure>
+  <img src="../../assets/screenshots/test-cases.webp" alt="测试用例列表中的角色标记" loading="lazy" />
+  <figcaption><strong>图：</strong>测试用例列表中的每条用例会显示角色标记（例如「角色: admin」「角色: member」），审阅时据此确认各角色权限差异是否被覆盖。</figcaption>
+</figure>
 
 ## 审阅多角色用例
 

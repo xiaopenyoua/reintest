@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>测试排期 · Reintest 文档</title>
+  <meta name="description" content="每小时/每天/每周排期、时区、连续零通过自动暂停与立即运行" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="automation/test-schedules.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="./test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="./test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link is-active" href="./test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="./ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="./notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>自动化与通知</span><span class="sep">/</span><span class="current">测试排期</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="测试排期">测试排期</h1>
+<blockquote>
+<p>按小时、每天或每周自动运行一个测试列表或整个项目，并查看每次触发的历史。</p>
+</blockquote>
+<p><strong>适用</strong>：希望让回归自动运行、在发版前或过夜发现回归的用户与实施同学。</p>
+<figure>
+  <video controls preload="metadata" poster="../assets/videos/automation-and-admin-poster.webp" src="../assets/videos/automation-and-admin.mp4"></video>
+  <figcaption><strong>视频：</strong>测试列表、排期与团队设置（约 43 秒，含配乐与字幕）：测试列表 → 测试列表详情 → 测试排期 → 新建排期 → 工作区设置 → Agent 设置 → API 密钥 → 环境与角色 → 成员与权限。</figcaption>
+</figure>
+
+<h2 id="这一页回答什么">这一页回答什么</h2>
+<p>测试排期（Schedule）是一条定时规则：在指定时区的时间点，自动运行一个测试列表或整个项目当前生效的测试用例。排期支持「每小时」「每天」「每周」三种频率、连续零通过自动暂停、站内通知收件人以及最近运行历史。入口在侧栏「测试排期」（地址 <code>/{workspaceId}/test-schedules</code>）。</p>
+<p>排期不保存用例副本，弹窗里也没有环境选择：每次触发时按目标动态解析项目与用例，并按环境名 <code>default</code>（或测试列表里为该项目固定的环境）匹配环境。</p>
+<blockquote>
+<p><strong>注意</strong>：创建、编辑、启用/暂停、立即运行和删除排期需要工作区角色为「所有者」「管理员」或「成员」；「只读」角色可以查看排期列表与运行历史，提交写操作会被服务端拒绝。</p>
+</blockquote>
+<h2 id="入口与页面">入口与页面</h2>
+<p>页面标题「测试排期」，副文「按小时、每天或每周自动运行测试列表或整个项目。」，右上角主按钮为「新建排期」；面包屑同样显示「测试排期」。</p>
+<p>工作区还没有排期时显示空态：标题「让测试自动按排期运行」，说明「测试自己跑起来，回归在没人盯着的时候也会被发现。可以针对一个测试列表，也可以针对整个项目。」，下方按钮「新建排期」，以及三个特性块：</p>
+<table>
+<thead>
+<tr>
+<th>标题</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「无需手动触发」</td>
+<td>「按小时、每天或每周自动运行。」</td>
+</tr>
+<tr>
+<td>「质量随时间变化」</td>
+<td>「通过率会逐次对比，缓慢下滑能在发版前被发现。」</td>
+</tr>
+<tr>
+<td>「过夜发现回归」</td>
+<td>「昨天通过、今天失败的用例，早上就在等你了。」</td>
+</tr>
+</tbody>
+</table>
+<figure>
+  <img src="../assets/screenshots/test-schedules.webp" alt="测试排期页空态" loading="lazy" />
+  <figcaption><strong>图：</strong>「测试排期」页：说明按小时 / 每天 / 每周自动运行测试列表或整个项目；尚无排期时显示空态与「新建排期」入口。</figcaption>
+</figure>
+
+<h2 id="排期表">排期表</h2>
+<p>有排期时页面显示表格，列依次为 <code>排期</code>、<code>目标</code>、<code>频率</code>、<code>下次运行</code>、<code>最近运行</code>、<code>状态</code>，最后一列是操作按钮（无表头文字）。</p>
+<table>
+<thead>
+<tr>
+<th>列</th>
+<th>显示内容</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>排期</td>
+<td>排期名称</td>
+<td>—</td>
+</tr>
+<tr>
+<td>目标</td>
+<td><code>{目标名} · {caseCount} 条用例</code></td>
+<td>目标是测试列表或整个项目；目标已不存在时显示 <code>—</code> 与 <code>0 条用例</code></td>
+</tr>
+<tr>
+<td>频率</td>
+<td><code>每小时 · 第 {minute} 分</code>、<code>每天 HH:mm</code> 或 <code>每周 周X HH:mm</code>，并追加 <code> · {timezone}</code></td>
+<td>例如 <code>每周 周一 09:00 · Asia/Shanghai</code></td>
+</tr>
+<tr>
+<td>下次运行</td>
+<td>本地时间 <code>M/D HH:mm</code>（例如 <code>12/29 09:00</code>）；未知时显示 <code>—</code></td>
+<td>每次编辑、启停或立即运行后重新计算</td>
+</tr>
+<tr>
+<td>最近运行</td>
+<td>上次触发（含「立即运行」）的时间；未触发显示 <code>—</code></td>
+<td>只记录时间，不显示结果；结果看「历史」</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>按钮「已启用」或「已暂停」</td>
+<td>点击切换启用/暂停</td>
+</tr>
+<tr>
+<td>操作</td>
+<td>「编辑」「历史」「立即运行」与删除图标（悬停提示「删除排期」）</td>
+<td>见下文</td>
+</tr>
+</tbody>
+</table>
+<p>状态按钮的悬停提示会显示自动暂停计数：</p>
+<ul>
+<li>配置了自动暂停且当前启用：「连续零通过 {已连续}/{阈值} 次，点击暂停」；</li>
+<li>配置了自动暂停且当前已暂停：「连续零通过 {已连续}/{阈值} 次，已自动暂停」；</li>
+<li>未配置自动暂停：启用时为「点击暂停」，暂停时为「点击启用」。</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：每次点击状态按钮切换或在编辑弹窗保存，都会把「下次运行」从当前时间重新计算。暂停后不会自动恢复，需要你手动点击状态按钮重新启用，或修改自动暂停阈值后再手动启用。</p>
+</blockquote>
+<figure>
+  <img src="../assets/screenshots/schedule-create.webp" alt="新建排期对话框" loading="lazy" />
+  <figcaption><strong>图：</strong>「新建排期」对话框：名称、目标（测试列表或项目）、频率、连续零通过自动暂停、通知收件人（站内）、时区与时间。</figcaption>
+</figure>
+
+<h2 id="新建与编辑排期">新建与编辑排期</h2>
+<p>点击「新建排期」打开弹窗，标题为「新建排期」；在排期行点击「编辑」打开同一弹窗，标题为「编辑排期」并预填当前值。字段如下：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>形式</th>
+<th>默认值 / 可选值</th>
+<th>限制与说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>名称</td>
+<td>单行输入框，占位「例如：每日回归」</td>
+<td>—</td>
+<td>必填，最长 120 个字符；为空时提交按钮禁用</td>
+</tr>
+<tr>
+<td>目标</td>
+<td>两个下拉：「测试列表」或「整个项目」+ 具体目标</td>
+<td>新建时优先选「测试列表」与第一个列表；没有测试列表时选「整个项目」与第一个项目</td>
+<td>测试列表选项显示为 <code>{列表名}（{N} 条用例）</code>，项目选项显示项目名；没有可选目标时显示「暂无可选目标」；<strong>编辑时两个下拉都禁用</strong>，不能更换目标</td>
+</tr>
+<tr>
+<td>频率</td>
+<td>下拉</td>
+<td>默认「每天」；可选「每小时」「每天」「每周」</td>
+<td>仅这三种，没有每月或自定义 cron</td>
+</tr>
+<tr>
+<td>连续零通过自动暂停</td>
+<td>下拉</td>
+<td>默认「不自动暂停」；可选「连续 2 次后暂停」「连续 3 次后暂停」「连续 5 次后暂停」</td>
+<td>修改阈值会清零连续计数，但不会自动启用已暂停的排期</td>
+</tr>
+<tr>
+<td>通知收件人（站内）</td>
+<td>工作区成员多选复选框</td>
+<td>默认不选</td>
+<td>每位成员显示姓名（无姓名时显示邮箱），右侧为角色原文；最多 50 人；说明「只影响站内通知；不选表示工作区所有成员可见，不会发送邮件。」；没有成员时显示「还没有工作区成员。」</td>
+</tr>
+<tr>
+<td>时区</td>
+<td>下拉</td>
+<td>默认 <code>Asia/Shanghai（UTC+8）</code>；可选 <code>Asia/Hong_Kong（UTC+8）</code>、<code>Asia/Tokyo（UTC+9）</code>、<code>UTC</code>、<code>Europe/London</code>、<code>America/Los_Angeles</code>、<code>America/New_York</code></td>
+<td>排期时间按所选时区解释和计算</td>
+</tr>
+<tr>
+<td>时间</td>
+<td>时间输入框；频率为「每周」时多一个「周日」到「周六」的下拉</td>
+<td>默认 <code>09:00</code>；每周默认「周一」</td>
+<td>频率为「每小时」时整行隐藏</td>
+</tr>
+</tbody>
+</table>
+<p>弹窗底部为「取消」和「创建」（编辑时为「保存」），提交中按钮显示「保存中…」。提交失败时页面顶部显示「创建排期失败：{status}」或「保存排期失败：{status}」。创建成功后弹窗关闭，表格刷新并出现新排期与「下次运行」时间；页面不会弹出成功提示。</p>
+<blockquote>
+<p><strong>注意</strong>：编辑时目标下拉处于禁用状态，保存也不会修改目标。要更换目标，只能新建一个排期并删除旧排期。</p>
+</blockquote>
+<h2 id="立即运行与运行历史">立即运行与运行历史</h2>
+<p><strong>「立即运行」</strong>：在排期行点击「立即运行」，平台立刻按当前目标执行一次，不等待「下次运行」。成功后跳转到第一个项目的运行详情；没有任何运行创建成功时页面顶部显示「运行失败：{status}」。如果目标测试列表跨多个项目，每个项目会各自创建一个运行，页面只打开第一个，其余到各项目的「测试运行」查看。</p>
+<p><strong>「历史」</strong>：点击「历史」打开弹窗，标题为「{name} 的运行历史」，右上角标注「最近 20 次」。表格列为 <code>时间</code>、<code>项目</code>、<code>结果</code>：</p>
+<ul>
+<li>加载中显示「正在加载…」；</li>
+<li>结果列为按钮：有失败时显示 <code>{passed} 通过 · {failed} 失败</code>，有结果且无失败时显示 <code>{passed} 通过</code>，没有结果记录时直接显示原始状态（如 <code>running</code>）；</li>
+<li>点击结果按钮关闭弹窗并跳转到该次运行详情；</li>
+<li>没有记录时显示「这个排期还没有运行记录。」；底部按钮为「关闭」。</li>
+</ul>
+<p>跨项目测试列表每次触发会为每个项目各产生一行历史记录；「最近 20 次」指最近 20 条执行记录，而不是 20 次触发。</p>
+<blockquote>
+<p><strong>注意</strong>：「立即运行」与到点触发走同一条执行路径，因此也会写入运行历史，并参与连续零通过自动暂停的批次统计；在项目「测试运行」列表里，两者来源都显示为「排期」。</p>
+</blockquote>
+<h2 id="自动暂停规则">自动暂停规则</h2>
+<p>配置了「连续零通过自动暂停」后，平台按触发批次统计有结果但通过数为 0 的连续批次数（一次到点触发或一次立即运行中，该项目下产生的所有运行算作同一批）：</p>
+<ol type="1">
+<li>从最近一批往前数，只要该批至少有一条用例通过，连续计数就中断并归零；</li>
+<li>连续零通过批次数达到阈值时，在下一次到期检查时把排期置为「已暂停」，<strong>跳过该次到期触发</strong>，同时写入一条工作区审计，在「工作区动态」里显示为「自动暂停测试排期」；</li>
+<li>状态按钮的悬停提示会显示「连续零通过 {N}/{阈值} 次，已自动暂停」；</li>
+<li>暂停后需要你手动点状态按钮重新启用；修改自动暂停阈值会清零连续计数，但仍需手动启用。</li>
+</ol>
+<p>计数只统计排期（开启自动暂停时）创建之后，或重新启用、修改阈值之后产生，且状态为已完成、失败或已取消的运行。修改排期名称、频率、时间或时区不会清空连续计数。</p>
+<blockquote>
+<p><strong>注意</strong>：自动暂停在下一次到期检查时生效；如果阈值已满足但你立刻点击「立即运行」，仍会先执行一次。排期不会自动恢复启用。</p>
+</blockquote>
+<h2 id="目标与环境的运行规则">目标与环境的运行规则</h2>
+<p>排期弹窗没有环境选择项。触发时平台按以下规则解析环境：</p>
+<table>
+<thead>
+<tr>
+<th>目标</th>
+<th>环境解析</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>测试列表</td>
+<td>按项目分组；该项目在测试列表里固定了环境时使用固定环境（见 <a href="./test-lists.html">测试列表</a>），否则使用排期的默认环境名 <code>default</code> 精确匹配项目环境</td>
+</tr>
+<tr>
+<td>整个项目</td>
+<td>使用该项目当前生效计划版本里的全部用例，并同样用环境名 <code>default</code> 精确匹配项目环境</td>
+</tr>
+</tbody>
+</table>
+<p>匹配要求<strong>环境名完全相等</strong>，不做大小写或模糊匹配。若匹配不到环境，或目标没有可执行用例，这一次触发不会创建任何运行：运行历史里仍没有新记录，但排期的「最近运行」与「下次运行」会被更新。</p>
+<blockquote>
+<p><strong>限制</strong>：通过正常流程创建的项目，默认环境名通常是 <code>Default</code>（首字母大写），而排期寻找的是全小写的 <code>default</code>。两者不相等，目标为「整个项目」或未在测试列表固定环境的项目时会因找不到环境而被跳过。使用排期前请任选其一：在项目设置里把环境命名为 <code>default</code>；或把测试列表作为目标，并在列表里为该项目的用例组固定环境。</p>
+</blockquote>
+<h2 id="操作步骤">操作步骤</h2>
+<p><strong>1. 创建排期</strong> 在侧栏「测试排期」点击「新建排期」，填写名称，选择目标（测试列表或整个项目）与频率，按需设置「连续零通过自动暂停」和「通知收件人（站内）」，确认时区与时间后点击「创建」。 <strong>你会看到</strong>：弹窗关闭，排期表中出现新行，依次显示目标与用例数、频率与时区、下次运行时间，状态为「已启用」。</p>
+<p><strong>2. 暂停或恢复排期</strong> 在排期行点击状态按钮「已启用」或「已暂停」。 <strong>你会看到</strong>：按钮在「已启用」与「已暂停」之间切换，下次运行时间按当前时间重新计算。</p>
+<p><strong>3. 编辑排期</strong> 点击该行的「编辑」，修改名称、频率、连续零通过自动暂停、收件人、时区或时间，点击「保存」。 <strong>你会看到</strong>：弹出标题为「编辑排期」的对话框并预填当前值，目标下拉保持禁用；保存后表格刷新，各列按新值显示。</p>
+<p><strong>4. 查看运行历史</strong> 点击该行的「历史」。 <strong>你会看到</strong>：弹出「{name} 的运行历史」，右上角标注「最近 20 次」，列出时间、项目与结果；点击结果跳转到对应运行详情，点击「关闭」返回。</p>
+<p><strong>5. 立即运行</strong> 点击该行的「立即运行」。 <strong>你会看到</strong>：页面跳转到本次运行详情；若没有可运行内容或环境匹配失败，页面顶部显示「运行失败：400」。</p>
+<p><strong>6. 删除排期</strong> 点击该行的删除图标（悬停提示「删除排期」）。 <strong>你会看到</strong>：浏览器弹出原生确认框「确定删除排期「{name}」吗？」；确认后该行从表格消失。</p>
+<blockquote>
+<p><strong>警告</strong>：删除排期不可恢复，且只删除排期规则本身；排期已经产生的运行仍保留在各项目的「测试运行」中，排期的「下次运行」不再执行。</p>
+</blockquote>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：排期只有「每小时」「每天」「每周」三种频率，不支持每月、工作日规则或自定义 cron 表达式，也没有生效时间窗。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：排期没有环境选择，也不会自动使用项目的第一个环境或任意名称的默认环境；只使用测试列表固定的环境或名称恰好为 <code>default</code> 的环境。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：只有站内通知。配置的「通知收件人（站内）」只决定谁能在通知面板里看到该排期触发的运行通知；不会发送邮件、Slack 或 Webhook，见 <a href="./notifications-and-activity.html">通知、项目活动日志与工作区动态</a>。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：当前没有按排期统计的通过率趋势；排期只保留最近 20 条运行历史，详细结果到各项目的运行详情查看。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：平台每分钟检查一次到期排期，因此实际触发时间可能比设定的分钟稍晚；如果到点时正好服务不可用，恢复后下一次检查会补执行一次到期触发。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="排期到时间了没有运行历史也是空的">排期到时间了没有运行，历史也是空的？</h3>
+<p>按顺序检查：1. 状态是否为「已启用」（悬停查看提示里是否显示「已自动暂停」）；2. 「下次运行」是否已过、时区与时间是否符合预期；3. 目标是否为空或没有可执行用例；4. 目标为「整个项目」或未固定环境的测试列表时，项目里是否存在名称恰好为 <code>default</code> 的环境。仍无法定位时见 <a href="../troubleshooting.html">故障排查</a>。</p>
+<h3 id="为什么排期触发的运行通知只有部分人看到">为什么排期触发的运行通知只有部分人看到？</h3>
+<p>排期配置了「通知收件人（站内）」时，只有被选中的成员能在通知面板里看到该排期触发的运行通知；未被选中的人在项目里仍可查看运行，只是不会在通知面板收到这条通知。</p>
+<h3 id="通知收件人为空会怎样">通知收件人为空会怎样？</h3>
+<p>不选收件人时，工作区所有成员都能看到该排期触发的运行通知。无论是否选择收件人，平台都不会发送邮件。</p>
+<h3 id="能修改已有排期的目标吗">能修改已有排期的目标吗？</h3>
+<p>不能。编辑排期时目标下拉是禁用的；请新建一个排期指向新的目标，再删除旧排期，历史记录不会迁移。</p>
+<h3 id="目标为跨项目测试列表时为什么立即运行只打开了一个运行">目标为跨项目测试列表时，为什么「立即运行」只打开了一个运行？</h3>
+<p>一次触发会为列表里的每个项目各创建一个运行；页面只跳转打开第一个项目的运行，其余到各自项目的「测试运行」查看，排期「历史」里也会逐行列出。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./test-lists.html">测试列表</a>：创建跨项目列表并为每个项目固定环境，作为排期目标时更可控。</li>
+<li><a href="./notifications-and-activity.html">通知、项目活动日志与工作区动态</a>：了解排期触发后的站内通知与「自动暂停测试排期」记录。</li>
+<li><a href="../results/insights.html">项目洞察</a>：查看项目整体的通过率与趋势。</li>
+<li><a href="../faq.html">常见问题（FAQ）</a>：核对排期、通知与环境的其他边界。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./test-list-detail.html"><span class="page-nav-label">← 上一篇 · 自动化与通知</span><span class="page-nav-title">测试列表详情：用例管理、运行与结果</span></a>
+<a class="page-nav-card next" href="./ci-integration.html"><span class="page-nav-label">下一篇 · 自动化与通知 →</span><span class="page-nav-title">CI 集成与脚本调用：触发运行、轮询与判定</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/automation/test-schedules.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%BF%99%E4%B8%80%E9%A1%B5%E5%9B%9E%E7%AD%94%E4%BB%80%E4%B9%88">这一页回答什么</a></li>
+<li><a href="#%E5%85%A5%E5%8F%A3%E4%B8%8E%E9%A1%B5%E9%9D%A2">入口与页面</a></li>
+<li><a href="#%E6%8E%92%E6%9C%9F%E8%A1%A8">排期表</a></li>
+<li><a href="#%E6%96%B0%E5%BB%BA%E4%B8%8E%E7%BC%96%E8%BE%91%E6%8E%92%E6%9C%9F">新建与编辑排期</a></li>
+<li><a href="#%E7%AB%8B%E5%8D%B3%E8%BF%90%E8%A1%8C%E4%B8%8E%E8%BF%90%E8%A1%8C%E5%8E%86%E5%8F%B2">立即运行与运行历史</a></li>
+<li><a href="#%E8%87%AA%E5%8A%A8%E6%9A%82%E5%81%9C%E8%A7%84%E5%88%99">自动暂停规则</a></li>
+<li><a href="#%E7%9B%AE%E6%A0%87%E4%B8%8E%E7%8E%AF%E5%A2%83%E7%9A%84%E8%BF%90%E8%A1%8C%E8%A7%84%E5%88%99">目标与环境的运行规则</a></li>
+<li><a href="#%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4">操作步骤</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E6%8E%92%E6%9C%9F%E5%88%B0%E6%97%B6%E9%97%B4%E4%BA%86%E6%B2%A1%E6%9C%89%E8%BF%90%E8%A1%8C%E5%8E%86%E5%8F%B2%E4%B9%9F%E6%98%AF%E7%A9%BA%E7%9A%84">排期到时间了没有运行，历史也是空的？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%8E%92%E6%9C%9F%E8%A7%A6%E5%8F%91%E7%9A%84%E8%BF%90%E8%A1%8C%E9%80%9A%E7%9F%A5%E5%8F%AA%E6%9C%89%E9%83%A8%E5%88%86%E4%BA%BA%E7%9C%8B%E5%88%B0">为什么排期触发的运行通知只有部分人看到？</a></li>
+<li class="toc-h3"><a href="#%E9%80%9A%E7%9F%A5%E6%94%B6%E4%BB%B6%E4%BA%BA%E4%B8%BA%E7%A9%BA%E4%BC%9A%E6%80%8E%E6%A0%B7">通知收件人为空会怎样？</a></li>
+<li class="toc-h3"><a href="#%E8%83%BD%E4%BF%AE%E6%94%B9%E5%B7%B2%E6%9C%89%E6%8E%92%E6%9C%9F%E7%9A%84%E7%9B%AE%E6%A0%87%E5%90%97">能修改已有排期的目标吗？</a></li>
+<li class="toc-h3"><a href="#%E7%9B%AE%E6%A0%87%E4%B8%BA%E8%B7%A8%E9%A1%B9%E7%9B%AE%E6%B5%8B%E8%AF%95%E5%88%97%E8%A1%A8%E6%97%B6%E4%B8%BA%E4%BB%80%E4%B9%88%E7%AB%8B%E5%8D%B3%E8%BF%90%E8%A1%8C%E5%8F%AA%E6%89%93%E5%BC%80%E4%BA%86%E4%B8%80%E4%B8%AA%E8%BF%90%E8%A1%8C">目标为跨项目测试列表时，为什么「立即运行」只打开了一个运行？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>工作区与成员管理 · Reintest 文档</title>
+  <meta name="description" content="切换/创建工作区、工作区设置页签与成员只读列表" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="admin/workspaces.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link is-active" href="./workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="./sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="./profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="./api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="./agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>工作区与管理</span><span class="sep">/</span><span class="current">工作区与成员管理</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="工作区与成员管理">工作区与成员管理</h1>
+<blockquote>
+<p>工作区是你的项目、测试列表、排期、Agent 定义与 API 密钥的隔离单元；本页讲清它的切换、创建、设置页签与成员管理现状。</p>
+</blockquote>
+<p><strong>适用</strong>：工作区所有者或管理员，以及需要切换工作区、查看角色、使用量或工作区设置的成员。</p>
+<h2 id="登录后工作区如何确定">登录后工作区如何确定</h2>
+<ul>
+<li>首次通过 Keycloak 登录时，系统会自动创建一个名为「Personal」的工作区，你成为它的所有者（<code>owner</code>）。</li>
+<li>之后所有页面都位于 <code>/{workspaceId}/…</code> 之下，例如 <code>/{workspaceId}/projects</code>、<code>/{workspaceId}/settings/apiKeys</code>。</li>
+<li>不带工作区前缀的旧链接（如 <code>/projects</code>、<code>/settings</code>、<code>/profile</code>）会自动重定向到当前工作区的对应地址；地址里的工作区前缀无效时，会回退到你的第一个工作区。</li>
+<li>当账号不属于任何工作区时，页面顶部会提示「你还没有工作空间，请先创建工作区」，首页位置会显示「还没有工作空间，请先在侧栏创建或切换工作区。」。可以在用户菜单点「创建工作区」新建工作区。</li>
+</ul>
+<p>每个工作区有四类角色：<code>owner</code>（所有者）、<code>admin</code>（管理员）、<code>member</code>（成员）、<code>viewer</code>（只读）。侧栏工作区切换器显示中文「所有者」「管理员」「成员」「只读」；工作区设置「常规」的「你的角色」、成员表、个人资料与分享弹窗显示原始英文值。完整的权限矩阵见 <a href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>。</p>
+<h2 id="用户菜单">用户菜单</h2>
+<p>点击左下角用户区（显示你的姓名与当前工作区名）打开用户菜单。</p>
+<table>
+<thead>
+<tr>
+<th>菜单项</th>
+<th>你看到什么</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>顶部信息</td>
+<td>头像首字母、当前工作区名称，下方固定显示「免费版」</td>
+<td>「免费版」是占位文案，当前没有套餐或计费功能</td>
+</tr>
+<tr>
+<td>「切换工作区」</td>
+<td>右侧显示工作区数量（如 <code>3 ›</code>），点击展开工作区列表</td>
+<td>搜索并切换当前工作区</td>
+</tr>
+<tr>
+<td>「创建工作区」</td>
+<td>带加号图标</td>
+<td>打开「创建工作区」弹窗</td>
+</tr>
+<tr>
+<td>「工作区动态」</td>
+<td>带活动图标</td>
+<td>打开 <code>/{workspaceId}/activity</code>，查看本工作区的项目、会话、运行与操作记录，见 <a href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></td>
+</tr>
+<tr>
+<td>邮箱一行</td>
+<td>当前账号邮箱；未提供邮箱时该行不显示</td>
+<td>只读信息</td>
+</tr>
+<tr>
+<td>「个人资料」</td>
+<td>带用户图标</td>
+<td>打开 <code>/{workspaceId}/profile</code>，详见 <a href="./profile-and-appearance.html">个人资料与外观</a></td>
+</tr>
+<tr>
+<td>「外观」</td>
+<td>右侧显示当前主题「浅色」或「深色」</td>
+<td>展开「浅色」「深色」子项，详见 <a href="./profile-and-appearance.html">个人资料与外观</a></td>
+</tr>
+<tr>
+<td>「退出登录」</td>
+<td>带退出图标</td>
+<td>通过 Keycloak 登出并回到站点首页地址</td>
+</tr>
+</tbody>
+</table>
+<h3 id="切换工作区子面板">「切换工作区」子面板</h3>
+<p>点击「切换工作区」后，菜单下方展开子面板：</p>
+<ol type="1">
+<li>顶部是搜索框，占位「搜索工作区」，输入关键字会按工作区名称不区分大小写过滤。</li>
+<li>每一项显示名称首字母头像、工作区名称和你在这个工作区的角色（「所有者」「管理员」「成员」「只读」）；当前工作区右侧有一个对勾。</li>
+<li>点击某一项后菜单关闭，页面跳转到该工作区的「所有项目」页（<code>/{新工作区 ID}/projects</code>）。</li>
+<li>没有匹配项时显示「没有匹配的工作区」；账号还没有工作区时显示「还没有工作区」。</li>
+</ol>
+<blockquote>
+<p><strong>提示</strong>：每个工作区的项目、测试列表、测试排期、Agent 定义与 API 密钥互相隔离。切换工作区后找不到原来的项目，通常是因为项目在另一个工作区，先切回原工作区再打开「所有项目」。</p>
+</blockquote>
+<h2 id="创建工作区">创建工作区</h2>
+<p><strong>1. 打开创建弹窗</strong></p>
+<p>在用户菜单点击「创建工作区」。</p>
+<p><strong>你会看到</strong>：页面中央出现弹窗，标题「创建工作区」，包含字段「工作区名称」（占位「例如：我的团队」）和「取消」「创建」两个按钮。</p>
+<p><strong>2. 输入名称并提交</strong></p>
+<p>输入工作区名称（最多 80 个字符），点击「创建」或直接按 Enter。</p>
+<p><strong>你会看到</strong>：按钮文字变为「创建中…」；成功后弹窗关闭，页面进入新工作区的首页（<code>/{新工作区 ID}</code>），左下角用户区的工作区名同步更新。你成为这个新工作区的所有者。</p>
+<p><strong>如果失败</strong>：页面底部出现 Toast「创建工作区失败：{status}」。名称留空时「创建」按钮不可点击。</p>
+<figure>
+  <img src="../assets/screenshots/settings-general.webp" alt="设置 → 常规：工作区名称、ID 与角色" loading="lazy" />
+  <figcaption><strong>图：</strong>「设置 → 常规」：修改工作区名称、查看工作区 ID 与当前角色，以及不可恢复的「删除工作区」操作。</figcaption>
+</figure>
+
+<h2 id="工作区设置页">工作区设置页</h2>
+<p>在工作区页面（未进入某个项目时，例如「首页」或「所有项目」）点击左侧栏的「设置」进入工作区设置（默认地址 <code>/{workspaceId}/settings</code>）。左栏顶部是「← 返回」（回到上一页）和标题「设置」，下方是六个页签：</p>
+<table>
+<thead>
+<tr>
+<th>页签</th>
+<th>地址</th>
+<th>你看到什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「常规」</td>
+<td><code>/{workspaceId}/settings</code>（默认页签，也可访问 <code>/settings/general</code>）</td>
+<td>工作区名称、工作区 ID、你的角色、删除工作区</td>
+</tr>
+<tr>
+<td>「Agent」</td>
+<td><code>/{workspaceId}/settings/agents</code></td>
+<td>工作区级 Agent 定义管理，见 <a href="./agent-settings.html">Agent 设置</a></td>
+</tr>
+<tr>
+<td>「成员」</td>
+<td><code>/{workspaceId}/settings/members</code></td>
+<td>成员只读列表</td>
+</tr>
+<tr>
+<td>「使用量」</td>
+<td><code>/{workspaceId}/settings/usage</code></td>
+<td>五个统计块</td>
+</tr>
+<tr>
+<td>「集成」</td>
+<td><code>/{workspaceId}/settings/integrations</code></td>
+<td>Gitea 代码仓说明，无配置项</td>
+</tr>
+<tr>
+<td>「API 密钥」</td>
+<td><code>/{workspaceId}/settings/apiKeys</code></td>
+<td>密钥列表与「新建密钥」，见 <a href="./api-keys.html">API 密钥</a></td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：旧链接 <code>/{workspaceId}/settings?tab=agents</code> 会自动迁移到 <code>/settings/agents</code>。从「Agent」页签切到其他页签时，如果 Agent 有未保存修改，浏览器会弹出确认框「Agent 有未保存的修改，放弃并切换到其他设置？」。</p>
+</blockquote>
+<h3 id="常规改名与删除工作区">「常规」：改名与删除工作区</h3>
+<p>「常规」页签包含一张信息卡和一张危险操作卡：</p>
+<table>
+<thead>
+<tr>
+<th>字段 / 区域</th>
+<th>你看到什么</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「工作区名称」</td>
+<td>文本输入框 + 「保存」按钮</td>
+<td>内容有改动且非空时「保存」才可点击；保存中显示「保存中…」，成功后输入框下方显示「已保存」（约 2 秒后消失）</td>
+</tr>
+<tr>
+<td>「工作区 ID」</td>
+<td>等宽文本</td>
+<td>只读；用于拼写页面地址或 API 参数（如 CI 中的 <code>workspaceId</code>）</td>
+</tr>
+<tr>
+<td>「你的角色」</td>
+<td>原始英文角色值 <code>owner</code> / <code>admin</code> / <code>member</code> / <code>viewer</code></td>
+<td>只读</td>
+</tr>
+<tr>
+<td>「删除工作区」卡片</td>
+<td>标题「删除工作区」、徽标「危险操作」和说明文字</td>
+<td>仅所有者和管理员可操作，见下方警告</td>
+</tr>
+</tbody>
+</table>
+<p>修改工作区名称：</p>
+<ol type="1">
+<li>在「工作区名称」输入新名称（1–80 个字符）。</li>
+<li>点击「保存」。</li>
+</ol>
+<p><strong>你会看到</strong>：按钮短暂显示「保存中…」，随后输入框下方出现「已保存」，左侧栏用户区的工作区名同步更新。</p>
+<blockquote>
+<p><strong>注意</strong>：工作区改名和删除仅 <code>owner</code>、<code>admin</code> 可以执行。其他角色仍能看到输入框和「保存」按钮，但点击后不会出现「已保存」，名称也不会改变。只有所有者和管理员会看到「删除工作区」按钮；其他角色在该位置看到的是「只有所有者或管理员可以删除工作区。」。</p>
+</blockquote>
+<blockquote>
+<p><strong>警告</strong>：删除工作区不可恢复，且会连带删除该工作区下的全部数据。系统会先删除工作区内的所有项目（以及每个项目下的环境与测试账号凭据、测试计划与用例、测试运行与结果、会话与本地工作文件、截图与产物），再删除工作区本身（成员关系、Agent 定义、API 密钥、测试列表、测试排期、审计记录等）。没有保留期，也没有回收站。</p>
+</blockquote>
+<p>删除工作区：</p>
+<p><strong>1. 发起删除</strong></p>
+<p>在「设置 → 常规」的「删除工作区」卡片点击「删除工作区」。</p>
+<p><strong>你会看到</strong>：弹出确认框，标题「删除工作区」，正文「确定删除工作区「{工作区名称}」吗？该工作区下的所有项目、会话、测试计划、用例、运行记录、产物和设置都会删除，且不可恢复。」，底部有「取消」和红色确认按钮「删除工作区」。</p>
+<p><strong>2. 确认删除</strong></p>
+<p>点击「删除工作区」。</p>
+<p><strong>你会看到</strong>：确认框关闭，页面刷新工作区列表并跳转到「所有项目」。如果你仍属于其他工作区，会自动切换到其中一个；如果这是你的最后一个工作区，下一次加载时会重新为你创建一个名为「Personal」的工作区。删除失败时，卡片下方显示「没有权限删除这个工作区。」或「删除失败：{status}」。</p>
+<h3 id="成员只读列表">「成员」：只读列表</h3>
+<p>「成员」页签顶部显示「{N} 位成员」，下方表格列为「成员」「邮箱」「角色」。成员列显示首字母头像与姓名（未命名时显示「未命名」），邮箱缺失时显示 <code>—</code>，角色列是原始英文值 <code>owner</code>、<code>admin</code>、<code>member</code>、<code>viewer</code>；列表为空时显示「还没有成员。」。</p>
+<blockquote>
+<p><strong>限制</strong>：成员列表是只读的，没有邀请成员、移除成员或修改角色的入口。标准流程中，你首次登录时自动获得自己的「Personal」工作区，创建新工作区时也只是你成为所有者；需要与同事在同一工作区协作时，请由负责部署的同事在后台为账号建立成员关系。项目分享与协作范围见 <a href="./sharing.html">分享项目：链接复制与访问范围</a>。</p>
+</blockquote>
+<h3 id="使用量与集成">「使用量」与「集成」</h3>
+<p><strong>「使用量」</strong> 页签显示五个统计数字：<code>项目</code>、<code>会话</code>、<code>运行</code>、<code>测试用例</code>、<code>用例结果</code>。其中「会话」只统计当前账号自己的会话，不含同工作区其他成员的会话；其余数字按整个工作区汇总。这些数字用于了解工作区规模，不涉及配额或计费。</p>
+<p><strong>「集成」</strong> 页签只有一张信息卡：标题「Gitea 代码仓」、徽标「已支持」，以及一段说明文字：</p>
+<blockquote>
+<p><em>「在项目的「设置 → 代码」里关联 Gitea 仓库，Agent 会读取代码来写更准确的用例。关联是逐个项目进行的。」</em></p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：这段说明里的「设置 → 代码」是过期文案，页面上没有可配置的集成项。关联 Gitea 仓库的真实入口在项目内：「项目面板 → 上下文 → 代码仓库」，或在新建项目时通过输入框附件选择仓库。关联按项目逐个进行，不是工作区级配置。详见 <a href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a>。</p>
+</blockquote>
+<h3 id="api-密钥">「API 密钥」</h3>
+<p>「API 密钥」页签列出当前工作区的密钥，右上角有「新建密钥」按钮。创建、一次性复制、吊销、上限与 <code>X-API-Key</code> 用法见 <a href="./api-keys.html">API 密钥</a>。</p>
+<figure>
+  <img src="../assets/screenshots/settings-members.webp" alt="设置 → 成员" loading="lazy" />
+  <figcaption><strong>图：</strong>「设置 → 成员」：只读列出工作区成员、邮箱与角色，用于确认协作范围与权限。</figcaption>
+</figure>
+
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：当前不支持在工作区间迁移、复制或共享项目；每个工作区的数据完全隔离，需要在另一个工作区使用时只能重新创建项目。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：没有成员邀请、移除、修改角色、离开工作区或所有权转移的界面；没有工作区头像或徽标上传；没有套餐、用量配额或计费功能（用户菜单的「免费版」只是占位文案）。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：删除工作区时，工作区内的本地工作文件与截图清理是尽力而为的；如果某个 Agent 会话无法及时停止或文件被外部占用，磁盘上可能残留部分文件，但数据库记录已随工作区删除。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：工作区设置里没有删除单个项目的入口。删除项目在项目设置的「常规」页签，见 <a href="../project-settings/general.html">项目设置：名称与删除项目</a>。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="为什么成员页没有邀请按钮">为什么「成员」页没有邀请按钮？</h3>
+<p>当前版本不支持在界面邀请、移除成员或修改角色，「设置 → 成员」只是只读列表。需要与同事协作时，请由负责部署的同事在后台为对方账号建立该工作区的成员关系。详见 <a href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>。</p>
+<h3 id="为什么我看不到删除工作区按钮">为什么我看不到「删除工作区」按钮？</h3>
+<p>只有 <code>owner</code> 和 <code>admin</code> 可以删除工作区；其他角色在「删除工作区」卡片位置看到的是「只有所有者或管理员可以删除工作区。」。如果你需要删除工作区，请让工作区的所有者或管理员操作。</p>
+<h3 id="用户菜单里的免费版是什么意思">用户菜单里的「免费版」是什么意思？</h3>
+<p>它是用户菜单头部的固定占位文案。Reintest 当前没有套餐、席位、用量配额或计费功能，工作区内的项目、会话和运行数量不受它限制。</p>
+<h3 id="切换工作区后原来的项目去哪了">切换工作区后，原来的项目去哪了？</h3>
+<p>每个工作区的数据互相隔离，原来的项目仍在原工作区里。用「切换工作区」切回原工作区，再打开侧栏的「所有项目」即可看到。若仍找不到，确认当前工作区是否正确：左下角用户区和「设置 → 常规」的「工作区 ID」都可以核对。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./sharing.html">分享项目：链接复制与访问范围</a>：了解三种分享入口、分享弹窗与谁能打开链接。</li>
+<li><a href="./profile-and-appearance.html">个人资料与外观</a>：查看账号信息、工作区角色列表，切换浅色/深色外观。</li>
+<li><a href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>：查看四种工作区角色的完整权限矩阵与会话可见范围。</li>
+<li><a href="./api-keys.html">API 密钥</a>：为脚本或 CI 创建、复制和吊销工作区 API 密钥。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="../automation/notifications-and-activity.html"><span class="page-nav-label">← 上一篇 · 自动化与通知</span><span class="page-nav-title">通知、项目活动日志与工作区动态</span></a>
+<a class="page-nav-card next" href="./sharing.html"><span class="page-nav-label">下一篇 · 工作区与管理 →</span><span class="page-nav-title">分享项目：链接复制与访问范围</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/admin/workspaces.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E7%99%BB%E5%BD%95%E5%90%8E%E5%B7%A5%E4%BD%9C%E5%8C%BA%E5%A6%82%E4%BD%95%E7%A1%AE%E5%AE%9A">登录后工作区如何确定</a></li>
+<li><a href="#%E7%94%A8%E6%88%B7%E8%8F%9C%E5%8D%95">用户菜单</a></li>
+<li class="toc-h3"><a href="#%E5%88%87%E6%8D%A2%E5%B7%A5%E4%BD%9C%E5%8C%BA%E5%AD%90%E9%9D%A2%E6%9D%BF">「切换工作区」子面板</a></li>
+<li><a href="#%E5%88%9B%E5%BB%BA%E5%B7%A5%E4%BD%9C%E5%8C%BA">创建工作区</a></li>
+<li><a href="#%E5%B7%A5%E4%BD%9C%E5%8C%BA%E8%AE%BE%E7%BD%AE%E9%A1%B5">工作区设置页</a></li>
+<li class="toc-h3"><a href="#%E5%B8%B8%E8%A7%84%E6%94%B9%E5%90%8D%E4%B8%8E%E5%88%A0%E9%99%A4%E5%B7%A5%E4%BD%9C%E5%8C%BA">「常规」：改名与删除工作区</a></li>
+<li class="toc-h3"><a href="#%E6%88%90%E5%91%98%E5%8F%AA%E8%AF%BB%E5%88%97%E8%A1%A8">「成员」：只读列表</a></li>
+<li class="toc-h3"><a href="#%E4%BD%BF%E7%94%A8%E9%87%8F%E4%B8%8E%E9%9B%86%E6%88%90">「使用量」与「集成」</a></li>
+<li class="toc-h3"><a href="#api-%E5%AF%86%E9%92%A5">「API 密钥」</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%88%90%E5%91%98%E9%A1%B5%E6%B2%A1%E6%9C%89%E9%82%80%E8%AF%B7%E6%8C%89%E9%92%AE">为什么「成员」页没有邀请按钮？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%88%91%E7%9C%8B%E4%B8%8D%E5%88%B0%E5%88%A0%E9%99%A4%E5%B7%A5%E4%BD%9C%E5%8C%BA%E6%8C%89%E9%92%AE">为什么我看不到「删除工作区」按钮？</a></li>
+<li class="toc-h3"><a href="#%E7%94%A8%E6%88%B7%E8%8F%9C%E5%8D%95%E9%87%8C%E7%9A%84%E5%85%8D%E8%B4%B9%E7%89%88%E6%98%AF%E4%BB%80%E4%B9%88%E6%84%8F%E6%80%9D">用户菜单里的「免费版」是什么意思？</a></li>
+<li class="toc-h3"><a href="#%E5%88%87%E6%8D%A2%E5%B7%A5%E4%BD%9C%E5%8C%BA%E5%90%8E%E5%8E%9F%E6%9D%A5%E7%9A%84%E9%A1%B9%E7%9B%AE%E5%8E%BB%E5%93%AA%E4%BA%86">切换工作区后，原来的项目去哪了？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

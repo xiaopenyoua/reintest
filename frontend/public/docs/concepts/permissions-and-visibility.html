@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>角色、权限与可见范围 · Reintest 文档</title>
+  <meta name="description" content="工作区 4 种角色、会话私有、viewer 只读与 API 密钥权限" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="concepts/permissions-and-visibility.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="./key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="./testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link is-active" href="./permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>核心概念</span><span class="sep">/</span><span class="current">角色、权限与可见范围</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="角色权限与可见范围">角色、权限与可见范围</h1>
+<blockquote>
+<p>这一页说明谁能看到什么、谁能修改什么，以及「分享」弹窗与会话私有的实际含义。</p>
+</blockquote>
+<p><strong>适用</strong>：团队管理员、实施同学，以及需要确认同事能不能看到或修改我的项目的用户。</p>
+<h2 id="工作区与角色">工作区与角色</h2>
+<p>工作区是 Reintest 的数据隔离单元：项目、测试列表、测试排期、Agent 定义、API 密钥与审计记录都属于某个工作区，页面路径以 <code>/{workspaceId}</code> 开头。首次登录时系统会自动创建一个名为「Personal」的工作区，你成为它的所有者；你也可以在侧栏用户菜单点「创建工作区」新建工作区。</p>
+<p>每个工作区有四种成员角色（这里是工作区角色；被测应用的身份称为环境角色，见 <a href="../project-settings/environments.html">环境与角色账号</a>）：</p>
+<table>
+<thead>
+<tr>
+<th>角色</th>
+<th>侧栏显示</th>
+<th>你能做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>owner</code></td>
+<td>所有者</td>
+<td>读写工作区内的项目与配置，并执行工作区管理：删除项目、改名或删除工作区、管理 Agent 配置、管理工作区全部 API 密钥</td>
+</tr>
+<tr>
+<td><code>admin</code></td>
+<td>管理员</td>
+<td>与所有者相同的管理工作区能力（删除项目、改名或删除工作区、管理 Agent 配置、管理工作区全部 API 密钥）；日常读写与其他成员相同</td>
+</tr>
+<tr>
+<td><code>member</code></td>
+<td>成员</td>
+<td>读写项目、环境、计划、用例、运行、测试列表、排期与项目记忆；只能创建和吊销自己名下的 API 密钥</td>
+</tr>
+<tr>
+<td><code>viewer</code></td>
+<td>只读</td>
+<td>只能查看项目、用例、运行、洞察、项目记忆、测试列表、排期、成员等；不能创建会话、确认卡片或修改配置，绝大多数写操作会被服务端拒绝（例外见「权限矩阵」说明），也不能查看 API 密钥列表</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：角色显示中英不一致。侧栏工作区切换器显示中文标签「所有者」「管理员」「成员」「只读」；工作区设置的「设置 → 常规」里的「你的角色」、「设置 → 成员」的「角色」列、个人资料「工作区与角色」以及分享弹窗则显示原始英文值 <code>owner</code>、<code>admin</code>、<code>member</code>、<code>viewer</code>。</p>
+</blockquote>
+<h2 id="确认自己的角色">确认自己的角色</h2>
+<p><strong>1. 在侧栏查看中文角色</strong></p>
+<p>点击侧栏底部的用户区打开用户菜单，再点「切换工作区」。</p>
+<p><strong>你会看到</strong>：每个工作区名称下方显示你在该工作区的角色，取值为「所有者」「管理员」「成员」「只读」之一。</p>
+<p><strong>2. 在工作区设置查看原始值</strong></p>
+<p>回到未进入项目的页面（例如「所有项目」或「首页」），点击侧栏「设置」，在「常规」页签查看「你的角色」；或切到「成员」页签查看成员表的「角色」列。</p>
+<p><strong>你会看到</strong>：角色显示为原始英文值 <code>owner</code>、<code>admin</code>、<code>member</code>、<code>viewer</code>。</p>
+<figure>
+  <img src="../assets/screenshots/settings-members.webp" alt="工作区成员与角色列表" loading="lazy" />
+  <figcaption><strong>图：</strong>工作区「设置 → 成员」：只读展示成员、邮箱与角色（如 owner），并据此判断当前账号可执行的操作。</figcaption>
+</figure>
+
+<h2 id="权限矩阵">权限矩阵</h2>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>viewer</th>
+<th>member</th>
+<th>admin</th>
+<th>owner</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>查看项目、用例、运行与回放、洞察、项目记忆、测试列表、测试排期</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>查看工作区成员、使用量、工作区动态、项目活动日志</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>查看 Agent 配置与模型目录（只读）</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>创建项目、新建会话、发送消息</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>确认确认卡、回答问题、提交安全卡（凭据）</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>编辑环境、测试账号、计划、用例、项目文档、代码仓库、项目记忆</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>触发运行（单条、选中、全部）、点「让 Agent 看看」</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>重跑（运行详情「重新运行」/「重跑失败用例（{N}）」/「重跑全部用例」；运行列表「重跑失败」「重跑全部」）</td>
+<td>✅ 当前未按角色限制</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>洞察页「重跑 {N} 条失败用例」</td>
+<td>❌ 服务端返回 403</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>创建、编辑、运行测试列表与测试排期</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>查看 API 密钥列表</td>
+<td>❌</td>
+<td>✅ 仅自己的密钥</td>
+<td>✅ 工作区全部</td>
+<td>✅ 工作区全部</td>
+</tr>
+<tr>
+<td>创建、吊销 API 密钥</td>
+<td>❌</td>
+<td>✅ 仅自己的密钥（最多 2 把）</td>
+<td>✅ 工作区（最多 2 把）</td>
+<td>✅ 工作区（最多 2 把）</td>
+</tr>
+<tr>
+<td>删除项目</td>
+<td>❌</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>修改工作区名称、删除工作区</td>
+<td>❌</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>管理 Agent 配置（新建、编辑、恢复默认、删除）</td>
+<td>❌</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+</tbody>
+</table>
+<p>说明：</p>
+<ul>
+<li>绝大多数写接口（创建、修改、删除项目、环境、测试账号、计划、用例、项目文档、代码仓库、项目记忆、测试列表、排期、会话与待确认卡片）要求 <code>owner</code>、<code>admin</code> 或 <code>member</code>；只读角色 <code>viewer</code> 调用时会被服务端拒绝（403）。只读角色请求 API 密钥列表或创建密钥时同样返回 403。</li>
+<li><strong>当前例外</strong>：重跑没有角色校验，只读角色在运行详情点「重新运行」「重跑失败用例（{N}）」「重跑全部用例」，或在运行列表点「重跑失败」「重跑全部」都会成功。服务端的单条测试列表项删除接口与文件上传接口同样只校验工作区成员关系；上传文件后若继续关联到项目，仍会被项目文档写入的角色校验拒绝。需要依靠只读角色限制操作时，请勿使用这些入口，改用不同工作区或在部署侧限制账号。</li>
+<li><strong>洞察页重跑是另一个接口</strong>：项目洞察「下一步」卡片中的「重跑 {N} 条失败用例」调用 <code>POST /v1/projects/{projectId}/test-cases/run</code>，该接口要求 <code>owner</code>、<code>admin</code> 或 <code>member</code>；只读角色点击会被服务端拒绝并显示「重跑失败：403」。它与运行详情/运行列表的重跑入口口径不同，判断只读角色能否重跑时请按界面入口区分。</li>
+<li>界面只按角色隐藏了「删除工作区」按钮（非所有者或管理员会看到「只有所有者或管理员可以删除工作区。」），并在 Agent 配置页提示「只有工作区 owner / admin 可以修改 Agent 配置。」；多数写按钮对只读角色仍然可见，点击后由服务端拒绝；但重跑等少数入口当前没有角色校验，只读角色点击也会成功（见上表）。</li>
+<li>「删除项目」按钮对所有角色可见，但只有所有者或管理员能真正删除；其他角色点击会显示「删除项目失败：403」。</li>
+<li>「创建工作区」入口对所有已登录用户可见；创建者会成为新工作区的所有者，与你当前工作区的角色无关。</li>
+</ul>
+<h2 id="会话是私有数据">会话是私有数据</h2>
+<p>Agent 会话（对话记录、事件流、探索截图、待确认卡片）<strong>仅创建者本人可见</strong>，即使你们在同一个工作区、甚至你是该工作区的所有者或管理员，也无法打开其他成员的会话。修复会话同样仅创建者可见。</p>
+<ul>
+<li>侧栏「会话」区与首页看板中的会话信息只属于当前账号；首页页脚写明「会话为私有数据，仅展示当前账号可见内容」。</li>
+<li>同一工作区的成员可以看到共享的项目数据：项目、计划、测试用例、测试运行与回放、洞察、测试列表、测试排期与项目记忆。</li>
+<li>只读角色不能创建会话，也就不会拥有自己的会话。</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：两个人各自与 Agent 对话不会互相干扰，但同一工作区的成员可以修改同一个项目（成员及以上角色）。需要让同事了解你的结论时，请让对方查看已应用的计划、用例与运行结果；这些内容对同工作区成员可见。</p>
+</blockquote>
+<h2 id="项目与共享范围">项目与共享范围</h2>
+<ul>
+<li>同一工作区的成员都可以访问该工作区的项目、计划、用例、运行、测试列表与排期；没有项目级权限，无法把某个项目设为仅部分成员可见或只读。需要彼此隔离时，请使用不同的工作区。</li>
+<li>没有公开分享链接、匿名访问、跨工作区分享或外部协作者角色。</li>
+<li>项目设置「常规」中的项目名称保存与项目设置的其他写入相同，<code>owner</code>、<code>admin</code>、<code>member</code> 都可以执行；删除项目只允许 <code>owner</code>、<code>admin</code>，但「删除项目」按钮对所有角色可见，非管理角色点击会收到「删除项目失败：403」。详见 <a href="../project-settings/general.html">项目设置：名称与删除项目</a>。</li>
+</ul>
+<p>「分享」有三种入口，实际含义如下：</p>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>你看到什么</th>
+<th>实际行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>项目菜单「分享」</td>
+<td>弹窗标题「分享「{项目名}」」；按钮「复制此页链接」（复制后变为「已复制链接」）；说明「拥有工作区访问权限的人可以查看这个项目。」；标题「有访问权限的人」下按工作区成员列出姓名、邮箱与角色，空时显示「还没有成员。」</td>
+<td>只复制链接并展示工作区成员，不会创建额外的访问权限</td>
+</tr>
+<tr>
+<td>项目模式侧栏「分享」</td>
+<td>无提示</td>
+<td>静默复制当前项目链接到剪贴板</td>
+</tr>
+<tr>
+<td>「所有项目」行菜单「分享」</td>
+<td>无提示</td>
+<td>静默复制当前项目链接到剪贴板</td>
+</tr>
+</tbody>
+</table>
+<p>复制链接<strong>不会授予访问权限</strong>：只有已经是该工作区成员的人，登录后打开链接才能看到项目；工作区外的人即使拿到链接也无法访问。详见 <a href="../admin/sharing.html">分享项目：链接复制与访问范围</a>。</p>
+<h2 id="api-密钥的权限">API 密钥的权限</h2>
+<p>API 密钥以创建者的身份工作，权限等同创建者在该密钥所属工作区的角色；它的有效范围仅限该工作区，不能访问其他工作区。密钥不提供只读、仅运行等细粒度作用域，因此所有者或管理员创建的密钥具备管理工作区的写权限。建议用最小权限的成员身份创建密钥并定期轮换；密钥明文只在创建时显示一次，吊销后使用它的调用会立即失效。详见 <a href="../admin/api-keys.html">API 密钥</a>。</p>
+<h2 id="成员管理现状">成员管理现状</h2>
+<p>「设置 → 成员」只有一张只读表格，列为「成员」「邮箱」「角色」，不提供邀请、移除或修改角色入口，也没有对应的 API。在标准流程里，每个用户首次登录只会自动获得自己的「Personal」工作区并成为其所有者，创建工作区的人也只成为所创建工作区的所有者；需要与其他同事协作时，当前版本需由负责部署的同事在后台为账号建立成员关系，产品界面不提供自助入口。</p>
+<blockquote>
+<p><strong>限制</strong>：当前不支持成员邀请、移除或修改角色；成员列表只读。详见 <a href="../faq.html">常见问题（FAQ）</a>。</p>
+</blockquote>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：没有项目级权限。同一工作区中，成员及以上角色可以查看并修改该工作区内的任何项目（会话除外），无法把某个项目限制为仅部分人可见或只读。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：没有公开链接、匿名访问、跨工作区协作或外部协作者角色。复制项目链接不会让工作区外的人获得访问。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：界面并非对所有角色都隐藏写操作按钮。除「删除工作区」与 Agent 配置编辑外，其他写操作仍会显示按钮，通常由服务端返回 403 拒绝（例如成员保存工作区名称时界面没有成功提示，名称也不会变化）；重跑等少数入口当前没有角色校验，只读角色也能执行（见「权限矩阵」说明）。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="为什么我看不到同事的会话">为什么我看不到同事的会话？</h3>
+<p>会话（对话、事件流、探索截图、待确认卡片）仅创建者本人可见，同工作区成员之间也互相不可见，所有者和管理员也不例外。需要共享结论或结果时，请查看已应用的计划、用例、运行结果与项目记忆，这些内容对同工作区成员可见。</p>
+<h3 id="为什么我点保存没有反应或提示没有权限">为什么我点「保存」没有反应，或提示没有权限？</h3>
+<p>先确认你在当前工作区的角色：<code>viewer</code> 不能修改配置或执行绝大多数写操作；删除项目、改名或删除工作区、管理 Agent 配置仅 <code>owner</code>、<code>admin</code> 可用。界面只隐藏了「删除工作区」按钮并对 Agent 配置给出只读提示，其他写按钮仍可能显示，点击后通常由服务端返回 403（例如删除项目提示「删除项目失败：403」）；但重跑等少数入口当前没有角色校验，只读角色也能执行（见「权限矩阵」说明）。需要写入时请让工作区的所有者或管理员操作。</p>
+<h3 id="为什么成员列表里没有邀请按钮">为什么成员列表里没有邀请按钮？</h3>
+<p>当前版本不支持在界面邀请、移除成员或修改角色，「设置 → 成员」只是只读列表。需要与同事协作时，请负责部署的同事在后台为对方账号建立成员关系。</p>
+<h3 id="分享链接发出去同事就能看项目吗">「分享」链接发出去同事就能看项目吗？</h3>
+<p>不一定。链接只有在对方已经是该工作区成员、并登录 Reintest 后才能打开项目；工作区外的人拿到链接无法访问。复制链接本身不授予任何权限，详见 <a href="../admin/sharing.html">分享项目：链接复制与访问范围</a>。</p>
+<h3 id="viewer-能看首页看板吗">viewer 能看首页看板吗？</h3>
+<p>能看。只读角色可以查看首页测试看板、项目、运行、洞察、测试列表与排期；首页的「进行中」「等待确认」等会话信息只统计当前账号自己的会话。不能创建会话、确认卡片、触发运行或修改配置（重跑入口当前未按角色限制，见「权限矩阵」说明），也不能查看或创建 API 密钥。详见 <a href="../results/dashboard.html">首页：测试看板与项目果园</a>。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="../admin/workspaces.html">工作区与成员管理</a>：查看工作区设置页签与成员只读列表。</li>
+<li><a href="../admin/sharing.html">分享项目：链接复制与访问范围</a>：了解分享弹窗、复制链接与访问范围。</li>
+<li><a href="../admin/profile-and-appearance.html">个人资料与外观</a>：查看账号信息、工作区角色与浅色/深色外观。</li>
+<li><a href="../admin/api-keys.html">API 密钥</a>：创建、一次性展示、吊销密钥，以及 <code>X-API-Key</code> 的用法与上限。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./testing-lifecycle.html"><span class="page-nav-label">← 上一篇 · 核心概念</span><span class="page-nav-title">测试生命周期与里程碑</span></a>
+<a class="page-nav-card next" href="../core/web/new-project-setup.html"><span class="page-nav-label">下一篇 · 项目创建与 Agent 对话 →</span><span class="page-nav-title">新建项目与「设置」页签</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/concepts/permissions-and-visibility.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E5%B7%A5%E4%BD%9C%E5%8C%BA%E4%B8%8E%E8%A7%92%E8%89%B2">工作区与角色</a></li>
+<li><a href="#%E7%A1%AE%E8%AE%A4%E8%87%AA%E5%B7%B1%E7%9A%84%E8%A7%92%E8%89%B2">确认自己的角色</a></li>
+<li><a href="#%E6%9D%83%E9%99%90%E7%9F%A9%E9%98%B5">权限矩阵</a></li>
+<li><a href="#%E4%BC%9A%E8%AF%9D%E6%98%AF%E7%A7%81%E6%9C%89%E6%95%B0%E6%8D%AE">会话是私有数据</a></li>
+<li><a href="#%E9%A1%B9%E7%9B%AE%E4%B8%8E%E5%85%B1%E4%BA%AB%E8%8C%83%E5%9B%B4">项目与共享范围</a></li>
+<li><a href="#api-%E5%AF%86%E9%92%A5%E7%9A%84%E6%9D%83%E9%99%90">API 密钥的权限</a></li>
+<li><a href="#%E6%88%90%E5%91%98%E7%AE%A1%E7%90%86%E7%8E%B0%E7%8A%B6">成员管理现状</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%88%91%E7%9C%8B%E4%B8%8D%E5%88%B0%E5%90%8C%E4%BA%8B%E7%9A%84%E4%BC%9A%E8%AF%9D">为什么我看不到同事的会话？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%88%91%E7%82%B9%E4%BF%9D%E5%AD%98%E6%B2%A1%E6%9C%89%E5%8F%8D%E5%BA%94%E6%88%96%E6%8F%90%E7%A4%BA%E6%B2%A1%E6%9C%89%E6%9D%83%E9%99%90">为什么我点「保存」没有反应，或提示没有权限？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%88%90%E5%91%98%E5%88%97%E8%A1%A8%E9%87%8C%E6%B2%A1%E6%9C%89%E9%82%80%E8%AF%B7%E6%8C%89%E9%92%AE">为什么成员列表里没有邀请按钮？</a></li>
+<li class="toc-h3"><a href="#%E5%88%86%E4%BA%AB%E9%93%BE%E6%8E%A5%E5%8F%91%E5%87%BA%E5%8E%BB%E5%90%8C%E4%BA%8B%E5%B0%B1%E8%83%BD%E7%9C%8B%E9%A1%B9%E7%9B%AE%E5%90%97">「分享」链接发出去同事就能看项目吗？</a></li>
+<li class="toc-h3"><a href="#viewer-%E8%83%BD%E7%9C%8B%E9%A6%96%E9%A1%B5%E7%9C%8B%E6%9D%BF%E5%90%97">viewer 能看首页看板吗？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

@@ -10,6 +10,11 @@ Reintest 默认不预先生成 Python/Playwright 脚本再执行，而是由**�
 
 本页回答：从点击运行到看到结果经过哪些阶段、每条用例会产生哪些证据、各状态怎么读、有哪些执行限制、失败时按什么顺序排查，以及你能在界面里调整哪些入口。如何从列表、提案或 API 触发运行见 [测试运行与运行详情：运行列表、列表视图与报告](runs-and-views.md)，地图与调度视图的界面细节见 [运行地图与运行调度：地图视图、页面检查器与用例详情](run-map-view.md)。
 
+<figure>
+  <video controls preload="metadata" poster="../../assets/videos/run-and-replay-poster.webp" src="../../assets/videos/run-and-replay.mp4"></video>
+  <figcaption><strong>视频：</strong>运行、地图与回放（约 39 秒，含配乐与字幕）：运行列表 → 地图视图 → 运行调度 → 列表视图 → 步骤回放 → 项目洞察 → 环境设置 → 活动日志。</figcaption>
+</figure>
+
 ## 从点击运行到结果：阶段表
 
 | 阶段 | 发生什么 | 你会在哪里看到 |
@@ -21,6 +26,11 @@ Reintest 默认不预先生成 Python/Playwright 脚本再执行，而是由**�
 | 5. 收尾、重试与落盘 | 写入用例结果、步骤、元素操作、页面证据、截图/录屏与 HTML 报告；运行时模式下失败用例通常会自动重试一次（明确判定为确定性的产品缺陷或断言发现可能直接报告而不重试） | 运行详情头部计数与摘要；列表视图状态；重跑或重试后的新结果 |
 
 > **注意**：单个步骤若未完成且剩余预算充足，运行时 Agent 可能在当前页面自动尝试一次补齐缺失动作（不重新导航）；这与整条用例失败后的自动重试是两回事。
+
+<figure>
+  <img src="../../assets/screenshots/run-map.webp" alt="运行地图：页面节点、操作与活动条" loading="lazy" />
+  <figcaption><strong>图：</strong>运行中的地图视图：页面卡片节点展示路径与操作次数，底部活动条显示当前动作与步骤进度，右侧「测试」面板实时更新每条用例的状态。</figcaption>
+</figure>
 
 ## 一条用例会产生哪些证据
 

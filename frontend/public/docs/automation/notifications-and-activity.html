@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>通知、项目活动日志与工作区动态 · Reintest 文档</title>
+  <meta name="description" content="站内通知、运行完成提醒、项目活动日志与工作区动态" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="automation/notifications-and-activity.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="./test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="./test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="./test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="./ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link is-active" href="./notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>自动化与通知</span><span class="sep">/</span><span class="current">通知、项目活动日志与工作区动态</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="通知项目活动日志与工作区动态">通知、项目活动日志与工作区动态</h1>
+<blockquote>
+<p>用站内通知接收运行完成与项目变更提醒，并在项目活动日志和工作区动态里回看历史。</p>
+</blockquote>
+<p><strong>适用</strong>：希望在离开首页时也能收到运行完成提醒，或按项目、按工作区追溯变更记录的用户。</p>
+<h2 id="这一页回答什么">这一页回答什么</h2>
+<p>Reintest 的提醒与历史全部在站内完成，分三处：侧栏顶部的通知铃铛（附通知面板）、页面右上角的运行完成提醒、对话中的运行进度提示；更完整的历史记录分别在项目的「活动日志」和工作区的「工作区动态」里。当前没有邮件、Slack、Jira、Linear 或 Webhook 通知，也没有通知偏好设置。</p>
+<h2 id="三类站内提醒">三类站内提醒</h2>
+<table>
+<thead>
+<tr>
+<th>提醒</th>
+<th>出现位置</th>
+<th>内容</th>
+<th>点击后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>通知铃铛与面板</td>
+<td>侧栏顶部，Reintest 标志右侧的铃铛图标</td>
+<td>有未读时铃铛右上角显示红点，悬停提示「{N} 条新通知」；无未读时为「通知」</td>
+<td>打开右上角的通知浮层</td>
+</tr>
+<tr>
+<td>运行完成全局提醒</td>
+<td>页面右上角浮动提示条</td>
+<td>标题「运行完成 · {项目名}」，副文「{passed} 通过」或「{passed} 通过 · {failed} 失败」，右侧「查看」与关闭按钮</td>
+<td>点「查看」打开该次运行详情</td>
+</tr>
+<tr>
+<td>对话内运行提示</td>
+<td>项目对话区末尾，输入框上方</td>
+<td>开始运行后显示「测试运行已开始…」；结束后更新为「运行完成 · {N} 通过」或「运行完成 · {N} 通过 · {M} 失败」，附链接「查看运行」</td>
+<td>点「查看运行」打开运行详情</td>
+</tr>
+</tbody>
+</table>
+<h3 id="运行完成全局提醒的触发条件">运行完成全局提醒的触发条件</h3>
+<p>前端布局每 20 秒请求一次工作区最新运行：</p>
+<ol type="1">
+<li>页面打开后的第一次请求只记录当前最新运行，不弹提醒；</li>
+<li>之后某次轮询发现最新运行的 ID 变了，且此时状态已是「已完成」或「失败」，右上角弹出提醒并停留约 8 秒；</li>
+<li>状态为「已取消」的运行不弹提醒；如果第一次看到某个新运行时它还在运行中，之后完成也不会再为同一 ID 弹提醒；</li>
+<li>点击「查看」会打开运行详情并关闭提醒；也可点关闭图标（无障碍名称「关闭提醒」）或等待 8 秒自动消失。</li>
+</ol>
+<blockquote>
+<p><strong>注意</strong>：运行完成提醒只在当前页面保持打开并轮询到新终态运行时出现，它取工作区里“最新一次运行”，不分项目，也不按排期收件人过滤。按排期收件人过滤的是铃铛里的通知列表。</p>
+</blockquote>
+<h3 id="对话内运行提示">对话内运行提示</h3>
+<p>在项目页通过「应用并运行」（计划页签、对话计划卡或 <code>/run</code> 命令）启动运行时，页面底部短暂提示「计划已应用，测试开始运行」和「查看运行」，同时对话区末尾出现一条运行提示：先显示「测试运行已开始…」，平台每 4 秒查询该次运行，直到状态为已完成或失败后更新为「运行完成 · {N} 通过」或「运行完成 · {N} 通过 · {M} 失败」，并提供「查看运行」链接。通过其他入口（如测试列表、测试排期、重跑）触发的运行不会出现在这条对话提示里。</p>
+<h2 id="通知面板">通知面板</h2>
+<p>点击侧栏顶部的铃铛图标打开通知面板。面板从页面右上角弹出，顶部标题为「通知」，右侧有关闭按钮（无障碍名称「关闭通知」）；点击遮罩或按 Esc 也可关闭。</p>
+<p>面板内容由服务端合并后按时间倒序返回，最多 25 条：</p>
+<ul>
+<li>最近 15 次状态为已完成、失败或已取消的运行，标题为「运行完成 · {项目名}」，详情为「{passed} 通过」或「{passed} 通过 · {failed} 失败」；</li>
+<li>最近 10 条工作区审计事件，标题为操作的中文名（例如「更新项目」「添加环境」「应用测试计划」「拒绝测试计划」「创建测试列表」「创建测试排期」「创建 API 密钥」），详情显示本次操作的对象名称。</li>
+</ul>
+<p>操作通知的标题来自服务端映射表；未映射的动作会直接显示原始动作名，例如排期自动暂停在通知面板显示 <code>schedule.auto_paused</code>，而在「工作区动态」里显示「自动暂停测试排期」。</p>
+<p>每条通知从左到右是：徽标「运行」（有失败时为红色样式，否则为绿色样式）或「操作」（灰色）；标题与详情；时间（当天显示 <code>HH:mm</code>，更早显示 <code>M/D</code>）。没有通知时显示「还没有通知。运行结束或项目发生变更时会出现在这里。」。</p>
+<p>点击通知后的去向：</p>
+<table>
+<thead>
+<tr>
+<th>通知类型</th>
+<th>点击后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>运行通知</td>
+<td>关闭面板并打开该项目的运行详情 <code>/{workspaceId}/projects/{projectId}/runs/{runId}</code></td>
+</tr>
+<tr>
+<td>操作通知（环境、测试计划、测试用例等属于某个项目的操作）</td>
+<td>关闭面板并打开该项目的「活动日志」</td>
+</tr>
+<tr>
+<td>操作通知（测试列表、排期、API 密钥等工作区级操作）</td>
+<td>关闭面板，不跳转</td>
+</tr>
+</tbody>
+</table>
+<h3 id="未读红点与已读记录">未读红点与已读记录</h3>
+<ul>
+<li>未读只统计「运行」类通知：时间晚于当前浏览器记录的“已看到时间”的运行通知会计入红点数量；</li>
+<li>打开通知面板时，平台会把最近一次获取到的服务端时间写为已看到时间，红点立即消失；</li>
+<li>已看到时间只保存在<strong>当前浏览器</strong>的本地存储里：换浏览器、换设备或清除站点数据后，未读按新浏览器重新计算；首次在新浏览器打开时，已有的通知不会计为未读；</li>
+<li>铃铛每 30 秒刷新一次；页面不可见时暂停刷新，切回页面时立即刷新。</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：排期配置了「通知收件人（站内）」时，该排期触发的运行通知只出现在收件人的通知面板里；未选收件人时，工作区所有成员都能看到。项目活动日志与运行详情本身不受收件人限制。</p>
+</blockquote>
+<figure>
+  <img src="../assets/screenshots/project-activity.webp" alt="项目活动日志" loading="lazy" />
+  <figcaption><strong>图：</strong>项目「活动日志」：按时间倒序记录测试计划应用、测试运行与会话等操作及其结果。</figcaption>
+</figure>
+
+<h2 id="项目活动日志">项目活动日志</h2>
+<p>项目活动日志汇总某个项目内的运行、会话和操作审计。入口有三处：项目模式侧栏底部的「活动日志」、侧栏项目行 <code>⋯</code> 菜单的「活动日志」、直接访问 <code>/{workspaceId}/projects/{projectId}/activity</code>。</p>
+<p>页面加载时并行拉取三类数据，合并去重后按时间倒序显示：</p>
+<table>
+<thead>
+<tr>
+<th>来源</th>
+<th>范围</th>
+<th>行内显示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>运行</td>
+<td>项目最近最多 200 次运行</td>
+<td>徽标「运行」，标题「运行测试」，详情为状态中文（「派发中」「运行中」「已完成」「失败」「已取消」之一），有结果时追加「 · {N} 通过」或「 · {N} 通过 · {M} 失败」</td>
+</tr>
+<tr>
+<td>会话</td>
+<td>当前账号在该项目里创建的会话（不含脚本生成会话）</td>
+<td>徽标「会话」，标题为会话标题（无标题显示「新会话」）</td>
+</tr>
+<tr>
+<td>操作审计</td>
+<td>项目最近 50 条审计</td>
+<td>徽标「操作」，标题如「更新了项目」「添加了环境」「删除了环境」「保存了测试账号」「移除了测试账号」「应用了测试计划」「编辑了测试计划」「添加了用例集」「拒绝了测试计划」「编辑了测试用例」「新建了测试用例」「删除了测试用例」；详情为「{操作者} · {名称}」</td>
+</tr>
+</tbody>
+</table>
+<p>摘要行显示「{N} 条动态」，列表超过一页时追加「 · 已显示 {M}」。每页显示 20 条，底部出现「加载更多」按钮继续展开剩余条目。时间列显示完整日期时间（本地化格式）。</p>
+<ul>
+<li>加载中显示「正在加载活动……」；</li>
+<li>没有任何记录时显示「这个项目还没有活动和会话。」；</li>
+<li>请求异常时显示「加载项目动态失败」。</li>
+</ul>
+<blockquote>
+<p><strong>限制</strong>：项目活动日志的行是静态展示，点击不会跳转到运行或会话；页面也没有类型筛选与搜索。要打开某次运行，请到项目「测试运行」或从通知面板进入。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：同一审计动作在不同界面的中文标题不完全一致，例如在项目活动日志显示「更新了项目」，在工作区动态显示「更新项目」；未映射的动作会直接显示原始动作名。详情列里的对象名称取决于该操作是否记录了名称，没有名称时可能只显示操作者或项目名。</p>
+</blockquote>
+<h2 id="工作区动态">工作区动态</h2>
+<p>工作区动态汇总整个工作区最近发生的项目、运行、会话和操作审计。入口：左下角用户菜单的「工作区动态」、侧栏底部的「工作区动态」（所有项目模式下），地址 <code>/{workspaceId}/activity</code>。</p>
+<p>页面标题「工作区动态」，副文「这个工作区里最近发生的项目、会话和运行。」，工具栏有一个筛选下拉：</p>
+<table>
+<thead>
+<tr>
+<th>选项</th>
+<th>只显示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「全部动态」</td>
+<td>全部类型</td>
+</tr>
+<tr>
+<td>「项目」</td>
+<td>创建项目</td>
+</tr>
+<tr>
+<td>「会话」</td>
+<td>当前账号创建的会话</td>
+</tr>
+<tr>
+<td>「运行」</td>
+<td>项目里的测试运行</td>
+</tr>
+<tr>
+<td>「操作」</td>
+<td>审计事件（含测试列表、排期、API 密钥等工作区级操作）</td>
+</tr>
+</tbody>
+</table>
+<p>列表每行从左到右为：类型图标、标题与详情、类型标签（「项目」「运行」「会话」「操作」）与相对时间（如「刚刚」「{N} 分钟前」「{N} 小时前」「{N} 天前」）。各类型内容：</p>
+<table>
+<thead>
+<tr>
+<th>类型</th>
+<th>标题</th>
+<th>详情</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>项目</td>
+<td>「创建项目 {项目名}」</td>
+<td>无</td>
+</tr>
+<tr>
+<td>运行</td>
+<td>「运行测试 · {项目名}」</td>
+<td>状态中文（「派发中」「运行中」「已完成」「失败」「已取消」之一）加 <code> · {用例数} 条用例</code></td>
+</tr>
+<tr>
+<td>会话</td>
+<td>会话标题（无标题为「新会话」）</td>
+<td>项目名；只列出当前账号自己的会话</td>
+</tr>
+<tr>
+<td>操作</td>
+<td>审计动作中文名，如「更新项目」「添加环境」「保存测试账号」「应用测试计划」「添加了用例集」「创建测试列表」「删除测试列表」「创建测试排期」「删除测试排期」「自动暂停测试排期」「创建 API 密钥」「吊销 API 密钥」等</td>
+<td>「{操作者} · {对象名称}」</td>
+</tr>
+</tbody>
+</table>
+<p>分页与刷新：</p>
+<ul>
+<li>每次加载 20 条；还有更多时底部显示「加载更多」，加载中按钮显示「加载中…」；</li>
+<li>当前已加载不超过 20 条时，页面每 10 秒自动刷新一次第一页；点击过「加载更多」后停止自动刷新，直到重新进入页面或切换工作区；</li>
+<li>筛选是前端对已加载条目的过滤，不会重新请求服务端；要查看更多某类型记录，先「加载更多」再筛选；</li>
+<li>没有任何条目时显示「还没有动态。」；请求失败时显示「加载工作区动态失败：{status}」或「加载工作区动态失败」。</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：工作区动态只汇总项目、运行、会话（仅本人）和审计事件，不包含对话里的逐条聊天消息；要回看对话内容请打开对应会话。</p>
+</blockquote>
+<h2 id="操作步骤">操作步骤</h2>
+<p><strong>1. 查看通知</strong> 在侧栏顶部点击铃铛图标。 <strong>你会看到</strong>：右上角弹出标题为「通知」的面板，按时间倒序列出运行与操作通知；点击某条运行通知后跳转到对应运行详情，点击某条项目内的操作通知后跳转到该项目的「活动日志」。</p>
+<p><strong>2. 清除未读红点</strong> 打开一次通知面板。 <strong>你会看到</strong>：铃铛上的红点消失，悬停提示从「{N} 条新通知」变回「通知」；之后新完成的运行通知会再次点亮红点。</p>
+<p><strong>3. 查看项目活动日志</strong> 打开侧栏项目行的 <code>⋯</code> 菜单，点击「活动日志」（或在项目模式侧栏底部点击「活动日志」）。 <strong>你会看到</strong>：打开活动日志面板，摘要显示「{N} 条动态」，列出运行、操作与会话记录；超过 20 条时底部有「加载更多」。</p>
+<p><strong>4. 筛选工作区动态</strong> 进入「工作区动态」，在筛选下拉中选择「运行」或「操作」。 <strong>你会看到</strong>：列表只保留所选类型的条目，其他条目暂时隐藏；切回「全部动态」恢复全部。</p>
+<h2 id="限制与不支持">限制与不支持</h2>
+<blockquote>
+<p><strong>限制</strong>：只有站内通知。当前不支持邮件、Slack、Jira、Linear、Webhook 推送或自动创建工单，也没有通知渠道、通知模板或通知偏好设置页。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：通知面板最多返回 25 条（最近 15 次终态运行 + 最近 10 条审计）；项目活动日志只展示最近 200 次运行与最近 50 条审计；工作区动态按 20 条分页加载，不提供按时间范围搜索。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：通知的已读状态保存在当前浏览器本地，不跨设备、不跨账号同步；清除浏览器数据后，未读会重新从当前时间开始计算。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：项目活动日志的行不可点击且没有筛选；工作区动态只包含项目、运行、会话与审计，不包含聊天消息全文；会话记录只显示当前账号自己创建的会话。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="为什么没收到运行完成提醒">为什么没收到运行完成提醒？</h3>
+<p>运行完成提醒只在页面保持打开、每 20 秒轮询发现工作区最新一次运行 ID 变化且状态已为已完成或失败时弹出；页面打开时的第一次轮询不会为已有运行弹提醒，运行中首次被看到的同一运行完成时也不会再弹。排期收件人限制只影响铃铛面板里的运行通知，不影响全局提醒。也可以直接点铃铛查看历史通知。</p>
+<h3 id="通知红点怎么清掉">通知红点怎么清掉？</h3>
+<p>打开一次铃铛通知面板即可。平台会把最近一次获取到的服务端时间记为已看到时间并存在当前浏览器；其他浏览器或设备上的未读不受影响。</p>
+<h3 id="能把运行结果发到邮箱或-slack-吗">能把运行结果发到邮箱或 Slack 吗？</h3>
+<p>暂不支持。当前只有站内通知与活动记录；运行结果可在通知面板、项目「测试运行」或首页看板查看。</p>
+<h3 id="活动日志里为什么没有我的聊天内容">活动日志里为什么没有我的聊天内容？</h3>
+<p>项目活动日志只合并运行、会话条目和操作审计，不会记录对话里的逐条消息；工作区动态同样不包含聊天全文。要查看对话内容，请打开对应会话。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./test-schedules.html">测试排期</a>：配置自动运行，并决定哪些成员能看到触发后的站内通知。</li>
+<li><a href="../results/dashboard.html">首页：测试看板与项目果园</a>：集中查看运行结果、失败与项目状态。</li>
+<li><a href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a>：查看对话中的运行提示与实时状态。</li>
+<li><a href="../faq.html">常见问题（FAQ）</a>：核对通知、活动记录与工作区范围的边界。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./ci-integration.html"><span class="page-nav-label">← 上一篇 · 自动化与通知</span><span class="page-nav-title">CI 集成与脚本调用：触发运行、轮询与判定</span></a>
+<a class="page-nav-card next" href="../admin/workspaces.html"><span class="page-nav-label">下一篇 · 工作区与管理 →</span><span class="page-nav-title">工作区与成员管理</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/automation/notifications-and-activity.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%BF%99%E4%B8%80%E9%A1%B5%E5%9B%9E%E7%AD%94%E4%BB%80%E4%B9%88">这一页回答什么</a></li>
+<li><a href="#%E4%B8%89%E7%B1%BB%E7%AB%99%E5%86%85%E6%8F%90%E9%86%92">三类站内提醒</a></li>
+<li class="toc-h3"><a href="#%E8%BF%90%E8%A1%8C%E5%AE%8C%E6%88%90%E5%85%A8%E5%B1%80%E6%8F%90%E9%86%92%E7%9A%84%E8%A7%A6%E5%8F%91%E6%9D%A1%E4%BB%B6">运行完成全局提醒的触发条件</a></li>
+<li class="toc-h3"><a href="#%E5%AF%B9%E8%AF%9D%E5%86%85%E8%BF%90%E8%A1%8C%E6%8F%90%E7%A4%BA">对话内运行提示</a></li>
+<li><a href="#%E9%80%9A%E7%9F%A5%E9%9D%A2%E6%9D%BF">通知面板</a></li>
+<li class="toc-h3"><a href="#%E6%9C%AA%E8%AF%BB%E7%BA%A2%E7%82%B9%E4%B8%8E%E5%B7%B2%E8%AF%BB%E8%AE%B0%E5%BD%95">未读红点与已读记录</a></li>
+<li><a href="#%E9%A1%B9%E7%9B%AE%E6%B4%BB%E5%8A%A8%E6%97%A5%E5%BF%97">项目活动日志</a></li>
+<li><a href="#%E5%B7%A5%E4%BD%9C%E5%8C%BA%E5%8A%A8%E6%80%81">工作区动态</a></li>
+<li><a href="#%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4">操作步骤</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E4%B8%8D%E6%94%AF%E6%8C%81">限制与不支持</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%B2%A1%E6%94%B6%E5%88%B0%E8%BF%90%E8%A1%8C%E5%AE%8C%E6%88%90%E6%8F%90%E9%86%92">为什么没收到运行完成提醒？</a></li>
+<li class="toc-h3"><a href="#%E9%80%9A%E7%9F%A5%E7%BA%A2%E7%82%B9%E6%80%8E%E4%B9%88%E6%B8%85%E6%8E%89">通知红点怎么清掉？</a></li>
+<li class="toc-h3"><a href="#%E8%83%BD%E6%8A%8A%E8%BF%90%E8%A1%8C%E7%BB%93%E6%9E%9C%E5%8F%91%E5%88%B0%E9%82%AE%E7%AE%B1%E6%88%96-slack-%E5%90%97">能把运行结果发到邮箱或 Slack 吗？</a></li>
+<li class="toc-h3"><a href="#%E6%B4%BB%E5%8A%A8%E6%97%A5%E5%BF%97%E9%87%8C%E4%B8%BA%E4%BB%80%E4%B9%88%E6%B2%A1%E6%9C%89%E6%88%91%E7%9A%84%E8%81%8A%E5%A4%A9%E5%86%85%E5%AE%B9">活动日志里为什么没有我的聊天内容？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

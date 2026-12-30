@@ -37,7 +37,7 @@ docs/
 - 测试计划与用例：对话式提问 / 计划提案 / 确认与拒绝、计划版本 diff 与 apply、表单 / YAML 双视图编辑、测试用例列表与详情。
 - 测试运行与证据：默认由运行时浏览器 Agent 直接按自然语言步骤执行（`REINTEST_EXECUTION_MODE=script` 时才回退到生成并校验 Playwright Python 脚本的旧链路）；runner 实时落库步骤、截图、HTML、元素触碰与视频，运行详情提供列表 / 地图 / 运行调度三视图、SSE 刷新与 HTML 报告，代码页为运行时动作轨迹导出的只读复现代码。
 - 修复闭环：运行页「让 Agent 看看」与对话入口共用主 Agent 对话流程；平台准备层只产出确定性失败分类、证据、请求级轮次预算与用例级锁，由主 Agent 动态发现并委派专项 Agent；用例/脚本修订以计划提案待人工确认，应用并运行后自动验证。
-- 文档：维护者/架构规范见 [`AGENTS.md`](AGENTS.md)，会话沙箱见 [`sandbox/README.md`](sandbox/README.md)；用户手册见 [`docs/web-portal/README.md`](docs/web-portal/README.md)；内部研究/验收记录见 `docs/optimization/`。
+- 文档：维护者/架构规范见 [`AGENTS.md`](AGENTS.md)，会话沙箱见 [`sandbox/README.md`](sandbox/README.md)；用户手册见 [`docs/web-portal/README.md`](docs/web-portal/README.md)，应用内文档站点（侧栏「文档」）由 `pnpm docs:build`（需 `pandoc`）生成到 `frontend/public/docs/`，含 26 张实机截图与 4 支带配乐/字幕的演示短片；内部研究/验收记录见 `docs/optimization/`。
 - 首页看板：首页（`/`）为测试质量看板（每 2 秒轮询 `GET /v1/dashboard/overview`），展示近 7 天通过率 / 失败用例 / 疑似不稳定 / 运行趋势 / 需要关注 / 最近运行 / 进行中 / 项目果园与项目列表，并支持项目/运行抽屉（点击查看逐条用例结果 `GET /v1/dashboard/executions/:executionId`）；接口支持 Bearer Token 或工作区 API 密钥（`X-API-Key`）鉴权，会话仅展示当前账号可见内容。
 
 ## 本地开发

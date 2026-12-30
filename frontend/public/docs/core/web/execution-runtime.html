@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>测试如何执行：运行时浏览器 Agent · Reintest 文档</title>
+  <meta name="description" content="从派发到终态裁决的阶段、证据产物、状态语义与执行限制" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../../docs.css" />
+</head>
+<body class="" data-root="../../" data-page="core/web/execution-runtime.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="./new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="./agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="./pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="./exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="./behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="./multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="./test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="./managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="./test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link is-active" href="./execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="./runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="./run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="./step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="./project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../../index.html">文档</a><span class="sep">/</span><span>运行与回放</span><span class="sep">/</span><span class="current">测试如何执行：运行时浏览器 Agent</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="测试如何执行运行时浏览器-agent">测试如何执行：运行时浏览器 Agent</h1>
+<blockquote>
+<p>一次测试运行从派发到给出结果由运行时浏览器 Agent 完成；本页讲清执行阶段、判定依据、证据在哪里看，以及你能调整哪些执行条件。</p>
+</blockquote>
+<p><strong>适用</strong>：想弄明白点击运行后到底发生了什么、为什么用例通过或失败、证据为什么有时缺失，以及如何用环境、步骤与重跑影响执行的用户。</p>
+<h2 id="这一页回答什么">这一页回答什么</h2>
+<p>Reintest 默认不预先生成 Python/Playwright 脚本再执行，而是由<strong>运行时浏览器 Agent</strong> 在真实浏览器中按用例的自然语言步骤逐步观察页面、决定动作、执行操作并核验断言（观察 → 动作 → 核验）。每条用例结束时，运行时 Agent 以用例的<strong>通过标准</strong>（界面上是「目标」字段）裁决整条用例是否通过。</p>
+<p>本页回答：从点击运行到看到结果经过哪些阶段、每条用例会产生哪些证据、各状态怎么读、有哪些执行限制、失败时按什么顺序排查，以及你能在界面里调整哪些入口。如何从列表、提案或 API 触发运行见 <a href="./runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a>，地图与调度视图的界面细节见 <a href="./run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a>。</p>
+<figure>
+  <video controls preload="metadata" poster="../../assets/videos/run-and-replay-poster.webp" src="../../assets/videos/run-and-replay.mp4"></video>
+  <figcaption><strong>视频：</strong>运行、地图与回放（约 39 秒，含配乐与字幕）：运行列表 → 地图视图 → 运行调度 → 列表视图 → 步骤回放 → 项目洞察 → 环境设置 → 活动日志。</figcaption>
+</figure>
+
+<h2 id="从点击运行到结果阶段表">从点击运行到结果：阶段表</h2>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>发生什么</th>
+<th>你会在哪里看到</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. 派发与调度</td>
+<td>平台把选中的用例、测试计划版本与运行环境建成一次独立运行；用例按依赖（<code>dependsOn</code>）、共享资源（<code>mutates</code>）与顺序分组，同一调度组内串行、不同组之间并行，每组启动有短暂错峰</td>
+<td>新打开的「运行 · HH:mm」页签；运行头部实时条「准备中」「准备测试」；运行调度视图「执行调度」卡</td>
+</tr>
+<tr>
+<td>2. 用例准备与登录</td>
+<td>按用例声明的环境角色匹配测试账号；每个用例使用独立的浏览器上下文。有账号且不是「未登录上下文」用例时，复用未过期的登录态缓存，否则自动登录一次并缓存；未配置账号的用例按未登录上下文执行</td>
+<td>地图视图准备画面与底部活动条（如「复用登录态」「注入登录态」，多角色时会带角色名）；用例「运行日志」</td>
+</tr>
+<tr>
+<td>3. 逐步执行操作步骤</td>
+<td>启动 1920 × 1080 桌面浏览器并打开入口地址；每个操作步骤交给运行时 Agent 完成当前这一步（不越界执行后续步骤），观察页面后填写、选择、点击或保存</td>
+<td>地图视图底部活动条（当前动作与「步骤 x/y」）；用例详情「运行日志」；页面截图与元素操作条</td>
+</tr>
+<tr>
+<td>4. 断言与终态裁决</td>
+<td>每个断言步骤核验页面可观察结果（列表、详情、金额、状态、跨页面同步、清理后消失等）；若出现动作失败、断言失败或提前中止，运行时 Agent 会结合通过标准、各步骤结果、运行期捕获的提示与最终页面复核，给出整条用例的终态</td>
+<td>用例详情「预览」的步骤时间线；「分析」子页签的通过/失败横幅与 <code>Expected</code> / <code>Actual</code> / <code>Observations</code> / <code>Error</code> / <code>Cause</code> / <code>Fix</code></td>
+</tr>
+<tr>
+<td>5. 收尾、重试与落盘</td>
+<td>写入用例结果、步骤、元素操作、页面证据、截图/录屏与 HTML 报告；运行时模式下失败用例通常会自动重试一次（明确判定为确定性的产品缺陷或断言发现可能直接报告而不重试）</td>
+<td>运行详情头部计数与摘要；列表视图状态；重跑或重试后的新结果</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：单个步骤若未完成且剩余预算充足，运行时 Agent 可能在当前页面自动尝试一次补齐缺失动作（不重新导航）；这与整条用例失败后的自动重试是两回事。</p>
+</blockquote>
+<figure>
+  <img src="../../assets/screenshots/run-map.webp" alt="运行地图：页面节点、操作与活动条" loading="lazy" />
+  <figcaption><strong>图：</strong>运行中的地图视图：页面卡片节点展示路径与操作次数，底部活动条显示当前动作与步骤进度，右侧「测试」面板实时更新每条用例的状态。</figcaption>
+</figure>
+
+<h2 id="一条用例会产生哪些证据">一条用例会产生哪些证据</h2>
+<table>
+<thead>
+<tr>
+<th>证据</th>
+<th>内容</th>
+<th>在哪里看</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用例结果与失败摘要</td>
+<td>通过/失败/阻塞/运行中等状态、失败分类与错误文本、失败原因与修复提示</td>
+<td>运行详情「列表视图」、头部摘要；用例详情「分析」</td>
+</tr>
+<tr>
+<td>步骤记录</td>
+<td>计划步骤与实际动作的对照、状态、耗时、页面地址与截图引用；重试后恢复的动作会标注</td>
+<td>用例详情「运行日志」；「预览」时间线</td>
+</tr>
+<tr>
+<td>动作截图与元素框选</td>
+<td>每个浏览器动作的页面截图、目标元素位置与动作标签</td>
+<td>用例详情「预览」的「步骤回放」（带「运镜 · 元素框选」标记）</td>
+</tr>
+<tr>
+<td>元素操作与触点</td>
+<td>动作类型、元素标签、定位器、操作框、前后截图等</td>
+<td>运行详情「地图视图」的页面/元素检查器；用例详情操作条</td>
+</tr>
+<tr>
+<td>页面与跳转</td>
+<td>访问过的页面、页面之间的跳转、起点页面与失败页面</td>
+<td>运行详情「地图视图」</td>
+</tr>
+<tr>
+<td>录屏</td>
+<td>由运行期画面帧合成的 WebM 视频；只有本次运行产出视频产物时可切换播放</td>
+<td>用例详情「预览」的「录屏回放」</td>
+</tr>
+<tr>
+<td>运行日志</td>
+<td>第几个动作失败、计划步骤数、实际执行动作数</td>
+<td>用例详情「运行日志」</td>
+</tr>
+<tr>
+<td>HTML 报告</td>
+<td>通过率、总数，以及每条用例的 <code>Test</code> / <code>Status</code> / <code>Class</code> / <code>Details</code> 汇总</td>
+<td>运行详情头部「查看报告」</td>
+</tr>
+<tr>
+<td>只读复现代码</td>
+<td>由运行时动作轨迹事后导出的 Playwright Python 代码，不是执行输入</td>
+<td>用例详情「代码」页签</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>限制</strong>：浏览器控制台日志当前没有接入采集，「控制台」页签固定显示「本次运行没有记录控制台日志。」；页面地图与录屏也并非每次运行都会产生，取决于运行是否采集到可识别的页面地址与视频产物。</p>
+</blockquote>
+<h2 id="状态语义">状态语义</h2>
+<p><strong>测试运行状态</strong>（运行列表、运行详情、首页最近运行）：</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+<th>你该做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「调度中」（部分界面显示「排队中」或「派发中」）</td>
+<td>运行已创建，等待执行进程领取与分组</td>
+<td>等待；查看运行调度或用例准备状态</td>
+</tr>
+<tr>
+<td>「运行中」</td>
+<td>用例正在准备、登录或执行</td>
+<td>看头部实时条、地图活动条或用例状态</td>
+</tr>
+<tr>
+<td>「已完成」</td>
+<td>全部用例结束，且没有失败用例</td>
+<td>查看通过/阻塞数量与证据</td>
+</tr>
+<tr>
+<td>「失败」</td>
+<td>至少一条用例结果为失败</td>
+<td>查看失败用例、地图与步骤回放，重跑或让 Agent 看看</td>
+</tr>
+<tr>
+<td>「已取消」</td>
+<td>状态枚举中的终态；当前界面不提供取消运行入口</td>
+<td>重新发起运行</td>
+</tr>
+</tbody>
+</table>
+<p><strong>单条用例结果状态</strong>（列表视图、运行调度、测试用例列表）：</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+<th>你该做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「通过」</td>
+<td>按通过标准裁决整条用例通过</td>
+<td>核对证据即可</td>
+</tr>
+<tr>
+<td>「失败」</td>
+<td>断言未满足、步骤失败或执行异常</td>
+<td>按「失败时按什么顺序看」排查</td>
+</tr>
+<tr>
+<td>「阻塞」/「跳过」</td>
+<td>未执行的用例；「测试用例」列表显示「阻塞」，准备/调度界面显示「跳过」</td>
+<td>重新运行或检查运行配置</td>
+</tr>
+<tr>
+<td>「未运行」「待运行」「运行中」</td>
+<td>尚无结果、排队等待执行、正在执行</td>
+<td>等待或发起运行</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：运行状态为「已完成」只表示没有失败用例，阻塞或跳过的用例不会把运行标记为失败；在 CI 中若要求每条用例都通过，需要同时检查每条用例的结果状态（见 <a href="../../admin/api-keys.html">API 密钥</a>）。</p>
+</blockquote>
+<h2 id="执行约束">执行约束</h2>
+<blockquote>
+<p><strong>限制</strong>：当前不支持取消正在运行的测试运行；派发后只能等待完成、失败或超时。Agent 对话可以点「Esc 停止」中止这一轮对话，但不会取消已派发的测试运行。</p>
+</blockquote>
+<ul>
+<li><strong>视口与语言</strong>：运行时浏览器固定为桌面 1920 × 1080 视口，页面语言默认 <code>zh-CN</code>；用例「运行设置」的 <code>Device</code> 选项不会把运行时切换到移动视口，平台也不支持原生移动 App 测试（见 <a href="../../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a>）。</li>
+<li><strong>单用例时限</strong>：单条用例默认最长执行约 40 分钟（2400 秒，另含进程回收宽限，取决于部署配置）；超过时限按失败记录。</li>
+<li><strong>步骤预算</strong>：每个操作步骤默认最多约 40 个模型动作、每个断言步骤最多约 16 个模型动作（取决于部署配置）；步骤过长或反复无法推进时该步骤会失败。</li>
+<li><strong>失败重试</strong>：运行时模式下失败用例通常自动再跑一次；确定性的产品缺陷或断言发现可能不重试。发生重试时首页失败列表会标注「重试 {N}」，运行日志会标注「重试后已恢复」。</li>
+<li><strong>无活动看门狗只作用于 Agent 对话</strong>：对话式探索/修复会话连续约 10 分钟没有任何模型、工具或流式事件会自动停止并显示「Agent 运行出错」；测试运行不使用该规则，而由单用例约 40 分钟的时限兜底。</li>
+<li><strong>不支持的执行控制</strong>：没有自定义并发、视口或运行队列管理界面；界面上的并发上限只作展示，实际并发取决于部署配置。没有浏览器控制台日志采集。</li>
+<li><strong>代码页只读</strong>：默认执行链路不预生成脚本，「代码」页是事后导出的只读复现代码，不能编辑、保存或下载。</li>
+<li><strong>脚本回退模式</strong>：运维启用 <code>REINTEST_EXECUTION_MODE=script</code> 时走旧的脚本生成与执行链路，本页描述默认的运行时浏览器 Agent 模式，不展开脚本回退。</li>
+</ul>
+<h2 id="操作步骤失败时按什么顺序看">操作步骤：失败时按什么顺序看</h2>
+<p><strong>1. 先看结果与摘要</strong> 打开运行详情，在「列表视图」确认哪些用例失败、失败分类与错误文本；回到头部查看通过、失败、阻塞数量与失败原因。 <strong>你会看到</strong>：列表按用例集分组，失败行显示状态与错误摘要；头部出现「{failed} 条用例失败」、第一条失败摘要与修复状态行。</p>
+<p><strong>2. 再看发生位置</strong> 切到「地图视图」，找到带 <code>{failed} failed here ·</code> 红圈的页面卡片，点击打开页面检查器，查看 <code>Touched here</code> 动作与 <code>Tests that reached it</code> 用例。 <strong>你会看到</strong>：画布居中放大该页，右侧打开 <code>Page</code> 检查器；点击动作下钻到 <code>Element</code> 检查器，点击用例打开用例详情。</p>
+<p><strong>3. 精读单条用例</strong> 打开用例详情「预览」，用步骤回放看失败动作的截图与红框，在「分析」里看 <code>Expected</code> / <code>Actual</code> / <code>Error</code> / <code>Cause</code> / <code>Fix</code>，再到「运行日志」核对计划步骤与实际动作的差异。 <strong>你会看到</strong>：失败动作在舞台上有红色遮罩与错误文本；「分析」显示红色横幅「测试失败」与各项字段；「运行日志」标出第几个动作失败以及「重试后已恢复」等标注。</p>
+<p><strong>4. 确认是否偶发，再决定重跑或修复</strong> 先到运行详情头部「重新运行」或运行列表「重跑失败」再跑一次；仍稳定失败时，在失败运行头部点「让 Agent 看看」，或发送 <code>/failures</code>。首页「疑似不稳定」可参考近 7 天同一用例既通过又失败的情况。 <strong>你会看到</strong>：重跑产生新的独立运行，原运行不变；修复会在修复会话中提交修改提案，你确认应用并运行后产生验证运行。详见 <a href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+<h2 id="你能调整什么">你能调整什么</h2>
+<table>
+<thead>
+<tr>
+<th>想调整</th>
+<th>入口</th>
+<th>对执行的影响</th>
+<th>详见</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>被测地址、登录账号与角色</td>
+<td>项目设置「环境」：<code>Website URL</code>、<code>Roles</code>、<code>Test Accounts</code>、登录页 URL</td>
+<td>决定运行时打开的入口与按用例角色注入的登录上下文</td>
+<td><a href="../../project-settings/environments.html">环境与角色账号</a></td>
+</tr>
+<tr>
+<td>用例怎么做、怎样算通过</td>
+<td>用例详情的「目标」与步骤，或「计划」页签编辑测试计划</td>
+<td>运行时逐步骤执行并以「目标」中的通过标准做终态裁决</td>
+<td><a href="./test-case-contract.html">测试用例怎么写才算合格</a></td>
+</tr>
+<tr>
+<td>步骤超时与设备选项</td>
+<td>用例详情「运行设置」</td>
+<td><code>Step timeout</code> 与 <code>Device</code> 保存后对之后发起的运行生效；实际效果以部署与运行时为准</td>
+<td><a href="../../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></td>
+</tr>
+<tr>
+<td>当前环境</td>
+<td>运行前环境对话框，或测试用例页「运行环境」下拉</td>
+<td>决定这次运行使用哪个环境的地址与账号</td>
+<td><a href="../../project-settings/environments.html">环境与角色账号</a></td>
+</tr>
+<tr>
+<td>重新执行</td>
+<td>运行详情「重新运行」、运行列表「重跑失败」「重跑全部」</td>
+<td>复用原运行的版本、环境与配置新建一次运行</td>
+<td><a href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a></td>
+</tr>
+<tr>
+<td>失败后的用例修订</td>
+<td>运行详情「让 Agent 看看」、<code>/failures</code></td>
+<td>生成修改提案；确认应用并运行后产生验证运行</td>
+<td><a href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="点击运行后一直显示准备中或准备测试是卡住了吗">点击运行后一直显示「准备中」或「准备测试」，是卡住了吗？</h3>
+<p>执行开始前需要领取任务、建立浏览器上下文与登录态；有缓存登录态时更快，首次登录或被测应用加载较慢时准备阶段可能持续一段时间。先确认头部实时条、地图准备画面或活动条是否有变化，以及被测应用能否从部署环境访问；单条用例最长约 40 分钟，超时会按失败记录。</p>
+<h3 id="为什么运行调度里只看到一个执行结果节点">为什么运行调度里只看到一个「执行结果」节点？</h3>
+<p>当前默认运行时 Agent 模式通常不生成脚本准备阶段的调度分组与准备明细，运行调度会降级为单一「执行结果 / 本次运行」节点。这是正常降级，概览卡、进度条与右侧用例详情仍可使用，详见 <a href="./run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a>。</p>
+<h3 id="运行不过的用例重跑一次就通过是什么原因">运行不过的用例，重跑一次就通过，是什么原因？</h3>
+<p>首次失败可能来自模型延迟、导航抖动、登录态过期或临时 UI 状态；运行时模式会自动重试一次，仍失败也可以手动重跑确认。若多次重跑仍稳定失败，更可能是产品缺陷或用例预期需要修订，不要反复重跑掩盖问题，可点「让 Agent 看看」分析。</p>
+<h3 id="为什么控制台页签是空的">为什么「控制台」页签是空的？</h3>
+<p>平台尚未接入浏览器控制台日志采集，「控制台」固定显示「本次运行没有记录控制台日志。」。请改看「运行日志」、步骤截图与录屏回放。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a>：了解如何触发运行、阅读运行列表与头部，以及打开 HTML 报告。</li>
+<li><a href="./run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a>：逐步查看页面地图、元素检查器与调度流程。</li>
+<li><a href="./step-replay.html">用例详情：步骤回放、录屏与失败分析</a>：查看单个用例的截图回放、分析、运行日志与复现代码。</li>
+<li><a href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a>：失败后重跑、发起失败分析并验证修复提案。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./test-case-contract.html"><span class="page-nav-label">← 上一篇 · 测试设计与用例</span><span class="page-nav-title">测试用例怎么写才算合格</span></a>
+<a class="page-nav-card next" href="./runs-and-views.html"><span class="page-nav-label">下一篇 · 运行与回放 →</span><span class="page-nav-title">测试运行与运行详情：运行列表、列表视图与报告</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/core/web/execution-runtime.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%BF%99%E4%B8%80%E9%A1%B5%E5%9B%9E%E7%AD%94%E4%BB%80%E4%B9%88">这一页回答什么</a></li>
+<li><a href="#%E4%BB%8E%E7%82%B9%E5%87%BB%E8%BF%90%E8%A1%8C%E5%88%B0%E7%BB%93%E6%9E%9C%E9%98%B6%E6%AE%B5%E8%A1%A8">从点击运行到结果：阶段表</a></li>
+<li><a href="#%E4%B8%80%E6%9D%A1%E7%94%A8%E4%BE%8B%E4%BC%9A%E4%BA%A7%E7%94%9F%E5%93%AA%E4%BA%9B%E8%AF%81%E6%8D%AE">一条用例会产生哪些证据</a></li>
+<li><a href="#%E7%8A%B6%E6%80%81%E8%AF%AD%E4%B9%89">状态语义</a></li>
+<li><a href="#%E6%89%A7%E8%A1%8C%E7%BA%A6%E6%9D%9F">执行约束</a></li>
+<li><a href="#%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4%E5%A4%B1%E8%B4%A5%E6%97%B6%E6%8C%89%E4%BB%80%E4%B9%88%E9%A1%BA%E5%BA%8F%E7%9C%8B">操作步骤：失败时按什么顺序看</a></li>
+<li><a href="#%E4%BD%A0%E8%83%BD%E8%B0%83%E6%95%B4%E4%BB%80%E4%B9%88">你能调整什么</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E7%82%B9%E5%87%BB%E8%BF%90%E8%A1%8C%E5%90%8E%E4%B8%80%E7%9B%B4%E6%98%BE%E7%A4%BA%E5%87%86%E5%A4%87%E4%B8%AD%E6%88%96%E5%87%86%E5%A4%87%E6%B5%8B%E8%AF%95%E6%98%AF%E5%8D%A1%E4%BD%8F%E4%BA%86%E5%90%97">点击运行后一直显示「准备中」或「准备测试」，是卡住了吗？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E8%BF%90%E8%A1%8C%E8%B0%83%E5%BA%A6%E9%87%8C%E5%8F%AA%E7%9C%8B%E5%88%B0%E4%B8%80%E4%B8%AA%E6%89%A7%E8%A1%8C%E7%BB%93%E6%9E%9C%E8%8A%82%E7%82%B9">为什么运行调度里只看到一个「执行结果」节点？</a></li>
+<li class="toc-h3"><a href="#%E8%BF%90%E8%A1%8C%E4%B8%8D%E8%BF%87%E7%9A%84%E7%94%A8%E4%BE%8B%E9%87%8D%E8%B7%91%E4%B8%80%E6%AC%A1%E5%B0%B1%E9%80%9A%E8%BF%87%E6%98%AF%E4%BB%80%E4%B9%88%E5%8E%9F%E5%9B%A0">运行不过的用例，重跑一次就通过，是什么原因？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%8E%A7%E5%88%B6%E5%8F%B0%E9%A1%B5%E7%AD%BE%E6%98%AF%E7%A9%BA%E7%9A%84">为什么「控制台」页签是空的？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../../docs.js"></script>
+</body>
+</html>

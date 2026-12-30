@@ -27,10 +27,15 @@
 | 测试列表与测试排期 | 侧栏「测试列表」「测试排期」 | 把跨项目用例组成回归集合，并按「每小时」「每天」「每周」定时运行 |
 | 首页测试看板 | 侧栏「首页」 | 查看近 7 天通过率、失败、疑似不稳定、最近运行与项目果园 |
 
+<figure>
+  <img src="../assets/screenshots/home-dashboard.webp" alt="首页测试看板" loading="lazy" />
+  <figcaption><strong>图：</strong>首页「测试看板」：近 7 日通过率、失败用例、疑似不稳定、运行中测试与项目果园一屏总览。</figcaption>
+</figure>
+
 ## 一次测试生成到回归的流程
 
 ```mermaid
-flowchart LR
+flowchart TD
   A["新建项目并对话"] --> B["Agent 探索并记录行为证据"]
   B --> C["清理验证"]
   C --> D["提交测试用例提案"]
@@ -58,11 +63,14 @@ flowchart LR
 
 > **注意**：常规测试生成采用单一主 Agent 完成探索、写用例与覆盖自查；只有失败修复（例如「让 Agent 看看」或 `/failures`）会按需使用专项子 Agent 协助。
 
-> **图注（待补图）**：Reintest 一次完整闭环。1 新建项目页并发送应用地址；2 右侧「探索」页签的 Live 画面与 `Exploration Notes`；3 「计划」页签审阅提案并应用；4 运行详情的列表、地图与运行调度视图；5 用例详情的步骤回放与失败分析。
+<figure>
+  <video controls preload="metadata" poster="../assets/videos/product-tour-poster.webp" src="../assets/videos/product-tour.mp4"></video>
+  <figcaption><strong>视频：</strong>Reintest 产品导览（约 59 秒，含配乐与字幕）：新建项目 → 实时探索 → 测试计划 → 测试用例 → 运行地图 → 步骤回放 → 项目洞察。下文按同样的顺序展开。</figcaption>
+</figure>
 
 ## 界面地图
 
-业务页面地址都带有工作区前缀 `/{workspaceId}`（应用内静态文档 `/docs/index.html` 除外），例如「新建项目」的完整地址是 `/{workspaceId}/projects/new`；旧的无前缀地址会自动跳转到当前工作区。
+业务页面地址都带有工作区前缀 `/{workspaceId}`（应用内文档站点 `/docs/index.html` 除外），例如「新建项目」的完整地址是 `/{workspaceId}/projects/new`；旧的无前缀地址会自动跳转到当前工作区。
 
 | 入口 | 位置 / 入口 | 页面与路由 |
 |---|---|---|
@@ -78,11 +86,11 @@ flowchart LR
 | 工作区动态 | 用户菜单「工作区动态」或侧栏底部「工作区动态」 | `/{workspaceId}/activity` |
 | 通知 | 侧栏顶栏的铃铛按钮 | 通知面板（运行通知与操作通知） |
 | 用户菜单 | 左侧栏底部的头像与工作区名 | 切换工作区、创建工作区、工作区动态、个人资料、外观、退出登录 |
-| 应用内文档 | 侧栏「文档」 | 应用内旧版静态页面 `/docs/index.html`（内容可能滞后） |
+| 应用内文档 | 侧栏「文档」 | 应用内文档站点 `/docs/index.html`（由本手册生成，含视频与截图） |
 
 所有项目页面的搜索、筛选、项目菜单、项目模式侧栏与项目页结构的完整导览见 [所有项目与项目页导览](../core/web/project-workspace.md)。
 
-> **注意**：侧栏「文档」打开的是应用内旧版静态页面，当前内容可能滞后；请以本手册为准。
+> **提示**：侧栏「文档」与仓库中的 `docs/web-portal/README.md` 指向同一套用户手册；应用内站点由本目录经 `pnpm docs:build` 构建生成。
 
 ## 能做什么 / 不能做什么
 

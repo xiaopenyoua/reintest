@@ -17,6 +17,11 @@
 
 切换页签时地址栏路径同步变化，刷新页面后会停留在同一个页签。
 
+<figure>
+  <img src="../assets/screenshots/project-settings-general.webp" alt="项目设置 → 常规" loading="lazy" />
+  <figcaption><strong>图：</strong>项目「设置 → 常规」：修改项目名称、查看项目 ID，以及高风险操作「删除项目」。</figcaption>
+</figure>
+
 ## 界面导览
 
 | 区域 / 元素 | 你看到什么 | 含义 / 该做什么 |

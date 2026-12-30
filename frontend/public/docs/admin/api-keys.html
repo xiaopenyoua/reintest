@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>API 密钥 · Reintest 文档</title>
+  <meta name="description" content="创建、一次性展示、吊销、上限与 `X-API-Key` 用法" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="admin/api-keys.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="./workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="./sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="./profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link is-active" href="./api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="./agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>工作区与管理</span><span class="sep">/</span><span class="current">API 密钥</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="api-密钥">API 密钥</h1>
+<blockquote>
+<p>API 密钥让你以本人的身份调用 Reintest 的 REST 接口；它创建的内容属于密钥所在的工作区。</p>
+</blockquote>
+<p><strong>适用</strong>：实施同学，以及需要从脚本或 CI 触发测试运行、读取看板数据的用户。</p>
+<h2 id="它是什么能做什么">它是什么、能做什么</h2>
+<p>API 密钥是工作区级的访问令牌，用于网页端以外的自动化调用：</p>
+<ul>
+<li>密钥是一串以 <code>rnt_</code> 开头的随机令牌；调用接口时放在请求头 <code>X-API-Key</code> 中。</li>
+<li>数据库只保存密钥的哈希，页面只显示前 12 位作为前缀（例如 <code>rnt_3f9a1c2b…</code>），完整明文只在创建成功时出现一次。</li>
+<li>权限等同于创建者在该密钥所属工作区的角色；密钥只绑定创建时所在的工作区。</li>
+<li>可以调用与网页端相同的受保护接口：读取首页看板、查询运行结果、触发用例或测试列表运行、提交失败修复等，常用入口见下文。</li>
+<li>每次成功鉴权都会更新密钥的「最近使用」时间；密钥被吊销或过期后，使用它的请求返回 <code>401</code>。</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：密钥没有细粒度作用域，不能限制为只读或仅运行。所有者或管理员创建的密钥带有管理工作区的写权限；建议用最小权限的成员账号创建密钥，并按用途拆分。不要在浏览器端代码、公开仓库、对话或截图中暴露密钥。</p>
+</blockquote>
+<figure>
+  <img src="../assets/screenshots/settings-api-keys.webp" alt="设置 → API 密钥列表" loading="lazy" />
+  <figcaption><strong>图：</strong>「设置 → API 密钥」：表格列出名称、所有者、密钥前缀、最近使用、创建时间、过期时间与「吊销」操作。</figcaption>
+</figure>
+
+<h2 id="入口与页面导览">入口与页面导览</h2>
+<p>在工作区页面（未进入某个项目时）点击左侧栏「设置」，选中「API 密钥」页签（地址 <code>/{workspaceId}/settings/apiKeys</code>）。页面标题与卡片头均为「API 密钥」，右上角是「新建密钥」按钮。按钮下方的两行说明文字为「密钥让你以本人的身份调用 API；它创建的内容属于这个工作区。」和「不要在浏览器或客户端代码里暴露密钥。」</p>
+<table>
+<thead>
+<tr>
+<th>界面元素</th>
+<th>你看到什么</th>
+<th>含义 / 该做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「名称」</td>
+<td>创建时填写的用途名称，如 <code>CI 流水线</code></td>
+<td>用于区分不同使用场景</td>
+</tr>
+<tr>
+<td>「所有者」</td>
+<td>创建该密钥的成员姓名；缺失时显示其邮箱或「成员」</td>
+<td>决定权限范围，见下文</td>
+</tr>
+<tr>
+<td>「密钥」</td>
+<td><code>rnt_…</code> 形式的前缀</td>
+<td>明文不会再次显示，只能用前缀辨认</td>
+</tr>
+<tr>
+<td>「最近使用」</td>
+<td>最近一次成功调用接口的时间；从未使用显示 <code>—</code></td>
+<td>判断哪些密钥已闲置</td>
+</tr>
+<tr>
+<td>「创建时间」</td>
+<td>创建时刻</td>
+<td>只读</td>
+</tr>
+<tr>
+<td>「过期时间」</td>
+<td>到期时间，或「永不过期」</td>
+<td>到期后自动失效</td>
+</tr>
+<tr>
+<td>最后一列</td>
+<td>「吊销」按钮；已吊销的显示徽标「已吊销」</td>
+<td>吊销后不可恢复</td>
+</tr>
+<tr>
+<td>空列表</td>
+<td>「还没有 API 密钥。为每个使用场景单独创建一个，方便单独吊销。」</td>
+<td>点「新建密钥」创建第一把</td>
+</tr>
+</tbody>
+</table>
+<p>时间按浏览器本地时区格式化为中文日期时间。列表按创建时间倒序排列，新密钥在最上方。</p>
+<h2 id="创建与一次性展示">创建与一次性展示</h2>
+<p><strong>1. 打开创建弹窗</strong></p>
+<p>点击右上角「新建密钥」。</p>
+<p><strong>你会看到</strong>：弹出「创建 API 密钥」对话框，包含「名称」（占位「例如：CI 流水线」）与「有效期」两个字段，以及「取消」「创建」按钮。</p>
+<p><strong>2. 填写名称与有效期</strong></p>
+<p>输入名称（最多 80 个字符），按需选择「有效期」。</p>
+<p><strong>你会看到</strong>：「有效期」下拉提供四个选项：「永不过期」（默认）、「30 天」、「90 天」、「365 天」。名称为空时「创建」按钮不可点击。</p>
+<p><strong>3. 创建并复制密钥</strong></p>
+<p>点击「创建」。</p>
+<p><strong>你会看到</strong>：按钮变为「创建中…」，随后弹出「复制你的 API 密钥」对话框，显示说明「这个密钥只会显示一次，请现在复制并妥善保存。」、完整密钥和「复制」按钮。点击「复制」后按钮短暂变为「已复制」；点「完成」关闭对话框。</p>
+<p><strong>关闭后</strong>：列表刷新，新密钥出现在第一行，明文密钥不再展示，也无法再次查看。</p>
+<h2 id="字段与选项">字段与选项</h2>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+<th>默认值 / 可选值</th>
+<th>限制与说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「名称」</td>
+<td>密钥用途标识</td>
+<td>—（必填）</td>
+<td>1–80 个字符；仅用于展示</td>
+</tr>
+<tr>
+<td>「有效期」</td>
+<td>从创建时刻起算的失效时间</td>
+<td>「永不过期」（默认）/「30 天」/「90 天」/「365 天」</td>
+<td>选「永不过期」时「过期时间」列显示「永不过期」；过期后密钥失效，但仍保留在列表中</td>
+</tr>
+<tr>
+<td>「密钥」</td>
+<td>一次性展示的完整令牌</td>
+<td><code>rnt_</code> 开头</td>
+<td>只在创建成功后的弹窗出现一次；列表只显示前 12 位前缀</td>
+</tr>
+<tr>
+<td>「最近使用」</td>
+<td>最后一次成功鉴权的时间</td>
+<td><code>—</code></td>
+<td>每次用该密钥调用接口时更新</td>
+</tr>
+<tr>
+<td>「过期时间」</td>
+<td>失效时间</td>
+<td>计算得出</td>
+<td>过期密钥仍显示原过期时间，但不能再使用</td>
+</tr>
+<tr>
+<td>「所有者」</td>
+<td>密钥创建人</td>
+<td>—</td>
+<td>权限按此人在该工作区的角色判定</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>提示</strong>：通过接口创建密钥时，请求体里的 <code>expiresInDays</code> 可传 1–3650 之间的整数；界面只提供上述四个选项。日常使用直接在界面选择即可。</p>
+</blockquote>
+<h2 id="吊销与过期">吊销与过期</h2>
+<p>吊销步骤：</p>
+<p><strong>1. 点击「吊销」</strong></p>
+<p>在列表中找到要作废的密钥，点击该行的「吊销」。</p>
+<p><strong>你会看到</strong>：浏览器弹出确认框「确定吊销这个密钥吗？使用它的调用会立即失效。」。</p>
+<p><strong>2. 确认</strong></p>
+<p>点击确认框的确定按钮。</p>
+<p><strong>你会看到</strong>：列表刷新，该行变为灰色并显示徽标「已吊销」，不再显示「吊销」按钮。</p>
+<blockquote>
+<p><strong>警告</strong>：吊销不可恢复，也不能重新启用同一个密钥；需要继续使用时请新建一把。使用已吊销密钥的请求会立即返回 <code>401</code>。已吊销或已过期的密钥不再占用活跃密钥上限。</p>
+</blockquote>
+<h2 id="上限与角色权限">上限与角色权限</h2>
+<p>每个工作区最多允许 <strong>2 把活跃密钥</strong>（未吊销且未过期）。不同角色的可见与操作范围不同：</p>
+<table>
+<thead>
+<tr>
+<th>角色</th>
+<th>能看到什么</th>
+<th>能做什么</th>
+<th>上限计算方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>owner</code> / <code>admin</code></td>
+<td>工作区全部密钥（含其他成员创建的）</td>
+<td>创建并吊销任意密钥</td>
+<td>整个工作区合计 2 把活跃密钥</td>
+</tr>
+<tr>
+<td><code>member</code></td>
+<td>只看到自己创建的密钥</td>
+<td>创建并吊销自己的密钥</td>
+<td>只统计自己名下的活跃密钥，最多 2 把</td>
+</tr>
+<tr>
+<td><code>viewer</code></td>
+<td>不能查看列表（接口返回 403，页面显示空列表）</td>
+<td>不能创建或吊销</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>达到上限时创建失败，弹窗内显示「每个工作区最多只能有 2 把活跃的 API 密钥，请先吊销一把。」。</li>
+<li>其他创建失败（例如 <code>viewer</code> 尝试创建）在弹窗内显示「创建失败：403」。</li>
+<li>界面不会按角色隐藏「新建密钥」按钮，权限由服务端判定。</li>
+</ul>
+<h2 id="在-ci-与脚本中使用">在 CI 与脚本中使用</h2>
+<p>调用时把密钥放进 <code>X-API-Key</code> 请求头。网页端请求的是同源 <code>/api/v1/...</code> 路径；下面用变量 <code>REINTEST_API_BASE</code> 表示你的 API 地址前缀（例如 <code>https://your-reintest.example.com/api</code>，请按实际部署替换），用 <code>$REINTEST_API_KEY</code> 表示密钥。</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">REINTEST_API_KEY</span><span class="op">=</span><span class="st">&quot;rnt_你的密钥&quot;</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">REINTEST_API_BASE</span><span class="op">=</span><span class="st">&quot;https://your-reintest.example.com/api&quot;</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. 读取当前工作区的首页看板数据</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-s</span> <span class="st">&quot;</span><span class="va">$REINTEST_API_BASE</span><span class="st">/v1/dashboard/overview?workspaceId=</span><span class="va">$WORKSPACE_ID</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;X-API-Key: </span><span class="va">$REINTEST_API_KEY</span><span class="st">&quot;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. 运行项目中的指定用例（单环境项目可省略 environmentName；多环境需指定，值与项目里的环境名一致）</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-s</span> <span class="at">-X</span> POST <span class="st">&quot;</span><span class="va">$REINTEST_API_BASE</span><span class="st">/v1/projects/</span><span class="va">$PROJECT_ID</span><span class="st">/test-cases/run&quot;</span> <span class="dt">\</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;X-API-Key: </span><span class="va">$REINTEST_API_KEY</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Content-Type: application/json&quot;</span> <span class="dt">\</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">-d</span> <span class="st">&#39;{&quot;caseKeys&quot;:[&quot;HOME-LOGIN&quot;],&quot;environmentName&quot;:&quot;Default&quot;}&#39;</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a><span class="co"># 响应 202：{&quot;execution&quot;:{&quot;executionId&quot;:&quot;…&quot;,&quot;projectId&quot;:&quot;…&quot;,&quot;cases&quot;:[…],…},&quot;warning&quot;:null}</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. 运行测试列表的全部条目</span></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-s</span> <span class="at">-X</span> POST <span class="st">&quot;</span><span class="va">$REINTEST_API_BASE</span><span class="st">/v1/test-lists/</span><span class="va">$LIST_ID</span><span class="st">/run&quot;</span> <span class="dt">\</span></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;X-API-Key: </span><span class="va">$REINTEST_API_KEY</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Content-Type: application/json&quot;</span> <span class="dt">\</span></span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>  <span class="at">-d</span> <span class="st">&#39;{}&#39;</span></span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a><span class="co"># 响应 202：{&quot;executions&quot;:[{&quot;projectId&quot;:&quot;…&quot;,&quot;executionId&quot;:&quot;…&quot;,&quot;cases&quot;:3,…}],&quot;warning&quot;:null}</span></span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a><span class="co"># 4. 轮询运行结果</span></span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-s</span> <span class="st">&quot;</span><span class="va">$REINTEST_API_BASE</span><span class="st">/v1/executions/</span><span class="va">$EXECUTION_ID</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;X-API-Key: </span><span class="va">$REINTEST_API_KEY</span><span class="st">&quot;</span></span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a><span class="co"># 关注响应中的 .execution.status 与每条 .cases[].status</span></span></code></pre></div>
+<p>在 CI 中轮询时，等待 <code>.execution.status</code> 变为 <code>completed</code>、<code>failed</code> 或 <code>cancelled</code> 即表示运行结束；<code>completed</code> 只表示没有 <code>failed</code> 用例，若要求全部通过还需检查每条 <code>cases[].status</code>。完整的可复制 CI 脚本、从页面获取 <code>workspaceId</code>/<code>projectId</code>/<code>caseKey</code> 的方法、测试列表与失败修复示例、状态码与错误表见 <a href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a>。</p>
+<blockquote>
+<p><strong>限制</strong>：API 密钥只用于调用 REST 接口。当前没有 Webhook 回调、PR 检查或 GitHub 集成，也没有 JUnit/XML 导出和取消正在运行的接口；CI 需要自行轮询结果。需要定时执行时，可在页面上用测试排期定时运行测试列表并配置站内收件人，见 <a href="../automation/test-lists.html">测试列表</a> 与 <a href="../automation/test-schedules.html">测试排期</a>。</p>
+</blockquote>
+<h2 id="安全与审计">安全与审计</h2>
+<ul>
+<li>密钥明文只在创建成功时显示一次；数据库只保存哈希，列表只显示前缀。</li>
+<li>可以为不同场景分别创建密钥，并设置 30 / 90 / 365 天或永不过期（永不过期会一直有效，建议定期轮换）。</li>
+<li>吊销立即生效；过期后无需手动吊销也会失效。</li>
+<li>「最近使用」随每次成功调用更新，可据此发现闲置密钥。</li>
+<li>创建与吊销会写入工作区审计事件，在「工作区动态」中显示为「创建 API 密钥」和「吊销 API 密钥」。</li>
+<li>不要把密钥写进对话、Agent 提示词、项目文档、环境变量配置或截图里。</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：API 密钥与项目环境里的测试账号凭据不是一回事。API 密钥用于调用 Reintest 自己的接口；测试账号凭据通过安全卡片录入，用于登录被测应用。详见 <a href="../concepts/key-terms.html">核心术语</a>。</p>
+</blockquote>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：没有细粒度作用域，不能限制为只读、仅运行或仅某个项目；不同工作区需要分别创建密钥。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：当前不提供 MCP 视图、CLI、IDE 插件或 OpenAPI/SDK 文档，也没有密钥轮换提醒或过期通知；完整路由以部署的 API 为准，本页只列常用入口。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：<code>viewer</code> 角色无法查看密钥列表，页面会显示空状态，这不代表工作区里没有密钥。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="创建时提示每个工作区最多只能有-2-把活跃的-api-密钥请先吊销一把怎么办">创建时提示「每个工作区最多只能有 2 把活跃的 API 密钥，请先吊销一把。」怎么办？</h3>
+<p>每个工作区最多 2 把活跃密钥（未吊销且未过期）。先吊销不再使用的密钥，或等某把密钥自然过期后再创建。<code>member</code> 只统计自己名下的密钥；看到上限提示说明你自己名下已有 2 把活跃密钥。</p>
+<h3 id="密钥丢了还能在页面上重新看到吗">密钥丢了，还能在页面上重新看到吗？</h3>
+<p>不能。明文只在创建后的「复制你的 API 密钥」弹窗中显示一次，关闭后无法找回。请在列表里吊销丢失的那把并新建一个，然后更新 CI 或脚本中的密钥。</p>
+<h3 id="接口返回-401-和-invalid_api_key-是什么原因">接口返回 401 和 <code>invalid_api_key</code> 是什么原因？</h3>
+<p>常见原因有三类：1. 密钥拼写错误（请求头名应为 <code>X-API-Key</code>；若用其他头会得到 <code>missing_bearer_token</code> 或 <code>invalid_token</code>）；2. 密钥已被吊销或已过期；3. 你的账号已不在该密钥所属工作区，或工作区已删除。先在「设置 → API 密钥」核对状态，必要时吊销后重新创建。</p>
+<h3 id="member-能看到同事创建的密钥吗"><code>member</code> 能看到同事创建的密钥吗？</h3>
+<p>不能。<code>member</code> 打开「设置 → API 密钥」时只看到自己创建的密钥，也只能吊销自己的；<code>owner</code> 和 <code>admin</code> 能看到并管理整个工作区的密钥。</p>
+<h3 id="能用-api-密钥读取首页看板数据吗">能用 API 密钥读取首页看板数据吗？</h3>
+<p>可以。<code>GET /v1/dashboard/overview?workspaceId={工作区 ID}</code> 同时支持 <code>X-API-Key</code> 请求头和网页端的 Bearer 令牌；看板接口只返回密钥所在工作区的数据，传入其他工作区 ID 会返回 403。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a>：复制最小 CI 脚本、查看错误码与轮询建议。</li>
+<li><a href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>：核对不同工作区角色对密钥与项目数据的权限。</li>
+<li><a href="../automation/test-lists.html">测试列表</a>：把跨项目用例组成可复用集合，在页面上直接运行或交给排期。</li>
+<li><a href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a>：了解 <code>executionId</code> 在网页端对应的运行详情。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./profile-and-appearance.html"><span class="page-nav-label">← 上一篇 · 工作区与管理</span><span class="page-nav-title">个人资料与外观</span></a>
+<a class="page-nav-card next" href="./agent-settings.html"><span class="page-nav-label">下一篇 · 工作区与管理 →</span><span class="page-nav-title">Agent 设置</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/admin/api-keys.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E5%AE%83%E6%98%AF%E4%BB%80%E4%B9%88%E8%83%BD%E5%81%9A%E4%BB%80%E4%B9%88">它是什么、能做什么</a></li>
+<li><a href="#%E5%85%A5%E5%8F%A3%E4%B8%8E%E9%A1%B5%E9%9D%A2%E5%AF%BC%E8%A7%88">入口与页面导览</a></li>
+<li><a href="#%E5%88%9B%E5%BB%BA%E4%B8%8E%E4%B8%80%E6%AC%A1%E6%80%A7%E5%B1%95%E7%A4%BA">创建与一次性展示</a></li>
+<li><a href="#%E5%AD%97%E6%AE%B5%E4%B8%8E%E9%80%89%E9%A1%B9">字段与选项</a></li>
+<li><a href="#%E5%90%8A%E9%94%80%E4%B8%8E%E8%BF%87%E6%9C%9F">吊销与过期</a></li>
+<li><a href="#%E4%B8%8A%E9%99%90%E4%B8%8E%E8%A7%92%E8%89%B2%E6%9D%83%E9%99%90">上限与角色权限</a></li>
+<li><a href="#%E5%9C%A8-ci-%E4%B8%8E%E8%84%9A%E6%9C%AC%E4%B8%AD%E4%BD%BF%E7%94%A8">在 CI 与脚本中使用</a></li>
+<li><a href="#%E5%AE%89%E5%85%A8%E4%B8%8E%E5%AE%A1%E8%AE%A1">安全与审计</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E5%88%9B%E5%BB%BA%E6%97%B6%E6%8F%90%E7%A4%BA%E6%AF%8F%E4%B8%AA%E5%B7%A5%E4%BD%9C%E5%8C%BA%E6%9C%80%E5%A4%9A%E5%8F%AA%E8%83%BD%E6%9C%89-2-%E6%8A%8A%E6%B4%BB%E8%B7%83%E7%9A%84-api-%E5%AF%86%E9%92%A5%E8%AF%B7%E5%85%88%E5%90%8A%E9%94%80%E4%B8%80%E6%8A%8A%E6%80%8E%E4%B9%88%E5%8A%9E">创建时提示「每个工作区最多只能有 2 把活跃的 API 密钥，请先吊销一把。」怎么办？</a></li>
+<li class="toc-h3"><a href="#%E5%AF%86%E9%92%A5%E4%B8%A2%E4%BA%86%E8%BF%98%E8%83%BD%E5%9C%A8%E9%A1%B5%E9%9D%A2%E4%B8%8A%E9%87%8D%E6%96%B0%E7%9C%8B%E5%88%B0%E5%90%97">密钥丢了，还能在页面上重新看到吗？</a></li>
+<li class="toc-h3"><a href="#%E6%8E%A5%E5%8F%A3%E8%BF%94%E5%9B%9E-401-%E5%92%8C-invalid_api_key-%E6%98%AF%E4%BB%80%E4%B9%88%E5%8E%9F%E5%9B%A0">接口返回 401 和 invalid_api_key 是什么原因？</a></li>
+<li class="toc-h3"><a href="#member-%E8%83%BD%E7%9C%8B%E5%88%B0%E5%90%8C%E4%BA%8B%E5%88%9B%E5%BB%BA%E7%9A%84%E5%AF%86%E9%92%A5%E5%90%97">member 能看到同事创建的密钥吗？</a></li>
+<li class="toc-h3"><a href="#%E8%83%BD%E7%94%A8-api-%E5%AF%86%E9%92%A5%E8%AF%BB%E5%8F%96%E9%A6%96%E9%A1%B5%E7%9C%8B%E6%9D%BF%E6%95%B0%E6%8D%AE%E5%90%97">能用 API 密钥读取首页看板数据吗？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

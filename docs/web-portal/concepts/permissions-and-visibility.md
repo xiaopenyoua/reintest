@@ -33,6 +33,11 @@
 
 **你会看到**：角色显示为原始英文值 `owner`、`admin`、`member`、`viewer`。
 
+<figure>
+  <img src="../assets/screenshots/settings-members.webp" alt="工作区成员与角色列表" loading="lazy" />
+  <figcaption><strong>图：</strong>工作区「设置 → 成员」：只读展示成员、邮箱与角色（如 owner），并据此判断当前账号可执行的操作。</figcaption>
+</figure>
+
 ## 权限矩阵
 
 | 能力 | viewer | member | admin | owner |

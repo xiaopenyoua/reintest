@@ -55,6 +55,11 @@
 
 **如果失败**：页面底部出现 Toast「创建工作区失败：{status}」。名称留空时「创建」按钮不可点击。
 
+<figure>
+  <img src="../assets/screenshots/settings-general.webp" alt="设置 → 常规：工作区名称、ID 与角色" loading="lazy" />
+  <figcaption><strong>图：</strong>「设置 → 常规」：修改工作区名称、查看工作区 ID 与当前角色，以及不可恢复的「删除工作区」操作。</figcaption>
+</figure>
+
 ## 工作区设置页
 
 在工作区页面（未进入某个项目时，例如「首页」或「所有项目」）点击左侧栏的「设置」进入工作区设置（默认地址 `/{workspaceId}/settings`）。左栏顶部是「← 返回」（回到上一页）和标题「设置」，下方是六个页签：
@@ -125,6 +130,11 @@
 ### 「API 密钥」
 
 「API 密钥」页签列出当前工作区的密钥，右上角有「新建密钥」按钮。创建、一次性复制、吊销、上限与 `X-API-Key` 用法见 [API 密钥](api-keys.md)。
+
+<figure>
+  <img src="../assets/screenshots/settings-members.webp" alt="设置 → 成员" loading="lazy" />
+  <figcaption><strong>图：</strong>「设置 → 成员」：只读列出工作区成员、邮箱与角色，用于确认协作范围与权限。</figcaption>
+</figure>
 
 ## 限制与注意事项
 

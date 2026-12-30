@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>测试生命周期与里程碑 · Reintest 文档</title>
+  <meta name="description" content="从探索到提案、运行、修复、回归的全流程，以及 Agent 内部里程碑在界面上的表现" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="concepts/testing-lifecycle.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="./key-terms.html">核心术语</a></li>
+<li><a class="nav-link is-active" href="./testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="./permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>核心概念</span><span class="sep">/</span><span class="current">测试生命周期与里程碑</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="测试生命周期与里程碑">测试生命周期与里程碑</h1>
+<blockquote>
+<p>一个项目如何从说清要测什么走到可重复的回归，以及每个阶段你在界面上看到什么、需要确认什么。</p>
+</blockquote>
+<p><strong>适用</strong>：刚接触 Reintest、想先建立全局观的新用户，以及负责交接、培训与排障的实施同学。</p>
+<h2 id="总览图">总览图</h2>
+<pre class="mermaid"><code>flowchart TD
+    A[&quot;新建项目 / 新建会话&quot;] --&gt; B[&quot;探索与验证行为&quot;]
+    B --&gt; C[&quot;清理自建数据&quot;]
+    C --&gt; D[&quot;提交用例提案（待审）&quot;]
+    D --&gt; E[&quot;审阅并应用&quot;]
+    E --&gt; F[&quot;运行：运行时浏览器 Agent&quot;]
+    F --&gt; G[&quot;查看结果与回放&quot;]
+    G --&gt;|有失败| H[&quot;失败分析&quot;]
+    H --&gt; I[&quot;修复提案确认&quot;]
+    I --&gt; J[&quot;验证运行&quot;]
+    H -.-&gt;|Agent 异常或生成类失败| J
+    J --&gt; K[&quot;重跑 / 测试列表 / 排期&quot;]
+    G --&gt;|全部通过| K
+    D -.-&gt;|拒绝| B</code></pre>
+<p>这条闭环对应你实际使用 Reintest 的顺序：先让 Agent 在真实页面上探索并验证行为，清理它自建的测试数据，再把写好的用例以提案交给你；只有你应用之后，用例才会写入项目并进入运行、回放、失败修复与回归。</p>
+<h2 id="阶段表">阶段表</h2>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>谁在做事</th>
+<th>你会在哪里看到</th>
+<th>是否需要你确认</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. 需求与建项目</td>
+<td>你在新建项目页发送应用地址或描述；Agent 在对话里提出要创建的项目</td>
+<td>新建项目页 → 项目页；对话上方的确认卡</td>
+<td>需要：点「创建项目」后才正式创建</td>
+</tr>
+<tr>
+<td>2. 探索</td>
+<td>Agent 用真实浏览器打开页面、记录清单并写探索笔记</td>
+<td>右侧「探索」页签（实时画面、「Exploration Notes」、「已打开页面」「已读取页面」）；对话步骤卡</td>
+<td>不需要：可随时在对话里补充范围或业务规则</td>
+</tr>
+<tr>
+<td>3. 行为验证与清理</td>
+<td>Agent 用带 <code>${TIMESTAMP}</code> 的唯一前缀自建数据做安全写入验证，随后清理并复查</td>
+<td>步骤卡「记录行为证据」「记录清理验证」；对话与探索笔记</td>
+<td>不需要</td>
+</tr>
+<tr>
+<td>4. 用例提案</td>
+<td>Agent 把已验证的行为写成待审用例</td>
+<td>对话中的计划变更卡「{N} 条测试变更待应用」；右侧「计划」页签提案态</td>
+<td>不需要：提交提案不会改动现有用例</td>
+</tr>
+<tr>
+<td>5. 审阅与应用</td>
+<td>你核对 diff、勾选本次要运行的用例并决定应用方式</td>
+<td>「计划」页签的「仅应用」或「应用并运行 {N} 条测试」；「计划」页签的应用并运行会先出现环境对话框</td>
+<td>需要</td>
+</tr>
+<tr>
+<td>6. 运行</td>
+<td>运行时浏览器 Agent 在真实浏览器中逐条执行自然语言步骤</td>
+<td>新打开的「运行 · HH:mm」页签；运行详情的「列表视图」「地图视图」「运行调度」</td>
+<td>不需要：环境在应用或运行前确认</td>
+</tr>
+<tr>
+<td>7. 结果与回放</td>
+<td>你查看每条用例的结果、步骤与录屏</td>
+<td>运行列表、运行详情、用例详情「预览」页签；运行详情「查看报告」</td>
+<td>不需要</td>
+</tr>
+<tr>
+<td>8. 失败分析与修复</td>
+<td>Agent 先做失败分类；需要时由修复流程给出用例修改提案；Agent 异常或脚本生成/语法类失败时由平台直接重新生成并启动验证运行</td>
+<td>运行详情头部的「让 Agent 看看」、修复状态说明；会话中的修复提案（计划变更卡）；来源为「修复验证」的验证运行</td>
+<td>需要：应用修复提案（自动重新生成路径无需确认提案）</td>
+</tr>
+<tr>
+<td>9. 回归</td>
+<td>你重跑、把用例放进测试列表，或交给测试排期定时执行</td>
+<td>测试运行列表的「重跑失败」「重跑全部」；侧栏「测试列表」「测试排期」</td>
+<td>可选：创建、启用排期或手动触发运行时需要</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>提示</strong>：阶段 1 至 4 都在同一个项目会话里完成。右侧面板的「设置」「探索」「计划」页签会跟随 Agent 的工作自动切换；你手动切换后由你控制，详见 <a href="../core/web/project-workspace.html">所有项目与项目页导览</a>。</p>
+</blockquote>
+<h2 id="agent-的-6-个生成里程碑">Agent 的 6 个生成里程碑</h2>
+<p>Agent 在生成用例时会按下面的内部顺序推进。你不需要打开任何内部文件；界面上通过对话、步骤卡、探索笔记与计划提案间接体现进度。</p>
+<table>
+<thead>
+<tr>
+<th>里程碑</th>
+<th>用户可读版</th>
+<th>何时算完成</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>intake</code></td>
+<td>确认目标与地址</td>
+<td>已记录你的目标，或已有页面、实体记录</td>
+</tr>
+<tr>
+<td><code>inventory</code></td>
+<td>列出页面、实体与能力</td>
+<td>清单里至少有一个核心或次要实体</td>
+</tr>
+<tr>
+<td><code>probing</code></td>
+<td>在真实页面验证行为证据</td>
+<td>必需行为没有缺口，且已有行为证据</td>
+</tr>
+<tr>
+<td><code>cleanup</code></td>
+<td>清理自建数据并验证</td>
+<td>清理已验证，或确认本次无需清理</td>
+</tr>
+<tr>
+<td><code>drafting</code></td>
+<td>编写并提交用例提案</td>
+<td>已提交至少一条待审用例</td>
+</tr>
+<tr>
+<td><code>review</code></td>
+<td>检查覆盖缺口并补全</td>
+<td>所有已验证行为都被用例引用，且没有无效引用</td>
+</tr>
+</tbody>
+</table>
+<p>进度主要出现在三类位置：对话流中的步骤卡（「记录应用清单」「记录行为证据」「记录清理验证」「读取测试设计进度」）；右侧「探索」页签的 <code>Exploration Notes</code> 与已打开页面；以及「计划」页签的提案内容。行为证据有 <code>verified</code>、<code>partial</code>、<code>blocked</code>、<code>missing</code> 四种状态，只有 <code>verified</code> 的行为能被用例引用，<code>blocked</code> 会保留原因，不会被伪装成已验证。详见 <a href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a>。</p>
+<h2 id="两个确定性闸门">两个确定性闸门</h2>
+<p>Agent 有时会在对话里说还缺行为、还不能提交用例，通常是被下面两条平台规则拦住。这不是报错，而是平台为保证用例基于真实验证而设计的规则。</p>
+<table>
+<thead>
+<tr>
+<th>闸门</th>
+<th>触发条件</th>
+<th>你会在哪里看到</th>
+<th>你可以怎么配合</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>清理闸门</td>
+<td>探索时为验证行为而自建的测试数据还没清理干净，或清理后没有在各视图复查消失（应用为软删除时还需要执行 Purge，并在 Active、Deleted/Archived 等视图复查）</td>
+<td>Agent 继续删除与复查，步骤卡显示「记录清理验证」；通常不会出现新提案</td>
+<td>等待 Agent 完成；确实没有清理入口时让它如实记录受阻原因；不要中途让它再新建数据</td>
+</tr>
+<tr>
+<td>行为缺口与导航覆盖</td>
+<td>核心实体的必需行为仍为 <code>missing</code> 或 <code>partial</code>；或主导航路由没有匹配到清单中任何实体的列表、创建或详情路由（只写跳过原因而不登记路由仍会被拦截）</td>
+<td>Agent 继续探索并在对话中说明缺口或未覆盖模块；新提案不会出现</td>
+<td>告诉 Agent 某个模块要测还是不测（不测就设为次要、登记对应实体路由并写明跳过原因），或补充测试账号与环境；导航守卫细节见 <a href="../core/web/behavior-evidence-cleanup.html#导航覆盖守卫">行为证据、清理验证与测试设计进度</a></td>
+</tr>
+</tbody>
+</table>
+<p>清理验证完成后，如果你在对话里又让 Agent 新建了数据，清理验证会失效并回到待验证状态，需要重新清理并复查。详见 <a href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a>。</p>
+<h2 id="运行阶段默认是运行时浏览器-agent">运行阶段：默认是运行时浏览器 Agent</h2>
+<ul>
+<li><strong>不预生成脚本。</strong> 运行时 Agent 直接在真实浏览器里按用例的自然语言步骤逐步操作，并以通过标准判定整条用例是否通过；每一步的操作、截图、页面与元素证据会写入本次运行，供列表视图、地图视图与步骤回放使用。</li>
+<li><strong>每条用例独立登录上下文。</strong> 用例可以声明所需的环境角色，运行时使用对应角色的测试账号登录；用例可以在你选中的环境中运行。</li>
+<li><strong>共享可变资源的用例串行执行。</strong> 带有相同可变资源或显式数据依赖的用例会串行执行，其余用例并行；运行详情的「运行调度」展示「执行调度」「用例准备」「测试执行」的分组，详见 <a href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a> 与 <a href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a>。</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：默认链路是运行时浏览器 Agent。「计划」页签的「应用并运行 {N} 条测试」会先弹出环境对话框，标注「Environment:」，确认按钮为「Run {N} selected」；而对话计划变更卡上的「应用并运行 {N} 条测试」不弹环境对话框，直接使用当前会话选中的环境。完整规则见 <a href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：部署时如由运维启用脚本回退模式（<code>REINTEST_EXECUTION_MODE=script</code>），执行链路会与本页描述不同；本手册只描述默认的运行时浏览器 Agent，脚本回退不在用户流程中展开。</p>
+</blockquote>
+<h2 id="需要你确认的-4-个节点">需要你确认的 4 个节点</h2>
+<table>
+<thead>
+<tr>
+<th>节点</th>
+<th>出现位置与主按钮</th>
+<th>点击后会发生什么</th>
+<th>不确认会怎样</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>创建项目</td>
+<td>对话上方的确认卡，主按钮「创建项目」（另有「暂不」「查看」）</td>
+<td>草稿项目转为正式项目并创建默认环境；顶部提示「项目「{名称}」已创建」</td>
+<td>点「暂不」会拒绝这次创建（提示「项目创建已拒绝」），项目保持草稿</td>
+</tr>
+<tr>
+<td>录入测试账号密码</td>
+<td>对话上方的安全卡片，主按钮「保存密码」</td>
+<td>凭据加密写入当前环境的对应角色；顶部提示「测试账号凭据已加密保存」</td>
+<td>不保存时只会测试公开页面，需要登录的行为可能受阻</td>
+</tr>
+<tr>
+<td>应用用例提案</td>
+<td>「计划」页签的「仅应用」或「应用并运行 {N} 条测试」；对话计划变更卡上的同名按钮</td>
+<td>整份提案版本写入已应用计划；带运行时会创建一次测试运行</td>
+<td>现有已应用用例不变，提案停留在待审；被新提案替代或被拒绝后归档</td>
+</tr>
+<tr>
+<td>应用修复提案</td>
+<td>修复修改会作为计划变更卡回到对话；提示「{N} 条修改方案待你确认：请在会话里点击「应用并运行」。」</td>
+<td>修改写入用例，并自动为本次变更涉及的用例创建验证运行（通常只包含被修复的用例，批量修复时包含多条）</td>
+<td>不应用则不改用例，也不启动验证；拒绝整份提案时等待确认的修复会按「用户拒绝了修改建议。」跳过</td>
+</tr>
+</tbody>
+</table>
+<p>在你点击上述确认按钮之前，提案不会写入已应用用例，项目不会正式创建，凭据不会保存，修复修改也不会生效。</p>
+<blockquote>
+<p><strong>注意</strong>：修复提案只有点「应用并运行」才会产生验证运行；如果只点「仅应用」而没有运行，修改会写入已应用计划，但不会启动验证运行。Agent 异常或脚本生成/语法类失败属于例外：点「让 Agent 看看」后平台可能直接重新生成并启动来源为「修复验证」的验证运行，不经过计划提案确认，详见 <a href="../core/web/rerun-and-failure-heal.html#自动重新生成路径">重新运行与失败分析与修复</a>。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：新建项目页发送第一条消息后会先生成一个「草稿」项目；只有你在确认卡点「创建项目」后，它才转为正式项目并创建默认环境。</p>
+</blockquote>
+<h2 id="什么会让流程回退">什么会让流程回退</h2>
+<ul>
+<li><strong>拒绝整份提案</strong>：只能在对话中的计划变更卡点「拒绝」。顶部提示「已拒绝计划变更」，该提案版本归档、已应用用例不变；系统会向 Agent 发送「我拒绝了这次计划变更。请说明你打算如何调整计划，等待我的进一步指示。」，Agent 随后给出调整建议。重新提交会生成新的待审提案。</li>
+<li><strong>修复验证未通过或达到上限</strong>：运行详情会显示「{N} 条修复后验证未通过，可再次让 Agent 看看。」或「{N} 条修复达到上限，建议人工介入。」。同一失败用例同时只允许一个进行中的修复。</li>
+<li><strong>排期连续零通过</strong>：开启「连续零通过自动暂停」的排期在连续多个运行批次零通过后会暂停，需要在「测试排期」里重新启用。</li>
+<li><strong>清理后又新建数据</strong>：探索阶段清理验证完成后，如果又新建了自建数据，清理验证会失效并回到待验证状态，需要重新清理并复查。</li>
+</ul>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：当前不支持取消正在运行的测试运行，只能等待完成或超时。Agent 对话可以点「Esc 停止」中止这一轮，但不会取消已经开始的测试运行。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：修复不是自动通过。失败先经过分类：需要修订用例时才会生成修复提案，提案经你确认应用后由验证运行确认结果；Agent 异常或脚本生成/语法类失败时可能由平台直接重新生成并启动验证运行，不生成修复提案。验证仍失败时不会改写用例或标记为通过。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：里程碑与清理清单没有独立界面，也不能手工编辑行为证据或清理记录；你只能通过对话让 Agent 补充验证、重试或如实记录受阻。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="为什么-agent-反复探索还不提交用例">为什么 Agent 反复探索还不提交用例？</h3>
+<p>最常见的原因是仍在补上面两个闸门：行为缺口或主导航覆盖没有关闭，或者清理验证还没完成；也可能是某些行为被记为受阻，等你补充测试账号或环境。打开「探索」页签看已打开页面，并留意对话里的说明；想中止这一轮可以点「Esc 停止」后直接说明你希望优先验证的模块。详见 <a href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a>。</p>
+<h3 id="我拒绝了提案会怎样">我拒绝了提案会怎样？</h3>
+<p>提案版本被归档，已应用用例保持不变；系统会把你的拒绝发给 Agent，它会在对话里给出调整建议并等待你的下一步指示。你可以继续说明要改哪里，Agent 会重新提交一份新的待审提案。入口与文案见 <a href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</p>
+<h3 id="修复后为什么还要应用并运行">修复后为什么还要「应用并运行」？</h3>
+<p>「让 Agent 看看」不会直接改动已应用用例，也不会自动把失败用例标记为通过。多数情况下它分析并提交用例修改提案；你在计划变更卡点「应用并运行」后修改才会写入，并自动为本次变更涉及的用例创建验证运行（通常只包含被修复的用例，批量修复时包含多条）。如果失败属于 Agent 异常或脚本生成/语法类，平台可能直接重新生成并启动来源为「修复验证」的验证运行，不需要计划提案确认。结果都以验证运行为准。详见 <a href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./key-terms.html">核心术语</a>：遇到提案、行为证据、清理验证、测试运行等词时回查定义与界面位置。</li>
+<li><a href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a>：弄清 Agent 为什么必须先验证与清理，才能提交用例。</li>
+<li><a href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>：审阅 diff、勾选本次运行范围、仅应用或应用并运行，以及拒绝提案。</li>
+<li><a href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a>：应用之后如何在真实浏览器执行、裁决与取证。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./key-terms.html"><span class="page-nav-label">← 上一篇 · 核心概念</span><span class="page-nav-title">核心术语</span></a>
+<a class="page-nav-card next" href="./permissions-and-visibility.html"><span class="page-nav-label">下一篇 · 核心概念 →</span><span class="page-nav-title">角色、权限与可见范围</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/concepts/testing-lifecycle.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E6%80%BB%E8%A7%88%E5%9B%BE">总览图</a></li>
+<li><a href="#%E9%98%B6%E6%AE%B5%E8%A1%A8">阶段表</a></li>
+<li><a href="#agent-%E7%9A%84-6-%E4%B8%AA%E7%94%9F%E6%88%90%E9%87%8C%E7%A8%8B%E7%A2%91">Agent 的 6 个生成里程碑</a></li>
+<li><a href="#%E4%B8%A4%E4%B8%AA%E7%A1%AE%E5%AE%9A%E6%80%A7%E9%97%B8%E9%97%A8">两个确定性闸门</a></li>
+<li><a href="#%E8%BF%90%E8%A1%8C%E9%98%B6%E6%AE%B5%E9%BB%98%E8%AE%A4%E6%98%AF%E8%BF%90%E8%A1%8C%E6%97%B6%E6%B5%8F%E8%A7%88%E5%99%A8-agent">运行阶段：默认是运行时浏览器 Agent</a></li>
+<li><a href="#%E9%9C%80%E8%A6%81%E4%BD%A0%E7%A1%AE%E8%AE%A4%E7%9A%84-4-%E4%B8%AA%E8%8A%82%E7%82%B9">需要你确认的 4 个节点</a></li>
+<li><a href="#%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AE%A9%E6%B5%81%E7%A8%8B%E5%9B%9E%E9%80%80">什么会让流程回退</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88-agent-%E5%8F%8D%E5%A4%8D%E6%8E%A2%E7%B4%A2%E8%BF%98%E4%B8%8D%E6%8F%90%E4%BA%A4%E7%94%A8%E4%BE%8B">为什么 Agent 反复探索还不提交用例？</a></li>
+<li class="toc-h3"><a href="#%E6%88%91%E6%8B%92%E7%BB%9D%E4%BA%86%E6%8F%90%E6%A1%88%E4%BC%9A%E6%80%8E%E6%A0%B7">我拒绝了提案会怎样？</a></li>
+<li class="toc-h3"><a href="#%E4%BF%AE%E5%A4%8D%E5%90%8E%E4%B8%BA%E4%BB%80%E4%B9%88%E8%BF%98%E8%A6%81%E5%BA%94%E7%94%A8%E5%B9%B6%E8%BF%90%E8%A1%8C">修复后为什么还要「应用并运行」？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

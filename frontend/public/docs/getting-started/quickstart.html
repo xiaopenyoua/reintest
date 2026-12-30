@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>快速开始：跑通第一个项目 · Reintest 文档</title>
+  <meta name="description" content="10–15 分钟从登录到首次运行结果与复盘的跟做步骤" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="getting-started/quickstart.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="./overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link is-active" href="./quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>文档首页与快速开始</span><span class="sep">/</span><span class="current">快速开始：跑通第一个项目</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="快速开始跑通第一个项目">快速开始：跑通第一个项目</h1>
+<blockquote>
+<p>约 10–15 分钟，用你正在测试的一个 Web 应用地址，走完从对话到运行与复盘的完整闭环。</p>
+</blockquote>
+<p><strong>适用</strong>：第一次使用 Reintest 的最终用户与试用同学；不需要写代码或准备测试脚本。实际耗时取决于被测应用的复杂度与运行速度。</p>
+<figure>
+  <video controls preload="metadata" poster="../assets/videos/generate-cases-poster.webp" src="../assets/videos/generate-cases.mp4"></video>
+  <figcaption><strong>视频：</strong>从目标到可运行测试（约 30 秒，含配乐与字幕）：新建项目 → Agent 探索与取证 → 审阅测试计划 → 管理测试用例 → 查看用例步骤。建议先看一遍视频，再按下面的步骤跟做。</figcaption>
+</figure>
+
+<h2 id="开始之前">开始之前</h2>
+<ul>
+<li>一个可通过浏览器访问的 Web 应用地址（例如 <code>https://demo.example.com</code>），以及想优先测试的一个业务流程（例如结算流程）。</li>
+<li>如果被测应用需要登录：准备一个专门用于测试的账号（用户名与密码）以及登录页地址；不要使用真实业务账号。</li>
+<li>一个可登录的 Reintest 账号。Reintest 使用 Keycloak 单点登录；首次登录会自动创建一个名为「Personal」的工作区，你成为它的所有者。</li>
+</ul>
+<blockquote>
+<p><strong>提示</strong>：建议先在测试或演示环境中走一遍本流程。写入类用例会使用唯一前缀创建测试数据，并在运行中清理。</p>
+</blockquote>
+<h2 id="第-1-步登录并确认工作区">第 1 步：登录并确认工作区</h2>
+<p><strong>1. 登录 Reintest 并确认工作区</strong> 打开部署方提供的 Reintest 地址，按 Keycloak 登录页完成登录；首次登录时系统会自动创建「Personal」工作区，你成为其所有者。左下角的用户块显示头像、用户名与当前工作区名，点击后出现「切换工作区」「创建工作区」「工作区动态」「个人资料」「外观」「退出登录」。 <strong>你会看到</strong>：登录后进入当前工作区的首页「测试看板」：页面标题「测试看板」，副标题「当前工作区：{工作区名} · 通过率、失败与不稳定用例按近 7 天统计。」；左侧栏顶部为 Reintest 标识与铃铛按钮，导航项有「首页」「所有项目」「测试列表」「测试排期」「设置」，下方是「最近项目」区块（含「新建项目」行）。新工作区显示空态（例如「还没有项目。」「还没有测试运行记录」）。如需切换或创建工作区，详见 <a href="../admin/workspaces.html">工作区与成员管理</a>。</p>
+<h2 id="第-2-步进入新建项目并描述要测什么">第 2 步：进入新建项目并描述要测什么</h2>
+<p><strong>1. 打开新建项目页</strong> 在左侧栏「最近项目」中点击「新建项目」。 <strong>你会看到</strong>：页面顶部显示「我们要测试什么？」与「把应用地址交给 Agent，它会创建项目并编写测试。」，下方是输入框「粘贴应用地址或描述你想测试的内容」和三张「从现有内容开始」卡片：「线上应用」「代码仓库」「优先关注」。</p>
+<p><strong>2. 输入要测试的应用</strong> 在输入框输入被测应用地址与范围，例如：<code>测试 https://demo.example.com，重点验证结算流程</code>。也可以点击「线上应用」卡片，它会把输入内容填为「测试 https://」，再补全地址；点击「优先关注」卡片会填入「优先测试结算流程」。 <strong>你会看到</strong>：输入内容出现在输入框中。点击「代码仓库」卡片会打开仓库选择菜单（仓库来自 Gitea）；点击输入框下方的 <code>+</code> 可以附加「文档」或选择「代码仓库」。</p>
+<figure>
+  <img src="../assets/screenshots/new-project.webp" alt="新建项目页：我们要测试什么？" loading="lazy" />
+  <figcaption><strong>图：</strong>新建项目页。1 标题「我们要测试什么？」与输入框「粘贴应用地址或描述你想测试的内容」；2 下方三张「从现有内容开始」卡片（「线上应用」「代码仓库」「优先关注」）；3 输入框下方的 +、/ 与模型选择。</figcaption>
+</figure>
+
+<p><strong>3. 发送消息</strong> 按 Enter 发送（Shift+Enter 换行）。 <strong>你会看到</strong>：页面跳转到项目页的会话地址（形如 <code>/{workspaceId}/projects/{projectId}/sessions/{sessionId}</code>）；左侧出现你发送的消息，右侧面板默认收起；随后出现实时状态卡（「正在思考…」「正在操作浏览器…」等）和步骤卡（「已完成 {N} 步」）。</p>
+<blockquote>
+<p><strong>注意</strong>：在你发送第一条消息之前，不会创建正式项目；发送后系统先创建会话与草稿项目，Agent 需要在对话里提出项目并由你确认。新建项目页只允许 <code>/setup</code> 指令，输入其他斜杠命令会提示「创建项目页面仅支持 /setup 指令。」。不要在对话中输入密码或密钥，系统会拦截并提示「这看起来像密码或密钥。请不要在对话里发送密码，稍后会在安全卡片中直接输入并加密保存。」。</p>
+</blockquote>
+<figure>
+  <img src="../assets/screenshots/exploration-live.webp" alt="探索页签：实时浏览器与 Exploration Notes" loading="lazy" />
+  <figcaption><strong>图：</strong>探索页签。左侧是实时对话与步骤卡，右侧上方是「Live」浏览器画面，下方是实时更新的 Exploration Notes 与已打开页面。</figcaption>
+</figure>
+
+<h2 id="第-3-步等待-agent-探索并查看探索页签">第 3 步：等待 Agent 探索并查看探索页签</h2>
+<p><strong>1. 观察对话进度</strong> 停留在会话页，查看左侧对话中的实时状态卡与步骤卡；步骤卡中有浏览器步骤时可以点击「查看浏览器」。 <strong>你会看到</strong>：实时状态卡以 Reintest 身份显示当前状态（「正在思考…」「正在操作浏览器…」或「正在等待模型响应…」）以及「实时处理过程」「思考过程」折叠区；步骤卡显示「已完成 {N} 步」并列出浏览器步骤与其他步骤。状态卡里的「本次运行」指 Agent 这一轮对话执行，不是测试运行。</p>
+<p><strong>2. 打开「探索」页签</strong> 如果右侧面板处于收起状态，点击左侧对话区顶部的「打开面板」按钮，然后在右侧面板顶栏点击指南针图标「探索」（Agent 运行时提示为「探索，Agent 正在这里工作」）。 <strong>你会看到</strong>：右侧面板切换为「探索」页签：顶部是模拟浏览器框（地址与状态「Live」/「已关闭」/「未打开」）；下方是「Exploration Notes」区块（右侧标注「实时更新」）；再往下是「已打开页面」与「已读取页面」；如果关联了代码仓库，底部「代码」区显示仓库名与「Agent 读取过的代码会显示在这里。」。</p>
+<blockquote>
+<p><strong>提示</strong>：不必一直盯着探索过程；可以关闭页签或去做其他事，会话不会中断。Agent 运行期间，对话输入框上方会显示「Agent 正在运行」与「Esc 停止」，点击或按 Esc 可中止这一轮对话。</p>
+</blockquote>
+<h2 id="第-4-步在确认卡片上创建项目">第 4 步：在确认卡片上创建项目</h2>
+<p><strong>1. 查看确认卡</strong> 等待 Agent 提出项目。对话输入框正上方会出现确认卡。 <strong>你会看到</strong>：卡片标题为「Ready to create {项目名}」（英文，包含项目名），副标「提案中，尚未创建」，详情行显示「名称」「类型」「环境」；底部有「暂不」「查看」「创建项目」三个按钮。</p>
+<p><strong>2. 检查或调整提案（可选）</strong> 点击「查看」打开右侧「设置」页签。 <strong>你会看到</strong>：页签顶部显示摘要「{项目名} · 待创建」与提示「没有测试账号时，只会测试公开页面。」；「属性」区可以修改项目名称与类型（「前端 / 后端」）；「环境」区只读展示环境名与地址，并可在「测试账号用户名（可选）」中填写登录用户名（若提案已带登录页 URL 也可以在此修改）。</p>
+<p><strong>3. 确认创建</strong> 点击「创建项目」（确认卡上或「设置」页签右上角）。 <strong>你会看到</strong>：Toast「项目「{项目名}」已创建」，带「打开项目」动作；对话中出现「你的确认」与「已创建 {项目名}」卡片；输入框暂时禁用并显示「Agent 正在继续……」，Agent 继续运行后恢复可用。创建后，右侧「设置」页签的「环境」区会显示该环境与测试账号状态。</p>
+<figure>
+  <img src="../assets/screenshots/project-setup.webp" alt="项目页右侧的设置页签：属性、环境与上下文" loading="lazy" />
+  <figcaption><strong>图：</strong>项目页右侧的「设置」页签。1 「属性」区（名称、类型）；2 「环境」区（环境地址、admin 与 member 角色账号）；3 「上下文」区的代码仓库、项目文档与项目记忆。Agent 提出项目后，确认卡会出现在对话输入框上方。</figcaption>
+</figure>
+
+<blockquote>
+<p><strong>注意</strong>：在你点击「创建项目」之前，项目不会正式创建；点击「暂不」会拒绝本次提案，对话中出现「已拒绝该操作」。如果 Agent 提出需要你回答的问题，会出现问题卡（副标「等待你的回答」），按卡片选项回答或输入你的回答即可。一次只显示一张等待卡片。</p>
+</blockquote>
+<h2 id="第-5-步如有需要在安全卡片中录入测试账号">第 5 步：如有需要，在安全卡片中录入测试账号</h2>
+<p>如果被测应用需要登录，Agent 会请求测试账号；如果不需要登录，可以跳过这一步。</p>
+<p><strong>1. 填写安全卡片</strong> 在对话输入框上方找到安全卡片。 <strong>你会看到</strong>：卡片副标「安全卡片 · 加密直存」，字段包括「测试账号用户名」「测试账号密码」「登录页 URL（可选）」，底部有「暂不」与「保存密码」；卡片说明「密码仅提交到服务端并加密写入当前环境，不会出现在对话、事件、日志或 Agent 上下文中。」（多角色时会带上对应角色名）。</p>
+<p><strong>2. 保存凭据</strong> 填写用户名、密码与登录页 URL 后，点击「保存密码」。 <strong>你会看到</strong>：Toast「测试账号凭据已加密保存」；对话中出现「你的确认」与「凭据已加密保存」，并显示「{用户名} · ••••{密码末四位}」；右侧「设置」页签的环境账号状态更新。</p>
+<blockquote>
+<p><strong>警告</strong>：不要在对话输入框中直接发送密码或 Token。密码只通过安全卡片提交并在服务端加密保存；页面只显示用户名和密码后四位。多环境与多角色账号的分开录入见 <a href="../project-settings/environments.html">环境与角色账号</a>。</p>
+</blockquote>
+<h2 id="第-6-步审阅并应用测试用例提案">第 6 步：审阅并应用测试用例提案</h2>
+<p><strong>1. 打开计划页签</strong> 当 Agent 提交用例后，对话中出现计划变更卡：标题「✳ {N} 条测试变更待应用」，副文「来自本次会话的 Agent。应用前现有测试保持不变。」，按钮为「查看变更」「拒绝」「仅应用」「应用并运行 {N} 条测试」。点击「查看变更」，或点击右侧面板顶栏的树形图标「计划」（带 <code>+{N}</code> 角标）。 <strong>你会看到</strong>：右侧打开「计划」页签，顶部显示「{N} 条测试 · +{N} 条来自本次会话」与 diff 摘要（<code>+{N} 新增 ~{N} 修改 −{N} 删除 {N} 未变</code>）；用例按用例集分组，默认全部勾选。</p>
+<figure>
+  <img src="../assets/screenshots/test-plan-proposal.webp" alt="测试计划页签：按用例集分组的测试用例与步骤数" loading="lazy" />
+  <figcaption><strong>图：</strong>「计划」页签（已应用态）：按用例集分组的测试用例与步骤数，顶部提供「编辑测试计划」与「运行 N 条测试」。当 Agent 有新的用例提案待确认时，顶部会显示「仅应用」「应用并运行 N 条测试」。</figcaption>
+</figure>
+
+<p><strong>2. 审阅用例内容</strong> 点击用例行的展开箭头。 <strong>你会看到</strong>：展开后显示该用例的「目标」与「步骤」，步骤带操作/断言图标；用例行带「新增」或「修改」标签。勾选只决定「应用并运行」本次运行哪些用例；点击「应用并运行」时应用的是整份计划版本，未勾选的用例仍会写入项目，只是不在本次运行。</p>
+<p><strong>3. 选择环境并确认</strong> 点击「应用并运行 {N} 条测试」。如果项目已有环境，会弹出确认对话框：显示「Environment:」与环境下拉框（即使只有一个环境也会弹出），下方确认按钮沿用入口文案（例如「Run 3 selected」）；选择环境并点击该按钮。 <strong>你会看到</strong>：Toast「计划已应用，测试开始运行」，带「查看运行」动作；右侧自动打开「运行 · HH:mm」页签；对话中出现通知「测试运行已开始…」，运行结束后更新为「运行完成 · {X} 通过」（有失败时追加「· {Y} 失败」）并出现「查看运行」链接。</p>
+<blockquote>
+<p><strong>注意</strong>：在你点击「仅应用」或「应用并运行」之前，提案不会写入项目，现有测试保持不变。只点「仅应用」时，Toast 为「计划已应用」，对话通知为「已保存 {N} 条测试用例，Agent 正在总结…」，不会创建测试运行。「拒绝」只在对话计划变更卡上提供，「计划」页签没有「拒绝」按钮。如果提示「这个项目还没有测试环境，请先在设置里添加环境」，请先到项目设置「环境」添加环境。</p>
+</blockquote>
+<figure>
+  <img src="../assets/screenshots/run-map.webp" alt="运行详情：地图视图、测试面板与活动条" loading="lazy" />
+  <figcaption><strong>图：</strong>运行详情。顶部分页支持「列表视图」「地图视图」「运行调度」；右侧「测试」面板列出本次运行的全部用例；底部活动条展示正在执行的动作与步骤进度。</figcaption>
+</figure>
+
+<h2 id="第-7-步看运行详情地图列表与运行调度">第 7 步：看运行详情（地图、列表与运行调度）</h2>
+<p><strong>1. 查看运行头部</strong> 在自动打开的「运行 · HH:mm」页签查看头部。 <strong>你会看到</strong>：运行中标题为「运行：{开始时间}」，副文「{N} 条测试 · {项目名} · {环境}」，实时条显示「运行中」「准备测试」或「准备中」、进度条与用时，并有「查看测试用例」按钮；运行结束后变为摘要「Reintest 运行了 {N} 条测试，{P} 条通过…」以及「通过率」「通过」「失败」「阻塞」「总数」等指标。</p>
+<p><strong>2. 切换视图</strong> 点击头部下方的视图页签「地图视图」「列表视图」「运行调度」。 <strong>你会看到</strong>：</p>
+<ul>
+<li>「地图视图」（默认）：运行中先显示准备画面，随后出现页面卡片；自动运镜在概览与当前页面之间切换，底部活动条播报当前动作。点击页面卡片打开检查器（<code>Page</code>、<code>Touched here</code>、<code>Arrived from</code>、<code>Leads to</code>、<code>Tests that reached it</code>）；滚动或拖拽会暂停自动跟随，画布左上方出现「跟随运行」按钮，点击可恢复跟随。右侧「测试」列表可悬停追踪路径、点击打开结果。</li>
+<li>「列表视图」：按用例集分组列出每条用例的「运行状态」「测试」「优先级」，点击用例行打开用例详情。底部「上一页 · 1 · 下一页」是静态占位，不是真实分页。</li>
+<li>「运行调度」：显示「执行调度」「用例准备」「测试执行」三张卡与流程图，右侧是「用例详情」。</li>
+</ul>
+<p><strong>你会看到</strong>：运行结束后头部切换为通过率与计数；全部通过时显示「用 AI 添加更多测试」；有失败时显示「{N} 条用例失败」「重新运行」「让 Agent 看看」等按钮。如果地图视图显示「这次运行的步骤里没有出现可识别的页面地址，因此无法绘制页面地图。」，请改用「列表视图」查看结果。</p>
+<figure>
+  <img src="../assets/screenshots/case-step-replay.webp" alt="用例详情：步骤列表与预览回放" loading="lazy" />
+  <figcaption><strong>图：</strong>用例详情。左侧是测试计划与操作/断言步骤，右侧「预览」播放器用「运镜 · 元素框选」标注当前动作的截图，失败用例会叠加红色遮罩与失败分析。</figcaption>
+</figure>
+
+<h2 id="第-8-步步骤回放与失败分析">第 8 步：步骤回放与失败分析</h2>
+<p><strong>1. 打开用例详情</strong> 在运行详情的地图视图右侧「测试」列表点击某个用例（若已打开页面检查器，在「Tests that reached it」中点击用例），或在「列表视图」中点击用例行。 <strong>你会看到</strong>：右侧新增该用例的详情页签；「预览」页签显示播放器，通常会自动开始逐步回放，可暂停、上一步、下一步、调整速度（<code>1× → 2× → 4×</code>）或点击时间线跳转。步骤回放标注「运镜 · 元素框选」；若本次运行有录像，可切换到「录屏回放」。</p>
+<p><strong>2. 查看失败分析</strong> 在播放器下方查看「分析」子页签（也可切换「运行日志 {N}」「控制台」）。 <strong>你会看到</strong>：通过时显示「测试通过」与「没有检测到错误。」；失败时显示「测试失败」以及 <code>Expected</code>、<code>Actual</code>、<code>Observations</code>、<code>Error</code>、<code>Cause</code>、<code>Fix</code>，<code>Fix</code> 旁有「复制修复提示」按钮，失败步骤在回放中带红色遮罩与错误文本。「控制台」当前固定显示「本次运行没有记录控制台日志。」；「代码」页签显示由本次运行时动作轨迹导出的只读 Playwright Python 复现代码。</p>
+<p><strong>3. 让 Agent 看看（有失败用例时）</strong> 回到运行详情头部，点击「让 Agent 看看」。 <strong>你会看到</strong>：按钮变为「正在准备…」或「Agent 正在看…」，头部出现修复状态行（例如「正在分析 {N} 条失败用例…」或「{N} 条修改方案待你确认：请在会话里点击「应用并运行」。」）。Agent 的修改会作为新的计划变更卡回到对话中，你按第 6 步「应用并运行」后会产生一次验证运行；头部会出现「查看修复验证运行 →」。</p>
+<blockquote>
+<p><strong>注意</strong>：点击「让 Agent 看看」不会直接改写已经应用的用例；修复必须经过你确认「应用并运行」。如果状态行提示「{N} 条未进入自动修复：…」或「{N} 条修复达到上限，建议人工介入。」，按提示人工处理或重跑验证。也可在对话输入 <code>/failures</code> 发起分析，详见 <a href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a>。</p>
+</blockquote>
+<h2 id="第-9-步查看报告与完成验证">第 9 步：查看报告与完成验证</h2>
+<p><strong>1. 查看报告并核对用例状态</strong> 在运行详情头部查看是否有「查看报告」按钮，有则点击；然后点击左侧项目模式导航中的「测试用例」（用例数为 0 时该入口禁用），或右侧面板「打开页面」菜单中的「测试用例」。 <strong>你会看到</strong>：HTML 报告在新标签页打开，标题为 <code>Reintest run report</code>，列出总数、通过率、Passed/Failed/Total 指标以及每条用例的 Test/Status/Class/Details 表；用例列表按用例集分组，每条用例显示状态（「通过」「失败」「待运行」「运行中」「阻塞」「未运行」）与相对时间，顶部状态页签显示「全部」「计划中」「已生成」「运行中」「通过」「失败」「阻塞」的计数。</p>
+<p><strong>2. 回到首页确认</strong> 点击左侧栏「首页」回到「测试看板」。 <strong>你会看到</strong>：看板每 2 秒刷新；「最近运行」出现刚才的测试运行；如果有失败用例，「需要关注」会列出失败用例与失败分类（例如「产品缺陷」「用例脆弱」「环境问题」）。到这一步，你就完成了第一次完整闭环。</p>
+<h2 id="你会得到什么">你会得到什么</h2>
+<table>
+<thead>
+<tr>
+<th>产物</th>
+<th>在哪里看</th>
+<th>如何确认成功</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正式项目与环境（可选测试账号）</td>
+<td>项目页右侧「设置」页签；所有项目列表</td>
+<td>项目不再是「草稿」；「设置」页签的「环境」区显示环境地址与账号状态</td>
+</tr>
+<tr>
+<td>已应用的测试用例集</td>
+<td>项目内「测试用例」页签；右侧「计划」页签</td>
+<td>用例列表出现用例与状态；「计划」页签进入已应用态，可点击「编辑测试计划」或「运行 {N} 条测试」</td>
+</tr>
+<tr>
+<td>一次测试运行记录</td>
+<td>运行详情「运行 · HH:mm」页签</td>
+<td>头部显示通过率与通过/失败/阻塞计数；列表视图与地图视图可查看每条用例结果</td>
+</tr>
+<tr>
+<td>步骤回放与失败分析</td>
+<td>用例详情「预览」页签</td>
+<td>可播放步骤回放或录屏回放，并查看「分析」中的 <code>Expected</code>/<code>Actual</code>/<code>Cause</code>/<code>Fix</code></td>
+</tr>
+<tr>
+<td>HTML 报告</td>
+<td>运行详情头部「查看报告」</td>
+<td>新标签页打开本次运行报告</td>
+</tr>
+<tr>
+<td>首页看板记录</td>
+<td>首页「测试看板」的「最近运行」「需要关注」「疑似不稳定用例」</td>
+<td>出现本次运行记录与对应的失败/不稳定条目</td>
+</tr>
+</tbody>
+</table>
+<h2 id="注意与限制">注意与限制</h2>
+<blockquote>
+<p><strong>限制</strong>：当前不支持取消正在运行的测试运行；运行开始后需等待完成或超时。 <strong>注意</strong>：不是每次运行都会产出页面地图或录像。页面地图需要运行步骤中出现可识别的页面地址；「录屏回放」只在本次运行有录像产物时可用。 <strong>警告</strong>：示例中的地址、账号与数值都是占位；请使用专门的测试账号，不要使用真实业务账号，也不要在对话中发送真实密码或 Token。 <strong>提示</strong>：更多能力边界与限制见 <a href="../faq.html">常见问题（FAQ）</a>；项目与环境设置见 <a href="../project-settings/general.html">项目设置：名称与删除项目</a> 与 <a href="../project-settings/environments.html">环境与角色账号</a>。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="点击发送后没有反应或提示创建失败请稍后重试输入内容已保留">点击发送后没有反应，或提示「创建失败，请稍后重试；输入内容已保留。」</h3>
+<ol type="1">
+<li>检查网络连接与所填应用地址是否可从当前网络访问，然后再次点击发送；输入内容已保留。</li>
+<li>如果 Agent 正在运行，先等待本轮结束，或点击输入框上方的「Esc 停止」中止这一轮对话，再重新发送。</li>
+<li>进一步排查见 <a href="../troubleshooting.html">故障排查</a>。</li>
+</ol>
+<h3 id="agent-停住了一直等我操作">「Agent 停住了，一直等我操作」</h3>
+<p>查看对话输入框正上方是否有待确认卡片：确认卡点「创建项目」或「暂不」，问题卡选择答案或输入回答，安全卡填写后点「保存密码」。每个会话同时最多一张等待卡片，处理完成后 Agent 会继续。详见 <a href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a>。</p>
+<h3 id="计划页签显示还没有测试计划">「计划」页签显示「还没有测试计划」</h3>
+<p>说明 Agent 还没有提交用例提案。等待 Agent 完成探索、行为验证与清理后提交提案；也可以在「计划」页签点击「规划测试」（会向 Agent 发送「帮我为这个项目规划测试」）。如果项目上有待处理卡片，先处理卡片。详见 <a href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>。</p>
+<h3 id="地图视图显示这次运行的步骤里没有出现可识别的页面地址因此无法绘制页面地图">地图视图显示「这次运行的步骤里没有出现可识别的页面地址，因此无法绘制页面地图。」</h3>
+<p>本次运行没有可用于绘图的页面地址记录。切换到「列表视图」查看各用例的运行结果，并点击用例行进入步骤回放。详见 <a href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a>。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./overview.html">什么是 Reintest</a>：回顾产品定位、核心组成与界面地图，把刚才的流程放进全貌。</li>
+<li><a href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a>：掌握勾选、拒绝、编辑测试计划与 Form/YAML 双视图。</li>
+<li><a href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a>：弄清运行阶段、通过标准裁决、证据产物与执行限制。</li>
+<li><a href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a>：深入阅读运行列表、列表视图、报告，以及地图与调度的入口。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./overview.html"><span class="page-nav-label">← 上一篇 · 文档首页与快速开始</span><span class="page-nav-title">什么是 Reintest</span></a>
+<a class="page-nav-card next" href="../concepts/key-terms.html"><span class="page-nav-label">下一篇 · 核心概念 →</span><span class="page-nav-title">核心术语</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/getting-started/quickstart.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E5%BC%80%E5%A7%8B%E4%B9%8B%E5%89%8D">开始之前</a></li>
+<li><a href="#%E7%AC%AC-1-%E6%AD%A5%E7%99%BB%E5%BD%95%E5%B9%B6%E7%A1%AE%E8%AE%A4%E5%B7%A5%E4%BD%9C%E5%8C%BA">第 1 步：登录并确认工作区</a></li>
+<li><a href="#%E7%AC%AC-2-%E6%AD%A5%E8%BF%9B%E5%85%A5%E6%96%B0%E5%BB%BA%E9%A1%B9%E7%9B%AE%E5%B9%B6%E6%8F%8F%E8%BF%B0%E8%A6%81%E6%B5%8B%E4%BB%80%E4%B9%88">第 2 步：进入新建项目并描述要测什么</a></li>
+<li><a href="#%E7%AC%AC-3-%E6%AD%A5%E7%AD%89%E5%BE%85-agent-%E6%8E%A2%E7%B4%A2%E5%B9%B6%E6%9F%A5%E7%9C%8B%E6%8E%A2%E7%B4%A2%E9%A1%B5%E7%AD%BE">第 3 步：等待 Agent 探索并查看探索页签</a></li>
+<li><a href="#%E7%AC%AC-4-%E6%AD%A5%E5%9C%A8%E7%A1%AE%E8%AE%A4%E5%8D%A1%E7%89%87%E4%B8%8A%E5%88%9B%E5%BB%BA%E9%A1%B9%E7%9B%AE">第 4 步：在确认卡片上创建项目</a></li>
+<li><a href="#%E7%AC%AC-5-%E6%AD%A5%E5%A6%82%E6%9C%89%E9%9C%80%E8%A6%81%E5%9C%A8%E5%AE%89%E5%85%A8%E5%8D%A1%E7%89%87%E4%B8%AD%E5%BD%95%E5%85%A5%E6%B5%8B%E8%AF%95%E8%B4%A6%E5%8F%B7">第 5 步：如有需要，在安全卡片中录入测试账号</a></li>
+<li><a href="#%E7%AC%AC-6-%E6%AD%A5%E5%AE%A1%E9%98%85%E5%B9%B6%E5%BA%94%E7%94%A8%E6%B5%8B%E8%AF%95%E7%94%A8%E4%BE%8B%E6%8F%90%E6%A1%88">第 6 步：审阅并应用测试用例提案</a></li>
+<li><a href="#%E7%AC%AC-7-%E6%AD%A5%E7%9C%8B%E8%BF%90%E8%A1%8C%E8%AF%A6%E6%83%85%E5%9C%B0%E5%9B%BE%E5%88%97%E8%A1%A8%E4%B8%8E%E8%BF%90%E8%A1%8C%E8%B0%83%E5%BA%A6">第 7 步：看运行详情（地图、列表与运行调度）</a></li>
+<li><a href="#%E7%AC%AC-8-%E6%AD%A5%E6%AD%A5%E9%AA%A4%E5%9B%9E%E6%94%BE%E4%B8%8E%E5%A4%B1%E8%B4%A5%E5%88%86%E6%9E%90">第 8 步：步骤回放与失败分析</a></li>
+<li><a href="#%E7%AC%AC-9-%E6%AD%A5%E6%9F%A5%E7%9C%8B%E6%8A%A5%E5%91%8A%E4%B8%8E%E5%AE%8C%E6%88%90%E9%AA%8C%E8%AF%81">第 9 步：查看报告与完成验证</a></li>
+<li><a href="#%E4%BD%A0%E4%BC%9A%E5%BE%97%E5%88%B0%E4%BB%80%E4%B9%88">你会得到什么</a></li>
+<li><a href="#%E6%B3%A8%E6%84%8F%E4%B8%8E%E9%99%90%E5%88%B6">注意与限制</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E7%82%B9%E5%87%BB%E5%8F%91%E9%80%81%E5%90%8E%E6%B2%A1%E6%9C%89%E5%8F%8D%E5%BA%94%E6%88%96%E6%8F%90%E7%A4%BA%E5%88%9B%E5%BB%BA%E5%A4%B1%E8%B4%A5%E8%AF%B7%E7%A8%8D%E5%90%8E%E9%87%8D%E8%AF%95%E8%BE%93%E5%85%A5%E5%86%85%E5%AE%B9%E5%B7%B2%E4%BF%9D%E7%95%99">点击发送后没有反应，或提示「创建失败，请稍后重试；输入内容已保留。」</a></li>
+<li class="toc-h3"><a href="#agent-%E5%81%9C%E4%BD%8F%E4%BA%86%E4%B8%80%E7%9B%B4%E7%AD%89%E6%88%91%E6%93%8D%E4%BD%9C">「Agent 停住了，一直等我操作」</a></li>
+<li class="toc-h3"><a href="#%E8%AE%A1%E5%88%92%E9%A1%B5%E7%AD%BE%E6%98%BE%E7%A4%BA%E8%BF%98%E6%B2%A1%E6%9C%89%E6%B5%8B%E8%AF%95%E8%AE%A1%E5%88%92">「计划」页签显示「还没有测试计划」</a></li>
+<li class="toc-h3"><a href="#%E5%9C%B0%E5%9B%BE%E8%A7%86%E5%9B%BE%E6%98%BE%E7%A4%BA%E8%BF%99%E6%AC%A1%E8%BF%90%E8%A1%8C%E7%9A%84%E6%AD%A5%E9%AA%A4%E9%87%8C%E6%B2%A1%E6%9C%89%E5%87%BA%E7%8E%B0%E5%8F%AF%E8%AF%86%E5%88%AB%E7%9A%84%E9%A1%B5%E9%9D%A2%E5%9C%B0%E5%9D%80%E5%9B%A0%E6%AD%A4%E6%97%A0%E6%B3%95%E7%BB%98%E5%88%B6%E9%A1%B5%E9%9D%A2%E5%9C%B0%E5%9B%BE">地图视图显示「这次运行的步骤里没有出现可识别的页面地址，因此无法绘制页面地图。」</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

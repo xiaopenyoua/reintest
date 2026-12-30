@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>什么是 Reintest · Reintest 文档</title>
+  <meta name="description" content="产品定位、解决什么问题、核心组成、完整流程与界面地图" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="getting-started/overview.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link is-active" href="./overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="./quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>文档首页与快速开始</span><span class="sep">/</span><span class="current">什么是 Reintest</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="什么是-reintest">什么是 Reintest</h1>
+<blockquote>
+<p>在对话中让 Agent 探索 Web 应用、提交可审阅的自然语言测试用例，并在真实浏览器中执行与复盘。</p>
+</blockquote>
+<p><strong>适用</strong>：第一次接触 Reintest 的试用/最终用户与实施同学。读完这一页，你能说清它解决什么问题、由哪些部分组成、一次完整流程经过哪些界面，以及当前能和不能做什么。</p>
+<h2 id="解决什么问题">解决什么问题</h2>
+<ul>
+<li><strong>端到端用例编写成本高</strong>：一条能走通真实业务事务的 Web 用例，需要了解页面入口、字段、业务规则与数据清理。Agent 会用真实浏览器探索你的应用，记录页面、行为与限制，再提交自包含的用例提案。</li>
+<li><strong>脚本容易因页面变化而失效</strong>：Reintest 的用例用自然语言描述操作与断言，默认由运行时浏览器 Agent 在真实浏览器中逐步观察页面、执行动作并校验断言；你也可以在「测试用例」中直接编辑目标与步骤。</li>
+<li><strong>失败后难以定位原因</strong>：测试运行会记录步骤截图、可识别页面的页面地图、元素操作与失败分析（<code>Expected</code> / <code>Actual</code> / <code>Observations</code> / <code>Error</code> / <code>Cause</code> / <code>Fix</code>），帮助区分产品缺陷、用例问题与环境问题。</li>
+<li><strong>回归数据需要可清理</strong>：探索阶段 Agent 的写入验证只针对本次会话自建的数据；写入类用例使用唯一前缀创建数据，并包含清理步骤与清理后的断言。</li>
+</ul>
+<p>你不需要自己写测试脚本。</p>
+<h2 id="核心组成">核心组成</h2>
+<table>
+<thead>
+<tr>
+<th>组件</th>
+<th>你会在哪里看到</th>
+<th>一句话作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>工作区与项目</td>
+<td>用户菜单的「切换工作区」；侧栏「所有项目」与项目页</td>
+<td>工作区隔离团队数据；项目承载环境、计划、用例、会话与运行</td>
+</tr>
+<tr>
+<td>Agent 会话</td>
+<td>项目页左侧对话区</td>
+<td>你用自然语言提出目标，Agent 在对话中探索、提问并提交提案</td>
+</tr>
+<tr>
+<td>探索与探索笔记</td>
+<td>右侧「探索」页签；对话步骤卡上的「查看浏览器」</td>
+<td>Agent 用真实浏览器查看应用，实时画面与 Exploration Notes 展示所见</td>
+</tr>
+<tr>
+<td>行为证据与清理验证</td>
+<td>对话步骤卡中的「记录应用清单」「记录行为证据」「记录清理验证」等步骤</td>
+<td>Agent 在写用例前验证应用行为、清理自建测试数据并检查覆盖缺口</td>
+</tr>
+<tr>
+<td>测试计划与测试用例</td>
+<td>右侧「计划」页签；项目内「测试用例」页签</td>
+<td>用例先以提案出现，经你确认后应用为项目用例</td>
+</tr>
+<tr>
+<td>测试运行与运行地图</td>
+<td>项目内「测试运行」页签与运行详情</td>
+<td>在真实浏览器中按自然语言步骤执行，展示列表视图、地图视图与运行调度，详见 <a href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></td>
+</tr>
+<tr>
+<td>失败分析与修复</td>
+<td>运行详情「让 Agent 看看」；对话 <code>/failures</code> 命令</td>
+<td>分类失败原因并提出修复提案，经你确认后运行验证</td>
+</tr>
+<tr>
+<td>测试列表与测试排期</td>
+<td>侧栏「测试列表」「测试排期」</td>
+<td>把跨项目用例组成回归集合，并按「每小时」「每天」「每周」定时运行</td>
+</tr>
+<tr>
+<td>首页测试看板</td>
+<td>侧栏「首页」</td>
+<td>查看近 7 天通过率、失败、疑似不稳定、最近运行与项目果园</td>
+</tr>
+</tbody>
+</table>
+<figure>
+  <img src="../assets/screenshots/home-dashboard.webp" alt="首页测试看板" loading="lazy" />
+  <figcaption><strong>图：</strong>首页「测试看板」：近 7 日通过率、失败用例、疑似不稳定、运行中测试与项目果园一屏总览。</figcaption>
+</figure>
+
+<h2 id="一次测试生成到回归的流程">一次测试生成到回归的流程</h2>
+<pre class="mermaid"><code>flowchart TD
+  A[&quot;新建项目并对话&quot;] --&gt; B[&quot;Agent 探索并记录行为证据&quot;]
+  B --&gt; C[&quot;清理验证&quot;]
+  C --&gt; D[&quot;提交测试用例提案&quot;]
+  D --&gt; E[&quot;在「计划」页签审阅&quot;]
+  E --&gt; F[&quot;应用并运行&quot;]
+  F --&gt; G[&quot;查看列表 / 地图 / 步骤回放&quot;]
+  G --&gt; H{&quot;有失败用例？&quot;}
+  H -- &quot;是&quot; --&gt; I[&quot;让 Agent 看看&quot;]
+  I --&gt; J[&quot;确认修复提案并验证&quot;]
+  H -- &quot;否&quot; --&gt; K[&quot;重跑或加入测试列表 / 排期&quot;]
+  J --&gt; K</code></pre>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>你会看到</th>
+<th>详细页面</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新建项目并对话</td>
+<td>新建项目页「我们要测试什么？」→ 项目页会话；确认卡「Ready to create {项目名}」</td>
+<td><a href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></td>
+</tr>
+<tr>
+<td>Agent 探索</td>
+<td>对话步骤卡、「查看浏览器」、右侧「探索」页签与 Exploration Notes</td>
+<td><a href="../core/web/exploration-notes.html">探索与探索笔记</a></td>
+</tr>
+<tr>
+<td>行为证据与清理验证</td>
+<td>步骤卡中的「记录行为证据」「记录清理验证」等步骤；清理未完成或行为缺口未关闭时 Agent 不会提交用例</td>
+<td><a href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></td>
+</tr>
+<tr>
+<td>提交测试用例提案</td>
+<td>对话计划变更卡「✳ {N} 条测试变更待应用」；右侧「计划」页签带 <code>+{N}</code> 角标</td>
+<td><a href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></td>
+</tr>
+<tr>
+<td>审阅并应用</td>
+<td>用例「目标」与「步骤」、diff、勾选、环境对话框、「仅应用」/「应用并运行 {N} 条测试」</td>
+<td><a href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></td>
+</tr>
+<tr>
+<td>运行测试</td>
+<td>自动打开「运行 · HH:mm」页签；「列表视图」「地图视图」「运行调度」</td>
+<td><a href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a>、<a href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></td>
+</tr>
+<tr>
+<td>回放与失败分析</td>
+<td>用例详情「预览」页签：步骤回放与录屏回放、「分析」「运行日志」「控制台」</td>
+<td><a href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></td>
+</tr>
+<tr>
+<td>失败修复</td>
+<td>「让 Agent 看看」、修复状态行、新的计划变更卡与验证运行</td>
+<td><a href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></td>
+</tr>
+<tr>
+<td>日常回归</td>
+<td>侧栏「测试列表」「测试排期」；首页「测试看板」</td>
+<td><a href="../automation/test-lists.html">测试列表</a>、<a href="../automation/test-schedules.html">测试排期</a></td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：常规测试生成采用单一主 Agent 完成探索、写用例与覆盖自查；只有失败修复（例如「让 Agent 看看」或 <code>/failures</code>）会按需使用专项子 Agent 协助。</p>
+</blockquote>
+<figure>
+  <video controls preload="metadata" poster="../assets/videos/product-tour-poster.webp" src="../assets/videos/product-tour.mp4"></video>
+  <figcaption><strong>视频：</strong>Reintest 产品导览（约 59 秒，含配乐与字幕）：新建项目 → 实时探索 → 测试计划 → 测试用例 → 运行地图 → 步骤回放 → 项目洞察。下文按同样的顺序展开。</figcaption>
+</figure>
+
+<h2 id="界面地图">界面地图</h2>
+<p>业务页面地址都带有工作区前缀 <code>/{workspaceId}</code>（应用内文档站点 <code>/docs/index.html</code> 除外），例如「新建项目」的完整地址是 <code>/{workspaceId}/projects/new</code>；旧的无前缀地址会自动跳转到当前工作区。</p>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>位置 / 入口</th>
+<th>页面与路由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>测试看板</td>
+<td>侧栏「首页」；登录后的默认页面</td>
+<td>首页测试看板 <code>/{workspaceId}</code></td>
+</tr>
+<tr>
+<td>所有项目</td>
+<td>侧栏「所有项目」</td>
+<td>项目列表 <code>/{workspaceId}/projects</code></td>
+</tr>
+<tr>
+<td>新建项目</td>
+<td>侧栏「新建项目」；所有项目页「新建项目」按钮</td>
+<td>新建项目页 <code>/{workspaceId}/projects/new</code></td>
+</tr>
+<tr>
+<td>项目页</td>
+<td>侧栏「最近项目」中的项目行；所有项目表格中的项目名</td>
+<td>项目页 <code>/{workspaceId}/projects/:projectId</code>（会话内追加 <code>/sessions/:sessionId</code>）</td>
+</tr>
+<tr>
+<td>项目内页面</td>
+<td>项目模式侧栏「测试用例」「测试运行」「洞察」「设置」「活动日志」，或右侧面板顶栏与「打开页面」菜单</td>
+<td>测试用例、测试运行、运行详情、用例详情、洞察、项目设置、活动日志</td>
+</tr>
+<tr>
+<td>测试列表</td>
+<td>侧栏「测试列表」</td>
+<td><code>/{workspaceId}/test-lists</code></td>
+</tr>
+<tr>
+<td>测试排期</td>
+<td>侧栏「测试排期」</td>
+<td><code>/{workspaceId}/test-schedules</code></td>
+</tr>
+<tr>
+<td>工作区设置</td>
+<td>侧栏「设置」</td>
+<td>工作区设置 <code>/{workspaceId}/settings</code>（「常规」「Agent」「成员」「使用量」「集成」「API 密钥」）</td>
+</tr>
+<tr>
+<td>个人资料</td>
+<td>用户菜单「个人资料」</td>
+<td><code>/{workspaceId}/profile</code></td>
+</tr>
+<tr>
+<td>工作区动态</td>
+<td>用户菜单「工作区动态」或侧栏底部「工作区动态」</td>
+<td><code>/{workspaceId}/activity</code></td>
+</tr>
+<tr>
+<td>通知</td>
+<td>侧栏顶栏的铃铛按钮</td>
+<td>通知面板（运行通知与操作通知）</td>
+</tr>
+<tr>
+<td>用户菜单</td>
+<td>左侧栏底部的头像与工作区名</td>
+<td>切换工作区、创建工作区、工作区动态、个人资料、外观、退出登录</td>
+</tr>
+<tr>
+<td>应用内文档</td>
+<td>侧栏「文档」</td>
+<td>应用内文档站点 <code>/docs/index.html</code>（由本手册生成，含视频与截图）</td>
+</tr>
+</tbody>
+</table>
+<p>所有项目页面的搜索、筛选、项目菜单、项目模式侧栏与项目页结构的完整导览见 <a href="../core/web/project-workspace.html">所有项目与项目页导览</a>。</p>
+<blockquote>
+<p><strong>提示</strong>：侧栏「文档」与仓库中的 <code>docs/web-portal/README.md</code> 指向同一套用户手册；应用内站点由本目录经 <code>pnpm docs:build</code> 构建生成。</p>
+</blockquote>
+<h2 id="能做什么--不能做什么">能做什么 / 不能做什么</h2>
+<h3 id="能做什么">能做什么</h3>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Web 应用端到端测试</td>
+<td>在真实浏览器中按自然语言目标与步骤执行，覆盖创建、读取、更新、删除、校验、状态流转、跨实体与清理等场景</td>
+</tr>
+<tr>
+<td>对话式探索与探索笔记</td>
+<td>Agent 用真实浏览器访问你的应用，右侧「探索」页签实时展示画面与 Exploration Notes</td>
+</tr>
+<tr>
+<td>行为证据与清理验证</td>
+<td>Agent 在提交用例前验证应用行为、清理自建测试数据，并检查必需行为缺口</td>
+</tr>
+<tr>
+<td>自然语言用例提案与人工确认</td>
+<td>用例先作为提案出现在对话计划变更卡与「计划」页签，你审阅后才写入项目</td>
+</tr>
+<tr>
+<td>运行时浏览器 Agent 执行</td>
+<td>默认直接把自然语言步骤交给浏览器 Agent 执行，不需要生成脚本</td>
+</tr>
+<tr>
+<td>运行地图与步骤回放</td>
+<td>「地图视图」展示页面与跳转，「列表视图」看逐条结果，用例详情提供步骤回放与录屏回放</td>
+</tr>
+<tr>
+<td>失败分类与修复提案</td>
+<td>对失败用例分类并提出修复提案；应用并运行后产生验证运行</td>
+</tr>
+<tr>
+<td>测试列表、测试排期与站内通知</td>
+<td>跨项目用例集合、按小时/天/周定时运行、运行完成提醒与站内通知</td>
+</tr>
+<tr>
+<td>项目来源与项目记忆</td>
+<td>关联 Gitea 代码仓库、上传项目文档、维护项目记忆供 Agent 参考</td>
+</tr>
+<tr>
+<td>Agent 设置与 API 密钥</td>
+<td>在「设置 → Agent」调整 Soul、工具、Skill 展示、子 Agent 编排与模型；用 <code>X-API-Key</code> 触发运行</td>
+</tr>
+<tr>
+<td>首页测试看板</td>
+<td>近 7 天通过率、失败用例、疑似不稳定、运行趋势、最近运行与项目果园</td>
+</tr>
+</tbody>
+</table>
+<h3 id="当前不支持">当前不支持</h3>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API 测试</td>
+<td>当前仅支持 Web 端到端测试；没有任何 API 或后端端点测试能力</td>
+</tr>
+<tr>
+<td>CLI、对外 MCP、IDE 插件、移动 App、浏览器扩展</td>
+<td>产品入口只有 Web 界面与 HTTP API（含 API 密钥）；不提供可安装 CLI 或对外 MCP Server</td>
+</tr>
+<tr>
+<td>GitHub、Jira、Slack、邮件与 Webhook 集成</td>
+<td>代码仓库仅支持 Gitea；通知只有站内通知，修复不会回写外部工单</td>
+</tr>
+<tr>
+<td>自动登录刷新（Auto-Auth）与 SSO 自动化登录</td>
+<td>被测应用使用环境中保存的测试账号登录；被测应用的验证码、多因素认证等场景不支持自动处理</td>
+</tr>
+<tr>
+<td>套餐、计费与 credits</td>
+<td>无计费、配额套餐或 credits 概念</td>
+</tr>
+<tr>
+<td>成员邀请与角色修改</td>
+<td>成员列表只读，当前不提供邀请、移除或修改成员角色的界面</td>
+</tr>
+<tr>
+<td>取消正在运行的测试运行</td>
+<td>测试运行开始后不能取消，只能等待完成或超时；Agent 会话可以中止当前一轮对话</td>
+</tr>
+<tr>
+<td>移动原生 App、性能/负载与安全扫描</td>
+<td>运行环境为桌面浏览器视口，不覆盖移动原生应用或性能、安全扫描</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：新建项目确认卡、项目属性与所有项目筛选都涉及「前端 / 后端」类型，但平台当前只执行 Web 端到端测试；类型仅用于展示与筛选（只在创建确认时可改），不代表支持 API 或后端测试。</p>
+</blockquote>
+<h2 id="安全与隐私承诺">安全与隐私承诺</h2>
+<ol type="1">
+<li><strong>凭据不进入对话</strong>：测试账号用户名与密码只在安全卡片中提交，服务端使用 AES-256-GCM 加密保存；页面只显示用户名与密码后四位，密码不会出现在对话、事件、日志或 Agent 上下文中。详见 <a href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a> 与 <a href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>。</li>
+<li><strong>确认前不改变数据</strong>：项目需要你在确认卡点击「创建项目」才会正式创建；Agent 提交的测试用例先作为提案显示在「计划」页签，在你点击「仅应用」或「应用并运行」之前，现有测试保持不变。</li>
+<li><strong>探索只在自建数据上写入</strong>：探索阶段浏览器中的破坏性或修改操作只允许针对本次会话自己创建的数据；写入类用例使用 <code>${TIMESTAMP}</code> 唯一前缀，并在用例中包含清理步骤与清理后的断言。清理验证未完成时 Agent 不会提交用例。</li>
+</ol>
+<h2 id="与-testsprite-的差异简版">与 TestSprite 的差异（简版）</h2>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Reintest 当前做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>测试范围</td>
+<td>仅 Web 应用端到端测试，不含 API 测试</td>
+</tr>
+<tr>
+<td>用例生成</td>
+<td>在对话中由 Agent 探索后提交自然语言测试用例提案，经你审阅后应用</td>
+</tr>
+<tr>
+<td>运行方式</td>
+<td>默认由运行时浏览器 Agent 按自然语言步骤直接执行，不是预生成 Playwright 脚本的主链路</td>
+</tr>
+<tr>
+<td>失败修复</td>
+<td>失败分类加修复提案，需你确认应用并运行验证，不会自动改写为通过</td>
+</tr>
+<tr>
+<td>登录方式</td>
+<td>Reintest 自身使用 Keycloak 单点登录；被测应用使用环境中的测试账号</td>
+</tr>
+<tr>
+<td>通知</td>
+<td>仅站内通知（铃铛、运行完成提醒），不含 Slack、邮件等外部通知</td>
+</tr>
+<tr>
+<td>协作</td>
+<td>成员列表只读，不提供成员邀请流程；Agent 会话仅创建者可见，项目与运行对同工作区成员可见</td>
+</tr>
+<tr>
+<td>计费</td>
+<td>无套餐、计费或 credits</td>
+</tr>
+</tbody>
+</table>
+<p>完整的边界说明见 <a href="../faq.html">常见问题（FAQ）</a>。</p>
+<h2 id="谁适合用">谁适合用</h2>
+<ul>
+<li><strong>产品、QA 与业务验收同学</strong>：不需要写代码，就能让 Agent 探索应用、产出并运行贴近真实业务的自然语言用例。</li>
+<li><strong>实施与支持同学</strong>：用它核对页面行为、复现问题，并把验证过的事实沉淀到项目记忆。</li>
+<li><strong>需要日常回归的团队</strong>：用测试列表与测试排期把用例纳入重复运行，在首页测试看板查看通过率趋势与失败用例。</li>
+</ul>
+<h2 id="限制">限制</h2>
+<blockquote>
+<p><strong>限制</strong>：当前只支持 Web 应用端到端测试；API 测试、移动原生 App 测试、性能/负载测试与安全扫描均不在范围内。 <strong>限制</strong>：测试运行开始后不能取消，需等待完成或超时；运行中的 Agent 对话可以在输入框上方点击「Esc 停止」中止这一轮对话，但这不会取消已经创建的测试运行。 <strong>注意</strong>：成员列表为只读，当前不提供成员邀请或角色修改流程；也没有套餐、计费或 credits。完整清单见 <a href="../faq.html">常见问题（FAQ）</a>。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="要自己写测试脚本吗">「要自己写测试脚本吗？」</h3>
+<p>不需要。默认由运行时浏览器 Agent 按自然语言步骤在真实浏览器中执行，测试用例由 Agent 提交提案、由你审阅应用。用例详情「代码」页签中的 Playwright Python 代码是运行时动作轨迹导出的只读复现代码，用于审阅与复现。</p>
+<h3 id="能测-api-吗">「能测 API 吗？」</h3>
+<p>不能，当前仅支持 Web 端到端测试。项目类型里的「后端」选项只作展示与筛选，不代表支持 API 或后端测试。</p>
+<h3 id="用的是哪个模型">「用的是哪个模型？」</h3>
+<p>模型由工作区在「设置 → Agent」中为各 Agent 配置，留空时继承默认模型；对话输入框的模型胶囊只读展示当前模型，不能在对话中切换。详见 <a href="../admin/agent-settings.html">Agent 设置</a>。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./quickstart.html">快速开始：跑通第一个项目</a>：用 10–15 分钟跟做，完成从新建项目到首次运行结果的闭环。</li>
+<li><a href="../concepts/key-terms.html">核心术语</a>：在动手前弄清计划、用例、运行、环境与角色等术语。</li>
+<li><a href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a>：了解一次生成、应用、运行、修复与回归的全貌。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="../index.html"><span class="page-nav-label">← 上一篇 · 文档首页</span><span class="page-nav-title">文档首页</span></a>
+<a class="page-nav-card next" href="./quickstart.html"><span class="page-nav-label">下一篇 · 文档首页与快速开始 →</span><span class="page-nav-title">快速开始：跑通第一个项目</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/getting-started/overview.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%A7%A3%E5%86%B3%E4%BB%80%E4%B9%88%E9%97%AE%E9%A2%98">解决什么问题</a></li>
+<li><a href="#%E6%A0%B8%E5%BF%83%E7%BB%84%E6%88%90">核心组成</a></li>
+<li><a href="#%E4%B8%80%E6%AC%A1%E6%B5%8B%E8%AF%95%E7%94%9F%E6%88%90%E5%88%B0%E5%9B%9E%E5%BD%92%E7%9A%84%E6%B5%81%E7%A8%8B">一次测试生成到回归的流程</a></li>
+<li><a href="#%E7%95%8C%E9%9D%A2%E5%9C%B0%E5%9B%BE">界面地图</a></li>
+<li><a href="#%E8%83%BD%E5%81%9A%E4%BB%80%E4%B9%88--%E4%B8%8D%E8%83%BD%E5%81%9A%E4%BB%80%E4%B9%88">能做什么 / 不能做什么</a></li>
+<li class="toc-h3"><a href="#%E8%83%BD%E5%81%9A%E4%BB%80%E4%B9%88">能做什么</a></li>
+<li class="toc-h3"><a href="#%E5%BD%93%E5%89%8D%E4%B8%8D%E6%94%AF%E6%8C%81">当前不支持</a></li>
+<li><a href="#%E5%AE%89%E5%85%A8%E4%B8%8E%E9%9A%90%E7%A7%81%E6%89%BF%E8%AF%BA">安全与隐私承诺</a></li>
+<li><a href="#%E4%B8%8E-testsprite-%E7%9A%84%E5%B7%AE%E5%BC%82%E7%AE%80%E7%89%88">与 TestSprite 的差异（简版）</a></li>
+<li><a href="#%E8%B0%81%E9%80%82%E5%90%88%E7%94%A8">谁适合用</a></li>
+<li><a href="#%E9%99%90%E5%88%B6">限制</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E8%A6%81%E8%87%AA%E5%B7%B1%E5%86%99%E6%B5%8B%E8%AF%95%E8%84%9A%E6%9C%AC%E5%90%97">「要自己写测试脚本吗？」</a></li>
+<li class="toc-h3"><a href="#%E8%83%BD%E6%B5%8B-api-%E5%90%97">「能测 API 吗？」</a></li>
+<li class="toc-h3"><a href="#%E7%94%A8%E7%9A%84%E6%98%AF%E5%93%AA%E4%B8%AA%E6%A8%A1%E5%9E%8B">「用的是哪个模型？」</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

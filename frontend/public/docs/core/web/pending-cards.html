@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>待确认卡片：确认卡、问题卡与安全卡 · Reintest 文档</title>
+  <meta name="description" content="三类等待卡片的字段、按钮、提交结果与过期处理" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../../docs.css" />
+</head>
+<body class="" data-root="../../" data-page="core/web/pending-cards.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="./new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="./agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link is-active" href="./pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="./exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="./prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="./behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="./multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="./test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="./managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="./test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="./execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="./runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="./run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="./step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="./rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="./project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link" href="../../automation/test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="../../automation/test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="../../automation/test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="../../automation/ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="../../automation/notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../../index.html">文档</a><span class="sep">/</span><span>项目创建与 Agent 对话</span><span class="sep">/</span><span class="current">待确认卡片：确认卡、问题卡与安全卡</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="待确认卡片确认卡问题卡与安全卡">待确认卡片：确认卡、问题卡与安全卡</h1>
+<blockquote>
+<p>当 Agent 需要你确认、回答或输入测试凭据时，卡片会出现在对话输入框正上方；每个会话同时最多一张。</p>
+</blockquote>
+<p><strong>适用</strong>：在对话中遇到确认卡、问题卡或安全卡，需要知道每个按钮和字段会做什么的用户。</p>
+<h2 id="这一页回答什么">这一页回答什么</h2>
+<p>待确认卡片出现在项目页对话区的输入框正上方（消息流下方、输入框上方）。当 Agent 准备创建项目、需要你选范围或补信息、或需要测试账号密码时，它会暂停这一轮，发出一张等待你处理的卡片，并在会话侧栏的副标显示对应状态。你处理完卡片后，Agent 自动继续运行。</p>
+<p>卡片分三类：<strong>确认卡</strong>（确认创建项目）、<strong>问题卡</strong>（回答 Agent 的提问，可能是普通选项，也可能是 A2UI 表单）、<strong>安全卡</strong>（输入测试账号密码）。</p>
+<h2 id="三类卡片总表">三类卡片总表</h2>
+<table>
+<thead>
+<tr>
+<th>卡片</th>
+<th>何时出现</th>
+<th>副标（等待时）</th>
+<th>主要按钮</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>确认卡</td>
+<td>Agent 在对话里提出创建项目</td>
+<td>「提案中，尚未创建」</td>
+<td>「暂不」「查看」「创建项目」</td>
+</tr>
+<tr>
+<td>问题卡</td>
+<td>Agent 需要你选择范围、偏好或补充信息</td>
+<td>「等待你的回答」，或「等待你的回答 · A2UI」</td>
+<td>选项/表单；「上一步」「下一步」或「提交」</td>
+</tr>
+<tr>
+<td>安全卡</td>
+<td>Agent 需要测试账号密码（如被测应用需要登录）</td>
+<td>「安全卡片 · 加密直存」</td>
+<td>「暂不」「保存密码」</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>提示</strong>：卡片处理完成后，对话里会留下结果卡（「你的确认」「你的回答」「你的决定」等），即使卡片已消失也能回看你的决定。</p>
+</blockquote>
+<h2 id="确认卡">确认卡</h2>
+<p>确认卡用于确认创建项目，也出现在右侧「设置」页签的待创建提案态（详见 <a href="./new-project-setup.html">新建项目与「设置」页签</a>）。</p>
+<table>
+<thead>
+<tr>
+<th>元素</th>
+<th>内容</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标题</td>
+<td>「Ready to create {名称}」（英文，包含项目名）</td>
+<td>名称来自 Agent 的提案；正常流程都会显示英文标题。仅在卡片没有英文标题时才会回退为「准备创建 {名称}」或「准备创建项目」</td>
+</tr>
+<tr>
+<td>副标</td>
+<td>「提案中，尚未创建」</td>
+<td>此时项目只是草稿，未正式创建</td>
+</tr>
+<tr>
+<td>详情行</td>
+<td>「名称」「类型」「环境」（<code>{环境名} · {baseUrl}</code>）</td>
+<td>环境行仅在提案带地址时显示；类型默认显示「前端」</td>
+</tr>
+<tr>
+<td>按钮</td>
+<td>「暂不」「查看」「创建项目」</td>
+<td>提交中「创建项目」会变为「创建中…」并禁用</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>查看</strong>：打开右侧「设置」页签，在确认前修改项目名称、类型（「前端」「后端」分段），以及可选的测试账号用户名与登录页 URL；环境名与地址在提案中只读展示。点「查看」会同时把右侧面板切换为「由我控制」。</li>
+<li><strong>创建项目</strong>：提交确认并创建项目与默认环境；右侧「设置」页签的待创建态也有「暂不」「创建项目」两个按钮，效果相同。</li>
+<li><strong>暂不</strong>：拒绝这次创建提案。卡片消失后，对话里出现「你的决定」→「已拒绝该操作」，并出现通知「项目创建已拒绝」；Agent 会说明情况并等待你的进一步指示。</li>
+</ul>
+<p>创建成功后：Toast 显示「项目「{名称}」已创建」（带「打开项目」动作），对话中出现「你的确认」与「已创建 {名称}」卡片（附地址的主机与路径），右侧「设置」页签切换为已创建态。若 Agent 立即继续运行，输入框会显示「Agent 正在继续……」，恢复运行开始前暂时禁用。</p>
+<blockquote>
+<p><strong>注意</strong>：确认卡的「类型」行对前端显示「前端」；如果你在「设置」页签把类型改为「后端」，确认卡上会显示原值 <code>backend</code>，而设置页签显示「后端」。两种写法指同一个选项；平台当前只执行 Web 端到端测试，类型仅用于展示与筛选。</p>
+</blockquote>
+<h2 id="问题卡">问题卡</h2>
+<p>问题卡用于 Agent 向你提问，支持两种外观：带页签与选项按钮的<strong>经典形态</strong>，以及由 Agent 声明的 <strong>A2UI 表单形态</strong>（副标显示「等待你的回答 · A2UI」）。两类卡片提交的答案都会进入对话，Agent 收到后继续处理。</p>
+<h3 id="经典形态">经典形态</h3>
+<table>
+<thead>
+<tr>
+<th>元素</th>
+<th>你看到什么</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标题</td>
+<td>「1 个问题」「{N} 个问题」，或 Agent 给出的主题</td>
+<td>多题时分页展示</td>
+</tr>
+<tr>
+<td>问题页签</td>
+<td>每个问题的简短标题；已回答的页签带标记</td>
+<td>点击切换问题</td>
+</tr>
+<tr>
+<td>选项按钮</td>
+<td>选项名称、可选说明文字；推荐项标注「（推荐）」</td>
+<td>点击选中；多选题可再次点击取消</td>
+</tr>
+<tr>
+<td>自由文本</td>
+<td>提示「或输入你自己的回答」与输入框「输入你的回答」</td>
+<td>当前问题为敏感问题或只允许结构化选项时不显示</td>
+</tr>
+<tr>
+<td>结构化提示</td>
+<td>「此问题仅支持上方结构化选项；账号密码请提交后在安全卡片中输入。」</td>
+<td>替代自由文本出现</td>
+</tr>
+<tr>
+<td>按钮</td>
+<td>「上一步」（非第一题时出现）、「下一步」或「提交」；提交中「提交中…」</td>
+<td>全部回答后提交按钮可用</td>
+</tr>
+</tbody>
+</table>
+<p>实际交互规则：</p>
+<ul>
+<li>单选题点选后会自动跳到下一题；多选题需要手动点「下一步」。第一题之前不显示「上一步」。</li>
+<li>最后一题的按钮是「提交」，需要所有问题都已回答（或填写自由文本）才可点击；非最后一题未回答时「下一步」不可点。</li>
+<li>在自由文本里粘贴像密码的内容时，会显示警告「这看起来像密码或密钥。请不要在对话里发送密码，稍后会在安全卡片中直接输入并加密保存。」并禁用提交。</li>
+<li>如果当前待回答的问题允许自由文本，你也可以直接在底部输入框输入回答并按 Enter，效果等同填写卡片的自由文本；仅支持结构化选项的问题请使用卡片上的选项。</li>
+<li>提交后卡片消失，对话出现「你的回答」卡片，逐题列出问题与你的回答；多选答案以「、」连接，未回答项显示「（未回答）」。</li>
+</ul>
+<h3 id="a2ui-表单形态">A2UI 表单形态</h3>
+<p>当 Agent 为问题附带 A2UI 表单时，问题卡直接渲染为声明式表单、选项卡或选择器，副标为「等待你的回答 · A2UI」。按表单中的按钮或选项操作后提交；如果还有问题未回答，会提示「请先回答：{问题标题列表}」；自由文本同样会拦截疑似密码。你不需要理解或编写任何 JSON。</p>
+<h2 id="安全卡">安全卡</h2>
+<p>安全卡用于把测试账号凭据直接提交到服务端加密保存，避免密码进入对话或 Agent 上下文。</p>
+<table>
+<thead>
+<tr>
+<th>元素</th>
+<th>内容</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标题</td>
+<td>「输入测试账号密码」</td>
+<td>或 Agent 给出的主题</td>
+</tr>
+<tr>
+<td>副标</td>
+<td>「安全卡片 · 加密直存」</td>
+<td>—</td>
+</tr>
+<tr>
+<td>详情行</td>
+<td>「环境」（<code>{环境名} · {baseUrl} · 角色：{角色}</code>）、「角色」、「说明」</td>
+<td>按 Agent 请求显示；角色名显示为「默认角色」或配置的角色名</td>
+</tr>
+<tr>
+<td>字段「测试账号用户名（{角色}）」</td>
+<td>占位 <code>例如 admin@example.com</code></td>
+<td>无角色时标签为「测试账号用户名」</td>
+</tr>
+<tr>
+<td>字段「测试账号密码（{角色}）」</td>
+<td>占位「密码只提交到服务端并加密保存」</td>
+<td>无角色时标签为「测试账号密码」；密码为空时「保存密码」不可点</td>
+</tr>
+<tr>
+<td>字段「登录页 URL（可选）」</td>
+<td>占位 <code>例如 https://app.example.com/login</code></td>
+<td>登录页与网站首页不同时填写</td>
+</tr>
+<tr>
+<td>加密说明</td>
+<td>「密码仅提交到服务端并加密写入当前环境的「{角色}」角色，不会出现在对话、事件、日志或 Agent 上下文中。」</td>
+<td>无角色时文案不含「的「{角色}」角色」部分</td>
+</tr>
+<tr>
+<td>按钮</td>
+<td>「暂不」「保存密码」；保存中「保存中…」</td>
+<td>保存期间按钮禁用</td>
+</tr>
+</tbody>
+</table>
+<p>提交成功后：Toast 显示「测试账号凭据已加密保存」；对话出现「你的确认」→「凭据已加密保存」，并显示 <code>{用户名} · ••••{末四位}</code>；右侧「设置」页签的环境行会更新为已配置状态（例如 <code>默认角色 · ••••1234</code>）。</p>
+<p><strong>多环境与多角色</strong>：Agent 可以针对指定环境与角色分别弹出安全卡，按角色逐个录入。环境内配置多个角色请到「项目设置 → 环境」点击环境行打开 <code>Edit Environment</code> 配置（详见 <a href="../../project-settings/environments.html">环境与角色账号</a> 与 <a href="./multi-role-testing.html">多角色与权限差异测试</a>）。凭据绑定到该环境与角色，提交后不会回显密码。</p>
+<h2 id="a2ui-卡片">A2UI 卡片</h2>
+<p>除了问题卡，Agent 还可以用 A2UI 渲染探索摘要、范围选择、计划审阅或进度等交互卡片。这类卡片显示在消息流末尾，直接点击按钮或提交表单即可：你的动作会以一条 <code>[A2UI action] {…}</code> 消息回到对话中，Agent 据此继续处理。你不需要理解或编写 JSON。</p>
+<h2 id="一次只等一张与错误处理">一次只等一张与错误处理</h2>
+<ul>
+<li>同一会话同一时间最多只有一张等待中的卡片；在它被处理前，Agent 不会发出另一张等待卡。</li>
+<li>卡片没有过期倒计时，会一直保留到你提交或拒绝。</li>
+<li>如果卡片已在其他窗口或标签页被处理，再次提交会收到 409，页面会刷新这张卡片并显示「这张卡片已不在等待中，下面显示的是最新状态。」；卡片会留在原地显示最新状态（如「已确认」「已拒绝」）且按钮不可再操作。</li>
+<li>常见错误提示：</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>提示</th>
+<th>原因与处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「请填写测试账号用户名。」</td>
+<td>安全卡提交时缺少用户名；补填后重新保存</td>
+</tr>
+<tr>
+<td>「当前会话还没有测试环境，请先创建项目/环境。」</td>
+<td>会话还没有可用环境；先确认项目创建或到项目设置添加环境</td>
+</tr>
+<tr>
+<td>「创建项目失败 ({状态码})」「提交回答失败 ({状态码})」「保存凭据失败 ({状态码})」「拒绝卡片失败 ({状态码})」</td>
+<td>服务端拒绝或出错，错误文本留在卡片内；查看状态码，权限问题见下方常见问题</td>
+</tr>
+</tbody>
+</table>
+<h2 id="操作步骤">操作步骤</h2>
+<p><strong>1. 确认创建项目</strong></p>
+<p>确认卡出现后，点「查看」在右侧「设置」页签核对或修改名称、类型与可选测试账号用户名，再点「创建项目」（卡片上或设置页签上均可）。</p>
+<p><strong>你会看到</strong>：按钮短暂显示「创建中…」；成功后 Toast 显示「项目「{名称}」已创建」（带「打开项目」），对话中出现「你的确认」与「已创建 {名称}」卡片，右侧「设置」页签进入已创建态；若 Agent 继续运行，输入框显示「Agent 正在继续……」。</p>
+<p><strong>2. 回答问题卡</strong></p>
+<p>在当前问题选择选项，或在「或输入你自己的回答」下填写；有多题时点「下一步」或借助单选自动跳转，最后一题点「提交」。</p>
+<p><strong>你会看到</strong>：按钮显示「提交中…」；卡片消失，对话中新增「你的回答」卡片，逐题列出问题和你的回答；Agent 自动继续运行。</p>
+<p><strong>3. 录入测试账号密码</strong></p>
+<p>在安全卡填写「测试账号用户名」与「测试账号密码」，如登录页不同再填「登录页 URL（可选）」，然后点「保存密码」。</p>
+<p><strong>你会看到</strong>：按钮显示「保存中…」；成功后 Toast 显示「测试账号凭据已加密保存」，对话出现「你的确认」→「凭据已加密保存」与 <code>{用户名} · ••••{末四位}</code>；右侧「设置」页签的环境行显示该角色已配置账号。</p>
+<h2 id="限制与安全">限制与安全</h2>
+<blockquote>
+<p><strong>警告</strong>：不要在聊天输入框、问题卡自由文本或任何笔记里发送密码、Token 等凭据。疑似密码的输入会被拦截并提示「这看起来像密码或密钥。请不要在对话里发送密码，稍后会在安全卡片中直接输入并加密保存。」；测试账号密码只在安全卡中填写。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：密码只提交到服务端并以 AES-256-GCM 加密保存；页面、对话与事件中只保留用户名和密码末四位，不回显明文。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：「暂不」只拒绝这一次提案或操作，不会删除已有项目、已应用计划或已保存的凭据。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：请为被测应用准备专门的测试账号，不要使用真实个人账号或生产管理员账号。需要多个角色时，为每个角色分别准备账号并逐个在安全卡中录入。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：卡片没有过期倒计时，也不会自动消失；每个会话同时只等待一张卡片。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="卡片不见了刷新后也没看到">卡片不见了，刷新后也没看到</h3>
+<p>卡片可能已被处理（你提交、拒绝，或在另一个窗口处理），也可能你切换到了其他会话。刷新后看消息流里是否已有「你的确认」「你的回答」「你的决定」等结果卡；如果卡片仍在等待，它会重新出现在输入框正上方。</p>
+<h3 id="输入框提示请先回答上方卡片">输入框提示「请先回答上方卡片」</h3>
+<p>确认卡正在等待时，输入框被锁定并显示「请先回答上方卡片」；安全卡正在等待时显示「请先在安全卡片中保存凭据」。完成卡片上的操作，或点「暂不」拒绝后恢复。问题卡等待时占位是「输入你的回答」，可以直接在输入框里输入自由文本回答。</p>
+<h3 id="我要换角色或切换环境怎么办">我要换角色或切换环境，怎么办？</h3>
+<p>安全卡上的环境与角色是 Agent 本次请求的目标。需要多角色时，到「项目设置 → 环境」点击环境行打开 <code>Edit Environment</code>，添加角色与对应账号（见 <a href="../../project-settings/environments.html">环境与角色账号</a>）；保存环境后该环境会成为当前会话的运行环境。之后让 Agent 重新请求凭据即可按角色弹出安全卡。</p>
+<h3 id="提交卡片时提示创建项目失败-403或没有权限">提交卡片时提示「创建项目失败 (403)」或「没有权限」</h3>
+<p>提交卡片需要工作区角色为成员（<code>member</code>）及以上；只读（<code>viewer</code>）角色会被服务端拒绝（403）。请让有权限的同事操作，或调整成员角色。权限矩阵见 <a href="../../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./new-project-setup.html">新建项目与「设置」页签</a>：查看确认卡与右侧「设置」页签如何配合完成项目创建。</li>
+<li><a href="../../project-settings/environments.html">环境与角色账号</a>：配置多环境、环境内多角色与测试账号。</li>
+<li><a href="../../concepts/permissions-and-visibility.html">角色、权限与可见范围</a>：确认谁能提交卡片、谁能查看会话。</li>
+<li><a href="../../getting-started/quickstart.html">快速开始：跑通第一个项目</a>：在完整流程里走一遍确认卡、安全卡与问题卡。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="./agent-chat.html"><span class="page-nav-label">← 上一篇 · 项目创建与 Agent 对话</span><span class="page-nav-title">与 Agent 对话：会话、命令与实时状态</span></a>
+<a class="page-nav-card next" href="./exploration-notes.html"><span class="page-nav-label">下一篇 · 项目创建与 Agent 对话 →</span><span class="page-nav-title">探索与探索笔记</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/core/web/pending-cards.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%BF%99%E4%B8%80%E9%A1%B5%E5%9B%9E%E7%AD%94%E4%BB%80%E4%B9%88">这一页回答什么</a></li>
+<li><a href="#%E4%B8%89%E7%B1%BB%E5%8D%A1%E7%89%87%E6%80%BB%E8%A1%A8">三类卡片总表</a></li>
+<li><a href="#%E7%A1%AE%E8%AE%A4%E5%8D%A1">确认卡</a></li>
+<li><a href="#%E9%97%AE%E9%A2%98%E5%8D%A1">问题卡</a></li>
+<li class="toc-h3"><a href="#%E7%BB%8F%E5%85%B8%E5%BD%A2%E6%80%81">经典形态</a></li>
+<li class="toc-h3"><a href="#a2ui-%E8%A1%A8%E5%8D%95%E5%BD%A2%E6%80%81">A2UI 表单形态</a></li>
+<li><a href="#%E5%AE%89%E5%85%A8%E5%8D%A1">安全卡</a></li>
+<li><a href="#a2ui-%E5%8D%A1%E7%89%87">A2UI 卡片</a></li>
+<li><a href="#%E4%B8%80%E6%AC%A1%E5%8F%AA%E7%AD%89%E4%B8%80%E5%BC%A0%E4%B8%8E%E9%94%99%E8%AF%AF%E5%A4%84%E7%90%86">一次只等一张与错误处理</a></li>
+<li><a href="#%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4">操作步骤</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E5%AE%89%E5%85%A8">限制与安全</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E5%8D%A1%E7%89%87%E4%B8%8D%E8%A7%81%E4%BA%86%E5%88%B7%E6%96%B0%E5%90%8E%E4%B9%9F%E6%B2%A1%E7%9C%8B%E5%88%B0">卡片不见了，刷新后也没看到</a></li>
+<li class="toc-h3"><a href="#%E8%BE%93%E5%85%A5%E6%A1%86%E6%8F%90%E7%A4%BA%E8%AF%B7%E5%85%88%E5%9B%9E%E7%AD%94%E4%B8%8A%E6%96%B9%E5%8D%A1%E7%89%87">输入框提示「请先回答上方卡片」</a></li>
+<li class="toc-h3"><a href="#%E6%88%91%E8%A6%81%E6%8D%A2%E8%A7%92%E8%89%B2%E6%88%96%E5%88%87%E6%8D%A2%E7%8E%AF%E5%A2%83%E6%80%8E%E4%B9%88%E5%8A%9E">我要换角色或切换环境，怎么办？</a></li>
+<li class="toc-h3"><a href="#%E6%8F%90%E4%BA%A4%E5%8D%A1%E7%89%87%E6%97%B6%E6%8F%90%E7%A4%BA%E5%88%9B%E5%BB%BA%E9%A1%B9%E7%9B%AE%E5%A4%B1%E8%B4%A5-403%E6%88%96%E6%B2%A1%E6%9C%89%E6%9D%83%E9%99%90">提交卡片时提示「创建项目失败 (403)」或「没有权限」</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../../docs.js"></script>
+</body>
+</html>

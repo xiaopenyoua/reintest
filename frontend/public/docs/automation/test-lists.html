@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>测试列表 · Reintest 文档</title>
+  <meta name="description" content="测试列表页的搜索、筛选、排序、卡片操作、从上次运行创建与运行入口" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ae2a3f'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ER%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="../docs.css" />
+</head>
+<body class="" data-root="../" data-page="automation/test-lists.html">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <div class="docs-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="sidebar-inner">
+        <div class="sidebar-brand">
+          <a class="brand-link" href="../index.html">
+            <span class="brand-mark">R</span>
+            <span>Reintest 文档</span>
+          </a>
+          <a class="brand-back" href="/" target="_blank" rel="noopener">返回应用 ↗</a>
+        </div>
+        <div class="sidebar-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="搜索文档…（⌘K）" autocomplete="off" aria-label="搜索文档" />
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <nav class="sidebar-nav" aria-label="文档页面">
+<a class="nav-home" href="../index.html">文档首页</a>
+<div class="nav-group"><div class="nav-group-title">文档首页与快速开始</div><ul class="nav-list">
+<li><a class="nav-link" href="../getting-started/overview.html">什么是 Reintest</a></li>
+<li><a class="nav-link" href="../getting-started/quickstart.html">快速开始：跑通第一个项目</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">核心概念</div><ul class="nav-list">
+<li><a class="nav-link" href="../concepts/key-terms.html">核心术语</a></li>
+<li><a class="nav-link" href="../concepts/testing-lifecycle.html">测试生命周期与里程碑</a></li>
+<li><a class="nav-link" href="../concepts/permissions-and-visibility.html">角色、权限与可见范围</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目创建与 Agent 对话</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/new-project-setup.html">新建项目与「设置」页签</a></li>
+<li><a class="nav-link" href="../core/web/agent-chat.html">与 Agent 对话：会话、命令与实时状态</a></li>
+<li><a class="nav-link" href="../core/web/pending-cards.html">待确认卡片：确认卡、问题卡与安全卡</a></li>
+<li><a class="nav-link" href="../core/web/exploration-notes.html">探索与探索笔记</a></li>
+<li><a class="nav-link" href="../core/web/prompting-agent.html">与 Agent 沟通：提示写法与修改已有用例</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">测试设计与用例</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/behavior-evidence-cleanup.html">行为证据、清理验证与测试设计进度</a></li>
+<li><a class="nav-link" href="../core/web/multi-role-testing.html">多角色与权限差异测试</a></li>
+<li><a class="nav-link" href="../core/web/test-plan-proposal.html">测试用例提案与「计划」页签</a></li>
+<li><a class="nav-link" href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a></li>
+<li><a class="nav-link" href="../core/web/test-case-contract.html">测试用例怎么写才算合格</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">运行与回放</div><ul class="nav-list">
+<li><a class="nav-link" href="../core/web/execution-runtime.html">测试如何执行：运行时浏览器 Agent</a></li>
+<li><a class="nav-link" href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a></li>
+<li><a class="nav-link" href="../core/web/run-map-view.html">运行地图与运行调度：地图视图、页面检查器与用例详情</a></li>
+<li><a class="nav-link" href="../core/web/step-replay.html">用例详情：步骤回放、录屏与失败分析</a></li>
+<li><a class="nav-link" href="../core/web/rerun-and-failure-heal.html">重新运行与失败分析与修复</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">总览与洞察</div><ul class="nav-list">
+<li><a class="nav-link" href="../results/dashboard.html">首页：测试看板与项目果园</a></li>
+<li><a class="nav-link" href="../core/web/project-workspace.html">所有项目与项目页导览</a></li>
+<li><a class="nav-link" href="../results/insights.html">项目洞察</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">项目设置</div><ul class="nav-list">
+<li><a class="nav-link" href="../project-settings/environments.html">环境与角色账号</a></li>
+<li><a class="nav-link" href="../project-settings/project-context.html">项目来源与项目记忆（项目上下文）</a></li>
+<li><a class="nav-link" href="../project-settings/general.html">项目设置：名称与删除项目</a></li>
+<li><a class="nav-link" href="../project-settings/run-settings.html">运行设置：Step timeout 与 Device</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">自动化与通知</div><ul class="nav-list">
+<li><a class="nav-link is-active" href="./test-lists.html">测试列表</a></li>
+<li><a class="nav-link" href="./test-list-detail.html">测试列表详情：用例管理、运行与结果</a></li>
+<li><a class="nav-link" href="./test-schedules.html">测试排期</a></li>
+<li><a class="nav-link" href="./ci-integration.html">CI 集成与脚本调用：触发运行、轮询与判定</a></li>
+<li><a class="nav-link" href="./notifications-and-activity.html">通知、项目活动日志与工作区动态</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">工作区与管理</div><ul class="nav-list">
+<li><a class="nav-link" href="../admin/workspaces.html">工作区与成员管理</a></li>
+<li><a class="nav-link" href="../admin/sharing.html">分享项目：链接复制与访问范围</a></li>
+<li><a class="nav-link" href="../admin/profile-and-appearance.html">个人资料与外观</a></li>
+<li><a class="nav-link" href="../admin/api-keys.html">API 密钥</a></li>
+<li><a class="nav-link" href="../admin/agent-settings.html">Agent 设置</a></li>
+</ul></div>
+<div class="nav-group"><div class="nav-group-title">常见问题与排障</div><ul class="nav-list">
+<li><a class="nav-link" href="../faq.html">常见问题（FAQ）</a></li>
+<li><a class="nav-link" href="../troubleshooting.html">故障排查</a></li>
+</ul></div>
+        </nav>
+        <div class="sidebar-foot">更新于 2026-12-30 · 共 39 篇<br />演示界面来自 Reintest 本地实例</div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="content-col">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-toggle" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+        <nav class="breadcrumb" aria-label="面包屑"><a href="../index.html">文档</a><span class="sep">/</span><span>自动化与通知</span><span class="sep">/</span><span class="current">测试列表</span></nav>
+        <span class="topbar-spacer"></span>
+        <a class="topbar-link" href="/" target="_blank" rel="noopener">打开 Reintest ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换到深色">☾ 深色</button>
+      </header>
+      <main class="main">
+        <div class="article-wrap">
+          <article class="prose" id="content">
+<h1 id="测试列表">测试列表</h1>
+<blockquote>
+<p>把来自不同项目的用例挑进同一个列表，一起运行，并在「结果」里查看每次运行；本页讲列表页、创建与运行入口。</p>
+</blockquote>
+<p><strong>适用</strong>：希望把多个项目的用例组织成回归集合、批量运行或按排期自动运行的用户。</p>
+<h2 id="这一页回答什么">这一页回答什么</h2>
+<p>测试列表（Test List）是工作区级的测试用例集合。列表里的用例可以从不同项目里挑选，但每条用例仍属于它原来的项目；在项目里修改用例内容后，列表里看到的就是当前版本。列表本身只记录「把哪些用例放在一起」以及「每个项目用哪个环境」，不复制、不修改用例。</p>
+<p>入口：侧栏「测试列表」（地址 <code>/{workspaceId}/test-lists</code>）。列表详情地址为 <code>/{workspaceId}/test-lists/{listId}</code>，负责按项目分组管理用例、固定环境、添加/移出用例、从详情运行与查看结果，详见 <a href="./test-list-detail.html">测试列表详情：用例管理、运行与结果</a>。在项目里打开某条用例详情，也可以点「加入测试列表」把它加入已有或新建的列表。</p>
+<blockquote>
+<p><strong>注意</strong>：工作区角色为「所有者」「管理员」「成员」的账号可以新建、修改、运行和删除测试列表；「只读」角色只能查看列表与详情，提交写操作会被服务端拒绝（界面分别提示「创建失败：403」「添加失败：403」「移出失败：403」「保存失败：403」「删除失败：403」或「运行失败：403」）。</p>
+</blockquote>
+<figure>
+  <img src="../assets/screenshots/test-lists.webp" alt="测试列表页" loading="lazy" />
+  <figcaption><strong>图：</strong>「测试列表」页：可按「从上次运行创建列表」一键生成，也可新建列表；列表卡片展示用例数、项目数、最近状态与上次运行时间。</figcaption>
+</figure>
+
+<h2 id="入口与列表页">入口与列表页</h2>
+<p>进入侧栏「测试列表」后，页面标题为「测试列表」，副文为「从各个项目里挑出来的测试，可以放在一起运行。」</p>
+<h3 id="界面读法表">界面读法表</h3>
+<table>
+<thead>
+<tr>
+<th>区域</th>
+<th>你看到什么</th>
+<th>你能做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>顶部工具栏</td>
+<td>搜索框「搜索」、筛选按钮「筛选」、排序按钮、主按钮「新建列表」</td>
+<td>搜索列表、按状态筛选、切换排序、新建列表</td>
+</tr>
+<tr>
+<td>「从上次运行创建列表」横幅</td>
+<td>最近一次运行的摘要与按钮「用这 {N} 条用例创建」</td>
+<td>用最近一次运行的全部用例直接创建一个列表</td>
+</tr>
+<tr>
+<td>列表卡片网格</td>
+<td>每张卡片一个列表：名称、三个图标按钮、用例数、状态徽标、上次运行时间</td>
+<td>打开详情、添加测试、直接运行、删除列表</td>
+</tr>
+<tr>
+<td>空状态</td>
+<td>「还没有测试列表」与引导文字</td>
+<td>点「新建列表」开始</td>
+</tr>
+</tbody>
+</table>
+<p>工具栏控件如下：</p>
+<table>
+<thead>
+<tr>
+<th>控件</th>
+<th>选项 / 文案</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>搜索框</td>
+<td>占位「搜索」</td>
+<td>按列表名称包含关系过滤，输入即生效</td>
+</tr>
+<tr>
+<td>筛选</td>
+<td>「全部状态」「已通过」「有失败」「运行中」「未运行」「空列表」</td>
+<td>筛选生效后按钮高亮，悬停提示「筛选：{当前筛选名}」</td>
+</tr>
+<tr>
+<td>排序</td>
+<td>字段「最近运行」「名称」「创建时间」；方向「降序」「升序」</td>
+<td>菜单分组为「排序字段」与「方向」；默认按「最近运行」「降序」</td>
+</tr>
+<tr>
+<td>新建</td>
+<td>「新建列表」</td>
+<td>打开「新建列表」弹窗</td>
+</tr>
+</tbody>
+</table>
+<h3 id="列表卡片">列表卡片</h3>
+<p>每张列表卡片包含以下元素：</p>
+<table>
+<thead>
+<tr>
+<th>元素</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>列表名称</td>
+<td>过长时截断，悬停可看全名；点击卡片空白处进入详情</td>
+</tr>
+<tr>
+<td>图标按钮「添加测试」</td>
+<td>进入列表详情并自动打开「添加测试」弹窗，地址为 <code>/{workspaceId}/test-lists/{listId}?add=1</code></td>
+</tr>
+<tr>
+<td>图标按钮「运行这个列表」</td>
+<td>立即运行整个列表；列表为空时禁用</td>
+</tr>
+<tr>
+<td>图标按钮「删除测试列表」</td>
+<td>弹出确认框后删除列表</td>
+</tr>
+<tr>
+<td><code>{N} 条用例 · {M} 个项目</code></td>
+<td>列表包含的用例数与项目数；只要列表里有用例，即使只有 1 个项目也会显示 <code>· 1 个项目</code>；空列表只显示 <code>0 条用例</code></td>
+</tr>
+<tr>
+<td>状态徽标</td>
+<td>没有用例时显示「空列表」；所有用例都没有运行结果时显示「未运行」；否则显示通过数、失败数、阻塞数、运行中数等计数</td>
+</tr>
+<tr>
+<td><code>上次运行：{时间}</code></td>
+<td>最近一次从该列表触发运行的时间；从未运行时显示「上次运行：从未运行」</td>
+</tr>
+</tbody>
+</table>
+<p>卡片计数取每条用例<strong>在其所属项目最近一次运行</strong>的结果，不局限于从列表触发的运行。因此把一条刚运行过的用例加入列表后，卡片会立即反映它当时的状态。</p>
+<p>在卡片上点击「删除测试列表」会弹出确认框：标题「删除测试列表」，正文「确定删除「{name}」吗？列表中的用例仍保留在各自项目里。」，确认按钮「删除」。</p>
+<blockquote>
+<p><strong>提示</strong>：搜索或筛选后没有任何卡片时显示「没有匹配的测试列表。」；工作区一个列表都没有时显示「还没有测试列表」，并给出引导文字：测试列表是一组可以一起运行的测试，可以来自任意项目；点「新建列表」开始，或到某个项目的计划里应用用例后再挑选。</p>
+</blockquote>
+<h2 id="从上次运行创建列表">从上次运行创建列表</h2>
+<p>当工作区里存在至少一次运行时，工具栏下方出现「从上次运行创建列表」横幅，文字为「{项目名} 的 {caseCount} 条用例（{时间}）可以直接变成一个列表，之后可以按排期自动运行。」，右侧按钮为「用这 {caseCount} 条用例创建」。</p>
+<p>点击按钮后，平台用该次运行的全部用例创建一个新列表并直接打开它的详情页。新列表默认名称为「{项目名} regression」；如果原运行使用了某个环境，列表会为该项目固定同一个环境。</p>
+<blockquote>
+<p><strong>注意</strong>：横幅只取工作区最新的一次运行（按创建时间倒序取 1 条），不能选择其他历史运行。如果该次运行没有任何用例结果，点击按钮不会创建列表，也不会跳转。</p>
+</blockquote>
+<h2 id="新建列表并添加用例">新建列表并添加用例</h2>
+<p><strong>1. 打开「新建列表」弹窗</strong> 在列表页点击工具栏右侧的「新建列表」。 <strong>你会看到</strong>：弹出标题为「新建列表」的对话框，包含「列表名称」输入框（占位「例如：回归列表」）以及「取消」「创建」按钮；名称为空时「创建」禁用。</p>
+<p><strong>2. 填写名称并创建</strong> 输入列表名称（最长 120 个字符），按 Enter 或点击「创建」。 <strong>你会看到</strong>：按钮短暂显示「创建中…」；创建成功后页面跳转到 <code>/{workspaceId}/test-lists/{listId}?add=1</code>，并自动打开「添加测试」弹窗。</p>
+<p><strong>3. 在「添加测试」弹窗中选择项目与用例</strong> 点击项目行展开用例列表，勾选要加入的用例（或勾选「全选（{N}）」）；多环境项目在项目行右侧下拉选择列表运行要使用的环境，再点击「添加 {N} 个用例」。 <strong>你会看到</strong>：已加入当前列表的用例置灰并标注「已添加」；提交后弹窗关闭、列表刷新，新用例按项目分组出现在详情页的「测试用例」页签。弹窗字段、分页与限流见 <a href="./test-list-detail.html#添加测试弹窗">测试列表详情：用例管理、运行与结果</a>。</p>
+<blockquote>
+<p><strong>限制</strong>：一次添加最多 200 条用例，超过时服务端拒绝并提示「添加失败：400」；列表名称最长 120 个字符。若工作区里还没有任何带计划用例的项目，弹窗显示「还没有可添加的用例，先在项目里应用测试计划。」。</p>
+</blockquote>
+<h2 id="列表页的运行入口">列表页的运行入口</h2>
+<p>可以从列表卡片直接运行整个列表，或进入详情运行全部/选中用例。测试列表运行<strong>不弹出环境确认对话框</strong>，而是按列表为每个项目固定的环境解析；未固定的项目按「唯一环境自动选中、多环境或没有环境不创建运行」处理。</p>
+<table>
+<thead>
+<tr>
+<th>触发位置</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>列表卡片「运行这个列表」</td>
+<td>只要创建了运行（即使涉及多个项目），就打开第一个项目的运行详情；列表为空时按钮禁用；没有任何运行创建成功时提示「运行失败：{status}」</td>
+</tr>
+<tr>
+<td>列表详情「全部运行」或「运行选中 ({N})」</td>
+<td>单项目时直接跳转到运行详情；多项目时留在当前页并提示「已创建 {N} 个项目的运行（共 {M} 条用例），可到各项目的测试运行里查看。」</td>
+</tr>
+</tbody>
+</table>
+<p>运行请求按项目拆分：每个有运行的项目各自创建一次独立的测试运行（在项目「测试运行」列表里来源显示「测试列表」），同一次操作里多个项目的运行互不合并。完整的触发、结果反馈与跳转规则见 <a href="./test-list-detail.html#从详情运行">测试列表详情：用例管理、运行与结果</a>。</p>
+<h2 id="列表状态参考">列表状态参考</h2>
+<table>
+<thead>
+<tr>
+<th>状态 / 标签</th>
+<th>含义</th>
+<th>你该做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「空列表」</td>
+<td>列表里没有任何用例</td>
+<td>点「添加测试」挑选用例</td>
+</tr>
+<tr>
+<td>「未运行」</td>
+<td>列表里的用例都还没有运行结果</td>
+<td>点「运行这个列表」或进入详情点「全部运行」</td>
+</tr>
+<tr>
+<td>通过 / 失败 / 阻塞 / 运行中 / 未运行计数</td>
+<td>按每条用例所属项目最近一次结果统计</td>
+<td>进入详情筛选对应状态的用例</td>
+</tr>
+<tr>
+<td>「上次运行：从未运行」</td>
+<td>这个列表还没有被运行或排期触发过</td>
+<td>手动运行一次，或查看「结果」页签</td>
+</tr>
+<tr>
+<td>结果页签「无结果」</td>
+<td>运行已结束但没有记录到任何用例结果</td>
+<td>打开运行详情检查运行状态</td>
+</tr>
+</tbody>
+</table>
+<h2 id="操作步骤">操作步骤</h2>
+<p><strong>1. 运行整个列表</strong> 在列表卡片上点击图标按钮「运行这个列表」，或进入详情后点击「全部运行」。 <strong>你会看到</strong>：单项目列表直接打开运行详情；多项目列表在卡片入口打开第一个运行详情，在详情入口留在当前页并显示「已创建 {N} 个项目的运行（共 {M} 条用例），可到各项目的测试运行里查看。」。</p>
+<p><strong>2. 按排期运行列表</strong> 在侧栏「测试排期」中新建排期，把目标类型选为「测试列表」并选择该列表。 <strong>你会看到</strong>：排期行目标列显示「{列表名} · {N} 条用例」；到点触发或点击「立即运行」后，运行出现在本列表「结果」页签，触发方式显示「定时任务」。详见 <a href="./test-schedules.html">测试排期</a>。</p>
+<p><strong>3. 删除列表</strong> 在卡片上点击「删除测试列表」并在确认框中确认，或进入详情「设置」页签点「删除测试列表」。 <strong>你会看到</strong>：列表从列表页消失；列表中的用例仍保留在各自项目里，已有运行记录不受影响。</p>
+<h2 id="限制与注意事项">限制与注意事项</h2>
+<blockquote>
+<p><strong>限制</strong>：列表详情不能直接运行单条用例。只能「全部运行」或勾选后「运行选中 ({N})」；要单独运行某条用例，请回到它所属项目的用例详情，或只勾选这一条后运行。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：列表内不能编辑用例的标题、步骤或断言，也不能修改用例所属项目；列表只记录引用关系，用例内容始终以所属项目为准。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：测试列表没有环境级的测试账号或凭据配置。账号在项目设置的环境里维护，列表只为每个项目选择（固定）一个环境。</p>
+</blockquote>
+<blockquote>
+<p><strong>限制</strong>：测试列表不支持公开分享、导出或匿名访问；能访问工作区的成员都可以看到列表，并受工作区角色权限限制。</p>
+</blockquote>
+<blockquote>
+<p><strong>注意</strong>：删除列表只删除列表本身，不会删除任何用例、所属项目或已有运行记录；列表中的用例仍留在各自项目里。</p>
+</blockquote>
+<h2 id="常见问题">常见问题</h2>
+<h3 id="测试列表和测试排期是什么关系">测试列表和测试排期是什么关系？</h3>
+<p>排期可以把「测试列表」作为目标，按小时、每天或每周自动触发整个列表；排期本身不维护用例清单。见 <a href="./test-schedules.html">测试排期</a>。</p>
+<h3 id="删除测试列表会删除用例吗">删除测试列表会删除用例吗？</h3>
+<p>不会。删除只会移除列表引用，用例、项目与它们的运行记录都保持不变；确认框也会提示「列表中的用例仍保留在各自项目里。」。</p>
+<h3 id="为什么列表卡片显示未运行">为什么列表卡片显示「未运行」？</h3>
+<p>说明列表里的所有用例在各自项目里都还没有运行结果。点卡片上的「运行这个列表」，或进入详情点「全部运行」；运行完成后卡片计数会按各用例最近一次结果更新。</p>
+<h3 id="能直接运行列表里的一条用例吗">能直接运行列表里的一条用例吗？</h3>
+<p>不能。列表详情没有单条运行入口；可以勾选这一条后点「运行选中 ({N})」，或打开该用例在所属项目里的详情单独运行。见 <a href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a>。</p>
+<h2 id="下一步">下一步</h2>
+<ul>
+<li><a href="./test-list-detail.html">测试列表详情：用例管理、运行与结果</a>：按项目分组、固定运行环境、添加/移出用例、结果与设置页签。</li>
+<li><a href="./test-schedules.html">测试排期</a>：把测试列表设为排期目标，按小时、每天或每周自动运行。</li>
+<li><a href="../core/web/managing-test-cases.html">测试用例列表、编辑与运行入口</a>：从用例详情把单条用例「加入测试列表」，或编辑用例内容。</li>
+<li><a href="../core/web/runs-and-views.html">测试运行与运行详情：运行列表、列表视图与报告</a>：查看列表触发的运行如何查看进度与结果。</li>
+</ul>
+
+          </article>
+<nav class="page-nav" aria-label="上一篇与下一篇">
+<a class="page-nav-card prev" href="../project-settings/run-settings.html"><span class="page-nav-label">← 上一篇 · 项目设置</span><span class="page-nav-title">运行设置：Step timeout 与 Device</span></a>
+<a class="page-nav-card next" href="./test-list-detail.html"><span class="page-nav-label">下一篇 · 自动化与通知 →</span><span class="page-nav-title">测试列表详情：用例管理、运行与结果</span></a>
+</nav>
+<footer class="page-footer">
+  <span>Reintest 用户文档 · 更新于 2026-12-30 · 共 39 篇</span>
+  <span><a href="https://github.com/xiaopenyoua/reintest/blob/main/docs/web-portal/automation/test-lists.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a> · <a href="../index.html">文档首页</a></span>
+</footer>
+        </div>
+<aside class="toc" aria-label="本页目录">
+  <div class="toc-title">本页目录</div>
+  <ul class="toc-list">
+<li><a href="#%E8%BF%99%E4%B8%80%E9%A1%B5%E5%9B%9E%E7%AD%94%E4%BB%80%E4%B9%88">这一页回答什么</a></li>
+<li><a href="#%E5%85%A5%E5%8F%A3%E4%B8%8E%E5%88%97%E8%A1%A8%E9%A1%B5">入口与列表页</a></li>
+<li class="toc-h3"><a href="#%E7%95%8C%E9%9D%A2%E8%AF%BB%E6%B3%95%E8%A1%A8">界面读法表</a></li>
+<li class="toc-h3"><a href="#%E5%88%97%E8%A1%A8%E5%8D%A1%E7%89%87">列表卡片</a></li>
+<li><a href="#%E4%BB%8E%E4%B8%8A%E6%AC%A1%E8%BF%90%E8%A1%8C%E5%88%9B%E5%BB%BA%E5%88%97%E8%A1%A8">从上次运行创建列表</a></li>
+<li><a href="#%E6%96%B0%E5%BB%BA%E5%88%97%E8%A1%A8%E5%B9%B6%E6%B7%BB%E5%8A%A0%E7%94%A8%E4%BE%8B">新建列表并添加用例</a></li>
+<li><a href="#%E5%88%97%E8%A1%A8%E9%A1%B5%E7%9A%84%E8%BF%90%E8%A1%8C%E5%85%A5%E5%8F%A3">列表页的运行入口</a></li>
+<li><a href="#%E5%88%97%E8%A1%A8%E7%8A%B6%E6%80%81%E5%8F%82%E8%80%83">列表状态参考</a></li>
+<li><a href="#%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4">操作步骤</a></li>
+<li><a href="#%E9%99%90%E5%88%B6%E4%B8%8E%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9">限制与注意事项</a></li>
+<li><a href="#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98">常见问题</a></li>
+<li class="toc-h3"><a href="#%E6%B5%8B%E8%AF%95%E5%88%97%E8%A1%A8%E5%92%8C%E6%B5%8B%E8%AF%95%E6%8E%92%E6%9C%9F%E6%98%AF%E4%BB%80%E4%B9%88%E5%85%B3%E7%B3%BB">测试列表和测试排期是什么关系？</a></li>
+<li class="toc-h3"><a href="#%E5%88%A0%E9%99%A4%E6%B5%8B%E8%AF%95%E5%88%97%E8%A1%A8%E4%BC%9A%E5%88%A0%E9%99%A4%E7%94%A8%E4%BE%8B%E5%90%97">删除测试列表会删除用例吗？</a></li>
+<li class="toc-h3"><a href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E5%88%97%E8%A1%A8%E5%8D%A1%E7%89%87%E6%98%BE%E7%A4%BA%E6%9C%AA%E8%BF%90%E8%A1%8C">为什么列表卡片显示「未运行」？</a></li>
+<li class="toc-h3"><a href="#%E8%83%BD%E7%9B%B4%E6%8E%A5%E8%BF%90%E8%A1%8C%E5%88%97%E8%A1%A8%E9%87%8C%E7%9A%84%E4%B8%80%E6%9D%A1%E7%94%A8%E4%BE%8B%E5%90%97">能直接运行列表里的一条用例吗？</a></li>
+<li><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+  </ul>
+</aside>
+      </main>
+    </div>
+  </div>
+  <script src="../docs.js"></script>
+</body>
+</html>

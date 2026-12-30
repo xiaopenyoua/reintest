@@ -23,6 +23,11 @@
 
 > **注意**：工作区「设置 → 集成」页的说明仍写着“在项目的「设置 → 代码」里关联 Gitea 仓库”，这是过期文案。项目设置只有「常规」「环境」「上下文」三个页签，没有「代码」页签；真实入口是项目页右侧「设置」页签的「上下文 → 代码仓库」，或「探索 → 代码 → 添加」。
 
+<figure>
+  <img src="../assets/screenshots/project-settings-context.webp" alt="项目设置 → 上下文" loading="lazy" />
+  <figcaption><strong>图：</strong>项目「设置 → 上下文」：左侧为项目记忆文件，右侧为来源与文档（上传的文档、关联代码仓库）以及 Agent 可读取的上下文内容。</figcaption>
+</figure>
+
 ## Gitea 代码仓库
 
 一个项目最多关联一个 Gitea 仓库。未关联时，「上下文 → 代码仓库」显示「尚未关联代码仓库」与「添加代码仓库」按钮；已关联时显示「仓库 / {fullName} · {defaultBranch}」与「更换代码仓库」按钮。
