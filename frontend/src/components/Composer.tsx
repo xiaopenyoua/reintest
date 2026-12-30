@@ -14,6 +14,7 @@ export interface SlashCommand {
   name: string;
   description: string;
   prompt: string;
+  argsPlaceholder?: string;
 }
 
 interface ComposerProps {
@@ -99,6 +100,7 @@ export function Composer({
   const [attachOpen, setAttachOpen] = useState(false);
   const [repoFlyout, setRepoFlyout] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const attachRef = useRef<HTMLDivElement | null>(null);
   const [paletteForced, setPaletteForced] = useState(false);
   const [paletteDismissedValue, setPaletteDismissedValue] = useState<string | null>(null);
@@ -128,6 +130,19 @@ export function Composer({
     ? Math.min(Math.max(activeIndex, 0), paletteItems.length - 1)
     : -1;
   const paletteKey = paletteItems.map((command) => command.name).join(",");
+  // 已选中的指令以 chip 形式展示在输入框上方，输入框只编辑其后的参数。
+  const activeCommandMatch = /^\/([^\s]+)\s([\s\S]*)$/.exec(value);
+  const activeCommand = activeCommandMatch
+    ? commands.find(
+        (command) =>
+          command.name.toLowerCase() ===
+          (activeCommandMatch[1] ?? "").toLowerCase(),
+      ) ?? null
+    : null;
+  const textareaValue = activeCommand ? activeCommandMatch?.[2] ?? "" : value;
+  const textareaPlaceholder = activeCommand
+    ? activeCommand.argsPlaceholder || placeholder
+    : placeholder;
 
   useEffect(() => {
     setActiveIndex(0);
@@ -152,6 +167,8 @@ export function Composer({
     } else {
       setPaletteForced(true);
       setPaletteDismissedValue(null);
+      // 点击 "/" 打开菜单后把焦点交还输入框，保证上下键/回车可选择指令。
+      requestAnimationFrame(() => textareaRef.current?.focus());
     }
   };
 
@@ -219,14 +236,37 @@ export function Composer({
           ))}
         </div>
       )}
+      {activeCommand && (
+        <div className="composer-command-row">
+          <span className="composer-command-chip">
+            /{activeCommand.name}
+            <button
+              type="button"
+              className="composer-command-remove"
+              aria-label={`移除指令 ${activeCommand.name}`}
+              onClick={() => {
+                onChange?.("");
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+            >
+              ×
+            </button>
+          </span>
+        </div>
+      )}
       <textarea
-        value={value}
-        placeholder={placeholder}
+        ref={textareaRef}
+        value={textareaValue}
+        placeholder={textareaPlaceholder}
         disabled={disabled}
         autoFocus={autoFocus}
         rows={1}
         onChange={(event) => {
           if (paletteDismissedValue !== null) setPaletteDismissedValue(null);
+          if (activeCommand) {
+            onChange?.(`/${activeCommand.name} ${event.target.value}`);
+            return;
+          }
           onChange?.(event.target.value);
         }}
         onKeyDown={(event) => {
@@ -308,7 +348,7 @@ export function Composer({
               className="composer-file-input"
               tabIndex={-1}
               aria-hidden="true"
-              accept=".md,.txt,.pdf,.doc,.docx,.json,.yml,.yaml,.csv,image/*"
+              accept=".md,.txt,.pdf,.doc,.docx,.json,.yml,.yaml,.csv,.png,.jpg,.jpeg,.gif,.webp,.svg"
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (file) onUploadFile?.(file);

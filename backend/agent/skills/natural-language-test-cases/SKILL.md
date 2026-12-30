@@ -43,6 +43,7 @@ Every case is a self-contained behavioral contract that another person or an aut
   - `High`: authentication/session, payments/amount calculations, state transitions/lifecycle, destructive actions/data loss, permission boundaries, conversion/reversal.
   - `Medium`: main browsing/search/CRUD happy paths, cross-entity sync, reports.
   - `Low`: cosmetic/copy, rare empty states, non-critical settings.
+- **role**: environment role the case runs as. Required when the environment configures multiple roles (read configured roles from `get_environment_info` → `environment.roles`); must match one configured role name exactly. Omit for single-role/default environments. Each role's credentials are collected separately via `request_secret(environmentName, role)` and the runner injects that role's credentials as `${TEST_USERNAME}`/`${TEST_PASSWORD}`. Cross-role scenarios are **separate cases per role** linked with `dependsOn` (e.g. admin creates/configures → member verifies or acts → admin approves/cleans up).
 - **behaviorRefs**: array of behavior ids from `record_behaviors` that this case proves (e.g. `["B4", "B7"]`). Every verified behavior must be referenced by at least one case; do not invent ids. Call `get_test_design_status` or `record_behaviors` output to get ids.
 - **description**:
   - **Must start with** `通过标准（What counts as a pass）：` followed by 1–3 sentences stating the final observable pass condition (final status, exact amounts/balances, list/detail/cross-page results, cleanup result). Do not merely restate the steps or write “显示正确/功能正常”.
@@ -54,14 +55,14 @@ Every case is a self-contained behavioral contract that another person or an aut
   - **Forbidden**: conditional/branching steps (“若出现…则…”, “如果…”, “如有确认弹窗则确认”, “若被拦截”), and non-decidable placeholders (“运行时确认”, “可能”, “待确认”, “只看看”, “不点 Save”, “不提交”).
 - **Relation metadata** (all optional; cases run concurrently by default):
   - `mutates`: lowercase resource families this case writes (e.g. `["clients","invoices"]`). Cases touching the same family are serialized by the platform.
-  - `dependsOn`: caseKeys that must finish first. Only use it for true ordering on the same entity or when `前置` names another case's artifact; never for merely visiting the same page. Self/cycles/dangling refs are rejected.
+  - `dependsOn`: caseKeys that must finish first. Only use it for true ordering on the same entity or when `前置` names another case's artifact, **or for cross-role chains** (admin sets up/approves → member acts → admin cleans); never for merely visiting the same page. Self/cycles/dangling refs are rejected.
   - `isolationScope`: `"auth"` when the case changes shared login/session state; `"logged_out"` when it needs a fresh logged-out context; otherwise omit/null.
   - `orderIndex` is derived by the platform; set it only if you need a relative order hint.
 
 ## Data & cleanup contract (every write case)
 
 - Use a unique prefix with `${TIMESTAMP}` (e.g. `RT-${TIMESTAMP}-Calc LLC`, `rt-${TIMESTAMP}@example.com`) on all created records so they are identifiable and isolated.
-- Each case creates its own prerequisites and cleans up **all** data it created, independent of other cases, in reverse dependency order (children → parents).
+- Each standalone case creates its own prerequisites and cleans up **all** data it created, independent of other cases, in reverse dependency order (children → parents). Cross-role chains linked with `dependsOn` clean up in reverse role/dependency order (final actor or admin removes what earlier role steps created), with each step's cleanup matching its `role`.
 - Include explicit cleanup **action** steps (Delete/Archive/Remove) and cleanup **assertion** steps proving records are gone. Cleanup steps and assertions must use **only cleanup actions actually observed in the behavior ledger**:
   - If a soft-deleted record exposes a working Purge (or an equivalent permanent delete from the Deleted/Archived view), include it and assert absence from both Active and Deleted/Archived views.
   - If the UI only supports soft Delete and the Deleted/Archived view exposes no Purge/Restore-to-delete path, use the observed Delete action, assert the record disappears from the Active/list view, and state the Deleted-view residual as `【已知缺陷观察：…】` in the description/assertion (do not claim absence from Deleted/Archived and do not invent a `Actions → Purge` step). Mention the limitation in `清理：`.

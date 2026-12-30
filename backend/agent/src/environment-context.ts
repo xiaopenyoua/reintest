@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
+import { normalizeEnvironmentRoles } from "@reintest/shared";
 import { environments, executions, secrets } from "@reintest/db";
 import { db } from "./db.js";
 import { decryptSecret } from "./crypto.js";
@@ -8,6 +9,8 @@ export interface EnvironmentContext {
   name: string;
   baseUrl: string;
   authType: string;
+  /** Explicitly configured role names inside this environment ([] = legacy default role). */
+  roles: string[];
   variables: Record<string, unknown>;
   safeVariables: unknown;
   account: {
@@ -175,12 +178,17 @@ export async function loadEnvironmentContext(
   const others = rows
     .filter((row) => row.id !== current.id)
     .map((row) => ({ id: row.id, name: row.name, baseUrl: row.baseUrl }));
+  const explicitRoles = normalizeEnvironmentRoles(current.roles);
+  const roleNames = explicitRoles.map((role) => role.name);
   const lines = [
     "## Current project environment",
     `Name: ${current.name}`,
     `Base URL: ${current.baseUrl}`,
     `Auth type: ${current.authType}`,
   ];
+  if (roleNames.length) {
+    lines.push(`Configured roles: ${roleNames.join(", ")}`);
+  }
   if (loginUrl) lines.push(`Login URL: ${loginUrl}`);
   if (username) lines.push(`Test account username: ${username}`);
   if (account.passwordAvailable) {
@@ -205,11 +213,17 @@ export async function loadEnvironmentContext(
   lines.push(
     "Use this environment's URL, variables and test account when exploring, planning and writing test cases. Scripts must read credentials from ${TEST_USERNAME}/${TEST_PASSWORD} and URLs from ${BASE_URL}.",
   );
+  if (roleNames.length) {
+    lines.push(
+      `This environment defines roles (${roleNames.join(", ")}); each role has its own stored credentials collected via request_secret(environmentName, role). Test cases declare role; runs select one environment and the runner injects the case role's credentials as \${TEST_USERNAME}/\${TEST_PASSWORD}.`,
+    );
+  }
   return {
     id: current.id,
     name: current.name,
     baseUrl: current.baseUrl,
     authType: current.authType,
+    roles: roleNames,
     variables,
     safeVariables,
     account,

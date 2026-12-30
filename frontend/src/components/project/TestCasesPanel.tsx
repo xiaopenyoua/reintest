@@ -10,6 +10,7 @@ import {
 import type {
   A2UIActionEvent, GiteaRepoSummary, PendingActionSummary, ProjectDocumentRef, ProjectSummary, SessionEvent,
 } from "@reintest/shared";
+import { roleDisplayName } from "@reintest/shared";
 import { authFetch } from "../../keycloak";
 import {
   parseProjectPath, projectViewPath, type ProjectCaseTab, type ProjectPanelTab, type ProjectView,
@@ -48,6 +49,18 @@ import {
   CASE_STATUS_LABEL,
 } from "./ProjectContextPanels";
 import { runTimeAgo } from "./RunsPanels";
+
+function caseRole(item: ProjectCaseRow): string | null {
+  const raw = item as ProjectCaseRow & {
+    role?: unknown;
+    runSettings?: { role?: unknown } | null;
+  };
+  if (typeof raw.role === "string" && raw.role.trim()) return raw.role.trim();
+  if (typeof raw.runSettings?.role === "string" && raw.runSettings.role.trim()) {
+    return raw.runSettings.role.trim();
+  }
+  return null;
+}
 
 export function TestCasesPanel({
   projectId,
@@ -624,6 +637,14 @@ export function TestCasesPanel({
                     >
                       {item.title}
                     </button>
+                    {caseRole(item) && (
+                      <span
+                        className="test-case-role-chip"
+                        title="运行该用例使用的环境角色"
+                      >
+                        角色: {roleDisplayName(caseRole(item))}
+                      </span>
+                    )}
                     <span className="test-cases-priority">{item.priority ?? "—"}</span>
                     <button
                       type="button"

@@ -445,34 +445,19 @@ function TrendChart({ points }: { points: DashboardTrendPoint[] }) {
   const x = (index: number) => padL + (count <= 1 ? plotW / 2 : (index / (count - 1)) * plotW);
   const y = (value: number) => padT + (1 - value / 100) * plotH;
 
-  const segments: Array<Array<{ index: number; value: number }>> = [];
-  let current: Array<{ index: number; value: number }> = [];
-  points.forEach((point, index) => {
-    if (point.passRate == null) {
-      if (current.length) {
-        segments.push(current);
-        current = [];
-      }
-      return;
-    }
-    current.push({ index, value: point.passRate });
-  });
-  if (current.length) segments.push(current);
-
-  const linePath = (segment: Array<{ index: number; value: number }>) =>
-    segment
-      .map((p, i) => `${i === 0 ? "M" : "L"} ${x(p.index).toFixed(1)} ${y(p.value).toFixed(1)}`)
-      .join(" ");
-  const areaPath = (segment: Array<{ index: number; value: number }>) => {
-    const last = segment[segment.length - 1]!;
-    const first = segment[0]!;
-    return `${linePath(segment)} L ${x(last.index).toFixed(1)} ${y(0)} L ${x(first.index).toFixed(1)} ${y(0)} Z`;
-  };
-
-  const allPoints = points
-    .map((point, index) => ({ index, value: point.passRate }))
-    .filter((point): point is { index: number; value: number } => point.value != null);
-  const last = allPoints[allPoints.length - 1] ?? null;
+  // Days without results are still data points at 0%; keep the line continuous
+  // across the whole window instead of leaving gaps.
+  const series = points.map((point, index) => ({
+    index,
+    value: point.passRate ?? 0,
+  }));
+  const linePath = series
+    .map((p, i) => `${i === 0 ? "M" : "L"} ${x(p.index).toFixed(1)} ${y(p.value).toFixed(1)}`)
+    .join(" ");
+  const areaPath = series.length
+    ? `${linePath} L ${x(series[series.length - 1]!.index).toFixed(1)} ${y(0)} L ${x(series[0]!.index).toFixed(1)} ${y(0)} Z`
+    : "";
+  const last = series[series.length - 1] ?? null;
   const hovered = hover != null ? points[hover] ?? null : null;
   const hoverLeft = hover != null ? (x(hover) / width) * 100 : 0;
 
@@ -521,13 +506,13 @@ function TrendChart({ points }: { points: DashboardTrendPoint[] }) {
             {point.date.slice(5)}
           </text>
         ))}
-        {segments.map((segment, index) => (
-          <g key={index}>
-            <path d={areaPath(segment)} className="dash-trend-area" />
-            <path d={linePath(segment)} className="dash-trend-line" />
+        {series.length ? (
+          <g>
+            <path d={areaPath} className="dash-trend-area" />
+            <path d={linePath} className="dash-trend-line" />
           </g>
-        ))}
-        {allPoints.map((point) => (
+        ) : null}
+        {series.map((point) => (
           <circle
             key={point.index}
             cx={x(point.index)}
@@ -760,7 +745,7 @@ function TrendTable({ points }: { points: DashboardTrendPoint[] }) {
             <td>{point.passed}</td>
             <td>{point.failed}</td>
             <td>{point.skipped}</td>
-            <td>{point.passRate == null ? "—" : `${point.passRate}%`}</td>
+            <td>{`${point.passRate ?? 0}%`}</td>
           </tr>
         ))}
       </tbody>
@@ -1693,7 +1678,7 @@ export function HomePage() {
                 : `通过 ${fmtInt(quality.current.passed)} · 失败 ${fmtInt(quality.current.failed)} 条结果`
             }
             delta={delta}
-            spark={quality.trend.map((point) => point.passRate)}
+            spark={quality.trend.map((point) => point.passRate ?? 0)}
           />
           <KpiCard
             label="失败用例"

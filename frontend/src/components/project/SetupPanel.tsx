@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
   AlertCircle, ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
-  ClipboardList, Code2, Compass, Filter, Flag, Globe2, ImageOff, Info, LayoutGrid, Link2,
+  ClipboardList, Code2, Compass, FileText, Filter, Flag, GitBranch, Globe2, ImageOff, Info, LayoutGrid, Link2,
   ListTree, Loader2, Maximize2, MonitorPlay, MoreHorizontal, MousePointer2, PanelRightClose,
   PanelRightOpen, Pause, Pencil, SlidersHorizontal, Play, Plus, Search, SkipBack, SkipForward,
   Sparkles, Trash2, Video, X,
@@ -10,6 +10,7 @@ import {
 import type {
   A2UIActionEvent, GiteaRepoSummary, PendingActionSummary, ProjectDocumentRef, ProjectSummary, SessionEvent,
 } from "@reintest/shared";
+import { roleDisplayName } from "@reintest/shared";
 import { authFetch } from "../../keycloak";
 import {
   parseProjectPath, projectViewPath, type ProjectCaseTab, type ProjectPanelTab, type ProjectView,
@@ -22,11 +23,16 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { SLASH_COMMANDS } from "../../commands";
 import { PendingCard } from "../PendingCard";
 import { MarkdownText } from "../MarkdownText";
+import { PdfPagesPreview } from "../PdfPagesPreview";
 import { A2UIView } from "../A2UI";
 import { RunDispatchView } from "../RunDispatchView";
 import { ProjectContextPanel } from "../ProjectContextPanel";
 import { EnvironmentDialog } from "../EnvironmentDialog";
-import { EditEnvironmentDialog, type EnvironmentRecord } from "../EditEnvironmentDialog";
+import {
+  EditEnvironmentDialog,
+  getEnvironmentRoles,
+  type EnvironmentRecord,
+} from "../EditEnvironmentDialog";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { usePendingAction } from "../../usePendingAction";
 import {
@@ -54,6 +60,7 @@ export interface SetupPanelProps {
   environmentCount?: number;
   refreshKey?: number;
   onManageSettings?: (tab: "general" | "environment" | "context") => void;
+  onManageRepo?: () => void;
   onConfirm: () => void;
   onReject: () => void;
   busy: boolean;
@@ -64,6 +71,7 @@ export function SetupPanel({
   projectId,
   projectName,
   onManageSettings,
+  onManageRepo,
   project,
   pending,
   overrides,
@@ -99,6 +107,185 @@ export function SetupPanel({
     if (environments && environments.length) return environments;
     return environment ? [environment] : [];
   }, [proposed, environments, environment]);
+  const [repoInfo, setRepoInfo] = useState<{
+    repoFullName: string;
+    defaultBranch?: string;
+    commitSha?: string;
+  } | null>(null);
+  const [projectDocs, setProjectDocs] = useState<
+    Array<{ name: string; path: string }>
+  >([]);
+  const [docsBusy, setDocsBusy] = useState(false);
+  const [docsDeleting, setDocsDeleting] = useState(false);
+  const [docDeleteTarget, setDocDeleteTarget] = useState<{
+    name: string;
+    path: string;
+  } | null>(null);
+  const [docsError, setDocsError] = useState<string | null>(null);
+  const [docPreview, setDocPreview] = useState<{
+    doc: { name: string; path: string };
+    state: "loading" | "ready" | "error";
+    kind?: "text" | "image" | "pdf-pages" | "unsupported";
+    content?: string;
+    dataUrl?: string;
+    mimeType?: string;
+    pageCount?: number;
+    error?: string;
+  } | null>(null);
+  const [contextTab, setContextTab] = useState<"repo" | "docs" | "memory">("repo");
+  const docsInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!projectId) {
+      setRepoInfo(null);
+      setProjectDocs([]);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      const [repoResponse, docsResponse] = await Promise.all([
+        authFetch(`/api/v1/projects/${projectId}/repo`),
+        authFetch(`/api/v1/projects/${projectId}/documents`),
+      ]);
+      if (cancelled) return;
+      if (repoResponse.ok) {
+        const data = (await repoResponse.json()) as {
+          repoFullName?: string;
+          defaultBranch?: string;
+          commitSha?: string;
+          summary?: Record<string, unknown> | null;
+        };
+        setRepoInfo(
+          data.repoFullName
+            ? {
+                repoFullName: data.repoFullName,
+                defaultBranch: data.defaultBranch,
+                commitSha: data.commitSha,
+              }
+            : null,
+        );
+      }
+      if (docsResponse.ok) {
+        const data = (await docsResponse.json()) as {
+          documents?: Array<{ name: string; path: string }>;
+        };
+        setProjectDocs(data.documents ?? []);
+      }
+    };
+    void load();
+    const onEvent = () => void load();
+    window.addEventListener("reintest:project-updated", onEvent);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("reintest:project-updated", onEvent);
+    };
+  }, [projectId, refreshKey, envRefresh]);
+
+  const uploadProjectDocs = async (files: File[]) => {
+    if (!projectId || !files.length || docsBusy) return;
+    setDocsBusy(true);
+    setDocsError(null);
+    try {
+      const uploaded: Array<{ name: string; path: string }> = [];
+      for (const file of files) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ""));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] ?? "" : dataUrl;
+        const response = await authFetch("/api/v1/uploads", {
+          method: "POST",
+          body: JSON.stringify({ name: file.name, mimeType: file.type, data: base64 }),
+        });
+        if (!response.ok) throw new Error(`上传失败：${response.status}`);
+        uploaded.push((await response.json()) as { name: string; path: string });
+      }
+      if (uploaded.length) {
+        const attachResponse = await authFetch(
+          `/api/v1/projects/${projectId}/documents`,
+          {
+            method: "POST",
+            body: JSON.stringify({ documents: uploaded }),
+          },
+        );
+        if (!attachResponse.ok) {
+          throw new Error(`保存项目文档失败：${attachResponse.status}`);
+        }
+        const body = (await attachResponse.json()) as {
+          documents?: Array<{ name: string; path: string }>;
+        };
+        setProjectDocs(body.documents ?? uploaded);
+        window.dispatchEvent(new Event("reintest:project-updated"));
+      }
+    } catch (error) {
+      setDocsError(error instanceof Error ? error.message : "上传失败，请重试");
+    } finally {
+      setDocsBusy(false);
+    }
+  };
+
+  const openDocPreview = async (doc: { name: string; path: string }) => {
+    if (!projectId) return;
+    setDocPreview({ doc, state: "loading" });
+    try {
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/documents/preview?path=${encodeURIComponent(doc.path)}`,
+      );
+      if (!response.ok) throw new Error(`预览失败：${response.status}`);
+      const body = (await response.json()) as {
+        kind: "text" | "image" | "pdf-pages" | "unsupported";
+        content?: string;
+        dataUrl?: string;
+        mimeType?: string;
+        pageCount?: number;
+      };
+      setDocPreview({ doc, state: "ready", ...body });
+    } catch (error) {
+      setDocPreview({
+        doc,
+        state: "error",
+        error: error instanceof Error ? error.message : "预览失败",
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!projectDocs.length) {
+      if (docPreview) setDocPreview(null);
+      return;
+    }
+    if (docPreview && projectDocs.some((doc) => doc.path === docPreview.doc.path)) {
+      return;
+    }
+    const first = projectDocs[0];
+    if (first) void openDocPreview(first);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectDocs, docPreview]);
+
+  const deleteProjectDoc = async (doc: { name: string; path: string }) => {
+    if (!projectId || docsDeleting) return;
+    setDocsDeleting(true);
+    setDocsError(null);
+    try {
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/documents?path=${encodeURIComponent(doc.path)}`,
+        { method: "DELETE" },
+      );
+      if (!response.ok) throw new Error(`删除失败：${response.status}`);
+      const body = (await response.json()) as {
+        documents?: Array<{ name: string; path: string }>;
+      };
+      setProjectDocs(body.documents ?? []);
+      if (docPreview?.doc.path === doc.path) setDocPreview(null);
+      window.dispatchEvent(new Event("reintest:project-updated"));
+    } catch (error) {
+      setDocsError(error instanceof Error ? error.message : "删除失败，请重试");
+    } finally {
+      setDocsDeleting(false);
+    }
+  };
 
   useEffect(() => {
     if (!projectId) {
@@ -349,6 +536,7 @@ export function SetupPanel({
           ) : environmentList.length ? (
             environmentList.map((item) => {
               const environmentAccount = item.id ? accounts[item.id] : null;
+              const roles = getEnvironmentRoles(item as EnvironmentRecord);
               const openEdit = () => {
                 if (!item.id) return;
                 setEditingEnv({
@@ -356,6 +544,7 @@ export function SetupPanel({
                   name: item.name,
                   baseUrl: item.baseUrl,
                   variables: (item as EnvironmentRecord).variables,
+                  roles: roles.length ? roles : (item as EnvironmentRecord).roles,
                   hasAccount: Boolean(environmentAccount),
                   passwordLast4: environmentAccount?.last4 ?? null,
                 });
@@ -382,9 +571,25 @@ export function SetupPanel({
                     <span>{item.baseUrl || "还没有环境地址"}</span>
                     <span className="env-account">
                       <i />
-                      {environmentAccount
-                        ? `${environmentAccount.username} · ••••${environmentAccount.last4 ?? ""}`
-                        : "No test account"}
+                      {roles.length ? (
+                        <span className="env-role-chips">
+                          {roles.map((role) => (
+                            <span
+                              className={`env-role-chip ${role.hasAccount ? "ready" : ""}`}
+                              key={role.name}
+                            >
+                              {roleDisplayName(role.name)}
+                              {role.hasAccount
+                                ? ` · ••••${role.passwordLast4 ?? ""}`
+                                : " · 未配置"}
+                            </span>
+                          ))}
+                        </span>
+                      ) : environmentAccount ? (
+                        `${environmentAccount.username} · ••••${environmentAccount.last4 ?? ""}`
+                      ) : (
+                        "No test account"
+                      )}
                     </span>
                   </div>
                   <button
@@ -392,13 +597,21 @@ export function SetupPanel({
                     disabled={!projectId || !item.id}
                     onClick={(event) => {
                       event.stopPropagation();
+                      if (roles.length > 1) {
+                        openEdit();
+                        return;
+                      }
                       setAccountEnvId(item.id ?? null);
                       setAccountUser(environmentAccount?.username ?? "");
                       setAccountPass("");
                       setAccountError(null);
                     }}
                   >
-                    {environmentAccount ? "更新测试账号" : "添加测试账号"}
+                    {roles.length > 1
+                      ? "管理账号"
+                      : environmentAccount
+                        ? "更新测试账号"
+                        : "添加测试账号"}
                   </button>
                   <ChevronRight size={16} className="muted-icon" />
                 </div>
@@ -438,22 +651,230 @@ export function SetupPanel({
           </button>
         </div>
         <div className="context-tabs">
-          <div className="context-tab active">
+          <button
+            type="button"
+            className={`context-tab ${contextTab === "repo" ? "active" : ""}`}
+            onClick={() => setContextTab("repo")}
+          >
+            代码仓库 <span>{repoInfo ? 1 : 0}</span>
+          </button>
+          <button
+            type="button"
+            className={`context-tab ${contextTab === "docs" ? "active" : ""}`}
+            onClick={() => setContextTab("docs")}
+          >
+            项目文档 <span>{projectDocs.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`context-tab ${contextTab === "memory" ? "active" : ""}`}
+            onClick={() => setContextTab("memory")}
+          >
             项目记忆 <span>{memoryCount}</span>
+          </button>
+        </div>
+        {contextTab === "memory" && (
+          <div className="setup-card setup-memory">
+            <ProjectContextPanel
+              projectId={projectId}
+              refreshKey={refreshKey}
+              onCountChange={setMemoryCount}
+              onChanged={() => {
+                setEnvRefresh((value) => value + 1);
+                window.dispatchEvent(new Event("reintest:project-updated"));
+              }}
+            />
           </div>
-        </div>
-        <div className="setup-card setup-memory">
-          <ProjectContextPanel
-            projectId={projectId}
-            refreshKey={refreshKey}
-            onCountChange={setMemoryCount}
-            onChanged={() => {
-              setEnvRefresh((value) => value + 1);
-              window.dispatchEvent(new Event("reintest:project-updated"));
-            }}
-          />
-        </div>
+        )}
+        {contextTab === "repo" && (
+          <div className="setup-card">
+            {proposed ? (
+              <div className="context-empty">创建项目后可关联代码仓库</div>
+            ) : repoInfo?.repoFullName ? (
+              <>
+                <div className="setup-row">
+                  <span className="row-icon">
+                    <GitBranch size={14} />
+                  </span>
+                  <span className="row-label">仓库</span>
+                  <span className="row-value" title={repoInfo.repoFullName}>
+                    {repoInfo.repoFullName}
+                    {repoInfo.defaultBranch
+                      ? ` · ${repoInfo.defaultBranch}`
+                      : ""}
+                  </span>
+                </div>
+                <div className="context-tab-actions">
+                  <button
+                    className="secondary-button"
+                    onClick={() => onManageRepo?.()}
+                  >
+                    更换代码仓库
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="context-empty context-empty-action">
+                <span>尚未关联代码仓库</span>
+                <button
+                  className="secondary-button"
+                  onClick={() => onManageRepo?.()}
+                >
+                  添加代码仓库
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {contextTab === "docs" && (
+          <div className="setup-card setup-memory">
+            <div className="project-memory">
+              <div className="project-memory-sidebar">
+                <div className="project-memory-sidebar-head">
+                  <div className="project-memory-count">
+                    <strong>项目文档</strong>
+                    <span>{projectDocs.length} 个文件</span>
+                  </div>
+                  {!proposed && (
+                    <button
+                      className="secondary-button"
+                      disabled={docsBusy}
+                      onClick={() => docsInputRef.current?.click()}
+                    >
+                      {docsBusy ? "上传中…" : "上传"}
+                    </button>
+                  )}
+                </div>
+                {!proposed && (
+                  <input
+                    ref={docsInputRef}
+                    type="file"
+                    multiple
+                    accept=".md,.txt,.pdf,.doc,.docx,.json,.yml,.yaml,.csv,.png,.jpg,.jpeg,.gif,.webp,.svg"
+                    style={{ display: "none" }}
+                    onChange={(event) => {
+                      const files = Array.from(event.target.files ?? []);
+                      event.target.value = "";
+                      void uploadProjectDocs(files);
+                    }}
+                  />
+                )}
+                <div className="project-memory-file-list">
+                  {projectDocs.length ? (
+                    projectDocs.map((doc) => (
+                      <button
+                        type="button"
+                        className={`project-memory-file ${
+                          docPreview?.doc.path === doc.path ? "active" : ""
+                        }`}
+                        key={doc.path}
+                        title={doc.name}
+                        onClick={() => void openDocPreview(doc)}
+                      >
+                        <FileText size={14} />
+                        <span className="project-memory-file-text">
+                          <strong>{doc.name}</strong>
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="project-memory-empty">
+                      {proposed
+                        ? "创建项目后可上传项目文档"
+                        : "尚未上传项目文档。对话框中的临时附件不计入。"}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="project-memory-detail">
+                {!docPreview ? (
+                  <div className="project-memory-empty-detail">
+                    <p>
+                      {projectDocs.length
+                        ? "选择左侧文档查看预览"
+                        : "上传项目文档后可在此预览"}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="project-memory-viewer">
+                    <div className="project-memory-detail-head">
+                      <div className="project-memory-title">
+                        <strong title={docPreview.doc.path}>
+                          {docPreview.doc.name}
+                        </strong>
+                      </div>
+                      <button
+                        className="secondary-button"
+                        disabled={docsDeleting}
+                        onClick={() => setDocDeleteTarget(docPreview.doc)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                    {docPreview.state === "loading" && (
+                      <div className="context-empty">正在加载预览…</div>
+                    )}
+                    {docPreview.state === "error" && (
+                      <div className="global-error">{docPreview.error}</div>
+                    )}
+                    {docPreview.state === "ready" &&
+                      docPreview.kind === "text" &&
+                      (docPreview.doc.name.toLowerCase().endsWith(".md") ? (
+                        <div className="doc-preview-markdown">
+                          <MarkdownText text={docPreview.content ?? ""} />
+                        </div>
+                      ) : (
+                        <pre className="doc-preview-text">
+                          {docPreview.content ?? ""}
+                        </pre>
+                      ))}
+                    {docPreview.state === "ready" &&
+                      docPreview.kind === "image" && (
+                        <img
+                          className="doc-preview-image"
+                          src={docPreview.dataUrl}
+                          alt={docPreview.doc.name}
+                        />
+                      )}
+                    {docPreview.state === "ready" &&
+                      docPreview.kind === "pdf-pages" && (
+                        <PdfPagesPreview
+                          projectId={projectId ?? ""}
+                          docPath={docPreview.doc.path}
+                          pageCount={docPreview.pageCount ?? 1}
+                          title={docPreview.doc.name}
+                        />
+                      )}
+                    {docPreview.state === "ready" &&
+                      docPreview.kind === "unsupported" && (
+                        <div className="context-empty">
+                          该文件类型暂不支持在线预览。
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
+            </div>
+            {docsError && <div className="global-error">{docsError}</div>}
+          </div>
+        )}
       </section>
+      {docDeleteTarget && (
+        <ConfirmDialog
+          title="删除项目文档"
+          message={`确定删除项目文档「${docDeleteTarget.name}」吗？删除后项目上下文将不再包含此文档。`}
+          confirmLabel="删除"
+          danger
+          busy={docsDeleting}
+          onCancel={() => {
+            if (!docsDeleting) setDocDeleteTarget(null);
+          }}
+          onConfirm={() => {
+            const target = docDeleteTarget;
+            void deleteProjectDoc(target).finally(() => setDocDeleteTarget(null));
+          }}
+        />
+      )}
       {accountEnvId && (
         <div className="modal-backdrop" onClick={() => setAccountEnvId(null)}>
           <div

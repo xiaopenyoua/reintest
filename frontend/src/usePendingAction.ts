@@ -231,6 +231,13 @@ export function usePendingAction(
           password: payload.password,
           ...(payload.username?.trim() ? { username: payload.username.trim() } : {}),
           ...(payload.loginUrl?.trim() ? { loginUrl: payload.loginUrl.trim() } : {}),
+          ...(payload.role?.trim() ? { role: payload.role.trim() } : {}),
+          ...(payload.environmentId?.trim()
+            ? { environmentId: payload.environmentId.trim() }
+            : {}),
+          ...(payload.environmentName?.trim()
+            ? { environmentName: payload.environmentName.trim() }
+            : {}),
         },
         "保存凭据",
       );

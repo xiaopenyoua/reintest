@@ -1,34 +1,73 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Info, Play, Plus, Search, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  Filter,
+  Info,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useAppData } from "../app-data";
 import { authFetch } from "../keycloak";
 import { useAppNavigate } from "../useAppNavigate";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+
+interface StatusCounts {
+  passed: number;
+  failed: number;
+  blocked: number;
+  running: number;
+  notRun: number;
+  total: number;
+}
 
 interface TestListRow {
   id: string;
   name: string;
   itemCount: number;
+  projectCount?: number;
   status: string;
+  counts?: StatusCounts;
   lastRunAt: string | null;
   createdAt: string;
 }
 
-const LIST_STATUS: Record<string, { label: string; className: string }> = {
-  passed: { label: "已通过", className: "badge badge-pass" },
-  warning: { label: "有失败", className: "badge badge-warn" },
-  failed: { label: "失败", className: "badge badge-fail" },
-  running: { label: "运行中", className: "badge badge-outline" },
-  not_run: { label: "未运行", className: "badge badge-muted" },
-  empty: { label: "空列表", className: "badge badge-muted" },
-};
+const STATUS_FILTERS = [
+  { key: "all", label: "全部状态" },
+  { key: "passed", label: "已通过" },
+  { key: "failed", label: "有失败" },
+  { key: "running", label: "运行中" },
+  { key: "not_run", label: "未运行" },
+  { key: "empty", label: "空列表" },
+] as const;
 
-function timeAgo(value: string | null): string {
-  if (!value) return "—";
-  const diff = Date.now() - new Date(value).getTime();
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  return `${Math.floor(diff / 86_400_000)} 天前`;
+const SORT_FIELDS = [
+  { key: "lastRun", label: "最近运行" },
+  { key: "name", label: "名称" },
+  { key: "created", label: "创建时间" },
+] as const;
+
+type SortKey = (typeof SORT_FIELDS)[number]["key"];
+type SortDir = "asc" | "desc";
+
+function formatRunTime(value: string): string {
+  return new Date(value).toLocaleString("zh-CN", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function listCounts(row: TestListRow): StatusCounts {
+  if (row.counts) return row.counts;
+  const total = row.itemCount;
+  return { passed: 0, failed: 0, blocked: 0, running: 0, notRun: total, total };
 }
 
 export function TestListsPage() {
@@ -47,9 +86,12 @@ export function TestListsPage() {
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sortKey, setSortKey] = useState<"lastRun" | "name" | "created">("lastRun");
-  const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [sortKey, setSortKey] = useState<SortKey>("lastRun");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [openMenu, setOpenMenu] = useState<"sort" | "filter" | null>(null);
+  const [deleting, setDeleting] = useState<TestListRow | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const workspaceId = data.activeWorkspaceId;
 
   const load = useCallback(async () => {
@@ -59,6 +101,7 @@ export function TestListsPage() {
     );
     if (!response.ok) {
       setError(`加载测试列表失败：${response.status}`);
+      setLoading(false);
       return;
     }
     setRows((await response.json()) as TestListRow[]);
@@ -79,6 +122,24 @@ export function TestListsPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
   const create = async () => {
     const name = newName.trim();
     if (!workspaceId || !name || busy) return;
@@ -92,18 +153,34 @@ export function TestListsPage() {
         setError(`创建失败：${response.status}`);
         return;
       }
+      const body = (await response.json()) as { id: string };
       setCreating(false);
       setNewName("");
+      setError(null);
       await load();
+      if (body.id) navigate(`/test-lists/${body.id}?add=1`);
     } finally {
       setBusy(false);
     }
   };
 
-  const remove = async (id: string) => {
-    if (!window.confirm("确定删除这个测试列表吗？")) return;
-    await authFetch(`/api/v1/test-lists/${id}`, { method: "DELETE" });
-    await load();
+  const remove = async () => {
+    if (!deleting || busy) return;
+    setBusy(true);
+    try {
+      const response = await authFetch(`/api/v1/test-lists/${deleting.id}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        setError(`删除失败：${response.status}`);
+        return;
+      }
+      setDeleting(null);
+      setError(null);
+      await load();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const runList = async (id: string) => {
@@ -149,6 +226,11 @@ export function TestListsPage() {
     });
   }, [rows, query, sortKey, sortDir, statusFilter]);
 
+  const sortLabel = `${SORT_FIELDS.find((item) => item.key === sortKey)?.label ?? "最近运行"}，${
+    sortDir === "desc" ? "降序" : "升序"
+  }`;
+  const activeFilter = STATUS_FILTERS.find((item) => item.key === statusFilter);
+
   return (
     <div className="projects-main">
       <div className="breadcrumb">测试列表</div>
@@ -168,34 +250,88 @@ export function TestListsPage() {
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
-        <select
-          className="setup-input run-filter"
-          value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value)}
-        >
-          <option value="all">全部状态</option>
-          <option value="passed">已通过</option>
-          <option value="failed">有失败</option>
-          <option value="running">运行中</option>
-          <option value="not_run">未运行</option>
-          <option value="empty">空列表</option>
-        </select>
-        <select
-          className="setup-input run-filter"
-          value={sortKey}
-          onChange={(event) => setSortKey(event.target.value as typeof sortKey)}
-        >
-          <option value="lastRun">最近运行</option>
-          <option value="name">名称</option>
-          <option value="created">创建时间</option>
-        </select>
-        <button
-          className="toolbar-button"
-          title={sortDir === "desc" ? "降序" : "升序"}
-          onClick={() => setSortDir((value) => (value === "desc" ? "asc" : "desc"))}
-        >
-          {sortDir === "desc" ? <ArrowDown size={15} /> : <ArrowUp size={15} />}
-        </button>
+        <div className="row-menu-wrap" ref={openMenu === "filter" ? menuRef : undefined}>
+          <button
+            className={`toolbar-button ${statusFilter !== "all" ? "active" : ""}`}
+            title={statusFilter === "all" ? "筛选" : `筛选：${activeFilter?.label}`}
+            aria-label="筛选"
+            aria-expanded={openMenu === "filter"}
+            onClick={() => setOpenMenu((open) => (open === "filter" ? null : "filter"))}
+          >
+            <Filter size={15} />
+          </button>
+          {openMenu === "filter" && (
+            <div className="row-menu tl-menu" role="menu">
+              {STATUS_FILTERS.map((item) => (
+                <button
+                  key={item.key}
+                  role="menuitemradio"
+                  aria-checked={statusFilter === item.key}
+                  className={statusFilter === item.key ? "active" : ""}
+                  onClick={() => {
+                    setStatusFilter(item.key);
+                    setOpenMenu(null);
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="row-menu-wrap" ref={openMenu === "sort" ? menuRef : undefined}>
+          <button
+            className="toolbar-button"
+            title={`排序：${sortLabel}`}
+            aria-label={`排序：${sortLabel}`}
+            aria-expanded={openMenu === "sort"}
+            onClick={() => setOpenMenu((open) => (open === "sort" ? null : "sort"))}
+          >
+            <ArrowUpDown size={15} />
+          </button>
+          {openMenu === "sort" && (
+            <div className="row-menu tl-menu" role="menu">
+              <div className="project-menu-label">排序字段</div>
+              {SORT_FIELDS.map((item) => (
+                <button
+                  key={item.key}
+                  role="menuitemradio"
+                  aria-checked={sortKey === item.key}
+                  className={sortKey === item.key ? "active" : ""}
+                  onClick={() => {
+                    setSortKey(item.key);
+                    setOpenMenu(null);
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
+              <div className="project-menu-label">方向</div>
+              <button
+                role="menuitemradio"
+                aria-checked={sortDir === "desc"}
+                className={sortDir === "desc" ? "active" : ""}
+                onClick={() => {
+                  setSortDir("desc");
+                  setOpenMenu(null);
+                }}
+              >
+                <ArrowDown size={13} /> 降序
+              </button>
+              <button
+                role="menuitemradio"
+                aria-checked={sortDir === "asc"}
+                className={sortDir === "asc" ? "active" : ""}
+                onClick={() => {
+                  setSortDir("asc");
+                  setOpenMenu(null);
+                }}
+              >
+                <ArrowUp size={13} /> 升序
+              </button>
+            </div>
+          )}
+        </div>
         <div className="toolbar-spacer" />
         <button className="primary-button" onClick={() => setCreating(true)}>
           <Plus size={16} /> 新建列表
@@ -212,13 +348,7 @@ export function TestListsPage() {
             </strong>
             <span>
               {latestRun.projectName} 的 {latestRun.caseCount} 条用例（
-              {new Date(latestRun.createdAt).toLocaleString("zh-CN", {
-                month: "numeric",
-                day: "numeric",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-              ）可以直接变成一个列表，之后可以按排期自动运行。
+              {formatRunTime(latestRun.createdAt)}）可以直接变成一个列表，之后可以按排期自动运行。
             </span>
           </div>
           <button
@@ -249,46 +379,112 @@ export function TestListsPage() {
       {loading ? (
         <div className="empty-panel">正在加载…</div>
       ) : visible.length ? (
-        <div className="test-list-rows">
+        <div className="tl-grid">
           {visible.map((row) => {
-            const status = LIST_STATUS[row.status] ?? LIST_STATUS.not_run!;
+            const counts = listCounts(row);
+            const noData =
+              counts.total === 0 ||
+              counts.passed + counts.failed + counts.blocked + counts.running === 0;
             return (
-              <div className="test-list-row" key={row.id}>
-                <button className="test-list-main" onClick={() => navigate(`/test-lists/${row.id}`)}>
-                  <strong>{row.name}</strong>
-                  <span className="muted">
-                    {row.itemCount} 条用例 · 最近运行 {timeAgo(row.lastRunAt)}
+              <article
+                className="tl-card"
+                key={row.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => navigate(`/test-lists/${row.id}`)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    navigate(`/test-lists/${row.id}`);
+                  }
+                }}
+              >
+                <div className="tl-card-body">
+                  <div className="tl-card-head">
+                    <strong className="tl-card-name" title={row.name}>
+                      {row.name}
+                    </strong>
+                    <div
+                      className="tl-card-actions"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <button
+                        className="icon-button bordered"
+                        title="添加测试"
+                        aria-label="添加测试"
+                        onClick={() => navigate(`/test-lists/${row.id}?add=1`)}
+                      >
+                        <Plus size={13} />
+                      </button>
+                      <button
+                        className="icon-button bordered"
+                        title="运行这个列表"
+                        aria-label="运行这个列表"
+                        disabled={busy || row.itemCount === 0}
+                        onClick={() => void runList(row.id)}
+                      >
+                        <Play size={13} />
+                      </button>
+                      <button
+                        className="icon-button bordered danger"
+                        title="删除测试列表"
+                        aria-label="删除测试列表"
+                        onClick={() => setDeleting(row)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                  <span className="tl-card-meta">
+                    {row.itemCount} 条用例
+                    {row.projectCount ? ` · ${row.projectCount} 个项目` : ""}
                   </span>
-                </button>
-                <span className={status.className}>{status.label}</span>
-                <button
-                  className="icon-button ghost"
-                  title="添加测试"
-                  onClick={() => navigate(`/test-lists/${row.id}?add=1`)}
-                >
-                  <Plus size={14} />
-                </button>
-                <button
-                  className="icon-button ghost"
-                  title="运行这个列表"
-                  disabled={busy || row.itemCount === 0}
-                  onClick={() => void runList(row.id)}
-                >
-                  <Play size={14} />
-                </button>
-                <button
-                  className="icon-button ghost"
-                  title="删除列表"
-                  onClick={() => void remove(row.id)}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+                  <div className="tl-card-badges">
+                    {counts.total === 0 ? (
+                      <span className="badge badge-muted">空列表</span>
+                    ) : noData ? (
+                      <span className="badge badge-muted">未运行</span>
+                    ) : (
+                      <>
+                        {counts.passed > 0 && (
+                          <span className="tl-pill tl-pill-pass">
+                            <Check size={11} strokeWidth={3} /> {counts.passed}
+                          </span>
+                        )}
+                        {counts.failed > 0 && (
+                          <span className="tl-pill tl-pill-fail">
+                            <X size={11} strokeWidth={3} /> {counts.failed}
+                          </span>
+                        )}
+                        {counts.blocked > 0 && (
+                          <span className="tl-pill tl-pill-warn">{counts.blocked} 阻塞</span>
+                        )}
+                        {counts.running > 0 && (
+                          <span className="tl-pill tl-pill-running">
+                            <span className="tl-dot" /> {counts.running}
+                          </span>
+                        )}
+                        {counts.notRun > 0 && counts.passed + counts.failed > 0 && (
+                          <span className="tl-pill tl-pill-muted">
+                            {counts.notRun} 未运行
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="tl-card-foot">
+                  上次运行：{row.lastRunAt ? formatRunTime(row.lastRunAt) : "从未运行"}
+                </div>
+              </article>
             );
           })}
         </div>
+      ) : rows.length ? (
+        <div className="empty-panel tl-empty-inline">没有匹配的测试列表。</div>
       ) : (
-        <div className="empty-panel">
+        <div className="tl-empty">
           <strong>还没有测试列表</strong>
           <p className="muted">
             测试列表是一组可以一起运行的测试，可以来自任意项目。点「新建列表」开始，
@@ -298,7 +494,7 @@ export function TestListsPage() {
       )}
 
       {creating && (
-        <div className="modal-backdrop" onClick={() => setCreating(false)}>
+        <div className="modal-backdrop" onClick={() => !busy && setCreating(false)}>
           <div className="repo-modal workspace-modal" onClick={(event) => event.stopPropagation()}>
             <div className="modal-head">
               <strong>新建列表</strong>
@@ -308,6 +504,7 @@ export function TestListsPage() {
                 <span>列表名称</span>
                 <input
                   className="setup-input"
+                  autoFocus
                   placeholder="例如：回归列表"
                   value={newName}
                   onChange={(event) => setNewName(event.target.value)}
@@ -331,6 +528,18 @@ export function TestListsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {deleting && (
+        <ConfirmDialog
+          title="删除测试列表"
+          message={`确定删除「${deleting.name}」吗？列表中的用例仍保留在各自项目里。`}
+          confirmLabel="删除"
+          danger
+          busy={busy}
+          onConfirm={() => void remove()}
+          onCancel={() => !busy && setDeleting(null)}
+        />
       )}
     </div>
   );

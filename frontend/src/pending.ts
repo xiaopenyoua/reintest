@@ -20,6 +20,9 @@ export interface SecretPayload {
   username?: string;
   password: string;
   loginUrl?: string;
+  role?: string;
+  environmentId?: string;
+  environmentName?: string;
 }
 
 export interface PendingQuestionOption {

@@ -252,3 +252,79 @@ export async function recordProjectSources(
     });
   }
 }
+
+/**
+ * Remove a document from the project's source contexts (environment variables
+ * and the derived "上传的文档" memory entry).
+ */
+export async function removeProjectDocument(
+  executor: DbLike,
+  input: { projectId: string; path: string; createdBy?: string | null },
+): Promise<boolean> {
+  const rows = await executor
+    .select()
+    .from(environments)
+    .where(eq(environments.projectId, input.projectId));
+  let removed = false;
+  for (const row of rows) {
+    const variables = { ...((row.variables ?? {}) as Record<string, unknown>) };
+    const sources =
+      variables.sources && typeof variables.sources === "object"
+        ? { ...(variables.sources as Record<string, unknown>) }
+        : null;
+    if (!sources || !Array.isArray(sources.documents)) continue;
+    const documents = normalizeDocuments(sources.documents);
+    const next = documents.filter((item) => item.path !== input.path);
+    if (next.length === documents.length) continue;
+    removed = true;
+    sources.documents = next;
+    variables.sources = sources;
+    await executor
+      .update(environments)
+      .set({ variables, updatedAt: new Date() })
+      .where(eq(environments.id, row.id));
+  }
+  if (!removed) return false;
+
+  const updatedRows = await executor
+    .select({ variables: environments.variables })
+    .from(environments)
+    .where(eq(environments.projectId, input.projectId));
+  const seen = new Set<string>();
+  const remaining: ProjectDocumentRef[] = [];
+  for (const row of updatedRows) {
+    const sources = (row.variables as {
+      sources?: { documents?: unknown };
+    } | null)?.sources;
+    for (const item of normalizeDocuments(sources?.documents)) {
+      if (seen.has(item.path)) continue;
+      seen.add(item.path);
+      remaining.push(item);
+    }
+  }
+  if (remaining.length) {
+    const content = [
+      "项目来源文档（Agent 可在环境中读取以下文件）：",
+      ...remaining.map((item) => `- ${item.name}（${item.path}）`),
+    ]
+      .join("\n")
+      .slice(0, 8000);
+    await upsertSourceEntry(executor, {
+      projectId: input.projectId,
+      title: "上传的文档",
+      content,
+      createdBy: input.createdBy,
+    });
+  } else {
+    await executor
+      .delete(projectContext)
+      .where(
+        and(
+          eq(projectContext.projectId, input.projectId),
+          eq(projectContext.category, "sources"),
+          eq(projectContext.title, "上传的文档"),
+        ),
+      );
+  }
+  return true;
+}

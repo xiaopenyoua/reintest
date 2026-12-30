@@ -326,6 +326,21 @@ export function deriveRunNarration(
         ? formatRunElapsed(now - (Date.parse(startedAt) || now))
         : "";
     const pagePath = focus.page ? pagePathOf(focus.page) : "";
+    const phase = focus.phase ?? "";
+    const preStep =
+      phase !== "" && phase !== "step" && phase !== "passed" && phase !== "failed";
+    if (preStep) {
+      // Preparation phases before any page evidence (mirrors the reference
+      // "Opening the browsers…" stage): phase wording instead of a page read.
+      return {
+        tone: "running",
+        icon: "spin",
+        action: PHASE_FALLBACK[phase] ?? "准备执行",
+        detail: pagePath || undefined,
+        elapsed: elapsed || undefined,
+        count: progress.total ? `${progress.settled}/${progress.total}` : undefined,
+      };
+    }
     if (focus.reading) {
       // Page-scoped read state (mirrors competitor "Reading /route"): no test
       // title pill, spinner icon, the route being inspected.
@@ -368,12 +383,12 @@ export function deriveRunNarration(
 // Edges ("from→to") that a running case has just crossed. Used to draw active
 // page transitions (animated edge + endpoint glow) for all running cases at
 // once, so parallel tests surface as several concurrent live edges.
-export function selectLiveTransitions(
+export function selectLiveEdges(
   cases: RunFocusCase[],
   now: number,
-  windowMs = 4000,
-): Set<string> {
-  const edges = new Set<string>();
+  windowMs = 2600,
+): Map<string, string> {
+  const edges = new Map<string, string>();
   for (const item of cases) {
     if (item.status !== "running") continue;
     const touch = latestTouchOf(item);
@@ -385,7 +400,45 @@ export function selectLiveTransitions(
     if (!from || !to || from === to) continue;
     const at = Date.parse(touch.createdAt ?? "") || 0;
     if (now > 0 && at > 0 && now - at > windowMs) continue;
-    edges.add(`${from}→${to}`);
+    edges.set(
+      `${from}→${to}`,
+      String(touch.id ?? `${item.caseKey}:${touch.seq ?? 0}`),
+    );
   }
   return edges;
+}
+
+export interface RunLiveCursor {
+  caseKey: string;
+  page: string;
+  fx: number;
+  fy: number;
+  token: string;
+}
+
+// One glowing cursor per running test, placed at the element box of its
+// latest touch (the box belongs to the page before a navigation).
+export function selectLiveCursors(cases: RunFocusCase[]): RunLiveCursor[] {
+  const cursors: RunLiveCursor[] = [];
+  for (const item of cases) {
+    if (item.status !== "running") continue;
+    const touch = latestTouchOf(item);
+    const box = touch?.elementMeta?.box;
+    if (!touch || !box || !(box.width > 0) || !(box.height > 0)) continue;
+    const page = normalizePageUrl(
+      touch.elementMeta?.beforeUrl ?? touch.pageUrl ?? "",
+    );
+    if (!page) continue;
+    const viewport = touch.elementMeta?.viewport;
+    const viewportW = viewport?.width || 1920;
+    const viewportH = viewport?.height || 1080;
+    cursors.push({
+      caseKey: item.caseKey,
+      page,
+      fx: Math.max(0, Math.min(1, (box.x + box.width / 2) / viewportW)),
+      fy: Math.max(0, Math.min(1, (box.y + box.height / 2) / viewportH)),
+      token: String(touch.id ?? `${item.caseKey}:${touch.seq ?? 0}`),
+    });
+  }
+  return cursors;
 }

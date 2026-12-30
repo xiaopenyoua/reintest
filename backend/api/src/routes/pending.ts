@@ -13,7 +13,10 @@ import {
   sessionEvents,
 } from "@reintest/db";
 import {
+  DEFAULT_ROLE_NAME,
   guardQuestionFreeText,
+  normalizeEnvironmentRoles,
+  normalizeRoleKey,
   PENDING_RESULT_MARKER,
   type AnswerPendingRequest,
   type ConfirmPendingRequest,
@@ -671,12 +674,14 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
               .where(
                 and(
                   eq(secrets.environmentId, environment.id),
+                  eq(secrets.role, DEFAULT_ROLE_NAME),
                   eq(secrets.kind, "username"),
                 ),
               );
             await tx.insert(secrets).values({
               workspaceId: project.workspaceId,
               environmentId: environment.id,
+              role: DEFAULT_ROLE_NAME,
               kind: "username",
               ciphertext: encryptedUsername.ciphertext,
               iv: encryptedUsername.iv,
@@ -691,11 +696,25 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
                   : {};
               variables.login = { ...login, url: account.loginUrl };
             }
+            const existingRoles = normalizeEnvironmentRoles(environment.roles);
+            const roles =
+              existingRoles.length > 0 &&
+              !existingRoles.some(
+                (role) =>
+                  normalizeRoleKey(role.name) === DEFAULT_ROLE_NAME,
+              )
+                ? [...existingRoles, { name: DEFAULT_ROLE_NAME }]
+                : existingRoles;
             await tx
               .update(environments)
-              .set({ authType: "basic", variables, updatedAt: new Date() })
+              .set({
+                authType: "basic",
+                variables,
+                ...(existingRoles.length > 0 ? { roles } : {}),
+                updatedAt: new Date(),
+              })
               .where(eq(environments.id, environment.id));
-            environment = { ...environment, authType: "basic", variables };
+            environment = { ...environment, authType: "basic", variables, roles };
           }
 
           if (
@@ -969,8 +988,10 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
 
           const pendingArgs = locked.pending.args as {
             environmentId?: unknown;
+            environmentName?: unknown;
             username?: unknown;
             loginUrl?: unknown;
+            role?: unknown;
           };
           const environmentId =
             typeof pendingArgs.environmentId === "string"
@@ -992,12 +1013,42 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             : [];
           if (!environment) return { kind: "missing_environment" };
 
+          // Resolve the canonical role for this secret card. Legacy pending
+          // items without a role write the default role so older behavior is
+          // preserved; explicit roles are matched case-insensitively against
+          // the environment's configured roles (appending when new).
+          const requestedRole =
+            typeof pendingArgs.role === "string"
+              ? pendingArgs.role.trim()
+              : "";
+          const currentRoles = normalizeEnvironmentRoles(environment.roles);
+          let canonicalRole = DEFAULT_ROLE_NAME;
+          if (requestedRole) {
+            const requestedKey = normalizeRoleKey(requestedRole);
+            const matched = currentRoles.find(
+              (role) => normalizeRoleKey(role.name) === requestedKey,
+            );
+            canonicalRole = matched?.name ?? requestedRole;
+          }
+          const shouldDeclareRole =
+            currentRoles.length > 0 || canonicalRole !== DEFAULT_ROLE_NAME;
+          let nextRoles = currentRoles;
+          if (
+            shouldDeclareRole &&
+            !nextRoles.some(
+              (role) =>
+                normalizeRoleKey(role.name) === normalizeRoleKey(canonicalRole),
+            )
+          ) {
+            nextRoles = [...nextRoles, { name: canonicalRole }];
+          }
+
           const existingSecrets = await tx
             .select()
             .from(secrets)
             .where(eq(secrets.environmentId, environment.id));
           const existingUsername = existingSecrets.find(
-            (row) => row.kind === "username",
+            (row) => row.kind === "username" && row.role === canonicalRole,
           );
           let currentUsername = "";
           if (existingUsername) {
@@ -1040,6 +1091,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             .where(
               and(
                 eq(secrets.environmentId, environment.id),
+                eq(secrets.role, canonicalRole),
                 inArray(secrets.kind, ["username", "password"]),
               ),
             );
@@ -1047,6 +1099,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             {
               workspaceId: locked.session.workspaceId,
               environmentId: environment.id,
+              role: canonicalRole,
               kind: "username",
               ciphertext: encryptedUsername.ciphertext,
               iv: encryptedUsername.iv,
@@ -1054,6 +1107,7 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
             {
               workspaceId: locked.session.workspaceId,
               environmentId: environment.id,
+              role: canonicalRole,
               kind: "password",
               ciphertext: encryptedPassword.ciphertext,
               iv: encryptedPassword.iv,
@@ -1066,12 +1120,22 @@ export async function pendingRoutes(app: FastifyInstance): Promise<void> {
           };
           await tx
             .update(environments)
-            .set({ authType: "basic", variables, updatedAt: new Date() })
+            .set({
+              authType: "basic",
+              variables,
+              roles: nextRoles,
+              updatedAt: new Date(),
+            })
             .where(eq(environments.id, environment.id));
 
           const result = {
             ok: true,
             environmentId: environment.id,
+            environmentName:
+              typeof pendingArgs.environmentName === "string"
+                ? pendingArgs.environmentName
+                : environment.name,
+            role: canonicalRole,
             username,
             passwordLast4: body.password.slice(-4),
             ...(loginUrl ? { loginUrl } : {}),

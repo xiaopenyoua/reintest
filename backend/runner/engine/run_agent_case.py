@@ -50,6 +50,7 @@ from runtime_browser import (  # noqa: E402
     EvidenceCollector,
     ReintestBrowser,
     action_evidence_missing,
+    apply_storage_state,
     line_item_description_guard,
 )
 from runtime_loop import run_agent_with_loop_guard  # noqa: E402
@@ -157,17 +158,23 @@ async def main() -> None:
             sensitive_data["TEST_PASSWORD"] = str(creds["password"])
 
         # 先按入口地址打开页面，避免模型在第一步重复导航浪费时间。
+        # 无论是否有入口地址，都先启动浏览器并注入 storageState（cookie +
+        # localStorage），确保 Agent 的第一个动作已经处于登录态。
         entry_loaded = False
+        try:
+            await browser.start()
+            collector.cdp(
+                "Emulation.setDeviceMetricsOverride",
+                width=1920,
+                height=1080,
+                deviceScaleFactor=1,
+                mobile=False,
+            )
+            apply_storage_state(collector, job.get("storageStatePath"))
+        except Exception as exc:
+            print("[storage-state] browser start/setup failed: %r" % (exc,), file=sys.stderr, flush=True)
         if entry_url:
             try:
-                await browser.start()
-                collector.cdp(
-                    "Emulation.setDeviceMetricsOverride",
-                    width=1920,
-                    height=1080,
-                    deviceScaleFactor=1,
-                    mobile=False,
-                )
                 collector.cdp("Page.navigate", url=entry_url)
                 ready_page = await asyncio.to_thread(collector._wait_ready_sync, 15.0)
 

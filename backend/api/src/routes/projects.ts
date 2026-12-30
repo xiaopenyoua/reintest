@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "typebox";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   agentSessions,
@@ -24,6 +25,7 @@ import {
   users,
 } from "@reintest/db";
 import type {
+  EnvironmentRole,
   ProjectConfidence,
   ProjectContextCategory,
   ProjectContextStatus,
@@ -31,10 +33,13 @@ import type {
   ProjectSummary,
 } from "@reintest/shared";
 import {
+  DEFAULT_ROLE_NAME,
   PROJECT_CONTEXT_CATEGORIES,
   SECRET_KEY_RE,
   deriveSourceRef,
   deriveSummary,
+  normalizeEnvironmentRoles,
+  normalizeRoleKey,
 } from "@reintest/shared";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import { buildRuntimePlaywrightCode } from "../runtime-code-export.js";
@@ -51,7 +56,12 @@ import {
 import { ensureExperiment, recordEvalEvent } from "../eval-store.js";
 import { requireWorkspaceRole } from "../auth.js";
 import { buildRepoSnapshot } from "../gitea.js";
-import { recordProjectSources } from "../project-sources.js";
+import {
+  recordProjectSources,
+  normalizeDocuments,
+  removeProjectDocument,
+} from "../project-sources.js";
+import { getPdfPageCount, preparePreviewPdf, renderPdfPage } from "../document-preview.js";
 import {
   diffPlanCases,
   groupStepsByCase,
@@ -69,17 +79,116 @@ const UpdateProjectBody = Type.Object({
   settings: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 
+const EnvironmentRolesBody = Type.Optional(
+  Type.Array(
+    Type.Union([
+      Type.String(),
+      Type.Object({
+        name: Type.Optional(Type.String()),
+        role: Type.Optional(Type.String()),
+        description: Type.Optional(Type.String()),
+      }),
+    ]),
+  ),
+);
+
 const CreateEnvironmentBody = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 60 }),
   baseUrl: Type.Optional(Type.String({ maxLength: 500 })),
   variables: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  roles: EnvironmentRolesBody,
 });
 
 const UpdateEnvironmentBody = Type.Object({
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
   baseUrl: Type.Optional(Type.String({ maxLength: 500 })),
   variables: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  roles: EnvironmentRolesBody,
 });
+
+type EnvironmentRow = typeof environments.$inferSelect;
+type SecretRow = typeof secrets.$inferSelect;
+
+type ResolvedAccountRole =
+  | { ok: true; role: string; persistRoles?: EnvironmentRole[] }
+  | { ok: false; code: 400; body: { error: string; roles?: string[] } };
+
+function resolveAccountRole(
+  environment: EnvironmentRow,
+  requested: string | undefined,
+  options: { strict?: boolean; persistUnknown?: boolean } = {},
+): ResolvedAccountRole {
+  const explicit = normalizeEnvironmentRoles(environment.roles);
+  const trimmed = String(requested ?? "").trim();
+  if (trimmed) {
+    const requestedKey = normalizeRoleKey(trimmed);
+    if (requestedKey && explicit.length) {
+      const match = explicit.find(
+        (role) => normalizeRoleKey(role.name) === requestedKey,
+      );
+      if (match) return { ok: true, role: match.name };
+      if (options.strict !== false) {
+        return {
+          ok: false,
+          code: 400,
+          body: {
+            error: "unknown_role",
+            roles: explicit.map((role) => role.name),
+          },
+        };
+      }
+    }
+    if (!requestedKey) {
+      if (options.strict !== false) {
+        return {
+          ok: false,
+          code: 400,
+          body: {
+            error: "unknown_role",
+            roles: explicit.map((role) => role.name),
+          },
+        };
+      }
+    } else if (explicit.length) {
+      return { ok: true, role: trimmed };
+    } else if (options.persistUnknown) {
+      const persistRoles: EnvironmentRole[] = [{ name: trimmed }];
+      return { ok: true, role: trimmed, persistRoles };
+    } else {
+      return { ok: true, role: trimmed };
+    }
+  }
+  if (explicit.length) return { ok: true, role: explicit[0]!.name };
+  return { ok: true, role: DEFAULT_ROLE_NAME };
+}
+
+function environmentAccountRoles(
+  environment: EnvironmentRow,
+  account: Array<Pick<SecretRow, "role" | "kind" | "last4">>,
+) {
+  const explicit = normalizeEnvironmentRoles(environment.roles);
+  const credentialSecrets = account.filter(
+    (item) => item.kind === "username" || item.kind === "password",
+  );
+  const effective: EnvironmentRole[] = explicit.length
+    ? explicit
+    : credentialSecrets.length > 0 || environment.authType === "basic"
+      ? [{ name: DEFAULT_ROLE_NAME }]
+      : [];
+  return effective.map((role) => {
+    const roleKey = normalizeRoleKey(role.name);
+    const matching = account.filter(
+      (item) => normalizeRoleKey(item.role) === roleKey,
+    );
+    return {
+      name: role.name,
+      ...(role.description ? { description: role.description } : {}),
+      hasAccount: matching.some((item) => item.kind === "username"),
+      passwordLast4:
+        matching.find((item) => item.kind === "password")?.last4 ?? null,
+    };
+  });
+}
 
 const LinkRepoBody = Type.Object({
   fullName: Type.String({ pattern: "^[^/]+/[^/]+$" }),
@@ -417,7 +526,9 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         name: string;
         baseUrl?: string;
         variables?: Record<string, unknown>;
+        roles?: unknown;
       };
+      const roles = normalizeEnvironmentRoles(body.roles);
       const [created] = await db
         .insert(environments)
         .values({
@@ -425,6 +536,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           name: body.name.trim(),
           baseUrl: body.baseUrl?.trim() ?? "",
           variables: body.variables ?? {},
+          roles,
         })
         .returning();
       if (!created) return reply.code(500).send({ error: "failed" });
@@ -439,6 +551,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         id: created.id,
         name: created.name,
         baseUrl: created.baseUrl,
+        roles: created.roles ?? roles,
       });
     },
   );
@@ -464,6 +577,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         name?: string;
         baseUrl?: string;
         variables?: Record<string, unknown>;
+        roles?: unknown;
       };
       const [updated] = await db
         .update(environments)
@@ -471,6 +585,9 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           ...(body.name !== undefined ? { name: body.name.trim() } : {}),
           ...(body.baseUrl !== undefined ? { baseUrl: body.baseUrl.trim() } : {}),
           ...(body.variables !== undefined ? { variables: body.variables } : {}),
+          ...(body.roles !== undefined
+            ? { roles: normalizeEnvironmentRoles(body.roles) }
+            : {}),
           updatedAt: new Date(),
         })
         .where(
@@ -494,6 +611,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         baseUrl: updated.baseUrl,
         variables: updated.variables,
         authType: updated.authType,
+        roles: updated.roles ?? [],
       };
     },
   );
@@ -532,6 +650,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         projectId: string;
         environmentId: string;
       };
+      const query = (request.query ?? {}) as { role?: string };
       const project = await findProjectForUser(projectId, auth.user.id);
       if (!project) return reply.code(404).send({ error: "not_found" });
       const [environment] = await db
@@ -545,18 +664,35 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         )
         .limit(1);
       if (!environment) return reply.code(404).send({ error: "not_found" });
+      const roleResolution = resolveAccountRole(environment, query.role);
+      if (!roleResolution.ok) {
+        return reply.code(roleResolution.code).send(roleResolution.body);
+      }
+      const canonicalRole = roleResolution.role;
+      const roleKey = normalizeRoleKey(canonicalRole);
       const rows = await db
-        .select()
+        .select({
+          role: secrets.role,
+          kind: secrets.kind,
+          ciphertext: secrets.ciphertext,
+          iv: secrets.iv,
+          last4: secrets.last4,
+        })
         .from(secrets)
         .where(eq(secrets.environmentId, environmentId));
-      const usernameRow = rows.find((row) => row.kind === "username");
-      const passwordRow = rows.find((row) => row.kind === "password");
+      const roleRows = rows.filter(
+        (row) => normalizeRoleKey(row.role) === roleKey,
+      );
+      const usernameRow = roleRows.find((row) => row.kind === "username");
+      const passwordRow = roleRows.find((row) => row.kind === "password");
       return {
         username: usernameRow
           ? decryptSecret(usernameRow.ciphertext, usernameRow.iv)
           : null,
         last4: passwordRow?.last4 ?? null,
         authType: environment.authType,
+        role: canonicalRole,
+        roles: environmentAccountRoles(environment, rows),
       };
     },
   );
@@ -570,6 +706,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         environmentId: string;
       };
       const body = (request.body ?? {}) as {
+        role?: string;
         username?: string;
         password?: string;
       };
@@ -597,14 +734,33 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         )
         .limit(1);
       if (!environment) return reply.code(404).send({ error: "not_found" });
+      const roleResolution = resolveAccountRole(environment, body.role, {
+        strict: true,
+        persistUnknown: true,
+      });
+      if (!roleResolution.ok) {
+        return reply.code(roleResolution.code).send(roleResolution.body);
+      }
+      const canonicalRole = roleResolution.role;
+      const roleKey = normalizeRoleKey(canonicalRole);
 
       const encryptedUsername = encryptSecret(username);
       const encryptedPassword = encryptSecret(password);
       await db.transaction(async (tx) => {
-        await tx.delete(secrets).where(eq(secrets.environmentId, environmentId));
+        const existing = await tx
+          .select({ id: secrets.id, role: secrets.role })
+          .from(secrets)
+          .where(eq(secrets.environmentId, environmentId));
+        const roleSecretIds = existing
+          .filter((row) => normalizeRoleKey(row.role) === roleKey)
+          .map((row) => row.id);
+        if (roleSecretIds.length) {
+          await tx.delete(secrets).where(inArray(secrets.id, roleSecretIds));
+        }
         await tx.insert(secrets).values({
           workspaceId: project.workspaceId,
           environmentId,
+          role: canonicalRole,
           kind: "username",
           ciphertext: encryptedUsername.ciphertext,
           iv: encryptedUsername.iv,
@@ -612,6 +768,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         await tx.insert(secrets).values({
           workspaceId: project.workspaceId,
           environmentId,
+          role: canonicalRole,
           kind: "password",
           ciphertext: encryptedPassword.ciphertext,
           iv: encryptedPassword.iv,
@@ -619,7 +776,13 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         });
         await tx
           .update(environments)
-          .set({ authType: "basic", updatedAt: new Date() })
+          .set({
+            authType: "basic",
+            ...(roleResolution.persistRoles
+              ? { roles: roleResolution.persistRoles }
+              : {}),
+            updatedAt: new Date(),
+          })
           .where(eq(environments.id, environmentId));
       });
       void logAudit({
@@ -627,9 +790,14 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         actorId: auth.user.id,
         action: "environment.account_saved",
         resource: projectId,
-        metadata: { environmentId },
+        metadata: { environmentId, role: canonicalRole },
       });
-      return { ok: true, username, last4: password.slice(-4) };
+      return {
+        ok: true,
+        username,
+        last4: password.slice(-4),
+        role: canonicalRole,
+      };
     },
   );
 
@@ -641,6 +809,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         projectId: string;
         environmentId: string;
       };
+      const query = (request.query ?? {}) as { role?: string };
       const project = await findProjectForUser(projectId, auth.user.id);
       if (!project) return reply.code(404).send({ error: "not_found" });
       const membership = requireWorkspaceRole(auth, project.workspaceId, [
@@ -649,24 +818,55 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         "member",
       ]);
       if (!membership) return reply.code(403).send({ error: "forbidden" });
-      await db.delete(secrets).where(eq(secrets.environmentId, environmentId));
-      await db
-        .update(environments)
-        .set({ authType: "none", updatedAt: new Date() })
+      const [environment] = await db
+        .select()
+        .from(environments)
         .where(
           and(
             eq(environments.id, environmentId),
             eq(environments.projectId, projectId),
           ),
-        );
+        )
+        .limit(1);
+      if (!environment) return reply.code(404).send({ error: "not_found" });
+      const roleResolution = resolveAccountRole(environment, query.role, {
+        strict: false,
+      });
+      if (!roleResolution.ok) {
+        return reply.code(roleResolution.code).send(roleResolution.body);
+      }
+      const canonicalRole = roleResolution.role;
+      const roleKey = normalizeRoleKey(canonicalRole);
+      await db.transaction(async (tx) => {
+        const existing = await tx
+          .select({ id: secrets.id, role: secrets.role })
+          .from(secrets)
+          .where(eq(secrets.environmentId, environmentId));
+        const roleSecretIds = existing
+          .filter((row) => normalizeRoleKey(row.role) === roleKey)
+          .map((row) => row.id);
+        if (roleSecretIds.length) {
+          await tx.delete(secrets).where(inArray(secrets.id, roleSecretIds));
+        }
+        const remaining = await tx
+          .select({ id: secrets.id })
+          .from(secrets)
+          .where(eq(secrets.environmentId, environmentId));
+        if (!remaining.length) {
+          await tx
+            .update(environments)
+            .set({ authType: "none", updatedAt: new Date() })
+            .where(eq(environments.id, environmentId));
+        }
+      });
       void logAudit({
         workspaceId: project.workspaceId,
         actorId: auth.user.id,
         action: "environment.account_removed",
         resource: projectId,
-        metadata: { environmentId },
+        metadata: { environmentId, role: canonicalRole },
       });
-      return { ok: true };
+      return { ok: true, role: canonicalRole };
     },
   );
 
@@ -684,6 +884,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       ? await db
           .select({
             environmentId: secrets.environmentId,
+            role: secrets.role,
             kind: secrets.kind,
             last4: secrets.last4,
           })
@@ -712,6 +913,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         hasAccount: account.some((item) => item.kind === "username"),
         passwordLast4:
           account.find((item) => item.kind === "password")?.last4 ?? null,
+        roles: environmentAccountRoles(row, account),
       };
     });
   });
@@ -849,6 +1051,186 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       summary: rows[0].summary,
       createdAt: rows[0].createdAt.toISOString(),
     };
+  });
+
+  const loadProjectDocuments = async (projectId: string) => {
+    const rows = await db
+      .select({ variables: environments.variables })
+      .from(environments)
+      .where(eq(environments.projectId, projectId));
+    const seen = new Set<string>();
+    const documents: Array<{ name: string; path: string }> = [];
+    for (const row of rows) {
+      const sources = (row.variables as {
+        sources?: { documents?: unknown };
+      } | null)?.sources;
+      for (const document of normalizeDocuments(sources?.documents)) {
+        if (seen.has(document.path)) continue;
+        seen.add(document.path);
+        documents.push(document);
+      }
+    }
+    return documents;
+  };
+
+  app.get("/v1/projects/:projectId/documents", async (request, reply) => {
+    const auth = request.auth!;
+    const { projectId } = request.params as { projectId: string };
+    const project = await findProjectForUser(projectId, auth.user.id);
+    if (!project) return reply.code(404).send({ error: "not_found" });
+    return { documents: await loadProjectDocuments(projectId) };
+  });
+
+  app.post("/v1/projects/:projectId/documents", async (request, reply) => {
+    const auth = request.auth!;
+    const { projectId } = request.params as { projectId: string };
+    const project = await findProjectForUser(projectId, auth.user.id);
+    if (!project) return reply.code(404).send({ error: "not_found" });
+    const membership = requireWorkspaceRole(auth, project.workspaceId, [
+      "owner",
+      "admin",
+      "member",
+    ]);
+    if (!membership) return reply.code(403).send({ error: "forbidden" });
+    const body = (request.body ?? {}) as { documents?: unknown };
+    const documents = normalizeDocuments(body.documents);
+    if (!documents.length) {
+      return reply.code(400).send({ error: "documents_required" });
+    }
+    await recordProjectSources(db, {
+      projectId,
+      documents,
+      createdBy: auth.user.id,
+    });
+    return { documents: await loadProjectDocuments(projectId) };
+  });
+
+  app.delete("/v1/projects/:projectId/documents", async (request, reply) => {
+    const auth = request.auth!;
+    const { projectId } = request.params as { projectId: string };
+    const { path } = (request.query ?? {}) as { path?: string };
+    const project = await findProjectForUser(projectId, auth.user.id);
+    if (!project) return reply.code(404).send({ error: "not_found" });
+    const membership = requireWorkspaceRole(auth, project.workspaceId, [
+      "owner",
+      "admin",
+      "member",
+    ]);
+    if (!membership) return reply.code(403).send({ error: "forbidden" });
+    if (!path) return reply.code(400).send({ error: "path_required" });
+    const removed = await removeProjectDocument(db, {
+      projectId,
+      path,
+      createdBy: auth.user.id,
+    });
+    if (!removed) return reply.code(404).send({ error: "document_not_found" });
+    return { documents: await loadProjectDocuments(projectId) };
+  });
+
+  app.get("/v1/projects/:projectId/documents/preview", async (request, reply) => {
+    const auth = request.auth!;
+    const { projectId } = request.params as { projectId: string };
+    const { path } = request.query as { path?: string };
+    const project = await findProjectForUser(projectId, auth.user.id);
+    if (!project) return reply.code(404).send({ error: "not_found" });
+    const documents = await loadProjectDocuments(projectId);
+    const document = documents.find((item) => item.path === path);
+    if (!document) return reply.code(404).send({ error: "document_not_found" });
+    const ext = (document.name.split(".").pop() ?? "").toLowerCase();
+    const mimeTypes: Record<string, string> = {
+      md: "text/markdown",
+      txt: "text/plain",
+      json: "application/json",
+      yml: "text/yaml",
+      yaml: "text/yaml",
+      csv: "text/csv",
+      png: "image/png",
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      gif: "image/gif",
+      webp: "image/webp",
+      svg: "image/svg+xml",
+      pdf: "application/pdf",
+      doc: "application/msword",
+      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    };
+    const mimeType = mimeTypes[ext] ?? "application/octet-stream";
+    if (ext === "pdf" || ext === "doc" || ext === "docx") {
+      const pdfPath = await preparePreviewPdf(document.path, ext);
+      const pageCount = pdfPath ? await getPdfPageCount(pdfPath) : null;
+      if (pdfPath && pageCount) {
+        return {
+          name: document.name,
+          path: document.path,
+          mimeType: "application/pdf",
+          kind: "pdf-pages",
+          pageCount,
+        };
+      }
+      return {
+        name: document.name,
+        path: document.path,
+        mimeType,
+        kind: "unsupported",
+      };
+    }
+    let buffer: Buffer;
+    try {
+      buffer = await readFile(document.path);
+    } catch {
+      return reply.code(404).send({ error: "file_missing" });
+    }
+    if (["md", "txt", "json", "yml", "yaml", "csv"].includes(ext)) {
+      return {
+        name: document.name,
+        path: document.path,
+        mimeType,
+        kind: "text",
+        content: buffer.toString("utf8"),
+      };
+    }
+    if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) {
+      return {
+        name: document.name,
+        path: document.path,
+        mimeType,
+        kind: "image",
+        dataUrl: `data:${mimeType};base64,${buffer.toString("base64")}`,
+      };
+    }
+    return {
+      name: document.name,
+      path: document.path,
+      mimeType,
+      kind: "unsupported",
+    };
+  });
+
+  app.get("/v1/projects/:projectId/documents/pdf-page", async (request, reply) => {
+    const auth = request.auth!;
+    const { projectId } = request.params as { projectId: string };
+    const query = (request.query ?? {}) as {
+      path?: string;
+      page?: string;
+      scale?: string;
+    };
+    const project = await findProjectForUser(projectId, auth.user.id);
+    if (!project) return reply.code(404).send({ error: "not_found" });
+    if (!query.path) return reply.code(400).send({ error: "path_required" });
+    const documents = await loadProjectDocuments(projectId);
+    const document = documents.find((item) => item.path === query.path);
+    if (!document) return reply.code(404).send({ error: "document_not_found" });
+    const ext = (document.name.split(".").pop() ?? "").toLowerCase();
+    if (ext !== "pdf" && ext !== "doc" && ext !== "docx") {
+      return reply.code(400).send({ error: "not_pdf_document" });
+    }
+    const page = Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1);
+    const scale = Number.parseFloat(query.scale ?? "2") || 2;
+    const pdfPath = await preparePreviewPdf(document.path, ext);
+    if (!pdfPath) return reply.code(422).send({ error: "preview_unavailable" });
+    const rendered = await renderPdfPage(pdfPath, page, scale);
+    if (!rendered) return reply.code(422).send({ error: "preview_unavailable" });
+    return rendered;
   });
   app.patch("/v1/projects/:projectId/test-cases/:caseKey", async (request, reply) => {
     const auth = request.auth!;
@@ -1594,6 +1976,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           description: testCases.description,
           priority: testCases.priority,
           categorySlug: testCases.categorySlug,
+          role: testCases.role,
           runSettings: testCases.runSettings,
           isIntegration: testCases.isIntegration,
         })
@@ -1644,6 +2027,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       description: testCase.description,
       priority: normalizePriority(testCase.priority),
       categorySlug: testCase.categorySlug,
+      role: testCase.role ?? null,
       runSettings: testCase.runSettings ?? null,
       isIntegration: testCase.isIntegration,
       change: changeByKey.get(testCase.caseKey) ?? null,
@@ -1696,6 +2080,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           description: testCases.description,
           priority: testCases.priority,
           categorySlug: testCases.categorySlug,
+          role: testCases.role,
           codeGeneratedAt: testCases.codeGeneratedAt,
         })
         .from(testCases)
@@ -1774,6 +2159,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         categoryName: testCase.categorySlug
           ? categoryNames.get(testCase.categorySlug) ?? null
           : null,
+        role: testCase.role ?? null,
         steps: stepsByCase.get(testCase.id) ?? [],
         codeGeneratedAt: testCase.codeGeneratedAt?.toISOString() ?? null,
         status: resultByKey.get(testCase.caseKey)?.status ?? "not_run",

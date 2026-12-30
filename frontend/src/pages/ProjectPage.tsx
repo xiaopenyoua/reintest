@@ -59,7 +59,12 @@ import { useAppNavigate } from "../useAppNavigate";
 import { useGiteaRepos } from "../useGiteaRepos";
 import { Composer, type SlashCommand } from "../components/Composer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { SLASH_COMMANDS } from "../commands";
+import {
+  SLASH_COMMANDS,
+  buildSlashCommandPrompt,
+  parseSlashCommand,
+  slashCommandArgs,
+} from "../commands";
 import { PendingCard } from "../components/PendingCard";
 import { MarkdownText } from "../components/MarkdownText";
 import {
@@ -147,7 +152,12 @@ interface ProjectPageProps {
   plan: PlanGroup[];
   onSend: (
     text: string,
-    meta?: { documents?: ProjectDocumentRef[]; repoFullName?: string },
+    meta?: {
+      documents?: ProjectDocumentRef[];
+      repoFullName?: string;
+      command?: string;
+      commandArgs?: string;
+    },
   ) => Promise<boolean> | boolean | void;
 }
 
@@ -298,6 +308,14 @@ export function ProjectPage({
   const [agentModel, setAgentModel] = useState("");
   const [composerAttachments, setComposerAttachments] = useState<ComposerAttachment[]>([]);
   const [composerRepo, setComposerRepo] = useState<string | null>(null);
+  const [repoMenuSignal, setRepoMenuSignal] = useState(0);
+  const [landingStats, setLandingStats] = useState<{
+    passed: number;
+    failed: number;
+    other: number;
+    total: number;
+    failedCases: Array<{ caseKey: string; title: string }>;
+  }>({ passed: 0, failed: 0, other: 0, total: 0, failedCases: [] });
   const {
     repos: giteaRepos,
     loading: giteaReposLoading,
@@ -309,9 +327,11 @@ export function ProjectPage({
     raw: string;
     attachments: ComposerAttachment[];
     repo?: string | null;
+    command?: string;
+    commandArgs?: string;
   } | null>(null);
 
-  const uploadAttachment = async (file: File) => {
+  const uploadAttachment = async (file: File): Promise<boolean> => {
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -326,12 +346,14 @@ export function ProjectPage({
       });
       if (!response.ok) {
         setToast({ id: `upload-${Date.now()}`, text: `上传失败：${response.status}` });
-        return;
+        return false;
       }
       const created = (await response.json()) as { id: string; name: string; path: string };
       setComposerAttachments((prev) => [...prev, created]);
+      return true;
     } catch {
       setToast({ id: `upload-${Date.now()}`, text: "上传失败，请重试" });
+      return false;
     }
   };
 
@@ -742,21 +764,16 @@ export function ProjectPage({
   const isRealSession = !isPreview && mode === "session" && Boolean(sessionId);
 
   const handleSlashCommand = (command: SlashCommand) => {
-    if (command.name === "new") {
-      setValue("");
-      setComposerAttachments([]);
-      setComposerRepo(null);
-      setSendFailure(null);
-      if (projectId && sessionId) navigate(`/projects/${projectId}`);
-      return;
-    }
-    setValue(command.prompt);
+    // 与 TestSprite 一致：选中指令后先放入输入框作为指令 token，允许补充
+    // 参数（如 /plan 结算页）后再发送，不会在选中菜单项时立即执行。
+    setValue(`/${command.name} `);
   };
 
   const submitMessage = async (
     raw: string,
     attachments: ComposerAttachment[],
     repo: string | null = composerRepo,
+    commandMeta?: { command?: string; commandArgs?: string },
   ) => {
     const fullText = withAttachments(raw, attachments, repo);
     const optimisticId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -779,6 +796,10 @@ export function ProjectPage({
             }
           : {}),
         ...(repo ? { repoFullName: repo } : {}),
+        ...(commandMeta?.command ? { command: commandMeta.command } : {}),
+        ...(commandMeta?.commandArgs !== undefined
+          ? { commandArgs: commandMeta.commandArgs }
+          : {}),
       });
       ok = result !== false;
     } catch {
@@ -792,7 +813,7 @@ export function ProjectPage({
           ),
         );
       }
-      setSendFailure({ raw, attachments, repo });
+      setSendFailure({ raw, attachments, repo, ...commandMeta });
       setValue(raw);
       setComposerAttachments(attachments);
       setComposerRepo(repo);
@@ -813,11 +834,13 @@ export function ProjectPage({
       raw: string;
       attachments: ComposerAttachment[];
       repo?: string | null;
+      command?: string;
+      commandArgs?: string;
     },
   ) => {
     const pending = target ?? sendFailure;
     if (!pending) return;
-    const { raw, attachments, repo } = pending;
+    const { raw, attachments, repo, command, commandArgs } = pending;
     const fullText = withAttachments(raw, attachments, repo ?? null);
     setOptimisticSends((previous) =>
       previous.filter(
@@ -833,7 +856,12 @@ export function ProjectPage({
         : current,
     );
     setComposerRepo(repo ?? null);
-    void submitMessage(raw, attachments, repo ?? null);
+    void submitMessage(
+      raw,
+      attachments,
+      repo ?? null,
+      command ? { command, commandArgs } : undefined,
+    );
   };
 
   useEffect(() => {
@@ -1065,12 +1093,14 @@ export function ProjectPage({
     versionId = realPlanVersionId,
     caseKeys?: string[],
     chooseEnvironment = false,
+    requestedLabel?: string,
   ) => {
     if (!projectId || !versionId || applyBusy) return;
     const requestedKeys =
-      caseKeys?.length
+      requestedLabel ??
+      (caseKeys?.length
         ? `${caseKeys.length} selected`
-        : `all ${realPlan.reduce((sum, group) => sum + group.cases.length, 0)}`;
+        : `all ${realPlan.reduce((sum, group) => sum + group.cases.length, 0)}`);
     const environmentId =
       run && chooseEnvironment
         ? await requestRunEnvironment(`Run ${requestedKeys}`)
@@ -1172,6 +1202,249 @@ export function ProjectPage({
       }
     } finally {
       setApplyBusy(false);
+    }
+  };
+
+  /**
+   * Deterministic handlers for /setup, /plan, /run, /failures and /new.
+   * /run and /failures reuse the platform's plan-apply/run and heal APIs
+   * instead of asking the model to interpret slash text; /setup and /plan
+   * send a canonical task prompt plus traceable command metadata.
+   */
+  const executeSlashCommand = async (
+    command: SlashCommand,
+    args: string,
+    attachments: ComposerAttachment[],
+    repo: string | null,
+  ) => {
+    if (isPreview || !projectId) {
+      setToast({ id: `cmd-preview-${Date.now()}`, text: "预览模式不可执行指令" });
+      return;
+    }
+
+    if (command.name === "new") {
+      if (!sessionId) {
+        setToast({ id: `cmd-new-${Date.now()}`, text: "当前已经是新会话" });
+        return;
+      }
+      const firstMessage = args.trim();
+      if (!firstMessage && !attachments.length && !repo) {
+        setComposerAttachments([]);
+        setComposerRepo(null);
+        setValue("");
+        navigate(`/projects/${projectId}`);
+        return;
+      }
+      try {
+        const createdResponse = await authFetch(
+          `/api/v1/projects/${projectId}/sessions`,
+          {
+            method: "POST",
+            body: JSON.stringify(
+              firstMessage ? { title: firstMessage.slice(0, 200) } : {},
+            ),
+          },
+        );
+        if (!createdResponse.ok) throw new Error(String(createdResponse.status));
+        const created = (await createdResponse.json()) as { id: string };
+        const text = withAttachments(firstMessage, attachments, repo);
+        const messageResponse = await authFetch(
+          `/api/v1/sessions/${created.id}/messages`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              text,
+              ...(attachments.length
+                ? {
+                    documents: attachments.map((item) => ({
+                      name: item.name,
+                      path: item.path,
+                    })),
+                  }
+                : {}),
+              ...(repo ? { repoFullName: repo } : {}),
+            }),
+          },
+        );
+        if (!messageResponse.ok) {
+          setToast({
+            id: `cmd-new-${Date.now()}`,
+            text: "新会话已创建，但首条消息发送失败，请重试",
+          });
+        }
+        setComposerAttachments([]);
+        setComposerRepo(null);
+        navigate(`/projects/${projectId}/sessions/${created.id}`);
+      } catch {
+        setToast({ id: `cmd-new-${Date.now()}`, text: "创建新会话失败，请稍后重试" });
+      }
+      return;
+    }
+
+    if (command.name === "setup" || command.name === "plan") {
+      if (isRunning) {
+        setToast({
+          id: `cmd-busy-${Date.now()}`,
+          text: "Agent 正在运行，请先停止或等待完成后重试",
+        });
+        return;
+      }
+      const prompt = buildSlashCommandPrompt(command.name, args);
+      await submitMessage(prompt, attachments, repo, {
+        command: command.name,
+        commandArgs: args,
+      });
+      return;
+    }
+
+    if (command.name === "run") {
+      if (applyBusy) {
+        setToast({ id: `cmd-run-${Date.now()}`, text: "正在应用测试计划，请稍候" });
+        return;
+      }
+      try {
+        const response = await authFetch(`/api/v1/projects/${projectId}/plan`);
+        if (!response.ok) throw new Error(String(response.status));
+        const planData = (await response.json()) as {
+          planVersionId?: string | null;
+          cases?: Array<{ caseKey: string }>;
+        };
+        if (
+          !planData.planVersionId ||
+          !Array.isArray(planData.cases) ||
+          planData.cases.length === 0
+        ) {
+          setToast({
+            id: `cmd-run-${Date.now()}`,
+            text: "还没有可运行的测试计划，请先使用 /plan 规划测试",
+          });
+          openPanel("plan", false, "agent");
+          return;
+        }
+        await handleApplyPlan(
+          true,
+          planData.planVersionId,
+          undefined,
+          true,
+          `all ${planData.cases.length}`,
+        );
+      } catch {
+        setToast({ id: `cmd-run-${Date.now()}`, text: "读取测试计划失败，请稍后重试" });
+      }
+      return;
+    }
+
+    if (command.name === "failures") {
+      try {
+        const listResponse = await authFetch(
+          `/api/v1/projects/${projectId}/executions?limit=20`,
+        );
+        if (!listResponse.ok) throw new Error(String(listResponse.status));
+        const runs = (await listResponse.json()) as Array<{
+          id: string;
+          status: string;
+          failed: number;
+        }>;
+        const terminal = (status: string) =>
+          !["queued", "running", "pending"].includes(status);
+        const targetRun =
+          runs.find((run) => run.failed > 0 && terminal(run.status)) ??
+          runs.find((run) => run.failed > 0);
+        if (!targetRun) {
+          setToast({
+            id: `cmd-failures-${Date.now()}`,
+            text: "最近的运行没有失败用例，无需分析",
+          });
+          openPage({ id: "runs", kind: "runs" }, "agent");
+          return;
+        }
+        const needle = args.trim();
+        let caseKeys: string[] | undefined;
+        if (needle) {
+          const detailResponse = await authFetch(
+            `/api/v1/executions/${targetRun.id}`,
+          );
+          if (!detailResponse.ok) throw new Error(String(detailResponse.status));
+          const detail = (await detailResponse.json()) as {
+            cases?: Array<{
+              caseKey: string;
+              title?: string | null;
+              status: string;
+            }>;
+          };
+          const lower = needle.toLowerCase();
+          const matched = (detail.cases ?? []).filter(
+            (item) =>
+              item.status === "failed" &&
+              (item.caseKey.toLowerCase().includes(lower) ||
+                (item.title ?? "").toLowerCase().includes(lower)),
+          );
+          if (!matched.length) {
+            setToast({
+              id: `cmd-failures-${Date.now()}`,
+              text: `未找到匹配的失败用例：${needle}`,
+            });
+            return;
+          }
+          caseKeys = matched.map((item) => item.caseKey);
+        }
+        const callHeal = (includeSession: boolean) =>
+          authFetch(`/api/v1/executions/${targetRun.id}/heal`, {
+            method: "POST",
+            body: JSON.stringify({
+              ...(includeSession && sessionId ? { sessionId } : {}),
+              ...(caseKeys?.length ? { caseKeys } : {}),
+            }),
+          });
+        let response = await callHeal(true);
+        if (response.status === 404) {
+          const errorBody = (await response
+            .clone()
+            .json()
+            .catch(() => null)) as { error?: string } | null;
+          if (errorBody?.error === "session_not_found") {
+            response = await callHeal(false);
+          }
+        }
+        const body = (await response.json().catch(() => null)) as
+          | {
+              status?: string;
+              sessionId?: string;
+              caseKeys?: string[];
+              error?: string;
+            }
+          | null;
+        if (!response.ok) {
+          const message =
+            body?.error === "no_failed_cases"
+              ? "这次运行没有可修复的失败用例"
+              : body?.error === "forbidden"
+                ? "没有权限分析失败用例"
+                : "无法启动失败分析，请稍后重试";
+          setToast({ id: `cmd-failures-${Date.now()}`, text: message });
+          return;
+        }
+        if (body?.status === "in_progress") {
+          setToast({
+            id: `cmd-failures-${Date.now()}`,
+            text: "这些失败用例已有修复在进行中",
+          });
+          return;
+        }
+        const count = body?.caseKeys?.length ?? 0;
+        setToast({
+          id: `cmd-failures-${Date.now()}`,
+          text: count
+            ? `已开始分析 ${count} 条失败用例，Agent 正在处理`
+            : "已开始分析失败用例，Agent 正在处理",
+        });
+        if (body?.sessionId && body.sessionId !== sessionId) {
+          navigate(`/projects/${projectId}/sessions/${body.sessionId}`);
+        }
+      } catch {
+        setToast({ id: `cmd-failures-${Date.now()}`, text: "分析失败用例失败，请稍后重试" });
+      }
+      return;
     }
   };
 
@@ -1290,13 +1563,57 @@ export function ProjectPage({
   }, [projectId, isPreview, environmentRefresh]);
 
   useEffect(() => {
+    if (!projectId || isPreview) return;
+    let cancelled = false;
+    void (async () => {
+      const response = await authFetch(
+        `/api/v1/projects/${projectId}/test-cases`,
+      );
+      if (!response.ok) return;
+      const body = (await response.json()) as {
+        cases?: Array<{
+          caseKey: string;
+          title?: string | null;
+          status: string;
+        }>;
+      };
+      const cases = body.cases ?? [];
+      if (cancelled) return;
+      const passed = cases.filter((item) =>
+        ["passed", "success", "succeeded"].includes(item.status),
+      ).length;
+      const failedItems = cases.filter((item) =>
+        ["failed", "error"].includes(item.status),
+      );
+      setLandingStats({
+        passed,
+        failed: failedItems.length,
+        other: Math.max(0, cases.length - passed - failedItems.length),
+        total: cases.length,
+        failedCases: failedItems.slice(0, 2).map((item) => ({
+          caseKey: item.caseKey,
+          title: item.title || item.caseKey,
+        })),
+      });
+    })().catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, isPreview]);
+
+  useEffect(() => {
     if (!projectId) return;
     void (async () => {
       const response = await authFetch(`/api/v1/projects/${projectId}/repo`);
       if (response.ok) {
-        const data = (await response.json()) as { summary?: Record<string, unknown> };
+        const data = (await response.json()) as {
+          repoFullName?: string;
+          summary?: Record<string, unknown>;
+        };
         setRepoSummary(
-          data.summary ? { repoFullName: "", ...data.summary } : null,
+          data.summary
+            ? { repoFullName: data.repoFullName ?? "", ...data.summary }
+            : null,
         );
       }
     })();
@@ -1406,6 +1723,7 @@ export function ProjectPage({
       setRepoSummary({ repoFullName: fullName, ...data.summary });
       setRepoPickerOpen(false);
       setToast({ id: `repo-${Date.now()}`, text: `已关联代码仓库：${fullName}` });
+      window.dispatchEvent(new Event("reintest:project-updated"));
     } catch (error) {
       setRepoError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1520,30 +1838,31 @@ export function ProjectPage({
       const first = events.find((event) => event.type === "user_message");
       return first ? textFromEvent(first).slice(0, 120) : "新会话";
     })();
+  const projectRow = data.projectRows.find((item) => item.id === projectId);
   return (
     <div
-      className={`project-main ${collapsed ? "panel-collapsed" : ""} ${mode === "session" ? "session-mode" : ""}`}
+      className={`project-main ${collapsed ? "panel-collapsed" : ""} session-mode`}
       style={{ "--chat-width": `${Math.round(chatWidth)}px` } as CSSProperties}
     >
       <div className="chat-column">
-        {mode === "session" && (
-          <div className="chat-session-header">
-            <span className="chat-session-title">{sessionTitle}</span>
-            <div className="chat-session-actions">
-              {collapsed && (
-                <button
-                  type="button"
-                  className="icon-button ghost"
-                  title="打开面板"
-                  aria-label="打开面板"
-                  onClick={() => setCollapsed(false)}
-                >
-                  <PanelRightOpen size={15} />
-                </button>
-              )}
-            </div>
+        <div className="chat-session-header">
+          <span className="chat-session-title">
+            {mode === "session" ? sessionTitle : "新建会话"}
+          </span>
+          <div className="chat-session-actions">
+            {collapsed && (
+              <button
+                type="button"
+                className="icon-button ghost"
+                title="打开面板"
+                aria-label="打开面板"
+                onClick={() => setCollapsed(false)}
+              >
+                <PanelRightOpen size={15} />
+              </button>
+            )}
           </div>
-        )}
+        </div>
         <div className="project-title">
           <span className="project-glyph large">◈</span>
           <h1>
@@ -1563,7 +1882,30 @@ export function ProjectPage({
         )}
 
         {mode === "new" ? (
-          <>
+          <div className="session-landing">
+            <div className="session-hero">
+              <div className="session-hero-icon">
+                <span className="brand-mark">R</span>
+              </div>
+              <h1 className="session-hero-title">{projectName}</h1>
+              <div className="session-hero-stats">
+                <span className="hero-stat pass">
+                  <CheckCircle2 size={14} /> {landingStats.passed}
+                </span>
+                <span className="hero-stat fail">
+                  <X size={14} /> {landingStats.failed}
+                </span>
+                <span className="hero-stat skip">
+                  <span className="hero-skip-mark" /> {landingStats.other}
+                </span>
+                <span className="hero-meta">
+                  {landingStats.total} 条测试
+                  {projectRow?.latestTotal && projectRow?.lastActivity
+                    ? ` · 最近运行 ${projectRow.lastActivity}`
+                    : ""}
+                </span>
+              </div>
+            </div>
             <Composer
               placeholder="让 Agent 测试一些内容，例如结算流程"
               commands={SLASH_COMMANDS}
@@ -1583,6 +1925,7 @@ export function ProjectPage({
               reposError={giteaReposError}
               onLoadRepos={(force) => void loadGiteaRepos(force)}
               onSelectRepo={selectComposerRepo}
+              repoMenuSignal={repoMenuSignal}
               onSend={() => {
                 if (!value.trim()) return;
                 if (looksLikeSecretInput(value)) {
@@ -1595,26 +1938,55 @@ export function ProjectPage({
                 const text = value.trim();
                 const attachments = composerAttachments;
                 const repo = composerRepo;
+                const command = parseSlashCommand(text);
+                if (command) {
+                  setComposerAttachments([]);
+                  setComposerRepo(null);
+                  setValue("");
+                  void executeSlashCommand(
+                    command,
+                    slashCommandArgs(text),
+                    attachments,
+                    repo,
+                  );
+                  return;
+                }
                 setComposerAttachments([]);
                 setComposerRepo(null);
                 setValue("");
                 void submitMessage(text, attachments, repo);
               }}
             />
+            <div className="composer-caption">{projectName}</div>
             <SuggestedCards
-              failed={
-                data.projectRows.find((item) => item.id === projectId)?.latestFailed ?? 0
+              passed={landingStats.passed}
+              failed={landingStats.failed}
+              total={landingStats.total}
+              failedCases={landingStats.failedCases}
+              lastActivity={
+                projectRow?.latestTotal ? projectRow.lastActivity : undefined
               }
-              caseCount={
-                data.projectRows.find((item) => item.id === projectId)?.latestTotal ?? 0
+              repoName={
+                (typeof repoSummary?.repoFullName === "string" &&
+                  repoSummary.repoFullName) ||
+                composerRepo
               }
-              hasRepo={Boolean(
-                data.projectRows.find((item) => item.id === projectId)?.type &&
-                  data.projectRows.find((item) => item.id === projectId)?.type !== "—",
-              )}
-              onSend={onSend}
+              docs={composerAttachments}
+              onFailures={() => {
+                const command = SLASH_COMMANDS.find(
+                  (item) => item.name === "failures",
+                );
+                if (command) handleSlashCommand(command);
+              }}
+              onAddRepo={() => setRepoMenuSignal((value) => value + 1)}
+              onUploadFile={async (file) => {
+                const uploaded = await uploadAttachment(file);
+                if (uploaded) {
+                  setValue("针对这些描述的内容制定测试计划");
+                }
+              }}
             />
-          </>
+          </div>
         ) : (
           <>
             {session ? (
@@ -1780,6 +2152,19 @@ export function ProjectPage({
                   }
                   const attachments = composerAttachments;
                   const repo = composerRepo;
+                  const command = parseSlashCommand(text);
+                  if (command) {
+                    setComposerAttachments([]);
+                    setComposerRepo(null);
+                    setValue("");
+                    void executeSlashCommand(
+                      command,
+                      slashCommandArgs(text),
+                      attachments,
+                      repo,
+                    );
+                    return;
+                  }
                   setComposerAttachments([]);
                   setComposerRepo(null);
                   setValue("");
@@ -1997,6 +2382,7 @@ export function ProjectPage({
                 label: "设置",
               })
             }
+            onManageRepo={() => void openRepoPicker()}
             onConfirm={() => void handleConfirm()}
             onReject={() => void handleReject()}
             busy={isPreview ? false : pendingState.busy}
@@ -2051,12 +2437,6 @@ export function ProjectPage({
         )}
         </div>
       </div>
-
-      {collapsed && mode !== "session" && (
-        <button className="panel-reopen" onClick={() => setCollapsed(false)} title="打开面板">
-          <PanelRightOpen size={16} /> Panel
-        </button>
-      )}
 
       {toast && (
         <div className="app-toast" role="status">

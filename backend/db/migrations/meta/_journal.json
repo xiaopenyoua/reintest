@@ -253,6 +253,13 @@
       "when": 1797400309000,
       "tag": "0036_agent_system_generation",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798597607828,
+      "tag": "0037_environment_roles",
+      "breakpoints": true
     }
   ]
 }

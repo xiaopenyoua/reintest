@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import type { ProjectDocumentRef } from "@reintest/shared";
 import { Composer } from "../components/Composer";
-import { NEW_PROJECT_SLASH_COMMANDS, parseSlashCommand } from "../commands";
+import {
+  NEW_PROJECT_SLASH_COMMANDS,
+  buildSlashCommandPrompt,
+  parseSlashCommand,
+  slashCommandArgs,
+} from "../commands";
 import { authFetch } from "../keycloak";
 import { useAppData } from "../app-data";
 import { useGiteaRepos } from "../useGiteaRepos";
@@ -11,6 +16,8 @@ export interface NewProjectInput {
   text: string;
   documents: ProjectDocumentRef[];
   repoFullName?: string;
+  command?: "setup";
+  commandArgs?: string;
 }
 
 interface NewProjectPageProps {
@@ -33,6 +40,8 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
   const matchedCommand = parseSlashCommand(value);
   const disallowedCommand =
     matchedCommand && matchedCommand.name !== "setup" ? matchedCommand : null;
+  const isSetupCommand = matchedCommand?.name === "setup";
+  const commandArgs = isSetupCommand ? slashCommandArgs(value) : "";
 
   useEffect(() => {
     let cancelled = false;
@@ -89,10 +98,9 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
       return;
     }
     if (!value.trim() || submitting) return;
-    const text =
-      matchedCommand?.name === "setup" && /^\/setup\s*$/i.test(value.trim())
-        ? matchedCommand.prompt
-        : value.trim();
+    const text = isSetupCommand
+      ? buildSlashCommandPrompt("setup", commandArgs)
+      : value.trim();
     if (looksLikeSecretInput(text)) {
       setSubmitError(SECRET_CHAT_WARNING);
       return;
@@ -104,6 +112,7 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
         text: withAttachments(text),
         documents: attachments.map((item) => ({ name: item.name, path: item.path })),
         ...(repo ? { repoFullName: repo } : {}),
+        ...(isSetupCommand ? { command: "setup" as const, commandArgs } : {}),
       });
       if (ok) {
         setValue("");
@@ -136,6 +145,7 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
           sendDisabled={submitting || Boolean(disallowedCommand)}
           onChange={setValue}
           commands={NEW_PROJECT_SLASH_COMMANDS}
+          onCommand={(command) => setValue(`/${command.name} `)}
           model={model || undefined}
           attachments={attachments}
           onUploadFile={(file) => void uploadAttachment(file)}

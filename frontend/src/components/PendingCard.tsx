@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { PendingActionSummary } from "@reintest/shared";
-import { readA2UISurfaceBundle } from "@reintest/shared";
+import { readA2UISurfaceBundle, roleDisplayName } from "@reintest/shared";
 import { PendingA2UIQuestions } from "./A2UI";
 import {
   pendingBaseUrl,
@@ -389,6 +389,30 @@ function SecretCard({
 }: PendingCardProps) {
   const proposed = pending.status === "proposed";
   const meta = readSecretMeta(pending);
+  const rawArgs =
+    pending.args && typeof pending.args === "object"
+      ? (pending.args as Record<string, unknown>)
+      : {};
+  const rawDisplay =
+    pending.display && typeof pending.display === "object"
+      ? (pending.display as Record<string, unknown>)
+      : {};
+  const role =
+    typeof rawDisplay.role === "string" && rawDisplay.role.trim()
+      ? rawDisplay.role.trim()
+      : typeof rawArgs.role === "string" && rawArgs.role.trim()
+        ? rawArgs.role.trim()
+        : undefined;
+  const environmentId =
+    meta.environmentId ??
+    (typeof rawArgs.environmentId === "string"
+      ? rawArgs.environmentId
+      : undefined);
+  const environmentName =
+    meta.environmentName ??
+    (typeof rawArgs.environmentName === "string"
+      ? rawArgs.environmentName
+      : undefined);
   const [username, setUsername] = useState(meta.username ?? "");
   const [password, setPassword] = useState("");
   const [loginUrl, setLoginUrl] = useState(meta.loginUrl ?? "");
@@ -419,15 +443,26 @@ function SecretCard({
       </div>
 
       <div className="pending-details">
-        {meta.environmentName && (
-          <span><b>环境</b>{meta.environmentName}{meta.baseUrl ? ` · ${meta.baseUrl}` : ""}</span>
+        {environmentName && (
+          <span>
+            <b>环境</b>
+            {environmentName}
+            {meta.baseUrl ? ` · ${meta.baseUrl}` : ""}
+            {role ? ` · 角色：${roleDisplayName(role)}` : ""}
+          </span>
+        )}
+        {!environmentName && role && (
+          <span><b>角色</b>{roleDisplayName(role)}</span>
         )}
         {meta.reason && <span><b>说明</b>{meta.reason}</span>}
       </div>
 
       <div className="pending-secret-fields">
         <label>
-          <span>测试账号用户名</span>
+          <span>
+            测试账号用户名
+            {role ? `（${roleDisplayName(role)}）` : ""}
+          </span>
           <input
             className="setup-input"
             type="text"
@@ -439,7 +474,10 @@ function SecretCard({
           />
         </label>
         <label>
-          <span>测试账号密码</span>
+          <span>
+            测试账号密码
+            {role ? `（${roleDisplayName(role)}）` : ""}
+          </span>
           <input
             className="setup-input"
             type="password"
@@ -462,7 +500,7 @@ function SecretCard({
           />
         </label>
         <p className="muted" style={{ fontSize: 11.5, margin: 0 }}>
-          密码仅提交到服务端并加密写入当前环境，不会出现在对话、事件、日志或 Agent 上下文中。
+          密码仅提交到服务端并加密写入当前环境{role ? `的「${roleDisplayName(role)}」角色` : ""}，不会出现在对话、事件、日志或 Agent 上下文中。
         </p>
       </div>
 
@@ -486,6 +524,9 @@ function SecretCard({
               password,
               ...(username.trim() ? { username: username.trim() } : {}),
               ...(loginUrl.trim() ? { loginUrl: loginUrl.trim() } : {}),
+              ...(role ? { role } : {}),
+              ...(environmentId ? { environmentId } : {}),
+              ...(environmentName ? { environmentName } : {}),
             });
             setPassword("");
           }}

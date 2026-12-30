@@ -395,7 +395,11 @@ export function Sidebar({
       </div>
 
       {mode === "project" && (
-        <button className="back-link" onClick={onProjects}>
+        <button
+          className="back-link"
+          onClick={onProjects}
+          title={projectName ?? "项目"}
+        >
           <ChevronLeft size={14} />
           <span>{projectName ?? "项目"}</span>
         </button>

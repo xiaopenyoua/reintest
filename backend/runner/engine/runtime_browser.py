@@ -388,6 +388,137 @@ def action_evidence_missing(collector: Any, description: str, job: dict[str, Any
     return []
 
 
+def _cdp_same_site(value: Any) -> str | None:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return None
+    if raw in ("strict", "lax", "none"):
+        return raw.capitalize()
+    if raw == "no_restriction":
+        return "None"
+    return None
+
+
+def _cookie_to_cdp(cookie: dict[str, Any]) -> dict[str, Any] | None:
+    name = str(cookie.get("name") or "").strip()
+    if not name:
+        return None
+    item: dict[str, Any] = {
+        "name": name,
+        "value": "" if cookie.get("value") is None else str(cookie.get("value")),
+    }
+    url = str(cookie.get("url") or "").strip()
+    domain = str(cookie.get("domain") or "").strip()
+    if url:
+        item["url"] = url
+    elif domain:
+        item["domain"] = domain
+        item["path"] = str(cookie.get("path") or "/")
+    else:
+        return None
+    if "secure" in cookie:
+        item["secure"] = bool(cookie.get("secure"))
+    if "httpOnly" in cookie:
+        item["httpOnly"] = bool(cookie.get("httpOnly"))
+    same_site = _cdp_same_site(cookie.get("sameSite"))
+    if same_site:
+        item["sameSite"] = same_site
+    expires = cookie.get("expires")
+    if isinstance(expires, (int, float)) and not isinstance(expires, bool) and expires > 0:
+        item["expires"] = expires
+    return item
+
+
+def _wait_document_ready(collector: Any, timeout: float = 3.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            resp = collector.cdp("Runtime.evaluate", expression="document.readyState", returnByValue=True)
+            if str(resp.get("result", {}).get("value") or "") in ("interactive", "complete"):
+                return
+        except Exception:
+            pass
+        time.sleep(0.15)
+
+
+def apply_storage_state(collector: Any, storage_state_path: Any) -> None:
+    """Inject a Playwright storageState file into the Browser Use browser via CDP.
+
+    Browser Use 1.0's Browser has no storage_state kwarg, so cookies are set
+    through Network.setCookies (falling back to Storage.setCookies) and
+    localStorage entries are seeded by visiting each origin once.
+    """
+    path = str(storage_state_path or "").strip()
+    if not path:
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            state = json.load(fh)
+    except Exception as exc:
+        print("[storage-state] failed to read %s: %r" % (path, exc), file=sys.stderr, flush=True)
+        return
+    if not isinstance(state, dict):
+        return
+    raw_cookies = state.get("cookies") or []
+    cdp_cookies = [
+        converted
+        for converted in (
+            _cookie_to_cdp(cookie) for cookie in raw_cookies if isinstance(cookie, dict)
+        )
+        if converted
+    ]
+    if cdp_cookies:
+        injected = False
+        try:
+            collector.cdp("Network.setCookies", cookies=cdp_cookies)
+            injected = True
+        except Exception as exc:
+            print("[storage-state] Network.setCookies failed: %r" % (exc,), file=sys.stderr, flush=True)
+        if not injected:
+            try:
+                collector.cdp("Storage.setCookies", cookies=cdp_cookies)
+            except Exception as exc:
+                print("[storage-state] Storage.setCookies failed: %r" % (exc,), file=sys.stderr, flush=True)
+    origins = state.get("origins") or []
+    for origin in origins:
+        if not isinstance(origin, dict):
+            continue
+        origin_url = str(origin.get("origin") or "").strip().rstrip("/")
+        items = origin.get("localStorage") or []
+        if not origin_url or not items:
+            continue
+        try:
+            collector.cdp("Page.navigate", url=origin_url + "/")
+            _wait_document_ready(collector)
+            statements: list[str] = []
+            for entry in items:
+                if not isinstance(entry, dict):
+                    continue
+                key = entry.get("name")
+                if key is None:
+                    continue
+                value = entry.get("value")
+                statements.append(
+                    "try{window.localStorage.setItem(%s,%s)}catch(e){}"
+                    % (
+                        json.dumps(str(key), ensure_ascii=False),
+                        json.dumps("" if value is None else str(value), ensure_ascii=False),
+                    )
+                )
+            if statements:
+                collector.cdp(
+                    "Runtime.evaluate",
+                    expression="(()=>{%s})()" % ";".join(statements),
+                    returnByValue=True,
+                )
+        except Exception as exc:
+            print(
+                "[storage-state] localStorage injection failed for %s: %r" % (origin_url, exc),
+                file=sys.stderr,
+                flush=True,
+            )
+
+
 class EvidenceCollector:
     def __init__(self, *, browser: Browser, output_dir: Path, job: dict[str, Any], step_index: int, trace_path: Path):
         self.browser = browser

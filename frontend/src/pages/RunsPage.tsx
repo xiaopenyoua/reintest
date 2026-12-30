@@ -21,7 +21,8 @@ import RunGroundingMap, {
   getGroundingEntries,
 } from "../components/RunGroundingMap";
 import {
-  selectLiveTransitions,
+  selectLiveCursors,
+  selectLiveEdges,
   selectRunFocus,
   type RunFocus,
 } from "../components/run-live-focus";
@@ -240,7 +241,7 @@ function pathLabel(url: string): string {
   }
 }
 
-type ActivityLabel = { id: string; title: string; seconds: number };
+type ActivityLabel = { id: string; title: string; seconds: number; fx?: number; fy?: number };
 
 type ElementBox = {
   box: { x: number; y: number; width: number; height: number };
@@ -409,18 +410,30 @@ function RunPageNode({ data }: NodeProps<RunFlowNode>) {
         )}
       </div>
       {!zoomedIn &&
-        data.activities.slice(0, 4).map((activity, index) => (
-          <span
-            key={activity.id}
-            className="run-activity-pill"
-            style={{ top: 16 + index * 22 }}
-            data-testid="activity-pill"
-          >
-            <i />
-            <span className="run-activity-pill-title">{activity.title}</span>
-            <span className="run-activity-pill-age">{activity.seconds}s</span>
-          </span>
-        ))}
+        (() => {
+          const anchor = data.activities[0];
+          const left =
+            anchor?.fx != null
+              ? Math.min(62, Math.max(6, anchor.fx * 100))
+              : 59;
+          const baseTop =
+            anchor?.fy != null ? 16 + anchor.fy * 90 - 10 : 16;
+          return data.activities.slice(0, 4).map((activity, index) => (
+            <span
+              key={activity.id}
+              className="run-activity-pill"
+              style={{
+                left: `${left}%`,
+                top: Math.max(4, baseTop) + index * 22,
+              }}
+              data-testid="activity-pill"
+            >
+              <i className="run-activity-pill-spin" />
+              <span className="run-activity-pill-title">{activity.title}</span>
+              <span className="run-activity-pill-age">{activity.seconds}s</span>
+            </span>
+          ));
+        })()}
       <div className="run-flow-text">
         <span style={{ fontSize: `${10.5 * textScale}px` }}>
           {data.failed > 0 && (
@@ -452,27 +465,29 @@ function RunCurvedEdge({
   const bend = Math.min(44, Math.max(18, distance * 0.08));
   const middleX = (sourceX + targetX) / 2;
   const path = `M ${sourceX} ${sourceY} C ${middleX} ${sourceY - bend}, ${middleX} ${targetY - bend}, ${targetX} ${targetY}`;
-  const live = Boolean((data as { live?: boolean } | undefined)?.live);
-  if (!live) {
-    return <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />;
-  }
-  // Active transition: the line draws itself from source to target, a packet
-  // dot travels along it, and both endpoints glow while the edge is live.
+  const edgeData = data as { live?: boolean; token?: string } | undefined;
+  const live = Boolean(edgeData?.live);
+  const token = edgeData?.token ?? "";
+  // A page transition draws the thin line once from source to target (with a
+  // small dot at each end) and fades back to the resting line. Edges are never
+  // thickened and carry no travelling packet.
   return (
     <>
-      <path
-        id={`${id}-live`}
-        d={path}
-        fill="none"
-        className="run-edge-live-path"
-        pathLength={1}
-        style={{ ...style, stroke: "#2f8f83", strokeWidth: 2.4 }}
-      />
-      <circle r={2.4} className="run-edge-packet">
-        <animateMotion dur="1.1s" path={path} repeatCount="indefinite" />
-      </circle>
-      <circle cx={sourceX} cy={sourceY} r={2.6} className="run-edge-dot" />
-      <circle cx={targetX} cy={targetY} r={2.6} className="run-edge-dot" />
+      <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
+      {live ? (
+        <g key={token}>
+          <path
+            d={path}
+            fill="none"
+            className="run-edge-draw"
+            pathLength={1}
+            style={{ stroke: "#2f8f83", strokeWidth: style?.strokeWidth ?? 1.1 }}
+          />
+          <circle r={2.4} className="run-edge-tip">
+            <animateMotion dur="0.3s" path={path} fill="freeze" />
+          </circle>
+        </g>
+      ) : null}
     </>
   );
 }
@@ -500,6 +515,61 @@ type CameraAnimation = {
 
 function easeInOutCubic(t: number) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+// Manual rAF viewport fly for click-driven focus (ReactFlow's own
+// setViewport(..., { duration }) does not animate in this version).
+function flyViewportTo(
+  flow: any,
+  target: { x: number; y: number; zoom: number },
+  duration: number,
+) {
+  const container = document.querySelector(".run-map-flow .react-flow") as
+    | HTMLElement
+    | null;
+  const rect = container?.getBoundingClientRect();
+  if (!rect || rect.width < 80 || rect.height < 80 || duration <= 0) {
+    void flow.setViewport(target, { duration: 0 });
+    return;
+  }
+  const reduceMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const current = flow.getViewport();
+  const from = {
+    cx: (rect.width / 2 - current.x) / Math.max(current.zoom, 0.0001),
+    cy: (rect.height / 2 - current.y) / Math.max(current.zoom, 0.0001),
+    zoom: current.zoom,
+  };
+  const to = {
+    cx: (rect.width / 2 - target.x) / Math.max(target.zoom, 0.0001),
+    cy: (rect.height / 2 - target.y) / Math.max(target.zoom, 0.0001),
+    zoom: target.zoom,
+  };
+  if (reduceMotion) {
+    void flow.setViewport(target, { duration: 0 });
+    return;
+  }
+  const started =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+  const tick = (now: number) => {
+    const raw = Math.min(1, Math.max(0, (now - started) / duration));
+    const eased = easeInOutCubic(raw);
+    const zoom = from.zoom * Math.pow(to.zoom / Math.max(from.zoom, 0.0001), eased);
+    const cx = from.cx + (to.cx - from.cx) * eased;
+    const cy = from.cy + (to.cy - from.cy) * eased;
+    void flow.setViewport(
+      {
+        x: rect.width / 2 - cx * zoom,
+        y: rect.height / 2 - cy * zoom,
+        zoom,
+      },
+      { duration: 0 },
+    );
+    if (raw < 1) window.requestAnimationFrame(tick);
+  };
+  window.requestAnimationFrame(tick);
 }
 
 const FOCUS_FLY_MS = 540;
@@ -741,13 +811,17 @@ function AutoCamera({
     );
     const zoom = Math.max(1.6, Math.min(3.2, readable));
     modeRef.current = "focus";
-    onState("focus");
     const target = {
       x: rect.width / 2 - (node.position.x + width / 2) * zoom,
       y: (rect.height - 44) / 2 - (node.position.y + height / 2) * zoom,
       zoom,
     };
-    flyTo(target, duration, done);
+    // Report focus once the fly-in has landed so page-read scan animations
+    // start while the card is already framed and readable.
+    flyTo(target, duration, () => {
+      onState("focus");
+      done?.();
+    });
     return true;
   };
 
@@ -1100,10 +1174,20 @@ export function RunMap({
         Math.floor((now - new Date(latest.createdAt).getTime()) / 1000),
       );
       const bucket = map.get(page) ?? [];
+      const box = latest.elementMeta?.box;
+      const viewport = latest.elementMeta?.viewport;
+      let fx: number | undefined;
+      let fy: number | undefined;
+      if (box && touchActionPage(latest) === page) {
+        fx = Math.max(0, Math.min(1, (box.x + box.width / 2) / (viewport?.width || 1920)));
+        fy = Math.max(0, Math.min(1, (box.y + box.height / 2) / (viewport?.height || 1080)));
+      }
       bucket.push({
         id: item.caseKey,
         title: item.title ?? item.caseKey,
         seconds,
+        fx,
+        fy,
       });
       map.set(page, bucket);
     }
@@ -1215,43 +1299,51 @@ export function RunMap({
     return () => window.clearTimeout(timer);
   }, [highlightCaseKey, activePages]);
 
-  useEffect(() => {
-    if (!focusPage || !flowRef.current) return;
-    const timer = window.setTimeout(() => {
-      const node = flowRef.current.getNode(focusPage);
-      if (node) {
-        const width = node.measured?.width ?? 160;
-        const height = node.measured?.height ?? 140;
-        void flowRef.current.setCenter(
-          node.position.x + width / 2,
-          node.position.y + height / 2,
-          { zoom: flowRef.current.getZoom(), duration: 500 },
-        );
-      }
-    }, 40);
-    return () => window.clearTimeout(timer);
-  }, [focusPage]);
+  // Bring a clicked/selected card into the middle AND zoom it to a readable
+  // size (scale up or down as needed so page details are legible).
   const centerNode = (node: any) => {
     const flow = flowRef.current;
     if (!flow) return;
     const width = node.measured?.width ?? 160;
     const height = node.measured?.height ?? 140;
-    void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
-      zoom: flow.getZoom(),
-      duration: 550,
-    });
+    const container = document.querySelector(".run-map-flow .react-flow") as
+      | HTMLElement
+      | null;
+    const rect = container?.getBoundingClientRect();
+    const viewWidth = rect?.width ?? 1200;
+    const viewHeight = rect?.height ?? 640;
+    const readable = Math.min(
+      (viewWidth * 0.44) / width,
+      ((viewHeight - 96) * 0.66) / height,
+    );
+    const zoom = Math.max(1.6, Math.min(3.2, readable));
+    flyViewportTo(
+      flow,
+      {
+        x: viewWidth / 2 - (node.position.x + width / 2) * zoom,
+        y: (viewHeight - 44) / 2 - (node.position.y + height / 2) * zoom,
+        zoom,
+      },
+      520,
+    );
   };
+
+  useEffect(() => {
+    if (!focusPage || !flowRef.current) return;
+    const timer = window.setTimeout(() => {
+      const node = flowRef.current.getNode(focusPage);
+      if (node) centerNode(node);
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [focusPage]);
 
   const groundingView = useMemo(() => getGroundingEntries(stats), [stats]);
   const focus = useMemo(() => selectRunFocus(cases, stats), [cases, stats]);
   const liveEdges = useMemo(
-    () => selectLiveTransitions(cases, now),
+    () => selectLiveEdges(cases, now),
     [cases, now],
   );
-  // Last known cursor position per page (fractions of the screenshot) so the
-  // glowing dot stays on the page even when the latest event has no element
-  // box (e.g. navigation or assertion).
-  const cursorPosRef = useRef(new Map<string, { fx: number; fy: number }>());
+  const liveCursors = useMemo(() => selectLiveCursors(cases), [cases]);
   const activePage = useMemo(() => {
     if (!running) return null;
     return focus?.page ?? null;
@@ -1407,21 +1499,19 @@ export function RunMap({
   const focusBox = focusTouch?.elementMeta?.box ?? null;
   const focusBoxSource = focusTouch?.elementMeta?.beforeUrl ?? focusTouch?.pageUrl ?? "";
   const focusBoxPage = focusBoxSource ? normalizePage(focusBoxSource) : "";
-  const viewportW = focusTouch?.elementMeta?.viewport?.width || 1920;
-  const viewportH = focusTouch?.elementMeta?.viewport?.height || 1080;
-  const boxCursor = focusBox
-    ? {
-        fx: Math.max(0, Math.min(1, (focusBox.x + focusBox.width / 2) / viewportW)),
-        fy: Math.max(0, Math.min(1, (focusBox.y + focusBox.height / 2) / viewportH)),
-      }
-    : null;
-  if (boxCursor && focusBoxPage) {
-    cursorPosRef.current.set(focusBoxPage, boxCursor);
+  // One glowing cursor per running test, on the page where its latest
+  // touched element lives (only pages that have actually been touched show a
+  // dot, matching the reference map).
+  const cursorByPage = new Map<string, { fx: number; fy: number; token: string }>();
+  for (const cursor of liveCursors) {
+    if (!cursorByPage.has(cursor.page)) {
+      cursorByPage.set(cursor.page, {
+        fx: cursor.fx,
+        fy: cursor.fy,
+        token: cursor.token,
+      });
+    }
   }
-  const focusPageCursor =
-    running && focus?.page
-      ? cursorPosRef.current.get(focus.page) ?? boxCursor ?? { fx: 0.04, fy: 0.5 }
-      : null;
   const fallbackTouch = cases
     .flatMap((item) => item.touches ?? [])
     .find((touch) => touch.screenshotPath && touch.pageUrl);
@@ -1492,15 +1582,13 @@ export function RunMap({
               ? focusBox
               : null,
         scanToken:
-          running && focus?.reading && focus?.page === page
-            ? focus.token
+          running &&
+          cameraState === "focus" &&
+          focus?.reading &&
+          focus?.page === page
+            ? `${focus.caseKey}:${focus.stepIndex ?? ""}:read`
             : null,
-        cursor:
-          running && focusPageCursor && focus?.page === page
-            ? { ...focusPageCursor, token: focus.token }
-            : running && boxCursor && focusBoxPage === page
-              ? { ...boxCursor, token: focus?.token ?? page }
-              : null,
+        cursor: running ? cursorByPage.get(page) ?? null : null,
       },
       width: nodeWidth,
       height: nodeHeight,
@@ -1531,8 +1619,8 @@ export function RunMap({
             ))),
     );
     const highlighted = active || edgeHovered;
-    const live = liveEdges.has(key);
-    const color = highlighted || live ? "#4b8bb8" : "rgba(96, 150, 188, 0.66)";
+    const liveToken = liveEdges.get(key);
+    const color = highlighted ? "#4b8bb8" : "rgba(96, 150, 188, 0.66)";
     const dimmedByFocus = Boolean(focusPage) && !incident;
     const dimmedByHover = Boolean(hoverPages) && !edgeHovered;
     return {
@@ -1540,11 +1628,11 @@ export function RunMap({
       source: from!,
       target: to!,
       type: "runCurved",
-      className: `${highlighted ? "edge-active" : ""}${live ? " run-edge-live" : ""}`.trim(),
-      data: { live },
+      className: `${highlighted ? "edge-active" : ""}`.trim(),
+      data: { live: Boolean(liveToken), token: liveToken ?? "" },
       style: {
         stroke: color,
-        strokeWidth: highlighted || live ? 1.8 : 1.1,
+        strokeWidth: highlighted ? 1.8 : 1.1,
         opacity:
           dimmedByHover || dimmedByFocus || (activePages && !active) ? 0.18 : 1,
       },
@@ -1597,6 +1685,9 @@ export function RunMap({
         onlyRenderVisibleElements={false}
         elementsSelectable
         onNodeClick={(_, node) => {
+          // Manual card inspection takes over: center + zoom to a readable
+          // size and pause auto-follow so the camera doesn't steal it back.
+          if (running) setFollowPaused(true);
           centerNode(node);
           onNodeClick?.(node.id);
         }}
@@ -1852,8 +1943,7 @@ function CursorOverlay({
         />
       ) : null}
       <circle cx={pos.x} cy={pos.y} r={r * 2.4} className="run-cursor-halo" />
-      <circle key={cursor.token} cx={pos.x} cy={pos.y} r={r} className="run-cursor-ripple" />
-      <circle cx={pos.x} cy={pos.y} r={r} className="run-cursor-dot" />
+      <circle key={cursor.token} cx={pos.x} cy={pos.y} r={r} className="run-cursor-dot" />
     </svg>
   );
 }

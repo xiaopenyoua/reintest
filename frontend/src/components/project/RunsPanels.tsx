@@ -421,15 +421,21 @@ export function RunPanel({
           body.execution.status === "dispatching" ||
           body.execution.status === "running";
         if (!runningRef.current) setNow(Date.now());
+      } catch {
+        // Transient API/proxy hiccup: polling keeps retrying on the next tick.
       } finally {
         inFlight = false;
       }
     };
     void load();
-    const fallbackTimer = () => {
-      if (started) return;
+    const startPolling = () => {
+      if (cancelled || fallback) return;
       started = true;
       fallback = window.setInterval(() => void load(), 1000);
+    };
+    const fallbackTimer = () => {
+      if (started) return;
+      startPolling();
     };
     // If the SSE handshake stalls, start the polling fallback after a grace
     // period. While SSE is healthy it is the only trigger, so a slow detail
@@ -470,9 +476,14 @@ export function RunPanel({
             void load();
           }
         }
-        if (!cancelled) void load();
+        if (!cancelled) {
+          // SSE stream ended (proxy idle timeout, tab suspended, ...): keep
+          // polling so the run view never goes stale mid-run.
+          void load();
+          startPolling();
+        }
       } catch {
-        if (!cancelled) fallbackTimer();
+        if (!cancelled) startPolling();
       }
     })();
     return () => {

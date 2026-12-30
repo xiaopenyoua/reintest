@@ -19,6 +19,8 @@ export interface AccountContextSummary {
   /** True when multiple role/account environments are configured for the project. */
   multiRole?: boolean;
   environmentCount?: number;
+  /** Configured role names (explicit environment roles or legacy "default"). */
+  roles?: string[];
 }
 
 export type QuestionDisposition =
@@ -47,6 +49,7 @@ export interface GateContext {
   hasProjectMemory: boolean;
   loginUrl?: string | null;
   multiRole?: boolean;
+  roles?: string[];
 }
 
 export interface GateResult {
@@ -98,18 +101,18 @@ export function classifyMissingInfo(
   const text = `${item.header ?? ""} ${item.question}`;
 
   if (isRoleOrMultiAccountQuestion(text)) {
-    if (ctx.multiRole || ctx.envCount > 1) {
+    if (ctx.multiRole || (ctx.roles?.length ?? 0) > 1 || ctx.envCount > 1) {
       return {
         disposition: "must_use_update_env",
         reason:
-          "multiple role environments are supported: create one environment per role with update_environment and collect each password through request_secret",
+          "multiple roles live inside one environment: declare them with update_environment(roles:[...]) on the current/new environment and collect each role's password through request_secret(environmentName, role); test cases declare their role",
         target: "update_environment",
       };
     }
     return {
       disposition: "blocked_by_account_boundary",
       reason:
-        "question requests multi-account/role switching; no second role environment is configured yet (create one with update_environment + request_secret)",
+        "question requests multi-account/role switching; no second role is configured yet (declare roles with update_environment(roles:[...]) and collect each role's password through request_secret with role)",
     };
   }
 
@@ -419,6 +422,7 @@ export function validateCaseAccountBoundary(
     { text: input.description ?? "" },
     ...input.steps.map((step, index) => ({ text: step.description, stepIndex: index })),
   ];
+  const allowMultiRole = env.multiRole || (env.roles?.length ?? 0) > 1;
   for (const chunk of chunks) {
     const effectiveText = chunk.text
       .replace(
@@ -430,7 +434,7 @@ export function validateCaseAccountBoundary(
         " ",
       );
     for (const pattern of MULTI_ACCOUNT_ACTION_PATTERNS) {
-      if (env.multiRole) break;
+      if (allowMultiRole) break;
       const match = effectiveText.match(pattern.re);
       if (!match) continue;
       const duplicate = violations.some(

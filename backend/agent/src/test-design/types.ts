@@ -149,6 +149,7 @@ export interface TestDesignCaseTrace {
   title: string;
   category?: string;
   priority?: string;
+  role?: string | null;
   behaviorRefs: string[];
   mutates?: string[];
   updatedAt: string;

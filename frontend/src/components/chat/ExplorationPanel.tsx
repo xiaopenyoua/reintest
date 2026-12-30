@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  FileText,
   Globe2,
   ImageOff,
   Info,
@@ -469,72 +470,169 @@ export function ExplorationPanel({
 }
 
 export function SuggestedCards({
+  passed = 0,
   failed = 0,
-  caseCount = 0,
-  hasRepo = false,
-  onSend,
+  total = 0,
+  lastActivity,
+  failedCases = [],
+  repoName = null,
+  docs = [],
+  onFailures,
+  onAddRepo,
+  onUploadFile,
 }: {
+  passed?: number;
   failed?: number;
-  caseCount?: number;
-  hasRepo?: boolean;
-  onSend?: (text: string) => void;
+  total?: number;
+  lastActivity?: string;
+  failedCases?: Array<{ caseKey: string; title: string }>;
+  repoName?: string | null;
+  docs?: ComposerAttachment[];
+  onFailures?: () => void;
+  onAddRepo?: () => void;
+  onUploadFile?: (file: File) => void | Promise<void>;
 }) {
+  const fileInput = useRef<HTMLInputElement | null>(null);
+
+  const passRate =
+    total > 0 ? Math.max(0, Math.min(100, Math.round((passed / total) * 100))) : 0;
+  const failRate =
+    total > 0 ? Math.max(0, Math.min(100 - passRate, Math.round((failed / total) * 100))) : 0;
+  const sourceCount = (repoName ? 1 : 0) + (docs.length ? 1 : 0);
+  const sourceRate = Math.min(100, Math.round((sourceCount / 2) * 100));
+  const docRate = Math.min(100, Math.round((docs.length / 2) * 100));
+
   return (
     <div className="suggested">
       <div className="suggested-head">建议</div>
       <div className="suggested-cards">
-        {failed > 0 ? (
-          <button
-            className="suggested-card"
-            onClick={() =>
-              onSend?.("帮我分析一下最近的失败用例，判断是产品问题还是用例问题")
-            }
-          >
-            <div className="suggested-art art-plan">
-              <span className="art-line" />
-              <span className="art-tag">/failures</span>
-            </div>
-            <strong>处理 {failed} 条失败</strong>
-            <span>分析原因与下一步</span>
-          </button>
-        ) : (
-          <button
-            className="suggested-card"
-            onClick={() => onSend?.("帮我了解这个应用，生成一份项目简介")}
-          >
-            <div className="suggested-art art-learn">
-              <span className="art-line" />
-              <span className="art-line short" />
-              <span className="art-tag">/setup</span>
-            </div>
-            <strong>了解应用</strong>
-            <span>生成项目简介</span>
-          </button>
-        )}
         <button
+          type="button"
           className="suggested-card"
-          onClick={() => onSend?.("帮我为这个项目规划测试")}
+          onClick={() => onFailures?.()}
         >
-          <div className="suggested-art art-plan">
-            <span className="art-line" />
-            <span className="art-tag">/plan</span>
+          <div className="suggested-card-preview">
+            <div className="suggested-card-top">
+              <span>最近结果</span>
+              <span className={`suggested-badge ${failed > 0 ? "fail" : ""}`}>
+                {failed > 0 ? `${failed} 条失败` : total > 0 ? "无失败" : "未运行"}
+              </span>
+            </div>
+            <div className="suggested-case-list">
+              {failedCases.length > 0 ? (
+                failedCases.map((item) => (
+                  <div className="suggested-case-row" key={item.caseKey}>
+                    <span className="suggested-case-dot" />
+                    <span>{item.title}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="suggested-placeholder">
+                  <span />
+                  <span />
+                </div>
+              )}
+            </div>
+            <span className="suggested-chip">/failures</span>
           </div>
-          <strong>{caseCount ? "扩充测试计划" : "制定首批测试"}</strong>
-          <span>{caseCount} 条测试</span>
+          <div className="suggested-card-foot">
+            <strong>{failed > 0 ? `处理 ${failed} 条失败` : "暂无失败用例"}</strong>
+            <div className="suggested-progress">
+              <span className="pass" style={{ width: `${passRate}%` }} />
+              <span className="fail" style={{ width: `${failRate}%` }} />
+            </div>
+            <span className="suggested-meta">
+              {total > 0
+                ? `${passed}/${total} 通过${lastActivity ? ` · 最近运行 ${lastActivity}` : ""}`
+                : "还没有运行记录"}
+            </span>
+          </div>
         </button>
+
         <button
+          type="button"
           className="suggested-card"
-          onClick={() =>
-            onSend?.("帮我看看这个应用的代码，结合实现补充更准确的测试用例")
-          }
+          onClick={() => onAddRepo?.()}
         >
-          <div className="suggested-art art-code">
-            <span className="art-line" />
-            <span className="art-tag">添加 Git 仓库</span>
+          <div className="suggested-card-preview">
+            <div className="suggested-card-top">
+              <span>来源</span>
+            </div>
+            <div className="suggested-rows">
+              <div className="suggested-row">
+                <span>
+                  <Code2 size={12} /> 代码
+                </span>
+                <span className="suggested-row-value">{repoName || "暂无"}</span>
+              </div>
+              <div className="suggested-row">
+                <span>
+                  <FileText size={12} /> 文档
+                </span>
+                <span className="suggested-row-value">
+                  {docs.length ? `${docs.length} 份` : "暂无"}
+                </span>
+              </div>
+            </div>
+            <span className="suggested-chip">添加代码仓库</span>
           </div>
-          <strong>{hasRepo ? "更新代码仓库" : "阅读代码"}</strong>
-          <span>关联 Gitea 代码仓库</span>
+          <div className="suggested-card-foot">
+            <strong>{repoName ? "阅读代码" : "添加代码仓库"}</strong>
+            <div className="suggested-progress">
+              <span className="pass" style={{ width: `${sourceRate}%` }} />
+            </div>
+            <span className="suggested-meta">{sourceCount}/2 个来源</span>
+          </div>
         </button>
+
+        <button
+          type="button"
+          className="suggested-card"
+          onClick={() => fileInput.current?.click()}
+        >
+          <div className="suggested-card-preview">
+            <div className="suggested-card-top">
+              <span>文档</span>
+            </div>
+            <div className="suggested-case-list">
+              {docs.length > 0 ? (
+                docs.slice(0, 2).map((item) => (
+                  <div className="suggested-case-row" key={item.id}>
+                    <span className="suggested-doc-dot" />
+                    <span>{item.name}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="suggested-placeholder">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              )}
+            </div>
+            <span className="suggested-chip">附加</span>
+          </div>
+          <div className="suggested-card-foot">
+            <strong>添加规格文档</strong>
+            <div className="suggested-progress">
+              <span className="pass" style={{ width: `${docRate}%` }} />
+            </div>
+            <span className="suggested-meta">{docs.length} 份文档</span>
+          </div>
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          className="suggested-file-input"
+          tabIndex={-1}
+          aria-hidden="true"
+          accept=".md,.txt,.pdf,.doc,.docx,.json,.yml,.yaml,.csv,.png,.jpg,.jpeg,.gif,.webp,.svg"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) onUploadFile?.(file);
+            event.target.value = "";
+          }}
+        />
       </div>
     </div>
   );

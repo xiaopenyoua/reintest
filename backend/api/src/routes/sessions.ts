@@ -20,6 +20,12 @@ import type {
   CreateSessionRequest,
   SendMessageRequest,
   SessionSummary,
+  SlashCommandName,
+} from "@reintest/shared";
+import {
+  buildSlashCommandPrompt,
+  isSlashCommandName,
+  parseSlashCommandInput,
 } from "@reintest/shared";
 import { db } from "../db.js";
 import { env } from "../env.js";
@@ -54,6 +60,8 @@ const SendMessageBody = Type.Object({
     ),
   ),
   repoFullName: Type.Optional(Type.String({ maxLength: 200 })),
+  command: Type.Optional(Type.String({ maxLength: 20 })),
+  commandArgs: Type.Optional(Type.String({ maxLength: 4000 })),
 });
 
 const SessionEnvironmentBody = Type.Object({
@@ -367,13 +375,36 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const auth = request.auth!;
       const { sessionId } = request.params as { sessionId: string };
-      const { text } = request.body as SendMessageRequest;
-      const documents = normalizeDocuments(
-        (request.body as SendMessageRequest).documents,
-      );
-      const repoFullName = normalizeRepoFullName(
-        (request.body as SendMessageRequest).repoFullName,
-      );
+      const body = request.body as SendMessageRequest & {
+        command?: string;
+        commandArgs?: string;
+      };
+      let text = body.text;
+      let command: SlashCommandName | null = null;
+      let commandArgs = "";
+      if (body.command?.trim()) {
+        const candidate = body.command.trim().toLowerCase();
+        if (!isSlashCommandName(candidate) || candidate === "new") {
+          return reply.code(400).send({ error: "invalid_command" });
+        }
+        command = candidate;
+        commandArgs = (body.commandArgs ?? "").trim();
+      } else {
+        // Tolerate raw slash-command text from API clients: translate known
+        // tokens into the same deterministic task prompt instead of letting
+        // the model guess what "/plan ..." means.
+        const parsed = parseSlashCommandInput(text);
+        if (parsed) {
+          if (parsed.name === "new") {
+            return reply.code(400).send({ error: "invalid_command" });
+          }
+          command = parsed.name;
+          commandArgs = parsed.args;
+          text = buildSlashCommandPrompt(parsed.name, parsed.args);
+        }
+      }
+      const documents = normalizeDocuments(body.documents);
+      const repoFullName = normalizeRepoFullName(body.repoFullName);
 
       const session = await findSessionForOwner(sessionId, auth.user.id);
       if (!session) return reply.code(404).send({ error: "not_found" });
@@ -414,6 +445,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           actor: "user",
           payload: {
             text,
+            ...(command ? { command, commandArgs } : {}),
             ...(documents.length ? { documents } : {}),
             ...(repoFullName ? { repoFullName } : {}),
           },
@@ -448,7 +480,6 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
             }
             await recordProjectSources(tx, {
               projectId: project.id,
-              documents,
               repoFullName,
               repoMeta: repoSnapshot
                 ? {

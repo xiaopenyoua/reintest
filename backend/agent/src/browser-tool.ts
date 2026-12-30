@@ -28,6 +28,12 @@ const params = Type.Object({
   submit: Type.Optional(
     Type.Boolean({ description: "Submit the enclosing form after typing." }),
   ),
+  role: Type.Optional(
+    Type.String({
+      description:
+        'Environment role to authenticate as for action=open (e.g. "admin" or "member"). Switches the browser to that role\'s saved credentials; use it to verify role-specific permissions.',
+    }),
+  ),
 });
 
 async function revealExplorationPanel(sessionId: string): Promise<void> {
@@ -94,7 +100,7 @@ export function createBrowserTool(
     name: "browser",
     label: "Browser",
     description:
-      "Drive the session's live browser (Browser Use transport with CDP fallback). Actions: open(url), snapshot(), click(ref), type(ref, text, submit?), screenshot(). Snapshots return stable element refs; click/type must use those refs (numbers, not '@ref' strings). Steps and screenshots stream to the Exploration panel.",
+      "Drive the session's live browser (Browser Use transport with CDP fallback). Actions: open(url, role?), snapshot(), click(ref), type(ref, text, submit?), screenshot(). Snapshots return stable element refs; click/type must use those refs (numbers, not '@ref' strings). Pass role to open (e.g. role:\"member\") to switch the browser login to that environment role's saved account. Steps and screenshots stream to the Exploration panel.",
     parameters: params,
     async execute(_toolCallId, input, _signal, _onUpdate, ctx) {
       try {
@@ -134,7 +140,14 @@ export function createBrowserTool(
           case "open":
             if (typeof raw.url !== "string" || !raw.url) throw new Error("action=open requires url");
             await revealExplorationPanel(sessionId).catch(() => undefined);
-            snapshot = await openBrowser(sessionId, raw.url, effectiveBrowserKey, agentKey);
+            const role = typeof raw.role === "string" ? raw.role : undefined;
+            snapshot = await openBrowser(
+              sessionId,
+              raw.url,
+              effectiveBrowserKey,
+              agentKey,
+              role,
+            );
             break;
           case "click":
             if (!Number.isFinite(refValue)) throw new Error("action=click requires ref (number, e.g. 43)");

@@ -699,6 +699,7 @@ export interface SubmittedCaseTraceInput {
   title: string;
   category?: string;
   priority?: string;
+  role?: string | null;
   description?: string | null;
   behaviorRefs?: string[];
   mutates?: string[];
@@ -719,6 +720,11 @@ export async function recordSubmittedCases(
       title: item.title,
       ...(item.category ? { category: item.category } : {}),
       ...(item.priority ? { priority: item.priority } : {}),
+      ...(item.role !== undefined
+        ? { role: item.role }
+        : existing?.role !== undefined
+          ? { role: existing.role }
+          : {}),
       behaviorRefs: item.behaviorRefs ?? existing?.behaviorRefs ?? [],
       ...(item.mutates ? { mutates: item.mutates } : {}),
       updatedAt: new Date().toISOString(),
@@ -747,6 +753,7 @@ export async function writeTestCaseArtifacts(
       `caseKey: ${JSON.stringify(item.caseKey)}`,
       `category: ${JSON.stringify(item.category ?? "")}`,
       `priority: ${JSON.stringify(item.priority ?? "Medium")}`,
+      ...(item.role ? [`role: ${JSON.stringify(item.role)}`] : []),
       `behaviorRefs: [${(item.behaviorRefs ?? []).map((ref) => JSON.stringify(ref)).join(", ")}]`,
       `mutates: [${(item.mutates ?? []).map((ref) => JSON.stringify(ref)).join(", ")}]`,
       "---",

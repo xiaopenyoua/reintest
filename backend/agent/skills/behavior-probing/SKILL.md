@@ -13,7 +13,7 @@ For every core entity/module, probe and record distinct verified behaviors whene
 - calculations (line items, discounts, tax if present, totals/balances/boundaries) with exact formatted values before/after save;
 - state transitions and reversals (each distinct transition/confirmation/rollback is evidence);
 - cross-entity effects (parent/child status/balance/list sync), picker prefill, conversion/clone;
-- permissions/role differences when multiple accounts/environments are available (probe each role via separate environment).
+- permissions/role differences when multiple roles are configured in the environment (`update_environment(roles:[...])` + `request_secret(environmentName, role)`; switch account with `browser({action:"open", url, role:"<roleName>"})` and probe each role).
 
 Do not stop at one read behavior per entity when actions are visible. If a capability yields only a blocked/partial result, record the concrete blocker and try the next available path. Rich verified evidence is the prerequisite for meeting quantity targets without padding cases.
 

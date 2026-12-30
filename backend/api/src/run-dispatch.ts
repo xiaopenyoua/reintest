@@ -119,10 +119,18 @@ export interface SnapshotCase {
   categorySlug: string | null;
   title: string;
   description: string | null;
+  role: string | null;
   runSettings: Record<string, unknown> | null;
   steps: Array<{ type: string; description: string }>;
   generatedCode: string | null;
   semanticHash: string | null;
+}
+
+function withCaseRole<T extends Record<string, unknown>>(
+  payload: T,
+  role: string | null,
+): T & { caseRole: string | null } {
+  return { ...payload, caseRole: role };
 }
 
 export interface DispatchGroup {
@@ -246,6 +254,7 @@ export async function prepareDispatch(
     categorySlug: row.categorySlug,
     title: row.title,
     description: row.description,
+    role: row.role ?? null,
     runSettings: (row.runSettings ?? null) as Record<string, unknown> | null,
     steps: stepsByCase.get(row.id) ?? [],
     generatedCode: row.generatedCode ?? null,
@@ -395,6 +404,7 @@ export async function prepareDispatch(
       categorySlug: null,
       title: key,
       description: null,
+      role: null,
       runSettings: null,
       steps: [],
       generatedCode: null,
@@ -524,15 +534,20 @@ export async function prepareDispatch(
           planVersionId: version.id,
           experimentId: request.experimentId ?? null,
           classMeta,
-          cases: executable.map((item) => ({
-            caseResultId: resultByKey.get(item.caseKey) ?? "",
-            caseKey: item.caseKey,
-            caseTitle: item.title,
-            caseGoal: item.description ?? "",
-            steps: item.steps,
-            code: null,
-            runSettings: item.runSettings,
-          })),
+          cases: executable.map((item) =>
+            withCaseRole(
+              {
+                caseResultId: resultByKey.get(item.caseKey) ?? "",
+                caseKey: item.caseKey,
+                caseTitle: item.title,
+                caseGoal: item.description ?? "",
+                steps: item.steps,
+                code: null,
+                runSettings: item.runSettings,
+              },
+              item.role ?? null,
+            ),
+          ),
         });
       }
       return;
@@ -560,15 +575,20 @@ export async function prepareDispatch(
           planVersionId: version.id,
           experimentId: request.experimentId ?? null,
           classMeta,
-          cases: executable.map((item) => ({
-            caseResultId: resultByKey.get(item.caseKey) ?? "",
-            caseKey: item.caseKey,
-            caseTitle: item.title,
-            caseGoal: item.description ?? "",
-            steps: item.steps,
-            code: item.generatedCode,
-            runSettings: item.runSettings,
-          })),
+          cases: executable.map((item) =>
+            withCaseRole(
+              {
+                caseResultId: resultByKey.get(item.caseKey) ?? "",
+                caseKey: item.caseKey,
+                caseTitle: item.title,
+                caseGoal: item.description ?? "",
+                steps: item.steps,
+                code: item.generatedCode,
+                runSettings: item.runSettings,
+              },
+              item.role ?? null,
+            ),
+          ),
         });
       }
       return;
@@ -597,13 +617,18 @@ export async function prepareDispatch(
       experimentId: request.experimentId ?? null,
       execute: policy.execute,
       classMeta,
-      cases: chainCases.map((item) => ({
-        caseKey: item.caseKey,
-        resultId: resultByKey.get(item.caseKey) ?? "",
-        testCaseId: item.testCaseId,
-        steps: item.steps,
-        runSettings: item.runSettings,
-      })),
+      cases: chainCases.map((item) =>
+        withCaseRole(
+          {
+            caseKey: item.caseKey,
+            resultId: resultByKey.get(item.caseKey) ?? "",
+            testCaseId: item.testCaseId,
+            steps: item.steps,
+            runSettings: item.runSettings,
+          },
+          item.role ?? null,
+        ),
+      ),
     });
   });
 

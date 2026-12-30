@@ -127,6 +127,11 @@ export const environments = pgTable(
     baseUrl: text("base_url").notNull(),
     authType: text("auth_type").notNull().default("none"),
     variables: jsonb("variables").$type<Record<string, unknown>>().default({}).notNull(),
+    /** Multi-role accounts defined inside this environment: [{ name, description? }] */
+    roles: jsonb("roles")
+      .$type<Array<{ name: string; description?: string }>>()
+      .default([])
+      .notNull(),
     isActive: boolean("is_active").notNull().default(true),
     ...timestamps,
   },
@@ -143,13 +148,18 @@ export const secrets = pgTable(
     environmentId: uuid("environment_id").references(() => environments.id, {
       onDelete: "cascade",
     }),
+    /** Environment role this credential belongs to ("default" = legacy single account). */
+    role: text("role").notNull().default("default"),
     kind: text("kind").notNull(),
     ciphertext: text("ciphertext").notNull(),
     iv: text("iv").notNull(),
     last4: text("last4"),
     ...timestamps,
   },
-  (t) => [index("secrets_workspace_idx").on(t.workspaceId)],
+  (t) => [
+    index("secrets_workspace_idx").on(t.workspaceId),
+    index("secrets_env_role_idx").on(t.environmentId, t.role),
+  ],
 );
 
 export const repoConnections = pgTable("repo_connections", {
@@ -376,6 +386,8 @@ export const testCases = pgTable(
     description: text("description"),
     priority: text("priority"),
     categorySlug: text("category_slug"),
+    /** Environment role required to execute this case (null → environment default role). */
+    role: text("role"),
     runSettings: jsonb("run_settings").$type<Record<string, unknown>>(),
     generatedCode: text("generated_code"),
     codeGeneratedAt: timestamp("code_generated_at", { withTimezone: true }),

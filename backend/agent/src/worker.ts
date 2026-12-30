@@ -354,8 +354,38 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         | { documents?: unknown }
         | undefined
     )?.documents;
+    const [latestUserMessage] = row.projectId
+      ? await db
+          .select({ payload: sessionEvents.payload })
+          .from(sessionEvents)
+          .where(
+            and(
+              eq(sessionEvents.sessionId, job.sessionId),
+              eq(sessionEvents.type, "user_message"),
+            ),
+          )
+          .orderBy(desc(sessionEvents.seq))
+          .limit(1)
+          .catch(() => [])
+      : [];
+    const messageDocuments = (
+      latestUserMessage?.payload as { documents?: unknown } | null | undefined
+    )?.documents;
+    const seenDocumentPaths = new Set<string>();
+    const uploadedDocuments = [
+      ...(Array.isArray(sourceDocuments) ? sourceDocuments : []),
+      ...(Array.isArray(messageDocuments) ? messageDocuments : []),
+    ].filter((item) => {
+      if (!item || typeof item !== "object") return false;
+      const path = (item as { path?: unknown }).path;
+      if (typeof path !== "string" || !path || seenDocumentPaths.has(path)) {
+        return false;
+      }
+      seenDocumentPaths.add(path);
+      return true;
+    });
     const materializedDocuments = row.projectId
-      ? await materializeUploadedDocuments(job.sessionId, sourceDocuments).catch(
+      ? await materializeUploadedDocuments(job.sessionId, uploadedDocuments).catch(
           (error) => {
             console.error("[agent] failed to materialize uploaded documents", error);
             return [];

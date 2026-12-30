@@ -27,12 +27,14 @@ import {
   loadExecutionAuthContext,
   loginAndCaptureStorageState,
   readCachedStorageState,
+  resolveAccountForRole,
 } from "./auth.js";
 import {
   buildMinimalHostEnv,
   buildRedactor,
   collectSecretValues,
   defaultAgentByKey,
+  roleDisplayName,
 } from "@reintest/shared";
 import { recordRunnerEvalEvent } from "./eval.js";
 
@@ -43,6 +45,7 @@ interface ExecutionRunJob {
   caseKey: string;
   caseTitle?: string;
   caseGoal?: string;
+  caseRole?: string | null;
   baseUrl: string;
   runSettings?: Record<string, unknown> | null;
   steps: Array<{ type: string; description: string }>;
@@ -73,6 +76,7 @@ interface ExecutionChainJob {
     caseKey: string;
     caseTitle?: string;
     caseGoal?: string;
+    caseRole?: string | null;
     steps: Array<{ type: string; description: string }>;
     code: string | null;
     runSettings?: Record<string, unknown> | null;
@@ -494,10 +498,14 @@ async function handleJob(
         ),
       );
 
-    const { account, environmentVariables } = await loadExecutionAuthContext(
+    const authContext = await loadExecutionAuthContext(
       job.executionId,
       job.projectId,
     );
+    const { roleName, account } = resolveAccountForRole(authContext, job.caseRole);
+    const environmentVariables = authContext.environmentVariables;
+    const multiRole = authContext.roles.length > 1;
+    const roleSuffix = multiRole ? ` · ${roleDisplayName(roleName)}` : "";
     const redactValues = collectSecretValues({
       baseUrl: job.baseUrl,
       username: account?.username ?? null,
@@ -515,7 +523,7 @@ async function handleJob(
       const cachedState = await readCachedStorageState(account);
       await writeLiveActivity(job.executionId, job.caseKey, {
         phase: "auth",
-        label: cachedState ? "复用登录态" : "注入登录态",
+        label: (cachedState ? "复用登录态" : "注入登录态") + roleSuffix,
         pageUrl: job.baseUrl ?? null,
         action: null,
         phaseStartedAt: new Date().toISOString(),
@@ -554,6 +562,7 @@ async function handleJob(
         outputDir,
         codePath,
         storageStatePath: useStorageState ? storageStatePath : null,
+        caseRole: roleName,
         credentials: account
           ? { username: account.username, password: account.password }
           : null,
@@ -577,6 +586,7 @@ async function handleJob(
         steps: job.steps,
         outputDir,
         storageStatePath: useStorageState ? storageStatePath : null,
+        caseRole: roleName,
         credentials: account
           ? { username: account.username, password: account.password }
           : null,
@@ -1104,6 +1114,7 @@ async function handleChain(job: ExecutionChainJob): Promise<void> {
       caseKey: item.caseKey,
       caseTitle: item.caseTitle,
       caseGoal: item.caseGoal,
+      caseRole: item.caseRole ?? null,
       baseUrl: job.baseUrl,
       runSettings: item.runSettings ?? null,
       steps: item.steps,

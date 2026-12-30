@@ -249,8 +249,10 @@ export async function runSchedule(scheduleId: string): Promise<{
       const pinnedEnvironment = pinByProject.get(projectId) ?? null;
       const result = await dispatchCases(projectId, caseKeys, `schedule:${schedule.id}`, {
         source: "schedule",
+        entry: "schedule",
         scheduleId: schedule.id,
         scheduleRunId,
+        testListId: schedule.targetId,
         ...(pinnedEnvironment
           ? { environmentId: pinnedEnvironment }
           : { environmentName: schedule.environmentName }),
@@ -282,6 +284,12 @@ export async function runSchedule(scheduleId: string): Promise<{
     .update(schedules)
     .set({ lastRunAt: new Date(), nextRunAt: next, updatedAt: new Date() })
     .where(eq(schedules.id, schedule.id));
+  if (schedule.targetType === "list" && executions.length) {
+    await db
+      .update(testLists)
+      .set({ lastRunAt: new Date(), updatedAt: new Date() })
+      .where(eq(testLists.id, schedule.targetId));
+  }
 
   return { executions, warning };
 }

@@ -4,9 +4,13 @@ import type { ToolDefinition } from "./tool-types.js";
 import { and, desc, eq, inArray, lt, ne } from "drizzle-orm";
 import { caseSemanticHash } from "@reintest/shared/test-case-hash";
 import {
+  DEFAULT_ROLE_NAME,
   classifyMissingInfo,
   defaultAccountContext,
+  environmentRoleNames,
   isAccountOrAuthQuestion,
+  normalizeEnvironmentRoles,
+  normalizeRoleKey,
   validateCaseAccountBoundary,
   type BoundaryViolation,
   type GateContext,
@@ -152,11 +156,25 @@ export function createCreateProjectTool(
   };
 }
 
+const roleEntrySchema = Type.Union([
+  Type.String({ minLength: 1, maxLength: 60 }),
+  Type.Object({
+    name: Type.String({ minLength: 1, maxLength: 60 }),
+    description: Type.Optional(Type.String({ maxLength: 200 })),
+  }),
+]);
+
 const updateEnvironmentParams = Type.Object({
   environmentId: Type.Optional(Type.String({ format: "uuid" })),
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
   baseUrl: Type.Optional(Type.String({ maxLength: 2000 })),
   variables: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  roles: Type.Optional(
+    Type.Array(roleEntrySchema, {
+      description:
+        'Roles that exist inside this one environment, e.g. ["admin","member"] or [{name:"admin",description:"..."}]. One environment per app supplies all roles; runs select one environment.',
+    }),
+  ),
   testAccount: Type.Optional(
     Type.Object({
       username: Type.String({ minLength: 1, maxLength: 300 }),
@@ -177,7 +195,7 @@ export function createUpdateEnvironmentTool(
     name: "update_environment",
     label: "Update environment",
     description:
-      "Create or update a project test environment (name, URL, variables, username/loginUrl). Use it when the user provides a missing username/login URL or environment variable, or asks to create/edit an environment. A session-first draft project (status='draft') must be confirmed through create_project first — the confirmation creates its default environment. Never accept or put a password in tool arguments: call request_secret to collect the password on a secure card.",
+      "Create or update a project test environment (name, URL, variables, roles, username/loginUrl). Use it when the user provides a missing username/login URL or environment variable, or asks to create/edit an environment. Roles live inside ONE environment: pass roles (e.g. [\"admin\",\"member\"] or [{name,description}]) to declare the roles the app supports; one environment (baseUrl) supplies all roles and runs select that single environment. Use update_environment(roles) on the current/new environment, then collect each role's password with request_secret(environmentName, role). A session-first draft project (status='draft') must be confirmed through create_project first — the confirmation creates its default environment. Never accept or put a password in tool arguments: call request_secret to collect the password on a secure card.",
     parameters: updateEnvironmentParams,
     async execute(_toolCallId, params) {
       const [session] = await db
@@ -248,6 +266,7 @@ export function createUpdateEnvironmentTool(
             name: requestedName,
             baseUrl: params.baseUrl?.trim() ?? "",
             variables: params.variables ?? {},
+            roles: normalizeEnvironmentRoles(params.roles),
           })
           .returning();
         if (!created) throw new Error("failed to create environment");
@@ -282,6 +301,9 @@ export function createUpdateEnvironmentTool(
             ...(params.baseUrl !== undefined
               ? { baseUrl: params.baseUrl.trim() }
               : {}),
+            ...(params.roles !== undefined
+              ? { roles: normalizeEnvironmentRoles(params.roles) }
+              : {}),
             variables,
             updatedAt: new Date(),
           })
@@ -301,6 +323,7 @@ export function createUpdateEnvironmentTool(
             .where(
               and(
                 eq(secrets.environmentId, environment!.id),
+                eq(secrets.role, DEFAULT_ROLE_NAME),
                 eq(secrets.kind, "password"),
               ),
             )
@@ -310,12 +333,14 @@ export function createUpdateEnvironmentTool(
             .where(
               and(
                 eq(secrets.environmentId, environment!.id),
+                eq(secrets.role, DEFAULT_ROLE_NAME),
                 eq(secrets.kind, "username"),
               ),
             );
           await tx.insert(secrets).values({
             workspaceId: session.workspaceId,
             environmentId: environment!.id,
+            role: DEFAULT_ROLE_NAME,
             kind: "username",
             ciphertext: encryptedUsername.ciphertext,
             iv: encryptedUsername.iv,
@@ -351,6 +376,7 @@ export function createUpdateEnvironmentTool(
         environmentId: environment.id,
         name: environment.name,
         baseUrl: environment.baseUrl,
+        roles: environmentRoleNames(environment),
         variables: context?.safeVariables ?? environment.variables,
         testAccount: params.testAccount
           ? {
@@ -367,6 +393,7 @@ export function createUpdateEnvironmentTool(
         environmentId: summary.environmentId,
         name: summary.name,
         baseUrl: summary.baseUrl,
+        roles: summary.roles,
         hasPassword,
         isCurrent: summary.isCurrent,
       }).catch(() => undefined);
@@ -385,6 +412,14 @@ const requestSecretParams = Type.Object({
   reason: Type.Optional(Type.String({ maxLength: 500 })),
   environmentId: Type.Optional(Type.String({ format: "uuid" })),
   environmentName: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+  role: Type.Optional(
+    Type.String({
+      minLength: 1,
+      maxLength: 60,
+      description:
+        'Environment role name whose credentials this card collects (e.g. "admin", "member", or the default role).',
+    }),
+  ),
 });
 
 /**
@@ -399,7 +434,7 @@ export function createRequestSecretTool(
     name: "request_secret",
     label: "Request test-account password",
     description:
-      "Open a secure password card so the user can enter or rotate the test-account password directly into the server. Use this instead of asking for the password in chat. Optionally pass username, loginUrl and reason as hints for the card; never pass the password. For multi-role/multi-account projects pass environmentId or environmentName to target a specific role environment without changing the current environment. The card result only tells you saved status and the last 4 characters.",
+      "Open a secure password card so the user can enter or rotate a test-account password directly into the server. Use this instead of asking for the password in chat. Optionally pass username, loginUrl and reason as hints for the card; never pass the password. Roles live inside ONE environment: for multi-role apps pass environmentId or environmentName (optional, defaults to the current environment) plus role (e.g. \"admin\"/\"member\") so the card binds to that role's credentials; if the role is not declared yet it is appended to the environment roles. Call once per role (separate secure cards). The card result only tells you saved status, role and the last 4 characters.",
     parameters: requestSecretParams,
     async execute(toolCallId, params) {
       const [session] = await db
@@ -466,6 +501,27 @@ export function createRequestSecretTool(
       const username = params.username?.trim() || undefined;
       const loginUrl = params.loginUrl?.trim() || undefined;
       const reason = params.reason?.trim() || undefined;
+      const requestedRole = params.role?.trim() || "";
+      let roleName: string | undefined;
+      if (requestedRole) {
+        const currentRoles = normalizeEnvironmentRoles(environment.roles);
+        const requestedKey = normalizeRoleKey(requestedRole);
+        const matched = currentRoles.find(
+          (item) => normalizeRoleKey(item.name) === requestedKey,
+        );
+        if (matched) {
+          roleName = matched.name;
+        } else {
+          const nextRoles = [...currentRoles, { name: requestedRole }];
+          const [updated] = await db
+            .update(environments)
+            .set({ roles: nextRoles, updatedAt: new Date() })
+            .where(eq(environments.id, environment.id))
+            .returning();
+          if (updated) environment = updated;
+          roleName = requestedRole;
+        }
+      }
       const result = await insertPendingAction({
         sessionId,
         toolCallId,
@@ -473,14 +529,17 @@ export function createRequestSecretTool(
         kind: "secret",
         args: {
           environmentId: environment.id,
+          environmentName: environment.name,
+          ...(roleName ? { role: roleName } : {}),
           ...(username ? { username } : {}),
           ...(loginUrl ? { loginUrl } : {}),
           ...(reason ? { reason } : {}),
         },
         display: {
-          title: "输入测试账号密码",
+          title: roleName ? `输入测试账号密码（${roleName}）` : "输入测试账号密码",
           environmentId: environment.id,
           environmentName: environment.name,
+          ...(roleName ? { role: roleName } : {}),
           baseUrl: environment.baseUrl,
           ...(username ? { username } : {}),
           ...(loginUrl ? { loginUrl } : {}),
@@ -535,6 +594,36 @@ async function sessionProjectId(sessionId: string): Promise<string | null> {
   return row?.projectId ?? null;
 }
 
+async function collectProjectRoleInfo(projectId: string): Promise<{
+  envCount: number;
+  roles: string[];
+  multiRole: boolean;
+}> {
+  const rows = await db
+    .select({
+      id: environments.id,
+      roles: environments.roles,
+      authType: environments.authType,
+    })
+    .from(environments)
+    .where(eq(environments.projectId, projectId));
+  const roles = new Set<string>();
+  for (const row of rows) {
+    const explicit = normalizeEnvironmentRoles(row.roles);
+    if (explicit.length) {
+      for (const role of explicit) roles.add(role.name);
+    } else if (row.authType === "basic") {
+      roles.add(DEFAULT_ROLE_NAME);
+    }
+  }
+  const roleList = [...roles];
+  return {
+    envCount: rows.length,
+    roles: roleList,
+    multiRole: roleList.length > 1 || rows.length > 1,
+  };
+}
+
 async function loadQuestionGateContext(
   sessionId: string,
   projectId: string,
@@ -549,6 +638,7 @@ async function loadQuestionGateContext(
     session?.environmentId ?? null,
   );
   if (!context) return null;
+  const roleInfo = await collectProjectRoleInfo(projectId);
   const summary = defaultAccountContext({
     authType: context.authType,
     hasAccount: Boolean(context.account.username),
@@ -556,6 +646,9 @@ async function loadQuestionGateContext(
     username: context.account.username,
     loginUrl: context.account.loginUrl,
     supportsSelectors: false,
+    multiRole: roleInfo.multiRole,
+    environmentCount: roleInfo.envCount,
+    roles: roleInfo.roles,
   });
   const [memoryRow] = await db
     .select({ id: projectContext.id })
@@ -563,7 +656,7 @@ async function loadQuestionGateContext(
     .where(eq(projectContext.projectId, projectId))
     .limit(1)
     .catch(() => []);
-  const envCount = 1 + context.others.length;
+  const envCount = roleInfo.envCount || 1 + context.others.length;
   return {
     environment: summary,
     authEnvExists: context.authType !== "none",
@@ -572,7 +665,8 @@ async function loadQuestionGateContext(
     envCount,
     hasProjectMemory: Boolean(memoryRow),
     loginUrl: summary.loginUrl,
-    multiRole: envCount > 1,
+    multiRole: roleInfo.multiRole || envCount > 1,
+    roles: roleInfo.roles,
   };
 }
 
@@ -1176,6 +1270,7 @@ export function createGetEnvironmentInfoTool(
         ? await db
             .select({
               environmentId: secrets.environmentId,
+              role: secrets.role,
               kind: secrets.kind,
               last4: secrets.last4,
             })
@@ -1197,6 +1292,31 @@ export function createGetEnvironmentInfoTool(
                 name: environment.name,
                 baseUrl: environment.baseUrl,
                 authType: environment.authType,
+                roles: environmentRoleNames(environment),
+                roleCredentials: environmentRoleNames(environment).map(
+                  (role) => ({
+                    role,
+                    hasAccount: environmentAccounts.some(
+                      (row) =>
+                        row.environmentId === environment.id &&
+                        row.role === role &&
+                        row.kind === "username",
+                    ),
+                    hasPassword: environmentAccounts.some(
+                      (row) =>
+                        row.environmentId === environment.id &&
+                        row.role === role &&
+                        row.kind === "password",
+                    ),
+                    passwordLast4:
+                      environmentAccounts.find(
+                        (row) =>
+                          row.environmentId === environment.id &&
+                          row.role === role &&
+                          row.kind === "password",
+                      )?.last4 ?? null,
+                  }),
+                ),
                 variables:
                   environmentContext?.id === environment.id
                     ? environmentContext.safeVariables
@@ -1220,6 +1340,7 @@ export function createGetEnvironmentInfoTool(
                     name: environmentContext.name,
                     baseUrl: environmentContext.baseUrl,
                     authType: environmentContext.authType,
+                    roles: environmentContext.roles,
                     loginUrl: environmentContext.account.loginUrl,
                     username: environmentContext.account.username,
                     passwordAvailable: environmentContext.account.passwordAvailable,
@@ -1583,6 +1704,13 @@ const createCaseSchema = Type.Object({
   category: Type.Optional(Type.String({ minLength: 1 })),
   title: Type.String({ minLength: 1 }),
   priority: Type.Optional(Type.String()),
+  role: Type.Optional(
+    Type.String({
+      maxLength: 120,
+      description:
+        'Environment role this case runs as (must match a configured role name, e.g. "admin"/"member"); omit for single-role environments.',
+    }),
+  ),
   description: Type.Optional(Type.String()),
   behaviorRefs: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
   dependsOn: Type.Optional(Type.Array(Type.String())),
@@ -1600,6 +1728,13 @@ const updateCaseSchema = Type.Object({
   category: Type.Optional(Type.String({ minLength: 1 })),
   title: Type.Optional(Type.String({ minLength: 1 })),
   priority: Type.Optional(Type.String()),
+  role: Type.Optional(
+    Type.String({
+      maxLength: 120,
+      description:
+        'Environment role this case runs as (must match a configured role name); pass an empty string to clear the role.',
+    }),
+  ),
   description: Type.Optional(Type.String()),
   behaviorRefs: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
   dependsOn: Type.Optional(Type.Array(Type.String())),
@@ -1622,6 +1757,7 @@ interface CreateCaseInput {
   category?: string;
   title: string;
   priority?: string;
+  role?: string;
   description?: string;
   behaviorRefs?: string[];
   dependsOn?: string[];
@@ -1635,6 +1771,7 @@ interface UpdateCaseInput {
   category?: string;
   title?: string;
   priority?: string;
+  role?: string;
   description?: string;
   behaviorRefs?: string[];
   dependsOn?: string[];
@@ -1649,6 +1786,7 @@ interface ProposedCaseItem {
   title: string;
   description: string | null;
   priority: string;
+  role: string | null;
   steps: Array<{ type: string; description: string }>;
   semanticHash: string;
   behaviorRefs: string[];
@@ -1674,12 +1812,15 @@ async function loadAccountSummaryForSession(
     projectId,
     session?.environmentId ?? null,
   );
-  const envRows = await db
-    .select({ id: environments.id })
-    .from(environments)
-    .where(eq(environments.projectId, projectId));
-  const multiRole = envRows.length > 1;
-  if (!context) return defaultAccountContext({ multiRole, environmentCount: envRows.length });
+  const roleInfo = await collectProjectRoleInfo(projectId);
+  const multiRole = roleInfo.multiRole;
+  if (!context) {
+    return defaultAccountContext({
+      multiRole,
+      environmentCount: roleInfo.envCount,
+      roles: roleInfo.roles,
+    });
+  }
   const login = (context.variables.login ?? {}) as Record<string, unknown>;
   return defaultAccountContext({
     authType: context.authType,
@@ -1691,7 +1832,8 @@ async function loadAccountSummaryForSession(
       login.usernameSelector || login.passwordSelector || login.submitSelector,
     ),
     multiRole,
-    environmentCount: envRows.length,
+    environmentCount: roleInfo.envCount,
+    roles: roleInfo.roles,
   });
 }
 
@@ -1860,6 +2002,7 @@ async function submitCaseProposal(input: {
           title: item.title,
           description,
           priority: normalizeCasePriority(item.priority) ?? "Medium",
+          role: item.role?.trim() || null,
           steps,
           semanticHash: caseSemanticHash({
             title: item.title,
@@ -1919,6 +2062,10 @@ async function submitCaseProposal(input: {
           normalizeCasePriority(item.priority) ??
           normalizeCasePriority(existing.priority) ??
           "Medium";
+        const role =
+          item.role !== undefined
+            ? item.role.trim() || null
+            : existing.role ?? null;
         const categorySlug =
           item.category !== undefined
             ? resolveCategory(item.category)
@@ -1971,6 +2118,7 @@ async function submitCaseProposal(input: {
           title,
           description,
           priority,
+          role,
           steps,
           semanticHash,
           behaviorRefs,
@@ -1983,6 +2131,22 @@ async function submitCaseProposal(input: {
           preservedCodeAt: sameSemantics ? existing.codeGeneratedAt ?? null : null,
         } satisfies ProposedCaseItem;
       });
+    }
+
+    const configuredRoles = accountContext.roles ?? [];
+    if (configuredRoles.length > 0) {
+      for (const item of changedItems) {
+        if (!item.role) continue;
+        const roleKey = normalizeRoleKey(item.role);
+        const matched = configuredRoles.some(
+          (name) => normalizeRoleKey(name) === roleKey,
+        );
+        if (!matched) {
+          throw new Error(
+            `用例 ${item.caseKey} 的 role "${item.role}" 不在已配置的环境角色中；可用角色: ${configuredRoles.join(", ")}。请先用 update_environment 配置角色，或在用例中填写已配置角色。`,
+          );
+        }
+      }
     }
 
     const activeOverlapCases: OverlapCase[] = activeCases.map((row) => ({
@@ -2150,6 +2314,7 @@ async function submitCaseProposal(input: {
         title: row.title,
         description: row.description,
         priority: row.priority ?? "Medium",
+        role: row.role ?? null,
         steps: activeStepsByCase.get(row.id) ?? [],
         semanticHash: row.semanticHash,
         behaviorRefs: Array.isArray(
@@ -2179,6 +2344,7 @@ async function submitCaseProposal(input: {
             title: item.title,
             description: item.description,
             priority: item.priority,
+            role: item.role,
             steps: item.steps,
             semanticHash: item.semanticHash,
             dependsOn: item.dependsOn,
@@ -2191,6 +2357,7 @@ async function submitCaseProposal(input: {
             title: item.title,
             description: item.description,
             priority: item.priority,
+            role: item.role,
             categorySlug: item.categorySlug,
             steps: item.steps,
             semanticHash: item.semanticHash,
@@ -2308,6 +2475,7 @@ async function submitCaseProposal(input: {
           description: item.description,
           priority: item.priority,
           categorySlug: item.categorySlug,
+          role: item.role,
           generatedCode: reused?.generatedCode ?? null,
           codeGeneratedAt: reused?.codeGeneratedAt ?? null,
           runSettings: {
@@ -2342,6 +2510,7 @@ async function submitCaseProposal(input: {
           description: item.description,
           priority: item.priority,
           categorySlug: item.categorySlug,
+          role: item.role,
           generatedCode: item.generatedCode,
           codeGeneratedAt: item.codeGeneratedAt,
           runSettings: item.runSettings,
@@ -2374,6 +2543,7 @@ async function submitCaseProposal(input: {
         title: item.title,
         category: item.categorySlug,
         priority: item.priority,
+        role: item.role,
         description: item.description,
         behaviorRefs: item.behaviorRefs,
         mutates: item.mutates,
@@ -2538,11 +2708,14 @@ function normalizeCreateCaseInputs(rawCases: unknown, agentKey = ""): CreateCase
       }
     }
     const behaviorRefs = normalizeBehaviorRefs(raw, index);
+    const role =
+      typeof raw.role === "string" && raw.role.trim() ? raw.role.trim() : undefined;
     return {
       ...(raw as unknown as CreateCaseInput),
       ...(key ? { key } : {}),
       ...(description ? { description } : {}),
       ...(behaviorRefs !== undefined ? { behaviorRefs } : {}),
+      role,
       title,
       steps,
     };
@@ -2564,6 +2737,9 @@ function normalizeUpdateCaseInputs(rawCases: unknown): UpdateCaseInput[] {
     };
     if (typeof raw.title === "string") item.title = raw.title.trim();
     if (typeof raw.description === "string") item.description = raw.description;
+    if (raw.role !== undefined) {
+      item.role = typeof raw.role === "string" ? raw.role.trim() : "";
+    }
     const behaviorRefs = normalizeBehaviorRefs(raw, index);
     if (behaviorRefs !== undefined) item.behaviorRefs = behaviorRefs;
     if (raw.steps !== undefined) {

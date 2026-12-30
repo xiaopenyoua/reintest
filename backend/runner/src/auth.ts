@@ -7,7 +7,13 @@ import { chromium, request, type BrowserContext } from "playwright";
 
 type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
 import { environments, executions, secrets } from "@reintest/db";
-import { filterScriptVariables } from "@reintest/shared";
+import {
+  DEFAULT_ROLE_NAME,
+  environmentRoleNames,
+  filterScriptVariables,
+  normalizeRoleKey,
+  roleDisplayName,
+} from "@reintest/shared";
 import { db } from "./db.js";
 import { env } from "./env.js";
 import { decryptSecret } from "./secret-crypto.js";
@@ -55,8 +61,58 @@ export function stringifyEnvironmentVariables(
 }
 
 export interface ExecutionAuthContext {
-  account: TestAccount | null;
+  /** Accounts keyed by normalizeRoleKey(roleName). */
+  accounts: Record<string, TestAccount>;
+  /** First configured role name (or "default" for legacy environments). */
+  defaultRole: string;
+  /** Configured role display names (legacy environments → ["default"]). */
+  roles: string[];
   environmentVariables: Record<string, string>;
+  /** Whether the environment is configured to require login credentials. */
+  authRequired: boolean;
+}
+
+export interface ResolvedAccount {
+  roleName: string;
+  account: TestAccount | null;
+}
+
+function emptyAuthContext(roles: string[] = [DEFAULT_ROLE_NAME]): ExecutionAuthContext {
+  return {
+    accounts: {},
+    defaultRole: roles[0] ?? DEFAULT_ROLE_NAME,
+    roles,
+    environmentVariables: {},
+    authRequired: false,
+  };
+}
+
+export function resolveAccountForRole(
+  context: ExecutionAuthContext,
+  caseRole?: string | null,
+): ResolvedAccount {
+  const configured = context.roles?.length ? context.roles : [context.defaultRole || DEFAULT_ROLE_NAME];
+  const fallbackKey = normalizeRoleKey(context.defaultRole) || normalizeRoleKey(configured[0]) || DEFAULT_ROLE_NAME;
+  const requestedKey = normalizeRoleKey(caseRole);
+  let roleName = context.defaultRole || configured[0] || DEFAULT_ROLE_NAME;
+  if (requestedKey) {
+    const match = configured.find((name) => normalizeRoleKey(name) === requestedKey);
+    if (match) {
+      roleName = match;
+    } else if (requestedKey.toLowerCase() === DEFAULT_ROLE_NAME) {
+      // Legacy "default" request resolves to the environment's default role.
+      roleName = fallbackKey === DEFAULT_ROLE_NAME
+        ? DEFAULT_ROLE_NAME
+        : configured.find((name) => normalizeRoleKey(name) === fallbackKey) ?? roleName;
+    }
+  }
+  const account = context.accounts[normalizeRoleKey(roleName)] ?? null;
+  if (!account && context.authRequired) {
+    throw new AuthSetupError(
+      `角色「${roleDisplayName(roleName)}」缺少测试账号。请在项目 Setup 中为该角色添加完整的用户名和密码。`,
+    );
+  }
+  return { roleName, account };
 }
 
 export async function loadExecutionAuthContext(
@@ -69,7 +125,7 @@ export async function loadExecutionAuthContext(
     .where(eq(executions.id, executionId))
     .limit(1);
   if (!execution?.environmentId) {
-    return { account: null, environmentVariables: {} };
+    return emptyAuthContext();
   }
   const [environment] = await db
     .select()
@@ -82,31 +138,45 @@ export async function loadExecutionAuthContext(
     )
     .limit(1);
   if (!environment) {
-    return { account: null, environmentVariables: {} };
+    return emptyAuthContext();
   }
+  const roles = environmentRoleNames(environment);
+  const defaultRole = roles[0] ?? DEFAULT_ROLE_NAME;
   const variables = (environment.variables ?? {}) as Record<string, unknown> & {
     login?: LoginSelectors;
   };
   const environmentVariables = stringifyEnvironmentVariables(variables);
   if (environment.authType !== "basic" && environment.authType !== "test_account") {
-    return { account: null, environmentVariables };
+    return {
+      accounts: {},
+      defaultRole,
+      roles,
+      environmentVariables,
+      authRequired: false,
+    };
   }
   const rows = await db
     .select()
     .from(secrets)
     .where(eq(secrets.environmentId, environment.id));
-  const usernameRow = rows.find((row) => row.kind === "username");
-  const passwordRow = rows.find((row) => row.kind === "password");
-  if (!usernameRow && !passwordRow) {
-    throw new AuthSetupError(
-      "环境配置为需要登录，但没有保存测试账号。请在项目 Setup 中添加测试账号。",
-    );
+  const rowsByRole = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const key = normalizeRoleKey(row.role) || DEFAULT_ROLE_NAME;
+    const bucket = rowsByRole.get(key) ?? [];
+    bucket.push(row);
+    rowsByRole.set(key, bucket);
   }
-  if (!usernameRow || !passwordRow) {
-    throw new AuthSetupError("测试账号不完整：缺少用户名或密码。");
-  }
-  return {
-    account: {
+  const baseUrl = environment.baseUrl.replace(/\/+$/, "");
+  const accounts: Record<string, TestAccount> = {};
+  for (const roleName of roles) {
+    const key = normalizeRoleKey(roleName) || DEFAULT_ROLE_NAME;
+    const roleRows = rowsByRole.get(key) ?? [];
+    const usernameRow = roleRows.find((row) => row.kind === "username");
+    const passwordRow = roleRows.find((row) => row.kind === "password");
+    // Skip roles that do not have a complete credential pair; the selected
+    // role is validated later with a role-specific AuthSetupError.
+    if (!usernameRow || !passwordRow) continue;
+    accounts[key] = {
       username: decryptSecret(
         usernameRow.ciphertext,
         usernameRow.iv,
@@ -117,11 +187,17 @@ export async function loadExecutionAuthContext(
         passwordRow.iv,
         env.secretMasterKey,
       ),
-      baseUrl: environment.baseUrl.replace(/\/+$/, ""),
+      baseUrl,
       variables: environmentVariables,
       login: variables.login,
-    },
+    };
+  }
+  return {
+    accounts,
+    defaultRole,
+    roles,
     environmentVariables,
+    authRequired: true,
   };
 }
 

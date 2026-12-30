@@ -5,6 +5,12 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { agentSessions, environments, secrets } from "@reintest/db";
+import {
+  DEFAULT_ROLE_NAME,
+  environmentRoleNames,
+  normalizeRoleKey,
+  roleDisplayName,
+} from "@reintest/shared";
 import { appendAgentEvent } from "./pending.js";
 import { db } from "./db.js";
 import { decryptSecret } from "./crypto.js";
@@ -64,6 +70,8 @@ interface BrowserSession {
   counter: number;
   timer: NodeJS.Timeout;
   authenticated: boolean;
+  /** Environment role the browser is currently authenticated as (if any). */
+  role?: string | null;
   /** Agent key that opened this browser context (used for safety guards). */
   agentKey?: string;
   /**
@@ -372,13 +380,14 @@ async function authenticateContext(
   sessionId: string,
   connection: CdpLike,
   target: CdpTarget,
-): Promise<boolean> {
+  requestedRole?: string | null,
+): Promise<{ ok: boolean; role: string | null }> {
   const [session] = await db
     .select({ projectId: agentSessions.projectId, environmentId: agentSessions.environmentId })
     .from(agentSessions)
     .where(eq(agentSessions.id, sessionId))
     .limit(1);
-  if (!session?.projectId) return false;
+  if (!session?.projectId) return { ok: false, role: null };
   const environmentRows = await db
     .select()
     .from(environments)
@@ -386,7 +395,22 @@ async function authenticateContext(
   const environment = session.environmentId
     ? environmentRows.find((row) => row.id === session.environmentId)
     : environmentRows[0];
-  if (!environment || environment.authType === "none") return false;
+  if (!environment || environment.authType === "none") return { ok: false, role: null };
+  const roles = environmentRoleNames(environment);
+  const explicitRole = requestedRole?.trim() || "";
+  let roleName: string;
+  if (explicitRole) {
+    const requestedKey = normalizeRoleKey(explicitRole);
+    const matched = roles.find((name) => normalizeRoleKey(name) === requestedKey);
+    if (!matched) {
+      throw new Error(
+        `环境中未配置角色「${explicitRole}」；已配置角色: ${roles.join(", ")}。`,
+      );
+    }
+    roleName = matched;
+  } else {
+    roleName = roles[0] ?? DEFAULT_ROLE_NAME;
+  }
   const secretRows = await db
     .select()
     .from(secrets)
@@ -396,22 +420,38 @@ async function authenticateContext(
         inArray(secrets.kind, ["username", "password"]),
       ),
     );
-  const usernameRow = secretRows.find((row) => row.kind === "username");
-  const passwordRow = secretRows.find((row) => row.kind === "password");
-  if (!usernameRow || !passwordRow) return false;
+  const roleKey = normalizeRoleKey(roleName) || DEFAULT_ROLE_NAME;
+  const usernameRow = secretRows.find(
+    (row) =>
+      row.kind === "username" &&
+      (normalizeRoleKey(row.role) || DEFAULT_ROLE_NAME) === roleKey,
+  );
+  const passwordRow = secretRows.find(
+    (row) =>
+      row.kind === "password" &&
+      (normalizeRoleKey(row.role) || DEFAULT_ROLE_NAME) === roleKey,
+  );
+  if (!usernameRow || !passwordRow) {
+    if (explicitRole) {
+      throw new Error(
+        `角色「${roleDisplayName(roleName)}」缺少测试账号，请通过安全卡片先录入该角色的用户名和密码。`,
+      );
+    }
+    return { ok: false, role: roleName };
+  }
   let username: string;
   let password: string;
   try {
     username = decryptSecret(usernameRow.ciphertext, usernameRow.iv);
     password = decryptSecret(passwordRow.ciphertext, passwordRow.iv);
   } catch {
-    return false;
+    return { ok: false, role: roleName };
   }
   const login = (environment.variables ?? {}).login as
     | { url?: unknown; usernameSelector?: unknown; passwordSelector?: unknown; submitSelector?: unknown }
     | undefined;
   const loginUrl = typeof login?.url === "string" ? login.url : environment.baseUrl;
-  if (!loginUrl) return false;
+  if (!loginUrl) return { ok: false, role: roleName };
 
   const usernameSelector =
     typeof login?.usernameSelector === "string"
@@ -431,7 +471,7 @@ async function authenticateContext(
       passwordSelector,
       password,
     );
-    if (!passwordFilled) return false;
+    if (!passwordFilled) return { ok: false, role: roleName };
     const submitSelector =
       typeof login?.submitSelector === "string" ? login.submitSelector : null;
     await evaluate(
@@ -466,12 +506,12 @@ async function authenticateContext(
           return { passwordVisible: visible };
         })()`,
       ).catch(() => null);
-      if (state && !state.passwordVisible) return true;
+      if (state && !state.passwordVisible) return { ok: true, role: roleName };
       await sleep(400);
     }
-    return false;
+    return { ok: false, role: roleName };
   } catch {
-    return false;
+    return { ok: false, role: roleName };
   }
 }
 
@@ -565,6 +605,7 @@ async function getSession(
   sessionId: string,
   key = sessionId,
   agentKey?: string,
+  role?: string | null,
 ): Promise<BrowserSession> {
   const existing = sessions.get(key);
   if (existing) {
@@ -610,11 +651,16 @@ async function getSession(
   }
   const activeConnection = connection;
   const activeTarget = target;
-  const authenticated = await authenticateContext(
+  const authResult = await authenticateContext(
     sessionId,
     activeConnection,
     activeTarget,
-  ).catch(() => false);
+    role,
+  ).catch((error) => {
+    if (role?.trim()) throw error;
+    return { ok: false, role: null };
+  });
+  const authenticated = authResult.ok;
   const timer = setTimeout(() => undefined, IDLE_MS);
   timer.unref();
   let ownership = sessionOwnership.get(sessionId);
@@ -631,6 +677,7 @@ async function getSession(
     counter: 0,
     timer,
     authenticated,
+    role: authResult.role,
     agentKey,
     ownedMarkers: ownership.ownedMarkers,
     createdUrls: ownership.createdUrls,
@@ -738,9 +785,20 @@ export async function openBrowser(
   url: string,
   browserKey = sessionId,
   agentKey?: string,
+  role?: string | null,
 ): Promise<PageSnapshot> {
   const normalized = blankSafe(url);
+  const requestedRole = role?.trim() || null;
   let session = sessions.get(browserKey);
+  if (session && requestedRole) {
+    const currentKey = normalizeRoleKey(session.role);
+    if (!currentKey || currentKey !== normalizeRoleKey(requestedRole)) {
+      // Switch accounts: a fresh browser context avoids reusing the previous
+      // role's cookies/session, then the requested role logs in from scratch.
+      await closeBrowserEntry(browserKey);
+      session = undefined;
+    }
+  }
   const openStep = randomUUID();
   if (!session) {
     const started = Date.now();
@@ -750,7 +808,7 @@ export async function openBrowser(
       status: "running",
       index: 1,
     });
-    session = await getSession(sessionId, browserKey, agentKey);
+    session = await getSession(sessionId, browserKey, agentKey, requestedRole);
     await emitStep(sessionId, {
       id: openStep,
       title: "打开浏览器",
@@ -759,11 +817,17 @@ export async function openBrowser(
       durationMs: Date.now() - started,
     });
   } else if (!session.authenticated) {
-    session.authenticated = await authenticateContext(
+    const authResult = await authenticateContext(
       sessionId,
       session.connection,
       session.target,
-    ).catch(() => false);
+      requestedRole ?? session.role,
+    ).catch((error) => {
+      if (requestedRole) throw error;
+      return { ok: false, role: null };
+    });
+    session.authenticated = authResult.ok;
+    session.role = authResult.role;
     scheduleIdleClose(sessionId, browserKey);
   }
   const stepId = randomUUID();

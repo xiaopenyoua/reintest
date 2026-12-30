@@ -10,6 +10,7 @@ import {
 import type {
   A2UIActionEvent, GiteaRepoSummary, PendingActionSummary, ProjectDocumentRef, ProjectSummary, SessionEvent,
 } from "@reintest/shared";
+import { roleDisplayName } from "@reintest/shared";
 import { authFetch } from "../../keycloak";
 import {
   parseProjectPath, projectViewPath, type ProjectCaseTab, type ProjectPanelTab, type ProjectView,
@@ -47,6 +48,19 @@ import {
   failureFactsFromRun,
 } from "./ProjectContextPanels";
 import { hostOf } from "../ChatTranscript";
+
+function caseRole(item: ProjectCaseRow | null): string | null {
+  if (!item) return null;
+  const raw = item as ProjectCaseRow & {
+    role?: unknown;
+    runSettings?: { role?: unknown } | null;
+  };
+  if (typeof raw.role === "string" && raw.role.trim()) return raw.role.trim();
+  if (typeof raw.runSettings?.role === "string" && raw.runSettings.role.trim()) {
+    return raw.runSettings.role.trim();
+  }
+  return null;
+}
 
 export function TestCasePanel({
   projectId,
@@ -562,9 +576,15 @@ export function TestCasePanel({
     if (!projectId || settingsSaving) return;
     setSettingsSaving(true);
     try {
+      const existingRunSettings = (item?.runSettings ?? null) as
+        | { role?: string | null }
+        | null;
       const settings = {
         stepTimeoutMs: stepTimeout.trim() ? Number(stepTimeout) : null,
         device,
+        ...(typeof existingRunSettings?.role === "string" && existingRunSettings.role.trim()
+          ? { role: existingRunSettings.role.trim() }
+          : {}),
       };
       const response = await authFetch(
         `/api/v1/projects/${projectId}/test-cases/${encodeURIComponent(caseKey)}`,
@@ -976,6 +996,11 @@ export function TestCasePanel({
                 item?.status ??
                 "未运行"}
             </span>
+            {caseRole(item) && (
+              <span className="test-case-role-chip" title="运行该用例使用的环境角色">
+                角色: {roleDisplayName(caseRole(item))}
+              </span>
+            )}
           </div>
           <input
             className="setup-input test-case-page-title"

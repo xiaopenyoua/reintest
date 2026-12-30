@@ -237,6 +237,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
               title: testCases.title,
               priority: testCases.priority,
               categorySlug: testCases.categorySlug,
+              role: testCases.role,
             })
             .from(testCases)
             .innerJoin(planVersions, eq(planVersions.id, testCases.planVersionId))
@@ -377,6 +378,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         title: caseMeta.get(item.caseKey)?.title ?? null,
         priority: caseMeta.get(item.caseKey)?.priority ?? null,
         categorySlug: caseMeta.get(item.caseKey)?.categorySlug ?? null,
+        role: caseMeta.get(item.caseKey)?.role ?? null,
         status: item.status,
         failureClass: item.failureClass,
         failureSignature: item.failureSignature,
@@ -603,7 +605,17 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       ]);
       if (!membership) return reply.code(403).send({ error: "forbidden" });
 
-      const failed = await db
+      const body = (request.body ?? {}) as {
+        sessionId?: string;
+        caseKeys?: string[];
+      };
+      const requestedCaseKeys = Array.isArray(body.caseKeys)
+        ? new Set(
+            body.caseKeys.filter((key): key is string => typeof key === "string"),
+          )
+        : null;
+
+      const failedRows = await db
         .select({
           id: executionCaseResults.id,
           caseKey: executionCaseResults.caseKey,
@@ -615,6 +627,9 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
             eq(executionCaseResults.status, "failed"),
           ),
         );
+      const failed = requestedCaseKeys
+        ? failedRows.filter((item) => requestedCaseKeys.has(item.caseKey))
+        : failedRows;
       if (!failed.length) {
         return reply.code(409).send({ error: "no_failed_cases" });
       }
@@ -647,7 +662,6 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      const body = (request.body ?? {}) as { sessionId?: string };
       const resolvedSession = await resolveHealSession({
         projectId: found.project.id,
         workspaceId: found.project.workspaceId,

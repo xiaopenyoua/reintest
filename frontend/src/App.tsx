@@ -630,9 +630,10 @@ function NewProjectRoute() {
 
     // Session-first New Project: the API creates the session plus a visible
     // draft projection in one transaction. Nothing is status='created' yet.
+    const titleSeed = input.commandArgs?.trim() || input.text;
     const response = await authFetch("/api/v1/sessions", {
       method: "POST",
-      body: JSON.stringify({ workspaceId, title: input.text.slice(0, 200) }),
+      body: JSON.stringify({ workspaceId, title: titleSeed.slice(0, 200) }),
     });
     if (!response.ok) return false;
     const created = (await response.json()) as {
@@ -649,6 +650,8 @@ function NewProjectRoute() {
           text: input.text,
           ...(input.documents.length ? { documents: input.documents } : {}),
           ...(input.repoFullName ? { repoFullName: input.repoFullName } : {}),
+          ...(input.command ? { command: input.command } : {}),
+          ...(input.commandArgs !== undefined ? { commandArgs: input.commandArgs } : {}),
         }),
       },
     );
@@ -715,7 +718,12 @@ function ProjectRoute() {
 
   const send = async (
     text: string,
-    meta?: { documents?: ProjectDocumentRef[]; repoFullName?: string },
+    meta?: {
+      documents?: ProjectDocumentRef[];
+      repoFullName?: string;
+      command?: string;
+      commandArgs?: string;
+    },
   ): Promise<boolean> => {
     if (!projectId) return false;
     if (data.isPreview) {
@@ -726,6 +734,8 @@ function ProjectRoute() {
       text,
       ...(meta?.documents?.length ? { documents: meta.documents } : {}),
       ...(meta?.repoFullName ? { repoFullName: meta.repoFullName } : {}),
+      ...(meta?.command ? { command: meta.command } : {}),
+      ...(meta?.commandArgs !== undefined ? { commandArgs: meta.commandArgs } : {}),
     });
     if (sessionId) {
       const response = await authFetch(`/api/v1/sessions/${sessionId}/messages`, {

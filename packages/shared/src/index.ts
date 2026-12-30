@@ -1,3 +1,5 @@
+import type { SlashCommandName } from "./slash-commands.js";
+
 export * from "./agent-types.js";
 export * from "./agent-tools.js";
 export * from "./agent-defaults.js";
@@ -7,10 +9,12 @@ export * from "./project-memory-index.js";
 export * from "./memory-guard.js";
 export * from "./evidence-brief.js";
 export * from "./account-policy.js";
+export * from "./environment-roles.js";
 export * from "./runner-env.js";
 export * from "./eval.js";
 export * from "./heal.js";
 export * from "./a2ui.js";
+export * from "./slash-commands.js";
 
 export type MembershipRole = "owner" | "admin" | "member" | "viewer";
 
@@ -174,6 +178,8 @@ export interface SendMessageRequest {
   text: string;
   documents?: ProjectDocumentRef[];
   repoFullName?: string;
+  command?: SlashCommandName;
+  commandArgs?: string;
 }
 
 export interface SessionEvent {
