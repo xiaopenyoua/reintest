@@ -15,8 +15,15 @@ import {
   type ProjectContextStatus,
   type ProjectContextSource,
 } from "@reintest/shared";
+import {
+  readProjectMemoryFiles,
+  removeProjectMemoryFile,
+  writeProjectMemoryFile,
+  type MemoryFileEntry,
+} from "@reintest/shared/project-memory-files";
 import { db } from "./db.js";
 import { recordAgentEvalEvent } from "./eval.js";
+import { resolveProjectRoot } from "./storage-paths.js";
 
 type ProjectContextRow = typeof projectContext.$inferSelect;
 
@@ -53,10 +60,139 @@ function toEntry(row: ProjectContextRow): ProjectContextEntry {
   };
 }
 
+
+function fileToEntry(file: MemoryFileEntry): ProjectContextEntry {
+  return {
+    id: file.id,
+    projectId: file.projectId,
+    category: file.category as ProjectContextCategory,
+    title: file.title,
+    content: file.content,
+    summary: file.summary,
+    sourceRef: file.sourceRef,
+    confidence: file.confidence,
+    lastVerifiedAt: file.lastVerifiedAt,
+    status: file.status as ProjectContextStatus,
+    source: file.source as ProjectContextSource,
+    agentKey: file.agentKey,
+    version: file.version,
+    reviewedBy: file.reviewedBy,
+    reviewedAt: file.reviewedAt,
+    createdAt: file.createdAt,
+    updatedAt: file.updatedAt,
+  };
+}
+
+function rowToMemoryFile(row: ProjectContextRow): Omit<MemoryFileEntry, "filePath"> {
+  const entry = toEntry(row);
+  return {
+    id: entry.id,
+    projectId: entry.projectId,
+    category: entry.category,
+    title: entry.title,
+    content: entry.content,
+    summary: entry.summary,
+    sourceRef: entry.sourceRef,
+    confidence: entry.confidence,
+    lastVerifiedAt: entry.lastVerifiedAt,
+    status: entry.status as MemoryFileEntry["status"],
+    source: entry.source,
+    agentKey: entry.agentKey,
+    version: entry.version,
+    reviewedBy: entry.reviewedBy,
+    reviewedAt: entry.reviewedAt,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+  };
+}
+
+/** Mirror one DB entry into `memory/` (files are the agent-facing authority). */
+export async function writeMemoryEntryFile(
+  projectId: string,
+  entry: ProjectContextEntry,
+): Promise<void> {
+  const root = await resolveProjectRoot(projectId).catch(() => null);
+  if (!root) return;
+  await writeProjectMemoryFile(root, {
+    id: entry.id,
+    projectId: entry.projectId,
+    category: entry.category,
+    title: entry.title,
+    content: entry.content,
+    summary: entry.summary,
+    sourceRef: entry.sourceRef,
+    confidence: entry.confidence,
+    lastVerifiedAt: entry.lastVerifiedAt,
+    status: entry.status as MemoryFileEntry["status"],
+    source: entry.source,
+    agentKey: entry.agentKey,
+    version: entry.version,
+    reviewedBy: entry.reviewedBy,
+    reviewedAt: entry.reviewedAt,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+  });
+}
+
+/** Rebuild the `memory/` mirror from DB rows after status transitions. */
+export async function syncProjectMemoryFilesFromDb(
+  projectId: string,
+): Promise<void> {
+  const root = await resolveProjectRoot(projectId).catch(() => null);
+  if (!root) return;
+  const rows = await db
+    .select()
+    .from(projectContext)
+    .where(eq(projectContext.projectId, projectId));
+  const rowsById = new Set(rows.map((row) => row.id));
+  const existingFiles = await readProjectMemoryFiles(root);
+  for (const file of existingFiles) {
+    if (!rowsById.has(file.id)) {
+      await removeProjectMemoryFile(root, file.id);
+    }
+  }
+  for (const row of rows) {
+    await writeProjectMemoryFile(root, rowToMemoryFile(row));
+  }
+}
+
+/** Ensure existing DB-only memory rows have files on first access. */
+async function ensureMemoryFiles(projectId: string): Promise<MemoryFileEntry[]> {
+  const root = await resolveProjectRoot(projectId).catch(() => null);
+  if (!root) return [];
+  const files = await readProjectMemoryFiles(root);
+  const knownIds = new Set(files.map((file) => file.id));
+  const rows = await db
+    .select()
+    .from(projectContext)
+    .where(eq(projectContext.projectId, projectId));
+  let added = false;
+  for (const row of rows) {
+    if (knownIds.has(row.id)) continue;
+    await writeProjectMemoryFile(root, rowToMemoryFile(row));
+    added = true;
+  }
+  return added ? readProjectMemoryFiles(root) : files;
+}
+
 export async function loadProjectContext(
   projectId: string,
   statuses: ProjectContextStatus[] = ["active"],
 ): Promise<ProjectContextEntry[]> {
+  try {
+    const files = await ensureMemoryFiles(projectId);
+    if (files.length) {
+      return files
+        .filter((file) => statuses.includes(file.status as ProjectContextStatus))
+        .map(fileToEntry)
+        .sort(
+          (a, b) =>
+            a.category.localeCompare(b.category) || a.title.localeCompare(b.title),
+        );
+    }
+  } catch {
+    // fall back to DB mirror below
+  }
   const rows = await db
     .select()
     .from(projectContext)
@@ -113,6 +249,52 @@ export async function listProjectContextMeta(
   statuses?: ProjectContextStatus[],
   options: ListProjectContextOptions = {},
 ): Promise<ProjectContextMeta[]> {
+  try {
+    const files = await ensureMemoryFiles(projectId);
+    if (files.length) {
+      const updatedAfterMs = options.updatedAfter
+        ? Date.parse(options.updatedAfter)
+        : Number.NaN;
+      let list = files.filter((file) => {
+        if (statuses?.length && !statuses.includes(file.status as ProjectContextStatus)) {
+          return false;
+        }
+        if (
+          options.updatedAfter &&
+          !Number.isNaN(updatedAfterMs) &&
+          Date.parse(file.updatedAt) < updatedAfterMs
+        ) {
+          return false;
+        }
+        return true;
+      });
+      list = list.sort(
+        (a, b) =>
+          a.category.localeCompare(b.category) || a.title.localeCompare(b.title),
+      );
+      const limit = options.limit && options.limit > 0 ? options.limit : undefined;
+      if (limit) list = list.slice(0, limit);
+      return list.map((file) => ({
+        id: file.id,
+        category: file.category as ProjectContextCategory,
+        title: file.title,
+        summary: file.summary,
+        sourceRef: file.sourceRef,
+        confidence: file.confidence,
+        lastVerifiedAt: file.lastVerifiedAt,
+        status: file.status as ProjectContextStatus,
+        source: file.source as ProjectContextSource,
+        agentKey: file.agentKey,
+        version: file.version,
+        reviewedBy: file.reviewedBy,
+        reviewedAt: file.reviewedAt,
+        updatedAt: file.updatedAt,
+        chars: file.content.length,
+      }));
+    }
+  } catch {
+    // fall back to DB mirror
+  }
   const rows = await db
     .select({
       id: projectContext.id,
@@ -179,6 +361,18 @@ export async function readProjectContextFile(
   category: ProjectContextCategory,
   title: string,
 ): Promise<ProjectContextEntry | null> {
+  try {
+    const files = await ensureMemoryFiles(projectId);
+    const matches = files.filter(
+      (file) => file.category === category && file.title === title,
+    );
+    const active = matches.find((file) => file.status === "active");
+    const proposed = matches.find((file) => file.status === "proposed");
+    const picked = active ?? proposed ?? matches[matches.length - 1];
+    if (picked) return fileToEntry(picked);
+  } catch {
+    // fall back to DB mirror
+  }
   const rows = await db
     .select()
     .from(projectContext)
@@ -216,10 +410,12 @@ export async function deleteProjectContextFile(
     (row) => row.status === "active" || row.status === "proposed",
   );
   if (!target) return false;
-  await db
+  const [archived] = await db
     .update(projectContext)
     .set({ status: "archived", updatedAt: new Date() })
-    .where(eq(projectContext.id, target.id));
+    .where(eq(projectContext.id, target.id))
+    .returning();
+  if (archived) await writeMemoryEntryFile(projectId, toEntry(archived));
   return true;
 }
 
@@ -363,7 +559,9 @@ export async function upsertProjectContext(
       .where(eq(projectContext.id, existing.id))
       .returning();
     if (!updated) throw new Error("failed to update project context");
-    return toEntry(updated);
+    const entry = toEntry(updated);
+    await writeMemoryEntryFile(input.projectId, entry);
+    return entry;
   }
 
   const [row] = await db
@@ -384,7 +582,9 @@ export async function upsertProjectContext(
     })
     .returning();
   if (!row) throw new Error("failed to insert project context");
-  return toEntry(row);
+  const entry = toEntry(row);
+  await writeMemoryEntryFile(input.projectId, entry);
+  return entry;
 }
 
 export interface WriteProjectMemoryInput {
@@ -569,6 +769,7 @@ export async function writeProjectMemory(
     entry = toEntry(row);
   }
 
+  await writeMemoryEntryFile(input.projectId, entry);
   await recordProjectMemoryEvent({
     projectId: input.projectId,
     entryId: entry.id,
@@ -627,7 +828,7 @@ export async function acceptProjectMemoryProposal(
   entryId: string,
   reviewerId: string | null,
 ): Promise<ProjectContextEntry | null> {
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [proposal] = await tx
       .select()
       .from(projectContext)
@@ -673,6 +874,8 @@ export async function acceptProjectMemoryProposal(
       .returning();
     return updated ? toEntry(updated) : null;
   });
+  if (result) await syncProjectMemoryFilesFromDb(projectId);
+  return result;
 }
 
 export async function rejectProjectMemoryProposal(
@@ -698,6 +901,7 @@ export async function rejectProjectMemoryProposal(
       ),
     )
     .returning();
+  if (row) await syncProjectMemoryFilesFromDb(projectId);
   return row ? toEntry(row) : null;
 }
 

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { appendAgentEvent } from "../pending.js";
 import { ensureSessionWorkspace, sessionWorkspaceDir } from "../workspace.js";
+import { resolveSessionLayout, sessionWorkRelative } from "../storage-paths.js";
 import { getBrowserOwnedData } from "../browser.js";
 import { getBrowserNavRoutes } from "../browser-navigation.js";
 import { computeTestDesignStatus } from "./coverage.js";
@@ -49,6 +50,7 @@ function parseState(raw: string, sessionId: string): TestDesignState | null {
 export async function loadTestDesignState(
   sessionId: string,
 ): Promise<TestDesignState | null> {
+  await resolveSessionLayout(sessionId);
   const raw = await readFile(statePath(sessionId), "utf8").catch(() => null);
   if (!raw) return null;
   return parseState(raw, sessionId);
@@ -82,8 +84,9 @@ export async function saveTestDesignState(
   const compact = JSON.stringify(next, null, 2);
   await writeFile(join(dir, TEST_DESIGN_STATE_FILE), compact, "utf8");
   const status = computeTestDesignStatus(next, getBrowserOwnedData(sessionId), getBrowserNavRoutes(sessionId));
+  const relativePath = sessionWorkRelative(sessionId, TEST_DESIGN_STATE_RELATIVE_PATH);
   await appendAgentEvent(sessionId, "test_design_state", {
-    path: TEST_DESIGN_STATE_RELATIVE_PATH,
+    path: relativePath,
     sha256: createHash("sha256").update(compact, "utf8").digest("hex"),
     milestones: status.milestones,
     counts: {
@@ -96,7 +99,7 @@ export async function saveTestDesignState(
     cleanup: status.cleanup.status,
     updatedAt: next.updatedAt,
   });
-  return TEST_DESIGN_STATE_RELATIVE_PATH;
+  return relativePath;
 }
 
 export function browserOwnedData(sessionId: string): { markers: string[]; urls: string[] } {

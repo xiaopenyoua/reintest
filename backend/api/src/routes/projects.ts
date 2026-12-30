@@ -62,6 +62,8 @@ import {
   removeProjectDocument,
 } from "../project-sources.js";
 import { getPdfPageCount, preparePreviewPdf, renderPdfPage } from "../document-preview.js";
+import { resolveProjectDocumentPath } from "../storage.js";
+import { mirrorMemoryRowToFile, syncMemoryFilesFromDb } from "../memory-files.js";
 import {
   diffPlanCases,
   groupStepsByCase,
@@ -1155,8 +1157,12 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     };
     const mimeType = mimeTypes[ext] ?? "application/octet-stream";
+    const absoluteDocumentPath = await resolveProjectDocumentPath(projectId, document.path);
+    if (!absoluteDocumentPath) {
+      return reply.code(404).send({ error: "file_missing" });
+    }
     if (ext === "pdf" || ext === "doc" || ext === "docx") {
-      const pdfPath = await preparePreviewPdf(document.path, ext);
+      const pdfPath = await preparePreviewPdf(absoluteDocumentPath, ext);
       const pageCount = pdfPath ? await getPdfPageCount(pdfPath) : null;
       if (pdfPath && pageCount) {
         return {
@@ -1176,7 +1182,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     }
     let buffer: Buffer;
     try {
-      buffer = await readFile(document.path);
+      buffer = await readFile(absoluteDocumentPath);
     } catch {
       return reply.code(404).send({ error: "file_missing" });
     }
@@ -1226,7 +1232,9 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     }
     const page = Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1);
     const scale = Number.parseFloat(query.scale ?? "2") || 2;
-    const pdfPath = await preparePreviewPdf(document.path, ext);
+    const absoluteDocumentPath = await resolveProjectDocumentPath(projectId, document.path);
+    if (!absoluteDocumentPath) return reply.code(404).send({ error: "file_missing" });
+    const pdfPath = await preparePreviewPdf(absoluteDocumentPath, ext);
     if (!pdfPath) return reply.code(422).send({ error: "preview_unavailable" });
     const rendered = await renderPdfPage(pdfPath, page, scale);
     if (!rendered) return reply.code(422).send({ error: "preview_unavailable" });
@@ -2589,6 +2597,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           })
           .returning();
     if (!row) return reply.code(500).send({ error: "context_write_failed" });
+    await mirrorMemoryRowToFile(row).catch(() => undefined);
     void logAudit({
       workspaceId: project.workspaceId,
       actorId: auth.user.id,
@@ -2700,6 +2709,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         .where(eq(projectContext.id, existing.id))
         .returning();
       if (!row) return reply.code(500).send({ error: "context_write_failed" });
+      await mirrorMemoryRowToFile(row).catch(() => undefined);
       void logAudit({
         workspaceId: project.workspaceId,
         actorId: auth.user.id,
@@ -2777,6 +2787,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         return updated ?? null;
       });
       if (!row) return reply.code(500).send({ error: "context_write_failed" });
+      await syncMemoryFilesFromDb(projectId).catch(() => undefined);
       void logAudit({
         workspaceId: project.workspaceId,
         actorId: auth.user.id,
@@ -2840,6 +2851,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         .where(eq(projectContext.id, proposal.id))
         .returning();
       if (!row) return reply.code(500).send({ error: "context_write_failed" });
+      await mirrorMemoryRowToFile(row).catch(() => undefined);
       void logAudit({
         workspaceId: project.workspaceId,
         actorId: auth.user.id,
@@ -2892,8 +2904,9 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
             eq(projectContext.projectId, projectId),
           ),
         )
-        .returning({ id: projectContext.id });
+        .returning();
       if (!row) return reply.code(404).send({ error: "not_found" });
+      await mirrorMemoryRowToFile(row).catch(() => undefined);
       void logAudit({
         workspaceId: project.workspaceId,
         actorId: auth.user.id,

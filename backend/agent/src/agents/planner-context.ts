@@ -9,7 +9,8 @@ import {
   testCases,
 } from "@reintest/db";
 import { db } from "../db.js";
-import { sessionRepoDir, sessionWorkspaceDir } from "../workspace.js";
+import { sessionRepoDir } from "../workspace.js";
+import { resolveSessionLayout } from "../storage-paths.js";
 
 export interface CoverageCase {
   caseKey: string;
@@ -126,8 +127,7 @@ async function scanRepoHistory(workspaceDir: string): Promise<string[]> {
       }
     }
   };
-  const repoDir = join(workspaceDir, "repo");
-  await walk(repoDir, 0, "");
+  await walk(workspaceDir, 0, "");
   return found;
 }
 
@@ -147,9 +147,10 @@ export async function buildCoverageSnapshot(input: {
     items: [],
   };
   if (input.includeRepoHistory && input.sessionId) {
+    await resolveSessionLayout(input.sessionId);
     repoHistory = {
       inspected: true,
-      items: await scanRepoHistory(sessionWorkspaceDir(input.sessionId)),
+      items: await scanRepoHistory(sessionRepoDir(input.sessionId)),
     };
   }
   return {

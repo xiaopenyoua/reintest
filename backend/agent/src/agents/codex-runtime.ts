@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import readline from "node:readline";
 import { env } from "../env.js";
-import { ensureSessionWorkspace } from "../workspace.js";
+import { ensureAgentWorkspace } from "../workspace.js";
 import {
   buildSystemPrompt,
   canDelegate,
@@ -332,14 +332,19 @@ export async function createCodexRuntimeSession(
     throw new Error("LLM_BASE_URL / LLM_API_KEY are required for Codex runtime");
   }
 
-  const workspaceDir = input.sessionId
-    ? await ensureSessionWorkspace(input.sessionId)
-    : process.cwd();
+  const layout = input.sessionId
+    ? await ensureAgentWorkspace(input.sessionId)
+    : null;
+  const workspaceDir = layout?.workspaceDir ?? process.cwd();
   const sessionKey = input.sessionId || "ephemeral";
   const runKey = input.agentRunId ?? "main";
-  const codexHome = input.inMemory
-    ? resolve(env.sessionDir, "codex", sessionKey, "runs", runKey)
-    : resolve(env.sessionDir, "codex", sessionKey);
+  const codexHome = layout
+    ? input.inMemory
+      ? join(layout.sessionDir, "subruns", runKey, "codex-home")
+      : layout.codexHome
+    : input.inMemory
+      ? resolve(env.sessionDir, "codex", sessionKey, "runs", runKey)
+      : resolve(env.sessionDir, "codex", sessionKey);
   await mkdir(codexHome, { recursive: true });
 
   const children =
@@ -908,18 +913,7 @@ export async function createCodexRuntimeSession(
         `approval_policy = "never"`,
         `sandbox_mode = "read-only"`,
         `web_search = "disabled"`,
-        `project_doc_max_bytes = 0`,
-        `[model_providers.reintest]`,
-        `name = "reintest"`,
-        `base_url = ${tomlString(llmProxy.url)}`,
-        `wire_api = "responses"`,
-        `env_key = "LLM_API_KEY"`,
-        `requires_openai_auth = false`,
-        `[mcp_servers.${CODEX_MCP_SERVER}]`,
-        `url = ${tomlString(mcpServer.url)}`,
-        `startup_timeout_sec = 30`,
-        `tool_timeout_sec = 600`,
-        `default_tools_approval_mode = "approve"`,
+        `project_doc_max_bytes = ${Number(process.env.CODEX_PROJECT_DOC_MAX_BYTES) || 0}`,
         `[analytics]`,
         `enabled = false`,
         `[features]`,
@@ -964,6 +958,28 @@ export async function createCodexRuntimeSession(
         20_000,
       );
       app.notify("initialized");
+      // Per-run loopback proxy / MCP ports differ between sessions, so they are
+      // passed as per-thread config overrides instead of being written into the
+      // project-shared config.toml (which multiple sessions share concurrently).
+      const threadConfig = {
+        model_providers: {
+          reintest: {
+            name: "reintest",
+            base_url: llmProxy.url,
+            wire_api: "responses",
+            env_key: "LLM_API_KEY",
+            requires_openai_auth: false,
+          },
+        },
+        mcp_servers: {
+          [CODEX_MCP_SERVER]: {
+            url: mcpServer.url,
+            startup_timeout_sec: 30,
+            tool_timeout_sec: 600,
+            default_tools_approval_mode: "approve",
+          },
+        },
+      };
       const threadParams = {
         model: modelName,
         modelProvider: "reintest",
@@ -971,6 +987,7 @@ export async function createCodexRuntimeSession(
         approvalPolicy: "never",
         sandbox: "read-only",
         baseInstructions: systemPrompt,
+        config: threadConfig,
       };
       if (threadId) {
         try {

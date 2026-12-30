@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import type { ToolDefinition } from "../tool-types.js";
 import { appendAgentEvent } from "../pending.js";
 import { ensureSessionWorkspace } from "../workspace.js";
+import { sessionWorkRelative } from "../storage-paths.js";
 import { saveEvidenceBrief } from "../evidence-brief.js";
 import {
   TEST_DESIGN_BEHAVIOR_KINDS,
@@ -773,7 +774,10 @@ export async function writeTestCaseArtifacts(
       steps,
       "",
     ].join("\n");
-    const relative = `${TEST_DESIGN_DIR}/test-cases/${safeKey}.md`;
+    const relative = sessionWorkRelative(
+      sessionId,
+      `${TEST_DESIGN_DIR}/test-cases/${safeKey}.md`,
+    );
     await writeFile(join(dir, `${safeKey}.md`), body, "utf8");
     written.push(relative);
     await appendAgentEvent(sessionId, "test_case_file", {

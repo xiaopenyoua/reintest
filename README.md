@@ -2,6 +2,8 @@
 
 TestSprite 的 Web 端复刻，前后端完全分离：React SPA 只通过 REST/SSE 调后端；后端 API/Agent/Runner 独立进程、独立部署。
 
+用户文档（简体中文，TestSprite Web Portal 式细粒度）：[`docs/web-portal/README.md`](docs/web-portal/README.md) —— 面向试用/最终用户与实施同学；维护者规范见 [`AGENTS.md`](AGENTS.md)；内部研究与验收记录见 `docs/optimization/`、`docs/test-datasets/`（保留不动，不代表当前产品规格）。
+
 ## 目录
 
 ```
@@ -13,12 +15,12 @@ backend/
   db/                Drizzle schema / migrations（仅后端）
 packages/
   shared/            前后端共享的纯类型/常量（不含服务端实现）
-sandbox/             会话沙箱镜像（每会话一个容器，挂载会话工作目录）
+sandbox/             会话沙箱镜像与部署说明（每会话一个容器，挂载会话工作目录；详见 sandbox/README.md）
 docs/
-  routes.md           前端路由契约
-  agents/             Agent 架构、流水线、Skill、工作区与沙箱等实现文档
-  parity/             竞品文档证据与计划 IR 说明
-  TestSprite-*.md     竞品拆解与一页摘要
+  web-portal/         用户文档（试用/最终用户与实施同学，从这里开始）
+  optimization/       内部研究、竞品拆解与验收档案（可能过期）
+  test-datasets/      内部 QA 测试目标数据集
+  experiments/        本地实验输出（当前未纳入版本库）
 ```
 
 ## 前后端边界
@@ -31,12 +33,12 @@ docs/
 ## 当前状态
 
 - 认证与基础：Keycloak 登录（`keycloak-js`）、后端 JWT/JWKS 校验、工作区 / 项目 / 环境管理、Gitea 仓库快照与会话工作区同步。
-- 会话与 Agent：Codex App Server 会话运行时与 SSE 事件回放；测试生成默认采用单 Agent + 工具 + skill 里程碑循环（清单→安全写入行为验证→清理闸门→用例编写→覆盖审计，状态由 record_inventory/record_behaviors/record_cleanup/get_test_design_status 维护），通过进程内 MCP Streamable HTTP 暴露平台工具，浏览器探索由 Browser Use 1.0 驱动；交互层支持 Google A2UI v1.0 声明式问题/摘要卡片。同时保留 discovery / planner / healer 等专项 Agent 定义供失败修复等场景使用，支持项目级结构化上下文记忆（`project_context`，人工确认后注入提示词）。`/settings → Agent` 可编辑每个 Agent 的 Soul、工具、子 Agent 与独立模型（默认继承 `LLM_MODEL`），模型列表从 `LLM_BASE_URL` 动态发现，支持恢复默认、启停、版本冲突检测与审计；会话右侧面板提供设置 / 探索 / 计划页签，对话栏实时展示 Agent 运行状态、思考过程与步骤轨迹。
+- 会话与 Agent：Codex App Server 会话运行时与 SSE 事件回放；测试生成默认采用单 Agent + 工具 + skill 里程碑循环（清单→安全写入行为验证→清理闸门→用例编写→覆盖审计，状态由 record_inventory/record_behaviors/record_cleanup/get_test_design_status 维护），通过进程内 MCP Streamable HTTP 暴露平台工具，浏览器探索由 Browser Use 1.0 驱动；交互层支持 Google A2UI v1.0 声明式问题/摘要卡片。同时保留 discovery / planner / healer 等专项 Agent 定义供失败修复等场景使用，支持项目级项目记忆（`project_context`：启用中的已验证条目每轮以摘要索引注入提示词，Agent 新提交的条目需人工确认后生效）。`/settings → Agent` 可编辑每个 Agent 的 Soul、工具、子 Agent 与独立模型（默认继承 `LLM_MODEL`），模型列表从 `LLM_BASE_URL` 动态发现，支持恢复默认、启停、版本冲突检测与审计；会话右侧面板提供设置 / 探索 / 计划页签，对话栏实时展示 Agent 运行状态、思考过程与步骤轨迹。
 - 测试计划与用例：对话式提问 / 计划提案 / 确认与拒绝、计划版本 diff 与 apply、表单 / YAML 双视图编辑、测试用例列表与详情。
-- 脚本生成与执行：按调度链并发生成 Playwright Python 脚本（结构 / 锚点校验 + live smoke + 最多 2 次自动修复，语义哈希命中时复用脚本）；runner 执行脚本并实时落库步骤、截图、HTML、元素触碰与视频，运行页提供地图 / 列表 / 调度视图、SSE 刷新与 HTML 报告。
+- 测试运行与证据：默认由运行时浏览器 Agent 直接按自然语言步骤执行（`REINTEST_EXECUTION_MODE=script` 时才回退到生成并校验 Playwright Python 脚本的旧链路）；runner 实时落库步骤、截图、HTML、元素触碰与视频，运行详情提供列表 / 地图 / 运行调度三视图、SSE 刷新与 HTML 报告，代码页为运行时动作轨迹导出的只读复现代码。
 - 修复闭环：运行页「让 Agent 看看」与对话入口共用主 Agent 对话流程；平台准备层只产出确定性失败分类、证据、请求级轮次预算与用例级锁，由主 Agent 动态发现并委派专项 Agent；用例/脚本修订以计划提案待人工确认，应用并运行后自动验证。
-- 架构与实现文档：Agent 架构见 `docs/agents/agent-architecture-v2.md`，脚本 / 执行流水线见 `docs/agents/pipeline.md`，Skill 标准见 `docs/agents/skills.md`，工作区与沙箱见 `docs/agents/workspace-and-sandbox.md`，前端路由见 `docs/routes.md`。
-- 运行看板：首页（`/`）集成实时运行看板（React + Three.js，每 2 秒轮询 `GET /v1/dashboard/overview`），展示项目、活跃状态（会话对话中或测试运行中，10 分钟活跃窗口）、会话与用例运行并适配浅色 / 深色主题；点击运行卡片可查看开始时间与逐条用例结果（`GET /v1/dashboard/executions/:executionId`）。接口支持 Bearer Token 或工作区 API 密钥（`X-API-Key`）鉴权，会话仅展示当前账号可见内容。
+- 文档：维护者/架构规范见 [`AGENTS.md`](AGENTS.md)，会话沙箱见 [`sandbox/README.md`](sandbox/README.md)；用户手册见 [`docs/web-portal/README.md`](docs/web-portal/README.md)；内部研究/验收记录见 `docs/optimization/`。
+- 首页看板：首页（`/`）为测试质量看板（每 2 秒轮询 `GET /v1/dashboard/overview`），展示近 7 天通过率 / 失败用例 / 疑似不稳定 / 运行趋势 / 需要关注 / 最近运行 / 进行中 / 项目果园与项目列表，并支持项目/运行抽屉（点击查看逐条用例结果 `GET /v1/dashboard/executions/:executionId`）；接口支持 Bearer Token 或工作区 API 密钥（`X-API-Key`）鉴权，会话仅展示当前账号可见内容。
 
 ## 本地开发
 
@@ -59,7 +61,7 @@ pnpm test:integration  # 以上集成检查
 pnpm test              # typecheck + 静态检查 + plan 测试
 ```
 
-Web 必须通过 `http://172.30.2.108:36013` 访问，才能匹配 Keycloak `reintest` client 已配置的 redirect URI。
+Web 必须通过与 Keycloak `reintest` client 已配置的 redirect URI 一致的地址访问（即 `WEB_ORIGIN` 对应的前端地址）。
 
 `pnpm db:migrate` 必须先于 API / Agent / Runner 启动；Agent worker 启动时会预检 schema，缺列会直接退出并提示迁移。
 
@@ -68,11 +70,11 @@ Web 必须通过 `http://172.30.2.108:36013` 访问，才能匹配 Keycloak `rei
 多用户并发：`AGENT_CONCURRENCY` 是每个 agent 副本的并发会话数（默认 5）；`docker-compose.agent.yml`
 提供 4 副本 × 5 = 20 个会话真并行的部署片段。同一会话仍由 PostgreSQL advisory lock 串行化。
 会话代码目录、沙箱、浏览器上下文都按 `sessionId` 隔离，会话读取边界是 `agent_sessions.user_id`。
-机制与部署（Docker socket proxy、工作目录同路径挂载）见 `docs/agents/workspace-and-sandbox.md`
-与 `sandbox/README.md`。
+机制与部署（Docker socket proxy、工作目录同路径挂载）见 [`sandbox/README.md`](sandbox/README.md)。
 
 ## 约定
 
 - 代码只放在 `frontend/`、`backend/`、`packages/`；设计与竞品文档只放在 `docs/`。
 - `.env`、Gitea token、LLM key、DB 密码只放服务端；不写进前端、日志或提交。
 - 未经明确要求不执行 `git add/commit/push`。
+- 用户可见行为、界面文案、默认值/限制或环境变量变化时，同步更新 `docs/web-portal/` 对应页面；内部研究/数据集保留在 `docs/optimization/`、`docs/test-datasets/`、`docs/experiments/`。

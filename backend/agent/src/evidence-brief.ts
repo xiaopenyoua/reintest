@@ -15,6 +15,7 @@ import { db } from "./db.js";
 import { appendAgentEvent } from "./pending.js";
 import { recordAgentEvalEvent } from "./eval.js";
 import { ensureSessionWorkspace, sessionWorkspaceDir } from "./workspace.js";
+import { resolveSessionLayout, sessionWorkRelative } from "./storage-paths.js";
 
 export interface SaveEvidenceBriefInput {
   sessionId: string;
@@ -381,9 +382,11 @@ export async function saveEvidenceBrief(
   const compact = JSON.stringify(brief);
   const sha256 = createHash("sha256").update(compact, "utf8").digest("hex");
   const briefId = briefIdFor(sha256);
-  const relativePath = evidenceBriefRelativePath(input.agentRunId);
+  const physicalRelative = evidenceBriefRelativePath(input.agentRunId);
+  await resolveSessionLayout(input.sessionId);
+  const relativePath = sessionWorkRelative(input.sessionId, physicalRelative);
   const workspace = await ensureSessionWorkspace(input.sessionId);
-  const absolutePath = resolve(workspace, relativePath);
+  const absolutePath = resolve(workspace, physicalRelative);
   const root = resolve(sessionWorkspaceDir(input.sessionId));
   if (!absolutePath.startsWith(`${root}${sep}`)) {
     throw new Error("evidence brief path escaped the session workspace");

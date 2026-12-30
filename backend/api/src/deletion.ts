@@ -14,11 +14,20 @@ import {
 } from "@reintest/db";
 import type { DbLike } from "@reintest/queue";
 import { sendAgentControl } from "./queue.js";
+import {
+  apiProjectRoot,
+  apiSessionScopeKey,
+  apiWorkspaceRoot,
+  legacyUploadRoot,
+  storageKeyToAbs,
+} from "./storage.js";
 
 export interface CleanupSession {
   id: string;
   status: string;
   runtimeSessionFile: string | null;
+  workspaceId?: string;
+  projectId?: string | null;
 }
 
 export interface DeletionCleanup {
@@ -26,6 +35,7 @@ export interface DeletionCleanup {
   executionIds: string[];
   artifactPaths: string[];
   uploadPaths: string[];
+  projectRoots: string[];
 }
 
 interface CleanupTarget {
@@ -44,12 +54,10 @@ function deletionRoots() {
   return {
     sessions: resolve(root, "agent", "data", "sessions"),
     exploration: resolve(root, "agent", "data", "exploration"),
-    workspaces: process.env.WORKSPACE_ROOT
-      ? resolve(root, "agent", process.env.WORKSPACE_ROOT)
-      : resolve(root, "agent", "data", "workspaces"),
+    workspaces: apiWorkspaceRoot(),
     executions: resolve(root, "runner", "midscene_run", "executions"),
     runnerRuns: resolve(root, "runner", "midscene_run"),
-    uploads: resolve(root, "agent", "uploads"),
+    uploads: legacyUploadRoot(),
   };
 }
 
@@ -134,7 +142,13 @@ async function deleteOutboxRows(db: DbLike, target: CleanupTarget): Promise<void
 }
 
 export function emptyCleanup(): DeletionCleanup {
-  return { sessions: [], executionIds: [], artifactPaths: [], uploadPaths: [] };
+  return {
+    sessions: [],
+    executionIds: [],
+    artifactPaths: [],
+    uploadPaths: [],
+    projectRoots: [],
+  };
 }
 
 export function mergeCleanup(target: DeletionCleanup, source: DeletionCleanup): void {
@@ -142,6 +156,7 @@ export function mergeCleanup(target: DeletionCleanup, source: DeletionCleanup): 
   target.executionIds.push(...source.executionIds);
   target.artifactPaths.push(...source.artifactPaths);
   target.uploadPaths.push(...source.uploadPaths);
+  target.projectRoots.push(...source.projectRoots);
 }
 
 /**
@@ -160,6 +175,8 @@ export async function deleteProjectRows(
       id: agentSessions.id,
       status: agentSessions.status,
       runtimeSessionFile: agentSessions.runtimeSessionFile,
+      workspaceId: agentSessions.workspaceId,
+      projectId: agentSessions.projectId,
     })
     .from(agentSessions)
     .where(eq(agentSessions.projectId, projectId));
@@ -212,6 +229,7 @@ export async function deleteProjectRows(
     executionIds,
     artifactPaths: artifactRows.map((row) => row.path),
     uploadPaths,
+    projectRoots: [apiProjectRoot(workspaceId, projectId)],
   };
 }
 
@@ -240,6 +258,8 @@ export async function deleteWorkspaceRows(
       id: agentSessions.id,
       status: agentSessions.status,
       runtimeSessionFile: agentSessions.runtimeSessionFile,
+      workspaceId: agentSessions.workspaceId,
+      projectId: agentSessions.projectId,
     })
     .from(agentSessions)
     .where(eq(agentSessions.workspaceId, workspaceId));
@@ -250,6 +270,7 @@ export async function deleteWorkspaceRows(
       executionIds: [],
       artifactPaths: [],
       uploadPaths: await collectUploadPaths(tx, sessionIds),
+      projectRoots: [],
     });
     await deleteOutboxRows(tx, { workspaceId, sessionIds });
     await tx.delete(agentSessions).where(inArray(agentSessions.id, sessionIds));
@@ -273,8 +294,20 @@ export async function finalizeDeletionCleanup(cleanup: DeletionCleanup): Promise
       ),
     );
 
-    if (session.runtimeSessionFile && isInside(roots.sessions, session.runtimeSessionFile)) {
-      tasks.push(rm(resolve(session.runtimeSessionFile), { force: true }).catch(() => undefined));
+    if (
+      session.runtimeSessionFile &&
+      isInside(roots.sessions, session.runtimeSessionFile)
+    ) {
+      tasks.push(
+        rm(resolve(session.runtimeSessionFile), { force: true }).catch(
+          () => undefined,
+        ),
+      );
+    } else if (session.runtimeSessionFile) {
+      const abs = storageKeyToAbs(session.runtimeSessionFile);
+      if (abs && isInside(roots.workspaces, abs)) {
+        tasks.push(rm(abs, { force: true }).catch(() => undefined));
+      }
     }
     if (isUuid(session.id)) {
       tasks.push(
@@ -289,7 +322,31 @@ export async function finalizeDeletionCleanup(cleanup: DeletionCleanup): Promise
           force: true,
         }).catch(() => undefined),
       );
+      if (session.workspaceId) {
+        const scopeKey = apiSessionScopeKey(
+          session.workspaceId,
+          session.projectId ?? null,
+          session.id,
+        );
+        const sessionDir = resolve(roots.workspaces, scopeKey);
+        if (isInside(roots.workspaces, sessionDir)) {
+          tasks.push(
+            rm(sessionDir, { recursive: true, force: true }).catch(() => undefined),
+          );
+        }
+      }
     }
+  }
+
+  for (const projectRoot of new Set(cleanup.projectRoots)) {
+    if (!isInside(roots.workspaces, projectRoot)) continue;
+    // Never delete the shared workspace root itself, only project scopes.
+    if (resolve(projectRoot) === roots.workspaces) continue;
+    tasks.push(
+      rm(resolve(projectRoot), { recursive: true, force: true }).catch(
+        () => undefined,
+      ),
+    );
   }
 
   for (const executionId of new Set(cleanup.executionIds)) {

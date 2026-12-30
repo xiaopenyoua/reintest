@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { agentSessions, environments, secrets } from "@reintest/db";
@@ -17,6 +16,7 @@ import { decryptSecret } from "./crypto.js";
 import { env } from "./env.js";
 import { connectBrowserUse } from "./browser-use.js";
 import { ensureSessionWorkspace, sessionWorkspaceDir } from "./workspace.js";
+import { resolveSessionLayout } from "./storage-paths.js";
 import { recordBrowserNavRoutes } from "./browser-navigation.js";
 import {
   captureScreenshot,
@@ -30,8 +30,14 @@ import {
   type CdpTarget,
 } from "./cdp.js";
 
-const SCREENSHOT_ROOT = fileURLToPath(new URL("../data/exploration", import.meta.url));
 const IDLE_MS = env.browserIdleMs;
+
+async function sessionExplorationDir(sessionId: string): Promise<string> {
+  const layout = await resolveSessionLayout(sessionId);
+  const dir = join(layout.outputsDir, "exploration");
+  await mkdir(dir, { recursive: true });
+  return dir;
+}
 
 export interface PageElement {
   ref: number;
@@ -128,6 +134,7 @@ async function loadPersistedOwnership(sessionId: string): Promise<{
   ownedMarkers: Set<string>;
   createdUrls: Set<string>;
 }> {
+  await resolveSessionLayout(sessionId);
   try {
     const raw = await readFile(
       join(sessionWorkspaceDir(sessionId), OWNERSHIP_FILE),
@@ -541,8 +548,7 @@ function startLiveScreencast(sessionId: string, session: BrowserSession): void {
     session.liveFrameWriting = true;
     void (async () => {
       try {
-        const dir = join(SCREENSHOT_ROOT, sessionId);
-        await mkdir(dir, { recursive: true });
+        const dir = await sessionExplorationDir(sessionId);
         const tmp = join(dir, "live.tmp.jpg");
         await writeFile(tmp, Buffer.from(data, "base64"));
         await rename(tmp, join(dir, "live.jpg"));
@@ -553,7 +559,7 @@ function startLiveScreencast(sessionId: string, session: BrowserSession): void {
       }
     })();
   });
-  void mkdir(join(SCREENSHOT_ROOT, sessionId), { recursive: true })
+  void sessionExplorationDir(sessionId)
     .then(() =>
       session.connection.send(
         "Page.startScreencast",
@@ -568,7 +574,7 @@ function startLiveScreencast(sessionId: string, session: BrowserSession): void {
 function startBrowserUseLive(sessionId: string, session: BrowserSession): void {
   if (session.liveScreencastStarted) return;
   session.liveScreencastStarted = true;
-  void mkdir(join(SCREENSHOT_ROOT, sessionId), { recursive: true });
+  void sessionExplorationDir(sessionId);
   const tick = async () => {
     if (!sessions.has(session.key)) return;
     if (!session.liveFrameWriting) {
@@ -580,8 +586,7 @@ function startBrowserUseLive(sessionId: string, session: BrowserSession): void {
           session.target.sessionId,
         );
         if (shot.data) {
-          const dir = join(SCREENSHOT_ROOT, sessionId);
-          await mkdir(dir, { recursive: true });
+          const dir = await sessionExplorationDir(sessionId);
           const tmp = join(dir, "live.tmp.jpg");
           await writeFile(tmp, Buffer.from(shot.data, "base64"));
           await rename(tmp, join(dir, "live.jpg"));
@@ -701,8 +706,7 @@ function blankSafe(url: string): string {
 }
 
 async function capture(sessionId: string, session: BrowserSession): Promise<string> {
-  const dir = join(SCREENSHOT_ROOT, sessionId);
-  await mkdir(dir, { recursive: true });
+  const dir = await sessionExplorationDir(sessionId);
   session.counter += 1;
   const file = `${Date.now()}-${session.counter}.jpg`;
   await captureScreenshot(session.connection, session.target, join(dir, file));

@@ -11,6 +11,8 @@ import {
   type TestDesignStatus,
 } from "./types.js";
 
+import { sessionWorkRelative } from "../storage-paths.js";
+
 const CAPABILITY_TO_KIND: Record<TestDesignCapability, TestDesignBehaviorKind> = {
   create: "create",
   list: "read",
@@ -625,7 +627,7 @@ export function compactTestDesignStatus(status: TestDesignStatus) {
     caseCoverage: status.caseCoverage,
     inventory: status.inventory,
     nextActions: status.nextActions,
-    path: ".reintest/test-design-state.json",
+    path: sessionWorkRelative(status.state.sessionId, ".reintest/test-design-state.json"),
   };
 }
 

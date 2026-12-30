@@ -71,7 +71,12 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
       const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] ?? "" : dataUrl;
       const response = await authFetch("/api/v1/uploads", {
         method: "POST",
-        body: JSON.stringify({ name: file.name, mimeType: file.type, data: base64 }),
+        body: JSON.stringify({
+          name: file.name,
+          mimeType: file.type,
+          data: base64,
+          workspaceId: data.activeWorkspaceId,
+        }),
       });
       if (!response.ok) return;
       const created = (await response.json()) as { id: string; name: string; path: string };
@@ -85,7 +90,7 @@ export function NewProjectPage({ onCreate }: NewProjectPageProps) {
     let out = text;
     if (attachments.length) {
       out += `\n\n附件：\n${attachments
-        .map((item) => `- ${item.name}（${item.path}）`)
+        .map((item) => `- ${item.name}`)
         .join("\n")}`;
     }
     if (repo) out += `\n\n关联代码仓库：${repo}`;

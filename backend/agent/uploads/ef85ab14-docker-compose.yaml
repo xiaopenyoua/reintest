@@ -1,0 +1,77 @@
+version: '3.8'
+
+# 统一网络，容器互相通信
+networks:
+  app-net:
+    driver: bridge
+
+# 数据卷（持久化数据，删除容器不丢数据）
+volumes:
+  minio-data:
+  postgres-data:
+  redis-data:
+
+services:
+  # 1. MinIO 对象存储：完全
+  minio:
+    image: harbor.dev.rdev.tech/minio/minio:RELEASE.2023-09-04T19-57-37Z
+    container_name: minio
+    restart: always
+    ports:
+      - "9000:9000"   # 对象存储 API 端口
+      - "9001:9001"   # 可视化控制台端口
+    environment:
+      MINIO_ROOT_USER: minio     # 登录账号
+      MINIO_ROOT_PASSWORD: Defau1tpwd  # 登录密码
+    volumes:
+      - minio-data:/data
+    command: server /data --console-address ":9001"
+    networks:
+      - app-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # 2. PostgreSQL 数据库
+  postgres:
+    image: harbor.dev.rdev.tech/bitnami/postgresql:16.2.0-debian-12-r12
+    container_name: postgres
+    restart: always
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres        # 数据库用户名
+      POSTGRES_PASSWORD: Defau1tpwd  # 密码
+      POSTGRES_DB: default_db        # 初始数据库名
+      TZ: Asia/Shanghai
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - app-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d default_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # 3. Redis（原生支持 Stream，无需额外配置）
+  redis:
+    image: harbor.dev.rdev.tech/redis/redis:7-alpine
+    container_name: redis
+    restart: always
+    ports:
+      - "6379:6379"
+    command: redis-server --requirepass Defau1tpwd  # 开启密码认证
+    volumes:
+      - redis-data:/data
+    environment:
+      TZ: Asia/Shanghai
+    networks:
+      - app-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "Defau1tpwd", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3

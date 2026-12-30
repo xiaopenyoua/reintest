@@ -240,6 +240,7 @@ export async function startRuntimeMcpServer(
           const execution = executeRuntimeTool(definition, toolArgs, {
             workspaceDir: toolSet.workspaceDir,
             skillPaths: toolSet.skillPaths,
+            sessionId: toolSet.sessionId,
             gate: options.gate,
             onTerminate: options.onTerminate,
             toolCallId,

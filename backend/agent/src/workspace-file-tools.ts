@@ -11,6 +11,7 @@ const IGNORED_DIRS = new Set([
   "node_modules",
   ".git",
   ".reintest",
+  "codex-home",
   "dist",
   "build",
   ".next",

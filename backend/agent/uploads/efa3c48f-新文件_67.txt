@@ -1,0 +1,199 @@
+> node bin/install.js
+CI detected, skipping Git hooks installation
+> core-js@2.6.12 postinstall /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/babel-runtime/node_modules/core-js
+> node -e "try{require('./postinstall')}catch(e){}"
+> core-js@3.49.0 postinstall /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/core-js
+> node -e "try{require('./postinstall')}catch(e){}"
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: fsevents@2.3.2 (node_modules/fsevents):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for fsevents@2.3.2: wanted {"os":"darwin","arch":"any"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-win32-arm64@2.6.0 (node_modules/@parcel/watcher-win32-arm64):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-win32-arm64@2.6.0: wanted {"os":"win32","arch":"arm64"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-win32-x64@2.6.0 (node_modules/@parcel/watcher-win32-x64):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-win32-x64@2.6.0: wanted {"os":"win32","arch":"x64"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-linux-arm64-musl@2.6.0 (node_modules/@parcel/watcher-linux-arm64-musl):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-linux-arm64-musl@2.6.0: wanted {"os":"linux","arch":"arm64"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-linux-arm64-glibc@2.6.0 (node_modules/@parcel/watcher-linux-arm64-glibc):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-linux-arm64-glibc@2.6.0: wanted {"os":"linux","arch":"arm64"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-linux-arm-musl@2.6.0 (node_modules/@parcel/watcher-linux-arm-musl):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-linux-arm-musl@2.6.0: wanted {"os":"linux","arch":"arm"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-linux-arm-glibc@2.6.0 (node_modules/@parcel/watcher-linux-arm-glibc):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-linux-arm-glibc@2.6.0: wanted {"os":"linux","arch":"arm"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-freebsd-x64@2.6.0 (node_modules/@parcel/watcher-freebsd-x64):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-freebsd-x64@2.6.0: wanted {"os":"freebsd","arch":"x64"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-darwin-x64@2.6.0 (node_modules/@parcel/watcher-darwin-x64):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-darwin-x64@2.6.0: wanted {"os":"darwin","arch":"x64"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-darwin-arm64@2.6.0 (node_modules/@parcel/watcher-darwin-arm64):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-darwin-arm64@2.6.0: wanted {"os":"darwin","arch":"arm64"} (current: {"os":"linux","arch":"x64"})
+npm WARN optional SKIPPING OPTIONAL DEPENDENCY: @parcel/watcher-android-arm64@2.6.0 (node_modules/@parcel/watcher-android-arm64):
+npm WARN notsup SKIPPING OPTIONAL DEPENDENCY: Unsupported platform for @parcel/watcher-android-arm64@2.6.0: wanted {"os":"android","arch":"arm64"} (current: {"os":"linux","arch":"x64"})
+added 944 packages from 628 contributors in 19.564s
+140 packages are looking for funding
+run `npm fund` for details
++ npm run build:prod
+> lvyoutuan-frontend@1.0.0 build:prod /jboss/.jenkins/workspace/btg-frontend-refactor1
+> rimraf dist && vue-cli-service build --mode production
+All browser targets in the browserslist configuration have supported ES module.
+Therefore we don't build two separate bundles for differential loading.
+- Building for production...
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+[BABEL] Note: The code generator has deoptimised the styling of /jboss/.jenkins/workspace/btg-frontend-refactor1/src/assets/logo-base64.js as it exceeds the max of 500KB.
+DEPRECATION WARNING [legacy-js-api]: The legacy JS API is deprecated and will be removed in Dart Sass 2.0.0.
+More info: https://sass-lang.com/d/legacy-js-api
+ERROR Failed to compile with 35 errors2:33:53 PM
+error in ./src/main.js
+Module not found: Error: Can't resolve 'pinia' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src'
+error in ./src/main.js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src'
+error in ./src/main.js
+Module not found: Error: Can't resolve 'element-plus/es/locale/lang/zh-cn' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src'
+error in ./src/main.js
+Module not found: Error: Can't resolve 'element-plus/dist/index.css' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src'
+error in ./src/stores/user.js
+Module not found: Error: Can't resolve 'pinia' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/stores'
+error in ./src/utils/request.js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/utils'
+error in ./src/components/CalendarPicker.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/components'
+error in ./src/layout/SideBar.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/layout'
+error in ./src/views/approve/confirm.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/approve'
+error in ./src/views/approve/confirm.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/approve'
+error in ./src/views/invoice/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/invoice'
+error in ./src/views/invoice/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/invoice'
+error in ./src/views/login/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/login'
+error in ./src/views/login/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/login'
+error in ./src/views/myOrder/detail.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/myOrder'
+error in ./src/views/myOrder/detail.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/myOrder'
+error in ./src/views/order/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/order'
+error in ./src/views/order/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/order'
+error in ./src/views/organization/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/organization'
+error in ./src/views/organization/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/organization'
+error in ./src/views/passenger/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/passenger'
+error in ./src/views/passenger/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/passenger'
+error in ./src/views/payResult/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/payResult'
+error in ./src/views/payResult/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/payResult'
+error in ./src/views/payment/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/payment'
+error in ./src/views/payment/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/payment'
+error in ./src/views/refund/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/refund'
+error in ./src/views/refund/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/refund'
+error in ./src/views/tourTrain/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/tourTrain'
+error in ./src/views/tourTrain/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/tourTrain'
+error in ./src/views/train/popular.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/train'
+error in ./src/views/train/popular.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/train'
+error in ./src/views/user/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve 'element-plus' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/user'
+error in ./src/views/user/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/user'
+error in ./src/views/welcome/index.vue?vue&type=script&setup=true&lang=js
+Module not found: Error: Can't resolve '@element-plus/icons-vue' in '/jboss/.jenkins/workspace/btg-frontend-refactor1/src/views/welcome'
+ERROR Error: Build failed with errors.
+Error: Build failed with errors.
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/@vue/cli-service/lib/commands/build/index.js:207:23
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/webpack.js:243:7
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/errors/HookWebpackError.js:99:2
+at Hook.eval [as callAsync] (eval at create (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/HookCodeFactory.js:31:10), :6:1)
+at Hook.CALL_ASYNC_DELEGATE [as _callAsync] (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/Hook.js:21:14)
+at Cache.shutdown (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Cache.js:179:23)
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compiler.js:1485:15
+at Hook.eval [as callAsync] (eval at create (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/HookCodeFactory.js:31:10), :6:1)
+at Hook.CALL_ASYNC_DELEGATE [as _callAsync] (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/Hook.js:21:14)
+at Compiler.close (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compiler.js:1473:23)
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/webpack.js:242:15
+at finalCallback (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compiler.js:570:32)
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compiler.js:595:13
+at Hook.eval [as callAsync] (eval at create (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/HookCodeFactory.js:31:10), :24:1)
+at Hook.CALL_ASYNC_DELEGATE [as _callAsync] (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/Hook.js:21:14)
+at onCompiled (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compiler.js:593:21)
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compiler.js:1450:17
+at Hook.eval [as callAsync] (eval at create (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/HookCodeFactory.js:31:10), :6:1)
+at Hook.CALL_ASYNC_DELEGATE [as _callAsync] (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/Hook.js:21:14)
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compiler.js:1446:33
+at finalCallback (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compilation.js:3506:11)
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compilation.js:3852:11
+at Hook.eval [as callAsync] (eval at create (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/HookCodeFactory.js:31:10), :6:1)
+at Hook.CALL_ASYNC_DELEGATE [as _callAsync] (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/Hook.js:21:14)
+at /jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/webpack/lib/Compilation.js:3845:38
+at eval (eval at create (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/HookCodeFactory.js:31:10), :15:1)
+at eval (eval at create (/jboss/.jenkins/workspace/btg-frontend-refactor1/node_modules/tapable/lib/HookCodeFactory.js:31:10), :14:1)
+at runMicrotasks ()
+at processTicksAndRejections (internal/process/task_queues.js:95:5)
+npm ERR! code ELIFECYCLE
+npm ERR! errno 1
+npm ERR! lvyoutuan-frontend@1.0.0 build:prod: `rimraf dist && vue-cli-service build --mode production`
+npm ERR! Exit status 1
+npm ERR!
+npm ERR! Failed at the lvyoutuan-frontend@1.0.0 build:prod script.
+npm ERR! This is probably not a problem with npm. There is likely additional logging output above.
+npm ERR! A complete log of this run can be found in:
+npm ERR! /jboss/.npm/_logs/2026-09-07T06_33_53_863Z-debug.log
+Build step 'Execute shell' marked build as failure
+Finished: FAILURE

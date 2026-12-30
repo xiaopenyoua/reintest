@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { listProjectContextMeta, loadProjectContext } from "../project-context.js";
 import { sessionWorkspaceDir } from "../workspace.js";
+import { resolveSessionLayout } from "../storage-paths.js";
 
 function clip(text: string, max: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -49,6 +50,7 @@ export async function buildPartialSnapshot(input: {
   }
 
   try {
+    await resolveSessionLayout(input.sessionId);
     const entries = await readdir(sessionWorkspaceDir(input.sessionId), {
       withFileTypes: true,
     });

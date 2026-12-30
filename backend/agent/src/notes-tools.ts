@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import type { ToolDefinition } from "./tool-types.js";
 import { appendAgentEvent } from "./pending.js";
 import { ensureSessionWorkspace, sessionWorkspaceDir } from "./workspace.js";
+import { resolveSessionLayout, sessionWorkRelative } from "./storage-paths.js";
 
 const NOTES_DIR = ".reintest";
 const NOTES_FILE = "exploration-notes.md";
@@ -19,13 +20,14 @@ async function writeNotes(sessionId: string, content: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   const absolute = join(dir, NOTES_FILE);
   await writeFile(absolute, content, "utf8");
+  const relative = sessionWorkRelative(sessionId, `${NOTES_DIR}/${NOTES_FILE}`);
   await appendAgentEvent(sessionId, "exploration_notes", {
-    path: `${NOTES_DIR}/${NOTES_FILE}`,
+    path: relative,
     content,
     chars: content.length,
     updatedAt: new Date().toISOString(),
   });
-  return `${NOTES_DIR}/${NOTES_FILE}`;
+  return relative;
 }
 
 export function createWriteExplorationNotesTool(sessionId: string): ToolDefinition {
@@ -73,6 +75,7 @@ export function createWriteExplorationNotesTool(sessionId: string): ToolDefiniti
       }
       let next = content;
       if (params.mode === "append") {
+        await resolveSessionLayout(sessionId);
         const existing = await readFile(notesPath(sessionId), "utf8").catch(() => "");
         next = existing.trim() ? `${existing.trimEnd()}\n\n${content}` : content;
         if (next.length > MAX_NOTES_CHARS) {
@@ -117,14 +120,16 @@ export function createReadExplorationNotesTool(sessionId: string): ToolDefinitio
     description: "Read the current project exploration notes Markdown file.",
     parameters: Type.Object({}),
     async execute() {
+      await resolveSessionLayout(sessionId);
       const content = await readFile(notesPath(sessionId), "utf8").catch(() => "");
+      const relative = sessionWorkRelative(sessionId, `${NOTES_DIR}/${NOTES_FILE}`);
       return {
         content: [
           {
             type: "text",
             text: content
-              ? JSON.stringify({ ok: true, path: `${NOTES_DIR}/${NOTES_FILE}`, content })
-              : JSON.stringify({ ok: true, path: `${NOTES_DIR}/${NOTES_FILE}`, content: "", note: "notes_empty" }),
+              ? JSON.stringify({ ok: true, path: relative, content })
+              : JSON.stringify({ ok: true, path: relative, content: "", note: "notes_empty" }),
           },
         ],
         details: { ok: true, chars: content.length },

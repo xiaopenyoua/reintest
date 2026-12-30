@@ -342,7 +342,14 @@ export function ProjectPage({
       const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] ?? "" : dataUrl;
       const response = await authFetch("/api/v1/uploads", {
         method: "POST",
-        body: JSON.stringify({ name: file.name, mimeType: file.type, data: base64 }),
+        body: JSON.stringify({
+          name: file.name,
+          mimeType: file.type,
+          data: base64,
+          ...(sessionId
+            ? { scope: "session", sessionId }
+            : { workspaceId: data.activeWorkspaceId }),
+        }),
       });
       if (!response.ok) {
         setToast({ id: `upload-${Date.now()}`, text: `上传失败：${response.status}` });
@@ -382,7 +389,7 @@ export function ProjectPage({
     let out = text;
     if (attachments.length) {
       out += `\n\n附件：\n${attachments
-        .map((item) => `- ${item.name}（${item.path}）`)
+        .map((item) => `- ${item.name}`)
         .join("\n")}`;
     }
     if (repo) out += `\n\n关联代码仓库：${repo}`;

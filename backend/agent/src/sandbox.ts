@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { agentSessions } from "@reintest/db";
 import { db } from "./db.js";
 import { env } from "./env.js";
-import { ensureSessionWorkspace, sessionWorkspaceDir } from "./workspace.js";
+import { ensureAgentWorkspace } from "./workspace.js";
 
 interface SandboxEntry {
   name: string;
@@ -109,8 +109,8 @@ function scheduleIdleCleanup(sessionId: string, entry: SandboxEntry): void {
 }
 
 async function startContainer(sessionId: string, name: string): Promise<void> {
-  await ensureSessionWorkspace(sessionId);
-  const workspace = sessionWorkspaceDir(sessionId);
+  const layout = await ensureAgentWorkspace(sessionId);
+  const workspace = layout.workspaceDir;
   const args = [
     "run",
     "-d",

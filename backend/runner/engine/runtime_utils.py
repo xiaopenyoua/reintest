@@ -51,14 +51,30 @@ def safe_text(value: Any, job: dict[str, Any], limit: int = 1500) -> str:
     return text[:limit]
 
 
+def _execution_timestamp(job: dict[str, Any]) -> str:
+    # A deterministic timestamp shared by every case in the same execution, so
+    # chained cases (e.g. cross-role setup -> member action -> cleanup) refer to
+    # the same self-created record while different executions stay isolated.
+    digits = "".join(ch for ch in str(job.get("executionId") or "") if ch.isdigit())
+    if digits:
+        return digits[:10]
+    return time.strftime("%Y%m%d%H%M%S")
+
+
 def substitute_text(text: str, job: dict[str, Any]) -> str:
     value = str(text or "")
-    timestamp = os.environ.get("TEST_TIMESTAMP") or time.strftime("%Y%m%d%H%M%S")
+    timestamp = os.environ.get("TEST_TIMESTAMP") or _execution_timestamp(job)
     value = value.replace("<timestamp>", timestamp)
     for key, item in (job.get("variables") or {}).items():
         token = "${" + str(key) + "}"
         if token in value:
             value = value.replace(token, str(item))
+    # ${TIMESTAMP} is the standard unique-prefix placeholder in test steps.
+    # Prefer the chain/execution-shared value so dependent cases agree.
+    shared = _execution_timestamp(job)
+    for token in ("${TIMESTAMP}", "${TS}", "${NOW}"):
+        if token in value:
+            value = value.replace(token, shared)
     return value
 
 

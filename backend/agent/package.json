@@ -16,6 +16,7 @@
     "smoke:browser-agent": "tsx src/smoke-browser-agent.ts",
     "smoke:flow": "tsx src/smoke-flow.ts",
     "check:agents": "tsx src/agents/check.ts",
+    "smoke:storage": "tsx src/smoke-storage.ts",
     "typecheck": "tsc --noEmit",
     "smoke:test-design": "tsx src/smoke-test-design.ts"
   },

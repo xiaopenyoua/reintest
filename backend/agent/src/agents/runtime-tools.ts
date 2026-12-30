@@ -27,6 +27,7 @@ export interface RuntimeToolSet {
   workspaceDir: string;
   skillPaths: string[];
   systemPrompt: string;
+  sessionId: string;
 }
 
 export interface RuntimeToolResult {
@@ -135,6 +136,7 @@ export function buildRuntimeToolSet(
     workspaceDir,
     skillPaths: skillPathsForAgentKey(input.definition.key),
     systemPrompt,
+    sessionId: input.sessionId,
   };
 }
 
@@ -166,6 +168,7 @@ export async function executeRuntimeTool(
   context: {
     workspaceDir: string;
     skillPaths: string[];
+    sessionId?: string;
     gate?: CreateRuntimeInput["toolCallGate"];
     onTerminate?: () => void;
     signal?: AbortSignal;
@@ -198,7 +201,12 @@ export async function executeRuntimeTool(
     const targetPath = (args as { path?: unknown }).path;
     if (
       targetPath !== undefined &&
-      !(await isAllowedPath(context.workspaceDir, context.skillPaths, targetPath))
+      !(await isAllowedPath(
+        context.workspaceDir,
+        context.skillPaths,
+        targetPath,
+        context.sessionId,
+      ))
     ) {
       return {
         content: [

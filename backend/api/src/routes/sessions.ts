@@ -38,6 +38,15 @@ import {
   recordProjectSources,
 } from "../project-sources.js";
 import { kickQueuedJob, sendAgentControl, sendAgentRun, writeAgentRunJob } from "../queue.js";
+import {
+  absToStorageKey,
+  apiSessionOutputsDir,
+  apiSessionScopeKey,
+  apiWorkspaceRoot,
+  sessionScopeFor,
+  storageKeyToAbs,
+} from "../storage.js";
+import { deleteCodexThread } from "../codex-thread.js";
 
 const CreateDraftSessionBody = Type.Object({
   workspaceId: Type.Optional(Type.String({ format: "uuid" })),
@@ -291,17 +300,45 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     // Delete DB rows first. session_events and pending_actions cascade.
     await db.delete(agentSessions).where(eq(agentSessions.id, sessionId));
 
-    // Remove the local Pi transcript and exploration screenshots. Only paths
-    // inside the agent data directory are touched.
     const backendRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-    const sessionRoot = resolve(backendRoot, "agent", "data", "sessions") + sep;
-    if (runtimeSessionFile && resolve(runtimeSessionFile).startsWith(sessionRoot)) {
-      await rm(resolve(runtimeSessionFile), { force: true }).catch(() => undefined);
+    const legacySessionRoot = resolve(backendRoot, "agent", "data", "sessions") + sep;
+    const workspaceRoot = apiWorkspaceRoot();
+    if (runtimeSessionFile) {
+      if (resolve(runtimeSessionFile).startsWith(legacySessionRoot)) {
+        await rm(resolve(runtimeSessionFile), { force: true }).catch(() => undefined);
+      } else {
+        // New layout: runtime_session_file stores a relative storage key.
+        const abs = storageKeyToAbs(runtimeSessionFile);
+        if (abs && resolve(abs).startsWith(workspaceRoot + sep)) {
+          await rm(abs, { force: true }).catch(() => undefined);
+        }
+      }
     }
     await rm(resolve(backendRoot, "agent", "data", "exploration", sessionId), {
       recursive: true,
       force: true,
     }).catch(() => undefined);
+    // New layout: removing the session scope deletes its temp docs, work state,
+    // outputs and any subagent codex homes; project scope stays intact.
+    if (session.workspaceId) {
+      const sessionDir = resolve(
+        workspaceRoot,
+        apiSessionScopeKey(session.workspaceId, session.projectId ?? null, sessionId),
+      );
+      if (sessionDir.startsWith(workspaceRoot + sep)) {
+        await rm(sessionDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+    // Backward compatibility: legacy per-session UUID workspace.
+    await rm(resolve(workspaceRoot, sessionId), { recursive: true, force: true }).catch(
+      () => undefined,
+    );
+    // Remove the Codex thread from the shared project CODEX_HOME when possible.
+    await deleteCodexThread({
+      workspaceId: session.workspaceId,
+      projectId: session.projectId ?? null,
+      threadId: session.runtimeSessionId,
+    }).catch(() => false);
 
     return reply.code(204).send();
   });
@@ -594,16 +631,36 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       if (!/^[A-Za-z0-9._-]+\.(png|jpe?g|webp)$/i.test(fileName)) {
         return reply.code(400).send({ error: "invalid_file" });
       }
-      const root = fileURLToPath(
+      const legacyRoot = fileURLToPath(
         new URL("../../../agent/data/exploration", import.meta.url),
       );
-      const filePath = join(root, sessionId, fileName);
-      try {
-        const info = await stat(filePath);
-        if (!info.isFile()) return reply.code(404).send({ error: "not_found" });
-      } catch {
-        return reply.code(404).send({ error: "not_found" });
+      const scope = await sessionScopeFor(db, sessionId);
+      const candidates: string[] = [];
+      if (scope) {
+        candidates.push(
+          join(
+            apiSessionOutputsDir(scope.workspaceId, scope.projectId, sessionId),
+            "exploration",
+            fileName,
+          ),
+        );
       }
+      candidates.push(join(legacyRoot, sessionId, fileName));
+      let filePath = candidates[0]!;
+      let found = false;
+      for (const candidate of candidates) {
+        try {
+          const info = await stat(candidate);
+          if (info.isFile()) {
+            filePath = candidate;
+            found = true;
+            break;
+          }
+        } catch {
+          // try next location
+        }
+      }
+      if (!found) return reply.code(404).send({ error: "not_found" });
       reply.header(
         "cache-control",
         fileName.startsWith("live") ? "no-store" : "private, max-age=300",

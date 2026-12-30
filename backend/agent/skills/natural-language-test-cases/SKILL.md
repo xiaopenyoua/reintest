@@ -95,5 +95,5 @@ Before drafting, build a behavior coverage matrix from inventory entities × beh
 
 - Use `create_test_cases` (batch by module if helpful; repeated calls merge into one proposed plan) or `update_test_cases` (keyed by `caseKey`).
 - Never call `save_test_code` — execution artifacts are generated later by the runtime.
-- The tool writes per-case Markdown artifacts under `.reintest/test-cases/<caseKey>.md` and shows the proposal in the Plan panel; changes remain pending until the user applies them.
+- The tool writes per-case Markdown artifacts under the current session's `work/.reintest/test-cases/<caseKey>.md` and shows the proposal in the Plan panel; changes remain pending until the user applies them.
 - After submitting, run the audit in `coverage-audit`, update any gaps, call `render_a2ui` with a clear review summary (counts per module, key money/state assertions, open questions/known defects), then give a concise Chinese final summary: modules & case count, exact key assertions, known defects, remaining uncertainties/uncovered items, cleanup outcome (including any blocked leftovers), and the Plan panel review/apply hint.

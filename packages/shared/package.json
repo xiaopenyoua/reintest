@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./test-case-hash": "./src/test-case-hash.ts"
+    "./test-case-hash": "./src/test-case-hash.ts",
+    "./storage-paths": "./src/storage-paths.ts",
+    "./project-memory-files": "./src/project-memory-files.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

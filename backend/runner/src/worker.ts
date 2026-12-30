@@ -46,6 +46,8 @@ interface ExecutionRunJob {
   caseTitle?: string;
   caseGoal?: string;
   caseRole?: string | null;
+  /** Shared across a chain so dependent cases reference the same created data. */
+  testTimestamp?: string;
   baseUrl: string;
   runSettings?: Record<string, unknown> | null;
   steps: Array<{ type: string; description: string }>;
@@ -504,6 +506,12 @@ async function handleJob(
     );
     const { roleName, account } = resolveAccountForRole(authContext, job.caseRole);
     const environmentVariables = authContext.environmentVariables;
+    const testTimestamp =
+      job.testTimestamp ||
+      `${Date.now()}${job.caseResultId
+        .replace(/\D/g, "")
+        .padStart(4, "0")
+        .slice(0, 4)}`;
     const multiRole = authContext.roles.length > 1;
     const roleSuffix = multiRole ? ` · ${roleDisplayName(roleName)}` : "";
     const redactValues = collectSecretValues({
@@ -590,7 +598,10 @@ async function handleJob(
         credentials: account
           ? { username: account.username, password: account.password }
           : null,
-        variables: environmentVariables,
+        variables: {
+          ...environmentVariables,
+          TIMESTAMP: testTimestamp,
+        },
         redactValues,
         runtimeAgentSoul: runtimeExecutor.soul,
       });
@@ -615,11 +626,10 @@ async function handleJob(
       ...(process.env.RUNTIME_DEBUG_AGENT
         ? { RUNTIME_DEBUG_AGENT: process.env.RUNTIME_DEBUG_AGENT }
         : {}),
-      // Unique per case even when several cases start in the same second.
-      TEST_TIMESTAMP: `${Date.now()}${job.caseResultId
-        .replace(/\D/g, "")
-        .padStart(4, "0")
-        .slice(0, 4)}`,
+      // Unique per chain (or per case for standalone jobs) even when several
+      // cases start in the same second; chained cases share this value so
+      // cross-case references to ${TIMESTAMP} resolve to the same data prefix.
+      TEST_TIMESTAMP: testTimestamp,
       TEST_RUN_ID: `${job.executionId.slice(0, 8)}-${job.caseResultId.slice(0, 8)}`,
     };
     // The natural-language execution engine needs LLM configuration; generated
@@ -1106,6 +1116,10 @@ async function handleChain(job: ExecutionChainJob): Promise<void> {
   // Cases inside a chain share a dependency/resource scope and must run in the
   // order produced by the scheduler. Independent chains are separate jobs and
   // execute concurrently.
+  const chainTimestamp = `${Date.now()}${job.executionId
+    .replace(/\D/g, "")
+    .padStart(4, "0")
+    .slice(0, 4)}`;
   for (const item of job.cases) {
     await handleCaseWithRetry({
       executionId: job.executionId,
@@ -1115,6 +1129,7 @@ async function handleChain(job: ExecutionChainJob): Promise<void> {
       caseTitle: item.caseTitle,
       caseGoal: item.caseGoal,
       caseRole: item.caseRole ?? null,
+      testTimestamp: chainTimestamp,
       baseUrl: job.baseUrl,
       runSettings: item.runSettings ?? null,
       steps: item.steps,

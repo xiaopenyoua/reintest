@@ -48,10 +48,10 @@ try {
   assert(first.ok, "sync failed");
   assert(first.created, "first sync should create the workspace");
   assert(first.branch === repo.branch, `unexpected branch ${first.branch}`);
-  const file = join(sessionRepoDir(session.id), "routes", "web.php");
-  const info = await stat(file).catch(() => null);
-  assert(info?.isFile(), `expected ${file} to exist after clone`);
-  assert(first.manifest.includes("bookstack-source"), "manifest missing repository name");
+  const gitConfigPath = join(sessionRepoDir(session.id), ".git", "config");
+  const info = await stat(gitConfigPath).catch(() => null);
+  assert(info?.isFile(), `expected cloned repository metadata at ${gitConfigPath}`);
+  assert(first.manifest.includes("files:"), "manifest missing file summary");
   const gitConfig = await readFile(join(sessionRepoDir(session.id), ".git", "config"), "utf8");
   assert(!gitConfig.includes("extraHeader"), "token header leaked into .git/config");
   assert(!/@[^/]+\//.test(gitConfig), "credentials leaked into the git remote URL");

@@ -197,7 +197,13 @@ export function SetupPanel({
         const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] ?? "" : dataUrl;
         const response = await authFetch("/api/v1/uploads", {
           method: "POST",
-          body: JSON.stringify({ name: file.name, mimeType: file.type, data: base64 }),
+          body: JSON.stringify({
+            name: file.name,
+            mimeType: file.type,
+            data: base64,
+            scope: "project",
+            projectId,
+          }),
         });
         if (!response.ok) throw new Error(`上传失败：${response.status}`);
         uploaded.push((await response.json()) as { name: string; path: string });

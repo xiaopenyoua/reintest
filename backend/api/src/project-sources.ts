@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { and, asc, eq } from "drizzle-orm";
 import { environments, projectContext } from "@reintest/db";
 import type { DbLike } from "@reintest/queue";
@@ -9,10 +10,22 @@ import {
   deriveSummary,
   type ProjectDocumentRef,
 } from "@reintest/shared";
+import {
+  isSafeStorageKey,
+  projectDocsKey,
+  projectDocumentKey,
+  projectRelativeFromKey,
+} from "@reintest/shared/storage-paths";
+import { writeProjectMemoryFile } from "@reintest/shared/project-memory-files";
+import {
+  apiProjectRoot,
+  legacyUploadRoot,
+  moveFileIntoProject,
+  projectScopeFor,
+  storageKeyToAbs,
+} from "./storage.js";
 
-const uploadRoot = resolve(
-  fileURLToPath(new URL("../../agent/uploads", import.meta.url)),
-);
+const uploadRoot = legacyUploadRoot();
 
 export interface DraftSourceInputs {
   documents: ProjectDocumentRef[];
@@ -30,6 +43,11 @@ function isInside(root: string, target: string): boolean {
   return candidate.startsWith(base + sep);
 }
 
+function isAllowedDocumentPath(path: string): boolean {
+  if (isSafeStorageKey(path)) return true;
+  return path.startsWith("/") && isInside(uploadRoot, path);
+}
+
 export function normalizeDocuments(value: unknown): ProjectDocumentRef[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -38,12 +56,12 @@ export function normalizeDocuments(value: unknown): ProjectDocumentRef[] {
     if (!item || typeof item !== "object") continue;
     const raw = item as { name?: unknown; path?: unknown };
     const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 200) : "";
-    const path = typeof raw.path === "string" ? raw.path.trim().slice(0, 1000) : "";
-    if (!name || !path || !isInside(uploadRoot, path)) continue;
-    const resolved = resolve(path);
-    if (seen.has(resolved)) continue;
-    seen.add(resolved);
-    rows.push({ name, path: resolved });
+    const rawPath = typeof raw.path === "string" ? raw.path.trim().slice(0, 1000) : "";
+    if (!name || !rawPath || !isAllowedDocumentPath(rawPath)) continue;
+    const path = rawPath.startsWith("/") ? resolve(rawPath) : rawPath;
+    if (seen.has(path)) continue;
+    seen.add(path);
+    rows.push({ name, path });
   }
   return rows;
 }
@@ -116,8 +134,9 @@ async function upsertSourceEntry(
   const summary = deriveSummary(input.content) || input.title;
   const sourceRef = deriveSourceRef(input.content);
   const confidence = deriveConfidence(input.content);
+  let row: typeof projectContext.$inferSelect | undefined;
   if (existing) {
-    await executor
+    [row] = await executor
       .update(projectContext)
       .set({
         content: input.content,
@@ -130,22 +149,103 @@ async function upsertSourceEntry(
         version: existing.version + 1,
         updatedAt: now,
       })
-      .where(eq(projectContext.id, existing.id));
-    return;
+      .where(eq(projectContext.id, existing.id))
+      .returning();
+  } else {
+    [row] = await executor
+      .insert(projectContext)
+      .values({
+        projectId: input.projectId,
+        category: "sources",
+        title: input.title,
+        content: input.content,
+        summary,
+        sourceRef,
+        confidence,
+        lastVerifiedAt: confidence === "hypothesis" ? null : now,
+        status: "active",
+        source: "system",
+        createdBy: input.createdBy ?? null,
+      })
+      .returning();
   }
-  await executor.insert(projectContext).values({
-    projectId: input.projectId,
-    category: "sources",
-    title: input.title,
-    content: input.content,
-    summary,
-    sourceRef,
-    confidence,
-    lastVerifiedAt: confidence === "hypothesis" ? null : now,
-    status: "active",
-    source: "system",
-    createdBy: input.createdBy ?? null,
-  });
+  if (row) {
+    const scope = await projectScopeFor(executor, input.projectId);
+    if (scope) {
+      await writeProjectMemoryFile(apiProjectRoot(scope.workspaceId, input.projectId), {
+        id: row.id,
+        projectId: row.projectId,
+        category: row.category,
+        title: row.title,
+        content: row.content,
+        summary: row.summary,
+        sourceRef: row.sourceRef,
+        confidence:
+          row.confidence === "verified" || row.confidence === "hypothesis"
+            ? row.confidence
+            : "observed",
+        lastVerifiedAt: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null,
+        status: row.status as "active",
+        source: row.source,
+        agentKey: row.agentKey,
+        version: row.version,
+        reviewedBy: row.reviewedBy,
+        reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      }).catch(() => undefined);
+    }
+  }
+}
+
+
+async function relocateDocumentsIntoProject(
+  executor: DbLike,
+  projectId: string,
+  documents: ProjectDocumentRef[],
+): Promise<ProjectDocumentRef[]> {
+  if (!documents.length) return documents;
+  const scope = await projectScopeFor(executor, projectId);
+  if (!scope) return documents;
+  const docsKey = projectDocsKey(scope.workspaceId, projectId);
+  const out: ProjectDocumentRef[] = [];
+  for (const doc of documents) {
+    if (doc.path.startsWith(`${docsKey}/`)) {
+      const exists = storageKeyToAbs(doc.path);
+      if (exists) {
+        out.push(doc);
+        continue;
+      }
+    }
+    const sourceAbs = doc.path.startsWith("/") ? doc.path : storageKeyToAbs(doc.path);
+    if (!sourceAbs) {
+      out.push(doc);
+      continue;
+    }
+    const targetKey = projectDocumentKey(
+      scope.workspaceId,
+      projectId,
+      randomUUID().slice(0, 8),
+      doc.name,
+    );
+    const moved = await moveFileIntoProject(projectId, sourceAbs, targetKey, executor).catch(
+      () => null,
+    );
+    out.push(moved ? { name: doc.name, path: moved } : doc);
+  }
+  return out;
+}
+
+function projectDocumentDisplayPath(
+  workspaceId: string | null,
+  projectId: string,
+  path: string,
+): string {
+  if (workspaceId && !path.startsWith("/")) {
+    const projectKey = `ws--${workspaceId}/proj--${projectId}`;
+    return projectRelativeFromKey(projectKey, path);
+  }
+  return path;
 }
 
 /**
@@ -166,6 +266,7 @@ export async function recordProjectSources(
   const documents = normalizeDocuments(input.documents);
   const repoFullName = normalizeRepoFullName(input.repoFullName);
   if (!documents.length && !repoFullName) return;
+  const projectScope = await projectScopeFor(executor, input.projectId);
 
   const [environment] = input.environmentId
     ? await executor
@@ -198,7 +299,11 @@ export async function recordProjectSources(
         : [];
       const merged = new Map<string, ProjectDocumentRef>();
       for (const item of [...existingDocs, ...documents]) merged.set(item.path, item);
-      allDocuments = [...merged.values()];
+      allDocuments = await relocateDocumentsIntoProject(
+        executor,
+        input.projectId,
+        [...merged.values()],
+      );
       sources.documents = allDocuments;
     }
     if (repoFullName) {
@@ -217,12 +322,21 @@ export async function recordProjectSources(
       .update(environments)
       .set({ variables, updatedAt: new Date() })
       .where(eq(environments.id, environment.id));
+  } else if (documents.length) {
+    allDocuments = await relocateDocumentsIntoProject(
+      executor,
+      input.projectId,
+      documents,
+    );
   }
 
   if (documents.length) {
     const content = [
-      "项目来源文档（Agent 可在环境中读取以下文件）：",
-      ...allDocuments.map((item) => `- ${item.name}（${item.path}）`),
+      "项目来源文档（Agent 可在环境中读取以下文件，路径相对项目根目录）：",
+      ...allDocuments.map(
+        (item) =>
+          `- ${item.name}（${projectDocumentDisplayPath(projectScope?.workspaceId ?? null, input.projectId, item.path)}）`,
+      ),
     ]
       .join("\n")
       .slice(0, 8000);
@@ -286,6 +400,20 @@ export async function removeProjectDocument(
   }
   if (!removed) return false;
 
+  const scope = await projectScopeFor(executor, input.projectId);
+  if (scope) {
+    const abs = input.path.startsWith("/")
+      ? input.path
+      : storageKeyToAbs(input.path);
+    const projectRoot = apiProjectRoot(scope.workspaceId, input.projectId);
+    const allowed =
+      abs &&
+      (abs.startsWith(`${projectRoot}${sep}`) || isInside(uploadRoot, abs));
+    if (abs && allowed) {
+      await rm(abs, { force: true }).catch(() => undefined);
+    }
+  }
+
   const updatedRows = await executor
     .select({ variables: environments.variables })
     .from(environments)
@@ -304,8 +432,11 @@ export async function removeProjectDocument(
   }
   if (remaining.length) {
     const content = [
-      "项目来源文档（Agent 可在环境中读取以下文件）：",
-      ...remaining.map((item) => `- ${item.name}（${item.path}）`),
+      "项目来源文档（Agent 可在环境中读取以下文件，路径相对项目根目录）：",
+      ...remaining.map(
+        (item) =>
+          `- ${item.name}（${projectDocumentDisplayPath(scope?.workspaceId ?? null, input.projectId, item.path)}）`,
+      ),
     ]
       .join("\n")
       .slice(0, 8000);
@@ -316,6 +447,17 @@ export async function removeProjectDocument(
       createdBy: input.createdBy,
     });
   } else {
+    const [oldEntry] = await executor
+      .select({ id: projectContext.id })
+      .from(projectContext)
+      .where(
+        and(
+          eq(projectContext.projectId, input.projectId),
+          eq(projectContext.category, "sources"),
+          eq(projectContext.title, "上传的文档"),
+        ),
+      )
+      .limit(1);
     await executor
       .delete(projectContext)
       .where(
@@ -325,6 +467,13 @@ export async function removeProjectDocument(
           eq(projectContext.title, "上传的文档"),
         ),
       );
+    if (oldEntry && scope) {
+      const { removeProjectMemoryFile } = await import("@reintest/shared/project-memory-files");
+      await removeProjectMemoryFile(
+        apiProjectRoot(scope.workspaceId, input.projectId),
+        oldEntry.id,
+      ).catch(() => undefined);
+    }
   }
   return true;
 }

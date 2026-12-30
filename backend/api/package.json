@@ -10,6 +10,7 @@
     "check:session-acl": "tsx scripts/check-session-acl.ts",
     "test:skill": "tsx scripts/run-skill-regression.ts",
     "test:plan": "tsx --test src/plan-cases.test.ts",
+    "smoke:storage": "tsx scripts/smoke-storage.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

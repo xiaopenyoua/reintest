@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "./tool-types.js";
+import { memoryFileName } from "@reintest/shared/project-memory-files";
 import { eq } from "drizzle-orm";
 import { agentSessions } from "@reintest/db";
 import {
@@ -154,6 +155,7 @@ export function createListProjectMemoryTool(
         ).map((category) => {
           const files = (byCategory.get(category) ?? []).map((entry) => ({
             path: memoryPath(entry.category, entry.title),
+            file: `memory/${memoryFileName(entry)}`,
             title: entry.title,
             status: entry.status,
             source: entry.source,
@@ -236,6 +238,7 @@ export function createReadProjectMemoryTool(
               type: "text",
               text: JSON.stringify({
                 path: memoryPath(entry.category, entry.title),
+                file: `memory/${memoryFileName(entry)}`,
                 category: entry.category,
                 title: entry.title,
                 status: entry.status,
