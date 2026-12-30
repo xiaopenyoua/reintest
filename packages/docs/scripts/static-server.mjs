@@ -1,5 +1,5 @@
 /**
- * Tiny static file middleware for the generated docs site (docs/dist).
+ * Tiny static file middleware for the generated docs site (packages/docs/dist).
  * Supports HEAD, Range requests (needed for HTML5 video seeking) and correct content types.
  *
  * Used by:

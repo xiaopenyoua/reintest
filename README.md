@@ -50,7 +50,7 @@ docker compose -f docker-compose.redis.yml up -d   # 本机 Redis（REDIS_PASSWO
 pnpm install
 pnpm db:migrate
 pnpm dev:api           # :36023
-pnpm dev:web           # :36013（同时把 docs/dist 挂载到 /docs/，文档变更自动重建）
+pnpm dev:web           # :36013（同时把 packages/docs/dist 挂载到 /docs/，文档变更自动重建）
 pnpm docs:dev          # 可选：文档工作区独立预览 :36014（等价 pnpm --filter @reintest/docs dev）
 pnpm dev:agent         # BullMQ agent.run/codegen.run/heal.request worker
 pnpm dev:runner        # BullMQ execution.run/execution.chain worker
