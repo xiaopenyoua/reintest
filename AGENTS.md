@@ -5,8 +5,8 @@
 ## 1.1 测试生成 / 修复单主 Agent 循环（2026-12-30 架构升级，对齐 TestSprite）
 
 - 目标产物是竞品级的端到端自然语言测试用例提案：每条用例自包含前置、执行真实业务事务、断言精确金额/状态/跨实体结果并彻底清理数据。生成与修复统一由**单一主 Agent（orchestrator）+ MCP 工具 + skill** 循环完成；旧固定多 Agent（discovery / planner / healer / requirements-analyst / coverage-reviewer / diagnostician / data-designer）及其 Evidence Brief 链、planner 兜底、平台委派（list_agents/run_specialist）已移除。heal 请求也在同一循环内处理：先读运行证据/必要时复现，再 `update_test_cases`（必要时 `save_test_code`）提交提案；`heal_runs` 的轮次预算/锁/验证状态机保留。
-- 按需原生子 Agent：只在项目大、多个独立模块/调查值得并行，或已通过理解闸门需按切片起草时，使用 Codex 原生多 Agent 工具（工具列表中的 `multi_agent_v1__*`，如 spawn_agent / wait_agent / send_input / close_agent）派 2–3 个**只读**子 Agent；按业务问题/模块/流程分工，不按 web/code/docs 信息源分工。子 Agent 不允许 click/type、状态/用例/笔记/记忆/环境写入、提问或再派生子 Agent；只返回结构化观察/候选用例 JSON，由主 Agent 核实、合并与写入。
-- **认领制切分（core 实体 ≥3 时的探索分工）**：主 Agent 不自行按模块切分探索任务。`record_inventory` 后 worker 写 `subagent_claim_request` 事件并 steer 两轮协议：① 认领轮——派 2–4 个只读子 Agent，brief 附同一份实体清单，各自返回 `{claim, rationale, dependsOn, unknowns, confidence}`；② 合并——主 Agent 调用 `record_slice_plan` 记录合并结果，工具确定性校验「每个 core 实体恰好被一个切片认领」且「不引用清单外实体」，不通过即返回未认领/重复认领清单；③ 探测轮——按最终切片派探测子 Agent。关联实体（Actions 互相点名或带 `cross_entity`/`picker`/`reversal`/`conversion`）并入同一切片，残余跨片依赖写 `dependsOn` 并先探测被依赖切片。写探测、清理验证与 `record_behaviors` 仍在主线程。设计取舍与 swarm 评估见 `docs/optimization/subagent-slicing-claim-protocol-20261231.md`。
+- 按需原生子 Agent：只在项目大、多个独立模块/调查值得并行，或已通过理解闸门需按切片起草时，使用 Codex 原生多 Agent 工具（工具列表中的 `multi_agent_v1__*`，如 spawn_agent / wait_agent / send_input / close_agent）派 2–3 个子 Agent；按业务问题/模块/流程分工，不按 web/code/docs 信息源分工。探索类子 Agent **可在自己切片内驱动真实应用做写探测**（只读浏览只能看到页面壳，看不到校验/计算/状态流转/跨实体同步），但必须使用 brief 分配的专属数据前缀、结束前清理自建记录并如实返回残留；仍禁止状态/用例/笔记/记忆/环境写入、切换账号角色、提问或再派生子 Agent，只返回结构化观察/候选用例 JSON，由主 Agent 核实、合并与写入。起草类子 Agent 仍为只读。
+- **认领制切分（core 实体 ≥3 时的探索分工）**：主 Agent 不自行按模块切分探索任务。`record_inventory` 后 worker 写 `subagent_claim_request` 事件并 steer 两轮协议：① 认领轮——派 2–4 个子 Agent（认领轮本身只读），brief 附同一份实体清单，各自返回 `{claim, rationale, dependsOn, unknowns, confidence}`；② 合并——主 Agent 调用 `record_slice_plan` 记录合并结果，工具确定性校验「每个 core 实体恰好被一个切片认领」且「不引用清单外实体」，不通过即返回未认领/重复认领清单；③ 探测轮——按最终切片派探测子 Agent，每个 brief 带专属数据前缀并要求清理自建数据。关联实体（Actions 互相点名或带 `cross_entity`/`picker`/`reversal`/`conversion`）并入同一切片，残余跨片依赖写 `dependsOn` 并先探测被依赖切片。若多个认领者收敛到同一条强耦合主链而前置/独立实体无人认领，按 `dependsOn` 拆链或带明确排除重派，不要把剩余实体全留给自己。清理验证与 `record_behaviors` 仍在主线程。设计取舍与 swarm 评估见 `docs/optimization/subagent-slicing-claim-protocol-20261231.md`。
 - 里程碑与确定性状态：`intake → inventory → probing → cleanup → understanding → drafting → review`。状态持久化在会话工作区 `work/.reintest/test-design-state.json`，通过 5 个增量工具维护：
   - `record_inventory`：goal/baseUrl、auth、conventions、pages 与 entities（core/secondary、路由、hasList/hasCreate、真实 Actions、capabilities、skipReason）；capabilities/actions 推导必需行为。
   - `record_behaviors`：增量记录 `B1...` 行为证据（entity/kind/status/claim/expected/evidence/source/confidence/tags；verified 必须有具体 browser 观察证据且 source 只能缺省或 browser，repo/doc/run/inference 只能 partial）。
@@ -37,7 +37,7 @@
 
 ### 2.1 角色与职责
 - **Project Agent（orchestrator）**：唯一对话控制平面，也是测试生成与失败修复的主执行者。负责理解目标、自适应探索（必要时派生只读原生子 Agent）、维护测试设计状态与知识黑板、通过理解闸门、提交待审用例提案并自查覆盖；失败用例的复现/诊断/修订也在本循环内完成。它不是固定流水线，也不要求每个请求都先问问题。
-- **按需原生子 Agent（非注册表 Agent）**：通过 Codex 原生多 Agent 工具临时派生、用完即弃的子线程；按业务问题/模块/流程分工，不按信息源分工；只读（禁 click/type、禁状态/用例/笔记/记忆/环境写入、禁再派生），返回结构化事实/未知项/候选用例 JSON；主 Agent 负责核实、写黑板与提交提案。简单应用不派生。
+- **按需原生子 Agent（非注册表 Agent）**：通过 Codex 原生多 Agent 工具临时派生、用完即弃的子线程；按业务问题/模块/流程分工，不按信息源分工；探索类可在本切片内写探测（限专属前缀数据 + 自清理），禁状态/用例/笔记/记忆/环境写入、禁切换角色、禁再派生，返回结构化事实/未知项/残留清单/候选用例 JSON；主 Agent 负责核实、写黑板与提交提案。简单应用不派生。
 - **Execution 系统（不在本次生成侧清理范围）**：
   - `executor`：运行时执行主 Agent（Runtime Browser Agent）：按自然语言步骤由 Browser Use Agent 框架驱动 observe → act → verify；不生成脚本、不进入对话会话。
   - `page-scout`：页面摸排 Agent（execution 系统，只读）：按自然语言用例步骤逐步走查页面，输出中文“页面摸排报告”；遵循 `live-page-reconnaissance` skill。
@@ -47,8 +47,8 @@
 
 ### 2.2 提示词（soul）写法
 - 一个 Agent 只承担一个清晰职责；先说明身份/目标，再说明可用工具、输入来源、输出格式、禁止事项和失败处理。
-- 原生子 Agent 的任务 brief 必须明确：目标问题、范围与排除、已知事实、允许工具、禁止事项（只读/禁写/禁再派生）、输出格式（结构化 JSON 或简洁总结）、预算；主 Agent 评估子 Agent 失败状态而不是假设成功，失败切片由主 Agent 自行补查或记录 blocked。
-- 主 Agent 提示词应写原则而非固定编号 SOP：意图明确先行动；只在缺少阻塞决策时提问（最多一轮、推荐项优先）；按需派生只读子 Agent、酌情并行；不按信息源拆 Agent；保留确认闸门；不写站点专项规则。
+- 原生子 Agent 的任务 brief 必须明确：目标问题、范围与排除、已知事实、允许工具、禁止事项（禁写平台状态/禁切换角色/禁再派生；写探测须带专属前缀并自清理）、输出格式（结构化 JSON 或简洁总结）、预算；主 Agent 评估子 Agent 失败状态而不是假设成功，失败切片由主 Agent 自行补查或记录 blocked。
+- 主 Agent 提示词应写原则而非固定编号 SOP：意图明确先行动；只在缺少阻塞决策时提问（最多一轮、推荐项优先）；按需派生子 Agent、酌情并行；不按信息源拆 Agent；保留确认闸门；不写站点专项规则。
 - 敏感信息规则：密码/Token 不进提示词或工具参数；凭据走 `request_secret` 安全卡片。
 
 ### 2.2.1 Agent / Skill 迭代准则（实验驱动）
@@ -88,7 +88,7 @@
 | 保存脚本（heal / 旧 script 模式） | ✓（heal） | — | — | — |
 | 浏览器 | ✓ | ✓ | ✓ | — |
 | 工作区代码读取 | ✓ | ✓ | ✓ | ✓ |
-| 原生只读子 Agent（运行时原生 multi_agent） | ✓ | — | — | — |
+| 原生子 Agent（运行时原生 multi_agent，探索类可写探测） | ✓ | — | — | — |
 
 说明：执行平面在运行时按 `EXECUTION_FORBIDDEN_TOOLS` 硬过滤所有写项目/环境/用例/记忆工具；用例新增/修改和脚本修订只生成待用户确认的提案版本，应用后才生效。写前页面摸排与运行期动作证据写入 grounding stats / execution_touches。
 
@@ -105,8 +105,8 @@
 - 需要真实行为验证时，使用 `browser-skill` 打开 Reintest UI，检查对话步骤轨迹与 Agent 运行状态、计划确认卡、代码生成/执行结果与修复状态；至少覆盖：明确 URL 探索不强制固定提问、自定义专项 Agent 动态发现、并行 `tasks`、计划 apply、脚本生成/执行、失败分类与修复路由。
 
 ### 2.5 测试与稳定性约定
-- 原生子 Agent 单次任务 brief 要限定范围（业务问题/模块/文件/期望 JSON 输出），避免开放式勘察；子 Agent 失败或超时视为该切片未覆盖，由主 Agent 自行补查或如实记录 blocked。只读限制由 MCP deny-list 与 browser 只读守卫强制。
-- 并行子 Agent 共享同一会话工作目录与项目 `.codex`，但各自使用独立 browserKey（`${browserKey}:${threadId}`）与只读守卫；写入探测、清理、状态与提案仍只在主线程串行完成；有副作用的操作放在主线程或执行平面。
+- 原生子 Agent 单次任务 brief 要限定范围（业务问题/模块/文件/期望 JSON 输出），避免开放式勘察；子 Agent 失败或超时视为该切片未覆盖，由主 Agent 自行补查或如实记录 blocked。平台状态写入由 MCP deny-list 强制，破坏性操作由 browser 的会话级 owned-marker 守卫强制（该守卫对子 Agent 同样生效，因为 ownership 集合按会话共享）。
+- 并行子 Agent 共享同一会话工作目录与项目 `.codex`，各自使用独立 browserKey（`${browserKey}:${threadId}`）以避免争抢同一个 CDP 页面；但 `ownedMarkers`/`createdUrls` 是**会话级共享的同一 Set**（`browser.ts` 的 `sessionOwnership`），所以子 Agent 建的记录会进入主线程可见的待清理集合，破坏性守卫也对子 Agent 生效。平台状态与提案仍只在主线程写入；`persistOwnership` 使用带 pid+序号的唯一临时文件名，避免并发写坏 `browser-ownership.json`。
 - 代码生成/修复流程的既有约束：
   - 写脚本前必须先由 `page-scout` / `page-recon.ts` 在真实浏览器中按自然语言步骤逐步摸排页面；脚本只能使用摸排报告中真实观察到的 role/name/label/placeholder/testid/href 与文案，禁止凭计划文字猜测定位器；摸排报告写入 `executions.stats.grounding` 并在运行页“探索过程”与“运镜”回放中展示；
   - `save_test_code` 必须通过锚点/结构/locator 校验与 live 验证；

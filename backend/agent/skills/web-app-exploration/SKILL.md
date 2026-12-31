@@ -80,14 +80,18 @@ The `browser` tool drives the session's live browser (Browser Use with CDP fallb
 5. **Call `record_inventory`** with `goal`, `auth`, `conventions`, `pages`, and `entities`. For each entity include: stable `name`, `priority` (`core`/`secondary`), `listRoute`, `createRoute`, `detailRoutePattern`, `hasList`, `hasCreate`, observed `actions` (exact labels from list/detail menus), `capabilities`, `skipReason` for secondary skips, `notes` for quirks/observations.
 6. Read the returned `gaps` and `nextActions`. Save progress in notes (route map, entity list, conventions such as currency/date/toast wording, open questions).
 
-## Optional parallel read-only investigation (native subagents)
+## Optional parallel investigation (native subagents)
 
-When the app has several independent modules/route groups (or a large linked repository / document set) and reading them serially would be slow, you may spawn 2–4 read-only native subagents (the native sub-agent tools in your tool list, e.g. `spawn_agent` / `wait_agent` / `send_input` / `close_agent`, often prefixed like `multi_agent_v1__*`) **after** you have opened the entry page and recorded the primary navigation map.
+When the app has several independent modules/route groups (or a large linked repository / document set) and covering them serially would be slow, you may spawn 2–4 native subagents (the native sub-agent tools in your tool list, e.g. `spawn_agent` / `wait_agent` / `send_input` / `close_agent`, often prefixed like `multi_agent_v1__*`) **after** you have opened the entry page and recorded the primary navigation map.
 
-Split by **business question / module / flow** — never by information source (do not create separate "web", "code" or "docs" agents). Each subagent may open read-only pages, read/grep workspace files (repository, docs, project memory) and check `get_test_design_status` / `list_test_cases` for context.
+Split by **business question / module / flow** — never by information source (do not create separate "web", "code" or "docs" agents). Each subagent may browse and operate the live app on its own slice, read/grep workspace files (repository, docs, project memory) and check `get_test_design_status` / `list_test_cases` for context.
 
-- Give each subagent a compact brief: objective question, routes/entities in scope and excluded, known facts (URLs, file paths, behavior ids), allowed tools, explicit prohibitions (read-only: no click/type, no `record_*`, no `create_test_cases`/`update_test_cases`, no notes/memory/environment writes, no user questions, no further subagent spawning), budget (≤20 tool calls / ~120s) and a strict output format: JSON findings with `entity, kindCandidate, status, claim, url, observed, values, actions, fields, confidence`, plus `capabilities`, `unknowns` and `contradictions`.
-- The subagents only return observations. **You** remain the single writer: verify/spot-check their findings, then record inventory, behaviors (with `source.channel` = browser/repo/doc and `confidence`), notes and cleanup yourself. Any write probe (create/update/delete), role switch, cleanup verification and state recording stays in the main thread, serially.
+Read-only browsing only shows page shells — list columns, field labels, button captions. It cannot reveal validation rules, calculations, state transitions, cross-entity sync or persistence, which is exactly the evidence a precise assertion needs. Probing subagents therefore **may drive the real app** (create/update/state transitions) inside their own slice.
+
+- Give each subagent a compact brief: objective question, routes/entities in scope and excluded, a **dedicated data prefix** for this slice (e.g. `rt-<sliceId>-`) that every record it creates must carry, known facts (URLs, file paths, behavior ids), allowed tools, explicit prohibitions, budget (≤25 tool calls / ~150s) and a strict output format: JSON findings with `entity, kindCandidate, status, claim, url, observed, values, actions, fields, confidence`, plus `capabilities`, `unknowns`, `contradictions` and `residue` (records it created but could not delete).
+- Prohibitions that always apply: no `record_*`, no `create_test_cases`/`update_test_cases`, no notes/memory/environment writes, no account role switch (`browser open` with `role`), no user questions, no further subagent spawning. Drafting subagents stay read-only.
+- Cleanup is part of the probe, not an afterthought: a subagent that creates records must delete them (or archive them and report the residual) before returning, and must list anything left behind in `residue`. You re-verify residue in the main thread and register it with `record_cleanup`.
+- The subagents only return observations. **You** remain the single writer of platform state: verify/spot-check their findings, then record inventory, behaviors (with `source.channel` = browser/repo/doc and `confidence`), notes and cleanup yourself. A subagent observation becomes `verified` only after you have confirmed it. Role switches and cleanup verification stay in the main thread.
 - Do not wait idle after spawning: keep doing your own inventory/notes work and call `wait` later; close finished agents. If a subagent fails or times out, treat that slice as unexplored and fall back to checking it yourself.
 - Simple apps with one or two modules: do it yourself without subagents.
 
@@ -95,13 +99,14 @@ Split by **business question / module / flow** — never by information source (
 
 Do **not** cut the exploration workload yourself from the inventory. You have not seen the app the way a subagent that actually opens each module will, so a self-assigned split tends to skip modules or probe one twice. Run a claim round first:
 
-1. **Claim round** — spawn 2–4 read-only subagents, each brief carrying the **same** entity list (`record_inventory` names, priorities, routes, observed Actions, capabilities). Require each to return strict JSON:
+1. **Claim round** — spawn 2–4 subagents, each brief carrying the **same** entity list (`record_inventory` names, priorities, routes, observed Actions, capabilities). Require each to return strict JSON:
    `{ "claim": ["EntityA", "EntityB"], "rationale": "...", "dependsOn": ["EntityC"], "unknowns": ["..."], "confidence": "high|medium|low" }`
-   Read-only: `open`/`snapshot`/`screenshot` and `read`/`grep`/`find`/`ls` only — no `click`/`type`, no `record_*`, no notes/memory/case writes, no further spawning.
+   The claim round itself stays read-only: `open`/`snapshot`/`screenshot` and `read`/`grep`/`find`/`ls` only — no `record_*`, no notes/memory/case writes, no further spawning.
 2. **Merge** — collect the claims, then call `record_slice_plan` with the merged split. The tool rejects the plan unless **every core entity is claimed by exactly one slice** and no slice references an entity outside the inventory. Fix reported `uncovered` / `duplicated` / `unknownEntities` before dispatching probes.
-3. **Probe round** — dispatch probing subagents per final slice. Keep coupled entities in the **same** slice: entities whose Actions name each other ("Enter Payment") or that carry `cross_entity` / `picker` / `reversal` / `conversion` capabilities lose their cross-entity behaviors when cut apart. Record remaining cross-slice edges in `dependsOn` and probe the depended-on slice first.
+   If every claimant converges on the same strongly coupled chain while prerequisite/independent entities go unclaimed, do not absorb the leftovers into yourself: split the chain along `dependsOn` into a prerequisites slice plus a chain slice, or re-dispatch one claimant with an explicit "do not claim X" exclusion.
+3. **Probe round** — dispatch probing subagents per final slice. Keep coupled entities in the **same** slice: entities whose Actions name each other ("Enter Payment") or that carry `cross_entity` / `picker` / `reversal` / `conversion` capabilities lose their cross-entity behaviors when cut apart. Record remaining cross-slice edges in `dependsOn` and probe the depended-on slice first. Give each probing subagent its own data prefix and require it to clean up what it creates.
 
-Write probes, cleanup verification and `record_behaviors` stay with you in the main thread.
+Cleanup verification and `record_behaviors` stay with you in the main thread.
 
 ## Recording conventions & exactness
 

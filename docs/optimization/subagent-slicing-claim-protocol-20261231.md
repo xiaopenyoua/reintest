@@ -1,6 +1,8 @@
 # 子 Agent 拆分：swarm 评估与认领制切分（2026-12-31）
 
-范围：生成侧 orchestrator 派生的只读探索子 Agent。执行平面不在本记录内。
+范围：生成侧 orchestrator 派生的探索子 Agent。执行平面不在本记录内。
+
+> **2026-12-31 第二轮修订**：本文初版关于 ownership 归属错位的判断有误，已在 §2.1 更正；子 Agent 写探测已放开，见 §2。
 
 ## 1. 触发问题：2026-12-30 实测死结
 
@@ -18,20 +20,34 @@
 
 ## 2. 子 Agent 当前能力边界（核实结果）
 
-| 限制 | 位置 |
-|---|---|
-| 子线程 browser 禁 `click`/`type`、禁 `role` 切换 | `browser-tool.ts:113`（`restrictReadOnly`，仅子线程为 true） |
-| 子线程禁全部 `record_*` / `create_test_cases` / 笔记 / 记忆 / 环境 / 用例写入 | `mcp-server.ts:43` `NATIVE_SUBAGENT_DENY_TOOLS` |
-| 子线程跳过主线程预算与 tool gate | `mcp-server.ts:249` |
-| 子线程独立 browserKey `${browserKey}:${threadId}` | `browser-tool.ts:127` |
+| 限制 | 位置 | 现状（2026-12-31 第二轮修订） |
+|---|---|---|
+| 子线程 browser 禁 `click`/`type`、禁 `role` 切换 | `browser-tool.ts:113`（`restrictReadOnly`，仅子线程为 true） | `click`/`type` **已放开**；`role` 切换仍禁（会替换整个会话的登录身份） |
+| 子线程禁全部 `record_*` / `create_test_cases` / 笔记 / 记忆 / 环境 / 用例写入 | `mcp-server.ts:43` `NATIVE_SUBAGENT_DENY_TOOLS` | 保留不变 |
+| 子线程跳过主线程预算与 tool gate | `mcp-server.ts:249` | 保留不变 |
+| 子线程独立 browserKey `${browserKey}:${threadId}` | `browser-tool.ts:127` | 保留（只隔离 CDP 页面实例，不影响 ownership） |
 
-**由此产生的三个缺陷叠加**（放开写探测前必须一起处理）：
+### 2.1 更正：ownership 归属错位不成立
 
-1. 子 Agent 零写探测能力 → 缺口只能主线程串行消化
-2. **ownership 归属错位**：`browser.ts:185` 的 `sessionOwnership` 按 `sessionId` 分桶，而 `BrowserSession` 按 `browserKey` 分桶 → 子 Agent 建的记录不会进入主线程 `ownedMarkers`，清理责任丢失
-3. 清理闸门只认 `record_cleanup`，子 Agent 无该工具
+本节初版断言「`browser.ts` 的 `sessionOwnership` 按 `sessionId` 分桶，而 `BrowserSession` 按 `browserKey` 分桶 → 子 Agent 建的记录不会进入主线程 `ownedMarkers`」。**这个判断是错的**，把「浏览器实例按 thread 分桶」误读成了「ownership 按 thread 分桶」。实际代码：
 
-**因此「子 Agent 可以探测、只要最后清理干净」这个意图当前未实现**，且 AGENTS.md §1.1（子 Agent 禁 click/type）与 §2.5（写入探测只在主线程）自相矛盾。放开写探测前必须先修 #2，否则等于制造清理残留，直接触发 Quality Bar v4 红线。
+- `browser.ts` 的 `openBrowser` 在构造 `BrowserSession` 时，把 `sessionOwnership.get(sessionId).ownedMarkers` 的**同一个 Set 引用**赋给 `session.ownedMarkers`（`browser.ts:687-688`）；
+- 子 Agent 与主线程共用同一个 `sessionId`（`browserKey` 不同只是换了 CDP 页面），因此二者拿到的是同一个 Set；
+- `rememberOwnedMarker` / `resolvePendingCreatedUrl` 写入的正是这个共享 Set，并按 `session.sessionId` 持久化到会话的 `browser-ownership.json`；
+- `assertOwnedDestructiveAction` 的守卫按 `agentKey` 生效，子 Agent 复用 orchestrator 的工具定义，`agentKey` 仍是 orchestrator，所以破坏性操作的 owned-marker 守卫**对子 Agent 同样生效**。
+
+结论：ownership 本来就是会话级共享的，不是放开写探测的阻塞项。
+
+### 2.2 真实存在的并发缺陷（已修）
+
+`persistOwnership` 原先所有写入都用同一个 `${file}.tmp` 再 `rename`。主线程与子 Agent 并发写时会互相截断同一个临时文件，可能产出损坏 JSON；读取侧 `parsePersistedOwnership` 抛错后回退成**空集合**，等于清理闸门突然看不见任何自建数据。已改为带 `pid` + 自增序号的唯一临时文件名（`browser.ts` 的 `ownershipTmpSeq`）。
+
+### 2.3 仍然成立的两点
+
+1. 放开前子 Agent 零写探测能力 → 缺口只能主线程串行消化（**已放开**）
+2. 清理闸门只认 `record_cleanup`，子 Agent 无该工具——因此子 Agent 的清理结果必须由主线程复核后登记，这条保留
+
+**遗留风险（未解）**：ownership 共享意味着子 Agent 也能删除**兄弟切片**刚建的记录（守卫只检查 marker 是否属于本会话，不检查归属线程）。当前依赖「切片互斥」来避免交叉删除；若认领轮出现重叠切片，该风险上升。按 marker 记录归属线程（`Map<marker, threadId>`）可以根治，但会牵动持久化格式与清理闸门，本轮未做。
 
 ## 3. swarm 可行性评估
 
@@ -117,13 +133,15 @@ MultiAgentMode: explicitRequestOnly | proactive | { custom }
 
 ## 7. 本方案未解决的问题
 
-1. **17 分钟门槛未解**：认领制改善「切得准不准」（漏模块/重复探测），不减少串行探测总量。真正的提速需要放开子 Agent 写探测，前置是修 ownership 归属（§2 #2）
+1. **17 分钟门槛未验证**：认领制改善「切得准不准」（漏模块/重复探测），不减少探测总量。放开子 Agent 写探测（§2）是提速的主要杠杆，但收益尚无实测数据
 2. **子 Agent 互盲**：认领轮后子 Agent 之间仍无通道；起草阶段仍由主 Agent 串行合并
-3. **`saveTestDesignState` 并发写**：仍裸 `writeFile`，放开子 Agent 写状态前必须加锁 + tmp/rename
+3. **`saveTestDesignState` 并发写**：仍裸 `writeFile`。子 Agent 目前被 deny-list 挡住不能写状态，所以未暴露；一旦放开状态写入必须加锁 + 唯一 tmp/rename（与 §2.2 同类问题）
 4. **steer 静默失败**：`codex-runtime.ts:1286` 在 `activeTurn` 为空时丢弃、`.catch(() => undefined)` 吞错。当前实测可用，但认领引导依赖它，应补可观测性
+5. **跨切片误删**：ownership 会话级共享，子 Agent 可删除兄弟切片刚建的记录；靠切片互斥规避，未按 marker 记录归属线程（§2.3 遗留风险）
+6. **认领轮收敛**：实测中 3 个认领者全部认领同一条财务主链、前置实体无人认领。当前只在 steer/soul/skill 里加了「拆链或带排除重派」的指引，属提示词级约束，未做确定性校验，需下一轮实验验证是否有效
 
 ## 8. 下一步
 
 1. 跑真实 Invoicing 验收，对比认领制前后的：子 Agent 派生数、`record_slice_plan` 是否被调用及校验结果、缺口消化速率、是否产出用例
 2. 若认领制改善有限 → 做 §3 的最小 swarm（单子线程消息路由）
-3. 若需真正提速 → 修 ownership 归属 + 放开子 Agent 写探测（须同时验证「子 Agent 自建记录被主线程识别并清理干净」）
+3. ~~修 ownership 归属 + 放开子 Agent 写探测~~ → ownership 归属经核实本已正确（§2.1），已直接放开子 Agent 写探测并修掉 `persistOwnership` 的 tmp 竞争（§2.2）。下一步是实测：子 Agent 写探测的缺口消化速率、清理残留率、以及认领轮收敛问题是否缓解
