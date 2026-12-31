@@ -101,6 +101,24 @@ export interface TestDesignBehaviorEvidence {
   screenshot?: string;
 }
 
+export type TestDesignSourceChannel =
+  | "browser"
+  | "repo"
+  | "doc"
+  | "run"
+  | "user"
+  | "inference";
+
+export interface TestDesignSource {
+  channel: TestDesignSourceChannel;
+  /** Relative file path / URL / run id / behavior id, etc. */
+  ref?: string;
+  /** Who observed it: "main" or a native subagent thread id. */
+  observer?: string;
+}
+
+export type TestDesignConfidence = "high" | "medium" | "low";
+
 export interface TestDesignBehavior {
   id: string;
   entity: string;
@@ -109,8 +127,74 @@ export interface TestDesignBehavior {
   claim: string;
   expected?: string;
   evidence?: TestDesignBehaviorEvidence;
+  /** Where the evidence came from; browser observation is required for verified. */
+  source?: TestDesignSource;
+  confidence?: TestDesignConfidence;
   tags?: string[];
   recordedAt: string;
+}
+
+export type TestDesignKnowledgeKind = "unknown" | "hypothesis" | "contradiction";
+export type TestDesignKnowledgeStatus =
+  | "open"
+  | "confirmed"
+  | "refuted"
+  | "resolved"
+  | "blocked";
+
+export interface TestDesignKnowledgeItem {
+  id: string;
+  kind: TestDesignKnowledgeKind;
+  statement: string;
+  status: TestDesignKnowledgeStatus;
+  /** Open blocking unknowns / open contradictions block the understanding gate. */
+  blocking?: boolean;
+  entity?: string;
+  confidence?: TestDesignConfidence;
+  source?: TestDesignSource;
+  evidenceRefs?: string[];
+  resolution?: string;
+  updatedAt: string;
+}
+
+export interface TestDesignDraftSlice {
+  id: string;
+  entities: string[];
+  focus?: string;
+  families?: string[];
+  assignee?: "self" | "subagent";
+}
+
+export interface TestDesignDraftStrategy {
+  mode: "single" | "parallel";
+  slices: TestDesignDraftSlice[];
+  reason?: string;
+}
+
+export interface TestDesignUnderstanding {
+  summary?: string;
+  draftStrategy?: TestDesignDraftStrategy;
+  updatedAt?: string;
+}
+
+/**
+ * Exploration-phase work split. Slices are produced by the claim protocol:
+ * read-only subagents each claim a set of core entities, and the main agent
+ * merges the claims into a mutually exclusive plan before dispatching probes.
+ */
+export interface TestDesignExplorationSlice {
+  id: string;
+  entities: string[];
+  rationale?: string;
+  dependsOn?: string[];
+  assignee?: "self" | "subagent";
+}
+
+export interface TestDesignExplorationPlan {
+  mode: "single" | "parallel";
+  slices: TestDesignExplorationSlice[];
+  reason?: string;
+  updatedAt?: string;
 }
 
 export interface TestDesignCleanupRecord {
@@ -168,6 +252,9 @@ export interface TestDesignState {
   pages: TestDesignPage[];
   entities: TestDesignEntity[];
   behaviors: TestDesignBehavior[];
+  knowledge: TestDesignKnowledgeItem[];
+  understanding: TestDesignUnderstanding;
+  explorationPlan?: TestDesignExplorationPlan;
   cleanup: TestDesignCleanupState;
   cases: TestDesignCaseTrace[];
   updatedAt: string;
@@ -189,14 +276,33 @@ export interface TestDesignGap {
 }
 
 export interface TestDesignMilestone {
-  id: "intake" | "inventory" | "probing" | "cleanup" | "drafting" | "review";
+  id:
+    | "intake"
+    | "inventory"
+    | "probing"
+    | "cleanup"
+    | "understanding"
+    | "drafting"
+    | "review";
   status: "pending" | "passed" | "blocked";
+  reason: string;
+}
+
+export interface TestDesignUnderstandingStatus {
+  status: "pending" | "blocked" | "passed";
+  summary?: string;
+  blockers: string[];
+  openBlocking: number;
+  openContradictions: number;
+  openUnknowns: number;
+  draftStrategy?: TestDesignDraftStrategy;
   reason: string;
 }
 
 export interface TestDesignStatus {
   state: TestDesignState;
   milestones: TestDesignMilestone[];
+  understanding: TestDesignUnderstandingStatus;
   requirements: TestDesignRequirementStatus[];
   gaps: TestDesignGap[];
   cleanup: {
@@ -219,6 +325,16 @@ export interface TestDesignStatus {
     navigationRoutes: string[];
     unmappedNavRoutes: Array<{ route: string; title?: string }>;
   };
+  explorationPlan: {
+    recorded: boolean;
+    mode?: "single" | "parallel";
+    slices: number;
+    coreEntities: number;
+    uncovered: string[];
+    duplicated: string[];
+    unknownEntities: string[];
+    crossSliceDependencies: string[];
+  };
   nextActions: string[];
 }
 
@@ -238,6 +354,8 @@ export function emptyTestDesignState(
     pages: [],
     entities: [],
     behaviors: [],
+    knowledge: [],
+    understanding: {},
     cleanup: {
       status: "pending",
       records: [],

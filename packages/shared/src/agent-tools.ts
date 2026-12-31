@@ -10,8 +10,9 @@ import type { AgentToolInfo } from "./agent-types.js";
  *   per-session sandbox. They are listed so agent definitions can select them
  *   and the settings UI can render them.
  *
- * `list_agents` and `run_specialist` are intentionally absent: they are enabled
- * automatically when enabled subagents exist in the workspace registry.
+ * `list_agents` and `run_specialist` are intentionally absent: platform-level
+ * delegation was removed; the generation orchestrator spawns on-demand
+ * read-only subagents through Codex native multi_agent instead.
  */
 export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
   {
@@ -164,21 +165,21 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     name: "get_test_design_status",
     label: "读取测试设计进度",
     description:
-      "测试设计状态源：返回里程碑、应用清单、行为证据、覆盖缺口、清理闸门、用例追踪与 nextActions。",
+      "测试设计状态源：返回里程碑、应用清单、行为证据、理解闸门与 knowledge（未知/假设/矛盾）、覆盖缺口、清理闸门、用例追踪与 nextActions。",
     category: "platform",
   },
   {
-    name: "save_evidence_brief",
-    label: "保存证据简报",
+    name: "record_understanding",
+    label: "记录理解与知识黑板",
     description:
-      "保存探索阶段的结构化 Evidence Brief（JSON 契约，服务端校验：目标/范围/覆盖清单/事实与引用/行为矩阵 behaviors/未验证项/建议关系与测试数据），写入会话工作区并记录事件，供用例编写阶段读取。",
+      "记录理解总结 summary、开放未知项/假设/矛盾（knowledge，K1...）与起草策略 draftStrategy（mode single|parallel + 覆盖全部 core 实体的 slices）；阻塞未知项与未解矛盾会阻止提交用例。",
     category: "platform",
   },
   {
-    name: "get_evidence_brief",
-    label: "读取证据简报",
+    name: "record_slice_plan",
+    label: "记录探索切片计划",
     description:
-      "从会话事件日志读取 Evidence Brief（按 briefId 或最新一份）；当工作区文件不可读时作为兜底。",
+      "记录认领制合并后的探索切分：只读子 Agent 各自认领 core 实体后，由主 Agent 合并写入。每个 core 实体必须恰好被一个切片认领，切片实体必须来自 record_inventory；返回未认领/重复认领/清单外实体与跨片依赖。",
     category: "platform",
   },
   {
@@ -186,20 +187,6 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
     label: "读取覆盖快照",
     description:
       "读取项目当前生效用例的覆盖快照（caseKey/标题/分类/步骤摘要，可选仓库历史测试资产只读清单），用于避免重复用例。",
-    category: "platform",
-  },
-  {
-    name: "declare_evidence_gap",
-    label: "声明证据缺口",
-    description:
-      "在用浏览器或文件工具补充探索前，先声明本次补验的证据缺口（原因、目标、用例意图）；返回剩余调用与时间预算。",
-    category: "platform",
-  },
-  {
-    name: "verify_page_facts",
-    label: "校验页面事实",
-    description:
-      "对 Evidence Brief 中的少量事实做同源只读校验（≤4 URL / ≤12 facts，约 30s）：返回 confirmed/conflict/unreachable/skipped；不证明可见性或可点击性。",
     category: "platform",
   },
   {
@@ -352,6 +339,7 @@ export const DEFAULT_ORCHESTRATOR_TOOLS = [
   ...MEMORY_READ_TOOLS,
   "write_project_memory",
   "delete_project_memory",
+  "propose_project_memory",
   "browser",
   "write_exploration_notes",
   "read_exploration_notes",
@@ -359,9 +347,12 @@ export const DEFAULT_ORCHESTRATOR_TOOLS = [
   "record_behaviors",
   "record_cleanup",
   "get_test_design_status",
+  "record_understanding",
+  "record_slice_plan",
   "get_coverage_snapshot",
   "create_test_cases",
   "update_test_cases",
+  "save_test_code",
   "render_a2ui",
   ...WORKSPACE_READ_TOOLS,
 ];
@@ -406,82 +397,10 @@ export const DEFAULT_SPECIALIST_TOOLS: Record<string, string[]> = {
     "browser",
     ...WORKSPACE_READ_TOOLS,
   ],
-  discovery: [
-    "browser",
-    ...PROJECT_META_READ_TOOLS,
-    ...CASE_LIST_READ_TOOLS,
-    ...MEMORY_READ_TOOLS,
-    "write_project_memory",
-    "delete_project_memory",
-    "save_evidence_brief",
-    ...WORKSPACE_TOOL_NAMES,
-  ],
-  planner: [
-    "browser",
-    ...PROJECT_META_READ_TOOLS,
-    ...CASE_LIST_READ_TOOLS,
-    ...MEMORY_READ_TOOLS,
-    "create_test_cases",
-    "update_test_cases",
-    "get_evidence_brief",
-    "get_test_design_status",
-    "get_coverage_snapshot",
-    "declare_evidence_gap",
-    "verify_page_facts",
-    "render_a2ui",
-    ...WORKSPACE_READ_TOOLS,
-  ],
   generator: [
     "browser",
     ...EXECUTION_READ_TOOLS,
     "save_test_code",
-    ...WORKSPACE_READ_TOOLS,
-  ],
-  healer: [
-    ...PROJECT_META_READ_TOOLS,
-    ...CASE_LIST_READ_TOOLS,
-    ...CASE_CODE_READ_TOOLS,
-    ...RUN_READ_TOOLS,
-    ...MEMORY_READ_TOOLS,
-    "update_test_cases",
-    "save_test_code",
-    "propose_project_memory",
-    "browser",
-    ...WORKSPACE_READ_TOOLS,
-  ],
-  "requirements-analyst": [
-    "browser",
-    ...PROJECT_META_READ_TOOLS,
-    ...CASE_LIST_READ_TOOLS,
-    ...MEMORY_READ_TOOLS,
-    "get_evidence_brief",
-    "write_project_memory",
-    ...WORKSPACE_READ_TOOLS,
-  ],
-  "coverage-reviewer": [
-    ...PROJECT_META_READ_TOOLS,
-    ...CASE_LIST_READ_TOOLS,
-    "get_evidence_brief",
-    "get_coverage_snapshot",
-    ...MEMORY_READ_TOOLS,
-    ...WORKSPACE_READ_TOOLS,
-  ],
-  diagnostician: [
-    "browser",
-    ...PROJECT_META_READ_TOOLS,
-    ...CASE_LIST_READ_TOOLS,
-    ...CASE_CODE_READ_TOOLS,
-    ...RUN_READ_TOOLS,
-    ...MEMORY_READ_TOOLS,
-    "get_evidence_brief",
-    ...WORKSPACE_READ_TOOLS,
-  ],
-  "data-designer": [
-    "browser",
-    ...PROJECT_META_READ_TOOLS,
-    ...CASE_LIST_READ_TOOLS,
-    ...MEMORY_READ_TOOLS,
-    "get_evidence_brief",
     ...WORKSPACE_READ_TOOLS,
   ],
   "code-exporter": [

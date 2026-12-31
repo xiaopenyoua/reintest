@@ -117,13 +117,6 @@ export const AGENT_SKILL_CATALOG: AgentSkillInfo[] = [
 const SKILL_KEYS_BY_AGENT: Record<string, string[]> = {
   orchestrator: [WEB_APP_EXPLORATION, BEHAVIOR_PROBING, NATURAL_LANGUAGE_TEST_CASES, COVERAGE_AUDIT],
   executor: [RUNTIME_BROWSER_EXECUTION],
-  discovery: [WEB_APP_EXPLORATION, BEHAVIOR_PROBING, UI_REVIEW_CHECKLIST],
-  planner: [NATURAL_LANGUAGE_TEST_CASES, COVERAGE_AUDIT],
-  healer: [NATURAL_LANGUAGE_TEST_CASES, PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
-  "requirements-analyst": [REQUIREMENTS_ANALYSIS],
-  "coverage-reviewer": [COVERAGE_AUDIT],
-  diagnostician: [TEST_FAILURE_DIAGNOSIS],
-  "data-designer": [TEST_DATA_DESIGN],
   "code-exporter": [PLAYWRIGHT_PYTHON_TEST_SCRIPTS],
   "page-scout": [LIVE_PAGE_RECONNAISSANCE],
   // Legacy script-mode fallbacks (not part of the default workspace roster).

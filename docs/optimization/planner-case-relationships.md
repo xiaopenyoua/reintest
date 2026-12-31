@@ -1,5 +1,7 @@
 # 优化专项 001：Planner 用例关系建模
 
+> 说明：2026-12-30 架构升级后，关系字段由主 Agent（orchestrator）经 `create_test_cases` 产出，原文中 Planner/propose_test_plan 字样按此理解。
+
 - **状态**：持续研究中，后续补充
 - **建立日期**：2026-12-17
 - **涉及模块**：Planner 提示词、计划数据结构、调度分组、执行队列、运行调度 UI
@@ -32,9 +34,8 @@ Planner 通过自然语言用例的 `runSettings` 表达关系：
 
 定义位置：
 
-- `packages/shared/src/agent-defaults.ts` 中 `DEFAULT_SPECIALIST_SOULS.planner`
-- `packages/shared/src/agent-tools.ts` / `propose_test_plan` 工具参数
-- `backend/agent/src/tools.ts`（`createProposeTestPlanTool`）负责持久化到 `test_cases.run_settings`
+- 由 orchestrator 经 `create_test_cases` 工具输出（`backend/agent/src/tools.ts`），持久化到 `test_cases.run_settings`
+- 工具参数定义在 `packages/shared/src/agent-tools.ts`；提示词在 `packages/shared/src/agent-defaults.ts` 的 orchestrator soul 中
 
 ### 2.2 运行时分组
 
@@ -97,7 +98,7 @@ Planner 通过自然语言用例的 `runSettings` 表达关系：
 
 ### 3.4 计划应用与验证
 
-- [ ] 在 `propose_test_plan` / 应用计划前，是否应该校验关系字段的合法性和引用完整性？
+- [ ] 在 `create_test_cases` / 闸门校验（`gateTestDesignToolCall`），是否应该校验关系字段的合法性和引用完整性？
 - [ ] Planner 提案时是否可以附带“哪些用例可以并行、哪些必须串行”的可读摘要，让用户审阅？
 - [ ] 关系校验失败的提示应该放在计划审阅卡还是运行调度页？
 
@@ -184,12 +185,12 @@ Planner 关系数据
 
 ### 6.3 如何整理这些关系
 
-#### Planner 侧
+#### Orchestrator 侧
 
 建议把关系整理拆成两个清晰动作：
 
 1. **生成用例**：先产出自然语言用例（title / description / steps / priority）。
-2. **关系分析**：在调用 `propose_test_plan` 前，对整份提案统一分析并输出关系字段：
+2. **关系分析**：在调用 `create_test_cases` 前，对整份提案统一分析并输出关系字段：
    - 找出共享实体、共享数据族、登录会话、破坏性操作；
    - 为需要前序状态的用例写 `dependsOn`；
    - 为写操作用例写 `mutates`；
@@ -198,13 +199,13 @@ Planner 关系数据
 
 实现建议：
 
-- 在 Planner soul / Skill 中给出明确的关系定义、正反例和资源词表；
-- `propose_test_plan` 增加关系校验与规范化：
+- 在 orchestrator soul / `natural-language-test-cases` Skill 中给出明确的关系定义、正反例和资源词表；
+- `create_test_cases` 增加关系校验与规范化：
   - `dependsOn` 不能自引用、不能引用不存在的 caseKey、不能形成环；
   - `mutates` 去重、统一小写、映射到标准资源名；
   - `isolationScope` 使用枚举，而不是任意字符串；
   - 返回关系摘要，让计划审阅卡能展示“本计划将分成 N 组并行/串行执行”；
-- 如果需要更强质量，可在 Planner 子 Agent 内增加一次只读“关系审阅”步骤，专门检查遗漏的共享状态和过度依赖。
+- 如果需要更强质量，可由 orchestrator 在提交提案前执行一次只读“关系审阅”步骤（可结合 `coverage-audit` skill），专门检查遗漏的共享状态和过度依赖。
 
 #### 调度器侧
 
@@ -219,7 +220,7 @@ Planner 关系数据
 #### 当前链路
 
 ```text
-propose_test_plan 生成新 plan version
+create_test_cases 生成新 plan version
   └─ 用户 apply 后 activeVersion 切换
        └─ 下一次 dispatchCasesWithCodegen / plan/apply 读取 activeVersion
             └─ classifyExecutionClasses 计算 classes

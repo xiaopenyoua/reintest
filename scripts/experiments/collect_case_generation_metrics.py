@@ -169,7 +169,14 @@ def collect_db(session_id: str) -> dict[str, Any]:
 
 
 def collect_workspace(session_id: str, workspace_root: Path) -> dict[str, Any]:
-    base = workspace_root / session_id / ".reintest"
+    # Current layout: workspaces/<wid>/<pid>/.codex/workspace/sessions/
+    # sess--<sid>/work/.reintest ; legacy layout: workspaces/<sid>/.reintest.
+    candidates = [
+        workspace_root / session_id / ".reintest",
+        *workspace_root.glob(f"**/sess--{session_id}/work/.reintest"),
+        *workspace_root.glob(f"**/sess--{session_id}/.reintest"),
+    ]
+    base = next((path for path in candidates if path.exists()), candidates[0])
     result: dict[str, Any] = {}
     state_path = base / "test-design-state.json"
     if state_path.exists():

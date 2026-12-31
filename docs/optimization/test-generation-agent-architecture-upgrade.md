@@ -63,36 +63,35 @@
 ```mermaid
 flowchart TD
     U["用户：帮我测试 XXX"] --> M
-    F["失败用例 + 运行证据（来自执行平面）"] --> M
+    F["失败用例 + 运行证据（运行页「让 Agent 看看」）"] --> M
 
-    subgraph GEN["生成 / 修复控制平面（本次范围）"]
-        M["主 Agent（常驻 Codex thread / Manager）<br/>目标 · 黑板读写 · 复杂度判断 · 闸门<br/>浏览器（唯一写者）· 用例提案"]
-        W1["临时子 Agent · 文档阅读<br/>只读 · 用完即弃"]
-        W2["临时子 Agent · 代码 / 路由 / API<br/>只读 · 用完即弃"]
-        W3["临时子 Agent · 模块深挖<br/>（权限 / 支付 / 状态机…）"]
-        BB[("项目知识黑板<br/>facts · behaviors · evidence(source/confidence)<br/>unknowns · contradictions · inventory · cleanup · cases")]
-        G["确定性闸门<br/>toolCallGate + 导航覆盖守卫 + 清理闸门<br/>+ Understanding Gate"]
-        D["起草自然语言用例 → 审阅 → 提案"]
-        R["修复：复现 → 定位根因 → 改用例 / 脚本"]
+    subgraph RT["Codex App Server 运行时（每项目共享 .codex = CODEX_HOME）"]
+        subgraph GEN["生成 / 修复控制平面（本次改造范围）"]
+            M["主 Agent（orchestrator，单一 Codex thread）<br/>目标 · 知识黑板读写 · 闸门 · 唯一写者<br/>浏览器写探测 · 用例提案 · heal 修复"]
+            S["按需原生只读子 Agent（multi_agent spawn/wait）<br/>按业务问题 / 模块 / 流程分工<br/>用完即弃 · 禁写状态/用例/笔记/记忆/click-type"]
+            BB[("项目知识黑板：test-design-state.json<br/>inventory · behaviors(source/confidence) · evidence<br/>knowledge(unknown/hypothesis/contradiction)<br/>understanding(summary + draftStrategy slices)<br/>cleanup · cases")]
+            G["确定性闸门 toolCallGate<br/>清单/导航覆盖 · 行为缺口 · 清理闸门<br/>+ Understanding Gate（阻塞未知/矛盾/切片覆盖）"]
+            D["起草用例（single 或按 slices 并行子 Agent）<br/>→ 契约校验 → 待审提案"]
+            R["修复：读运行证据 → 必要时 browser 复现<br/>→ 定位根因 → update_test_cases (+ save_test_code)"]
+        end
     end
 
     X["执行平面（外部，不在本次范围）<br/>Browser Use Runner · executor · page-scout · code-exporter"]
 
-    M -->|"自己调查（默认）：Web 操作 / 探测（串行）"| BB
-    M -->|"按需派生：独立、只读、预计耗时"| W1
-    M -->|"按需派生"| W2
-    M -->|"按需派生"| W3
-    W1 --> BB
-    W2 --> BB
-    W3 --> BB
+    M -->|"自己调查（默认）：浏览器读/写探测（串行）"| BB
+    M -->|"按需派生：独立只读任务（模块/问题）"| S
+    S -->|"结构化观察 / 未知 / 候选用例 JSON"| M
+    M --> BB
     BB <--> G
-    G --> D
+    G -->|"闸门通过 + steer"| D
     D --> X
     X --> F
     M --> R
     R --> D
     R --> BB
 ```
+
+
 
 ### 4.2 关键设计点
 
@@ -145,3 +144,28 @@ flowchart TD
 - [Microsoft Research — Magentic-One](https://www.microsoft.com/en-us/research/articles/magentic-one-a-generalist-multi-agent-system-for-solving-complex-tasks/)
 - [Microsoft Learn — Magentic orchestration (Agent Framework)](https://learn.microsoft.com/en-us/agent-framework/user-guide/workflows/orchestrations/magentic)
 - [OpenAI — Codex as a platform](https://developers.openai.com/blog/codex-as-a-platform)
+
+## 7. 实施状态（2026-12-30）
+
+已完成（详见 `docs/optimization/codex-app-server-usage-audit-20261230.md`）：
+
+- 遗留清理：删除 generation 的 7 个内置 Agent（discovery/planner/healer/requirements-analyst/coverage-reviewer/diagnostician/data-designer）、Evidence Brief 整条链（shared/agent 两侧）、planner 兜底（`synthesizeBriefFromTestDesignState`/`plan_fallback_started`）、平台委派（`list_agents`/`run_specialist`、`delegation-tool.ts`、`run.ts`）、`REINTEST_MULTI_AGENT_ARM`/`EXP-MA-*` 实验分支；保留执行平面（executor/page-scout/code-exporter）与 `heal_runs` 确定性护栏。内置 Agent 现为 4 个（orchestrator + execution 3 个），`DEFAULT_AGENTS_VERSION=73`。
+- 修复并入主循环：orchestrator 新增 `save_test_code` / `propose_project_memory`；heal 轮次通过 `healMode` 保留原 healer 的断言不削弱、先 update 后 save、写 proposed 版本护栏；`formatHealContext` 改为要求主 Agent 自行读证据/复现/修订。
+- 原生按需子 Agent：`codex-runtime.ts` 为生成/修复线程默认启用 `features.multi_agent=true`（per-thread config 覆盖）；子线程 MCP 只读 deny-list 增补 `save_test_code`/`record_understanding`、禁止 `browser(open, role)`、独立 browserKey、跳过主线程 tool gate；主 Agent 事件映射修复 threadId/usage/isPrimaryThread 判定，增加 5s 通知心跳与 `notice` 事件（resume 失败/configWarning/contextCompacted）；子线程浏览器在 dispose 时关闭。
+- 知识黑板 + Understanding Gate：`TestDesignState` 新增 `knowledge`（unknown/hypothesis/contradiction）与 `understanding`（summary + draftStrategy slices）；`record_behaviors` 支持 `source/confidence`（非 browser 来源不可 verified）；新增 `record_understanding` 工具；新增 understanding milestone 与确定性闸门；闸门首次通过时 worker 写 `understanding_gate_passed` 事件并 steer 进入起草（parallel 模式提示派生只读起草子 Agent）。
+- Codex App Server 使用修正：`config.toml` 仅静态、原子写；model/effort/context/auto-compact/features/loopback 全部 per-thread 覆盖（真实 app-server turn 验证 multi_agent 工具可见）；项目共享 skills/agents 变为内容比对 + 原子写；所有退出路径持久化 runtimeSessionId/sessionFile；子 Agent 调用不计入主预算；修复 `typeBrowserRef` 使用子线程 browserKey。
+- Skills 更新：4 个生成 skill 增加原生只读子 Agent 调研/起草契约、知识黑板与 Understanding Gate 说明；用户/维护文档（AGENTS.md、README、user docs agent-settings）同步；新增验收方案 `docs/optimization/test-generation-acceptance-plan-20261230.md`（17min 基线、三数据集、五维 + 稳定性 + heal + 防作弊）。
+
+待办（下一轮）：17 分钟三数据集实测与稳定性验收；已针对实测发现补充：`record_inventory` 后若 ≥3 个 core 实体且尚未派生原生子 Agent，worker 发 `subagent_parallel_hint` 并 steer 要求只读并行勘察；auto-compact 默认由 100k 调整到 200k（实测 `model_context_window=258400`，100k 过早压缩导致 2–5 分钟停顿）；prompt 缓存（动态 suffix 不进 baseInstructions）、阶段化 model/effort、`turn/start.outputSchema`、阶段压缩、技能白名单、验收脚本改造。
+
+## 8. 首轮实测（2026-12-30，Invoicing，新架构）
+
+- `run_generation_acceptance.py --projects invoicing-react-demo --timeout-min 20`：20 分钟超时，0 用例；快照 16 实体（6 core）、22 verified 行为、cleanup verified、191 次 browser 调用、最大静默 187s。明细见 `docs/optimization/acceptance-20261230/README.md` 与 `invoicing-r1-timeout.json`。
+- 归因：① 主 Agent 串行探索/探测（原生子 Agent 未被主动使用）；② `CODEX_AUTO_COMPACT_TOKENS=100k` 在 ~99k input tokens 触发 auto-compact 两次，分别停顿约 5 分钟/2 分钟（实测模型元数据窗口 258400）。
+- 已追加的通用改进：auto-compact 默认调到 200k；`record_inventory` 后若 ≥3 个 core 实体且尚未派生原生子 Agent，worker 写入 `subagent_parallel_hint` 并 steer 要求按实体/模块派生 2–4 个只读子 Agent 并行勘察。6 分钟快速验证确认 steer 生效：record_inventory 后主 Agent 调用 `native_spawnAgent` 3 次（3 个只读子 Agent），无只读守卫报错。下一步仍需实测并行写探测/起草切片与 17min 门槛差距。
+
+## 9. 后续：认领制切分（2026-12-31）
+
+第三轮实测（20.3 分钟 `completed`，22 verified 行为、清理 verified、0 用例）确认瓶颈是「必需行为矩阵规模 × 主线程单线程探测速度 > 17 分钟」，而非架构机制失效；并纠正了「steer 未送达」的错误判断（实为 grep 了未触发 hint 的会话 rollout）。
+
+拆分依据从「按模块」改为**认领制**：`record_inventory` 后 worker 发 `subagent_claim_request`（原 `subagent_parallel_hint`）并 steer 两轮协议——先派子 Agent 认领 core 实体，主 Agent 用新工具 `record_slice_plan` 合并（确定性校验 core 实体恰好被一个切片认领、不引用清单外实体），再按切片派探测子 Agent。完整评估（含 swarm 可行性核实、子 Agent 写探测限制与 ownership 归属缺陷、未解决问题）见 `docs/optimization/subagent-slicing-claim-protocol-20261231.md`。

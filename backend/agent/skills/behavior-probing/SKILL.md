@@ -44,6 +44,12 @@ get_test_design_status -> pick next gap -> minimal safe probe -> record_behavior
 - Do not submit blank forms that leave unmarked junk records. For validation probes, use invalid/empty values and verify the page blocks/handles them; if it unexpectedly saves, treat it as a defect observation and clean it immediately.
 - App labels/toasts may be English, Chinese, or localized; record exact literals including typos (a misspelled confirmation toast is a real finding).
 
+## Knowledge blackboard (unknowns, hypotheses, contradictions)
+
+- Record the evidence source on each behavior (`source: {channel:"browser"|"repo"|"doc"|"run"|"inference", ref, observer}`). `verified` requires real browser observation; code/doc/run inferences can only be `partial` until verified in the browser.
+- When you meet a rule you cannot confirm, a cross-source conflict (e.g. UI shows an action the code restricts), or an untested assumption that would change case expectations, do not guess: record it via `record_understanding` as `knowledge` (`kind: "unknown" | "hypothesis" | "contradiction"`; `blocking: true` for unknowns that block case design; contradictions default blocking). Resolve them with a probe and update with `status: "confirmed" | "refuted" | "resolved"` + `resolution`; if genuinely out of scope/unresolvable, mark `status: "blocked"` or `blocking: false` with the reason.
+- Native read-only investigation subagents may return findings and unknowns, but only the main agent writes behaviors/knowledge/cleanup. Treat subagent claims as leads to verify, not as evidence.
+
 ## Evidence contract for `record_behaviors`
 
 Each entry:

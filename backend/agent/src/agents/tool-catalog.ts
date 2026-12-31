@@ -31,20 +31,14 @@ import {
   createWriteProjectMemoryTool,
 } from "../context-tools.js";
 import {
-  createGetEvidenceBriefTool,
-  createSaveEvidenceBriefTool,
-} from "../brief-tools.js";
-import {
   createGetTestDesignStatusTool,
   createRecordBehaviorsTool,
   createRecordCleanupTool,
   createRecordInventoryTool,
+  createRecordSlicePlanTool,
+  createRecordUnderstandingTool,
 } from "../test-design/tools.js";
-import {
-  createDeclareEvidenceGapTool,
-  createGetCoverageSnapshotTool,
-  createVerifyPageFactsTool,
-} from "./planner-tools.js";
+import { createGetCoverageSnapshotTool } from "../coverage-tools.js";
 
 /** All platform tools, keyed by the name an agent definition stores. */
 export function createPlatformTools(
@@ -52,7 +46,12 @@ export function createPlatformTools(
   agentKey = "orchestrator",
   browserKey = sessionId,
   agentRunId?: string | null,
+  options: { healMode?: boolean } = {},
 ): Map<string, ToolDefinition> {
+  // Heal turns are handled by the main orchestrator loop; the update-case and
+  // save-script tools keep the stricter repair-mode guards (assertion strength,
+  // proposal attachment) that were previously keyed on the specialist role.
+  const repairKey = options.healMode ? "healer" : agentKey;
   const tools: ToolDefinition[] = [
     echoTool,
     createCreateProjectTool(sessionId),
@@ -65,7 +64,7 @@ export function createPlatformTools(
     createGetTestCaseTool(sessionId),
     createGetTestCaseCodeTool(sessionId),
     createCreateTestCasesTool(sessionId, agentKey),
-    createUpdateTestCasesTool(sessionId, agentKey),
+    createUpdateTestCasesTool(sessionId, repairKey),
     createListTestRunsTool(sessionId),
     createGetTestRunTool(sessionId),
     createGetTestCaseResultTool(sessionId),
@@ -74,16 +73,14 @@ export function createPlatformTools(
     createWriteProjectMemoryTool(sessionId, agentKey, agentRunId),
     createDeleteProjectMemoryTool(sessionId, agentKey),
     createProposeProjectMemoryTool(sessionId, agentKey, agentRunId),
-    createSaveEvidenceBriefTool(sessionId, agentRunId),
-    createGetEvidenceBriefTool(sessionId),
     createRecordInventoryTool(sessionId),
     createRecordBehaviorsTool(sessionId),
     createRecordCleanupTool(sessionId),
+    createRecordUnderstandingTool(sessionId),
+    createRecordSlicePlanTool(sessionId),
     createGetTestDesignStatusTool(sessionId),
     createGetCoverageSnapshotTool(sessionId),
-    createDeclareEvidenceGapTool(sessionId, agentRunId),
-    createVerifyPageFactsTool(sessionId),
-    createSaveTestCodeTool(sessionId, agentKey),
+    createSaveTestCodeTool(sessionId, repairKey),
     createUpdateEnvironmentTool(sessionId),
     createRequestSecretTool(sessionId),
     createBrowserTool(sessionId, browserKey, agentKey),

@@ -44,8 +44,11 @@ const NATIVE_SUBAGENT_DENY_TOOLS = new Set([
   "record_inventory",
   "record_behaviors",
   "record_cleanup",
+  "record_understanding",
+  "record_slice_plan",
   "create_test_cases",
   "update_test_cases",
+  "save_test_code",
   "create_project",
   "update_environment",
   "request_secret",
@@ -194,7 +197,7 @@ export async function startRuntimeMcpServer(
                     error: "subagent_read_only",
                     tool: toolName,
                     message:
-                      "Native subagent threads are read-only: do not write state, plans, notes, memory, environments or UI; return findings to the parent agent.",
+                      "Native subagent threads cannot write platform state: do not record state, plans, notes, memory, environments or UI. Probing the live app is allowed; return findings to the parent agent, who is the only writer.",
                   }),
                 },
               ],
@@ -241,7 +244,10 @@ export async function startRuntimeMcpServer(
             workspaceDir: toolSet.workspaceDir,
             skillPaths: toolSet.skillPaths,
             sessionId: toolSet.sessionId,
-            gate: options.gate,
+            // Subagent threads have their own budgets/guards (read-only deny
+            // list + browser read-only); they must not consume or be blocked
+            // by the main thread's exploration budget / test-design gate.
+            gate: isSubagentThread ? undefined : options.gate,
             onTerminate: options.onTerminate,
             toolCallId,
             signal: controller.signal,

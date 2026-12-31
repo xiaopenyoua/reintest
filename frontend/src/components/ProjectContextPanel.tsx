@@ -525,8 +525,8 @@ export function ProjectContextPanel({
           <div className="project-memory-empty-detail">
             <strong>还没有项目记忆</strong>
             <p className="muted">
-              主 Agent 和 Discovery 会写入已验证的事实；Healer
-              的修复经验以提案形式出现，确认后才会进入记忆。不要存放密码或密钥。
+              主 Agent 写入已验证的事实；修复经验以提案形式出现（主 Agent
+              在修复循环中提出），确认后才会进入记忆。不要存放密码或密钥。
             </p>
             <button
               type="button"

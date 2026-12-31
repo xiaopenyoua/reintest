@@ -9,8 +9,13 @@ Every case is a self-contained behavioral contract that another person or an aut
 
 ## Preconditions
 
-- Only draft cases when `get_test_design_status` shows the inventory, probing, and cleanup milestones passed (or explicit blocked reasons exist for uncovered behaviors). Never submit while cleanup is pending/stale — `create_test_cases` is blocked until cleanup is verified or explicitly blocked.
+- `get_test_design_status` must show the inventory, probing, cleanup **and understanding** milestones passed (or explicit blocked reasons exist for uncovered behaviors). The deterministic understanding gate blocks `create_test_cases` until:
+  1. `record_understanding` has a `summary` of the app’s modules, rules, roles and key flows,
+  2. no open `blocking` unknown and no open `contradiction` remain in `knowledge` (resolve, refute, or mark blocked with a reason),
+  3. `draftStrategy` exists with `slices` covering every core entity (each slice lists its entities and focus; `mode: "single" | "parallel"`).
+- Never submit while cleanup is pending/stale — `create_test_cases` is blocked until cleanup is verified or explicitly blocked.
 - Trust the behavior ledger: write assertions from verified `claim`/`evidence` values and exact UI literals you actually observed. Do not guess labels, routes, amounts, or statuses.
+- Parallel drafting: when `draftStrategy.mode === "parallel"` (or several slices are marked `assignee: "subagent"`), spawn 2–3 read-only native subagents (the native sub-agent tools in your tool list, e.g. `spawn_agent` / `wait_agent` / `send_input` / `close_agent`) for disjoint slices. Each reads the current session’s `work/.reintest/test-design-state.json` and notes, uses only verified behavior ids and observed literals, and returns a JSON array of candidate cases (key, title, category, priority, role, behaviorRefs, description, steps, mutates, dependsOn, isolationScope, scenarioFamily) — it must not call `create_test_cases`/`update_test_cases` or write state. You merge, dedupe (including across slices), fill gaps, and call `create_test_cases` yourself.
 
 ## Case anatomy
 
@@ -94,6 +99,6 @@ Before drafting, build a behavior coverage matrix from inventory entities × beh
 ## Submitting
 
 - Use `create_test_cases` (batch by module if helpful; repeated calls merge into one proposed plan) or `update_test_cases` (keyed by `caseKey`).
-- Never call `save_test_code` — execution artifacts are generated later by the runtime.
+- Never call `save_test_code` during test generation — execution artifacts are generated later by the runtime. `save_test_code` is only used on failure-repair (heal) turns, after `update_test_cases`, to attach a revised script to the proposal.
 - The tool writes per-case Markdown artifacts under the current session's `work/.reintest/test-cases/<caseKey>.md` and shows the proposal in the Plan panel; changes remain pending until the user applies them.
 - After submitting, run the audit in `coverage-audit`, update any gaps, call `render_a2ui` with a clear review summary (counts per module, key money/state assertions, open questions/known defects), then give a concise Chinese final summary: modules & case count, exact key assertions, known defects, remaining uncertainties/uncovered items, cleanup outcome (including any blocked leftovers), and the Plan panel review/apply hint.

@@ -10,14 +10,9 @@ import {
 } from "@reintest/shared";
 import { isAllowedPath } from "../policy.js";
 import { createPlatformTools, selectPlatformTools } from "./tool-catalog.js";
-import { createDelegationTool, createListAgentsTool } from "./delegation-tool.js";
 import { skillPathsForAgentKey } from "./skills.js";
 import { redactSecrets } from "./event-utils.js";
-import {
-  canDelegate,
-  resolveAvailableAgents,
-  type CreateRuntimeInput,
-} from "./runtime.js";
+import type { CreateRuntimeInput } from "./runtime.js";
 
 const SKILLS_ROOT = fileURLToPath(new URL("../../skills/", import.meta.url));
 const PATH_TOOLS = new Set(["read", "grep", "find", "ls"]);
@@ -55,7 +50,7 @@ export function buildSkillCatalog(
 
 /**
  * Assemble the same minimal-permission tool set used by every runtime:
- * selected platform tools + workspace file tools + optional delegation tools.
+ * selected platform tools + workspace file tools.
  */
 export function buildRuntimeToolSet(
   input: CreateRuntimeInput,
@@ -76,6 +71,7 @@ export function buildRuntimeToolSet(
     input.definition.key,
     browserKey,
     input.agentRunId ?? null,
+    { healMode: input.healMode === true },
   );
   const selected = selectPlatformTools(platformTools, allowedToolNames);
   const workspaceTools = createWorkspaceToolDefinitions(
@@ -83,59 +79,7 @@ export function buildRuntimeToolSet(
     allowedToolNames,
     input.sessionId,
   );
-  const children =
-    !input.disableDelegation && canDelegate(input)
-      ? resolveAvailableAgents({ definition: input.definition, agents: input.agents })
-      : [];
-  const activeDelegates = new Map<string, number>();
-  const delegateDependencies: Record<string, string[]> = {
-    planner: ["discovery"],
-    "coverage-reviewer": ["planner"],
-  };
-  const tools: ToolDefinition[] =
-    children.length && input.onDelegate
-      ? [
-          ...selected,
-          ...workspaceTools,
-          createListAgentsTool(children),
-          createDelegationTool(children, (key, task) => {
-            const child = children.find((item) => item.key === key);
-            if (!child) {
-              return Promise.resolve({
-                runId: "",
-                agentKey: key,
-                ok: false,
-                status: "error" as const,
-                summary: "",
-                error: `Unknown or disabled subagent: ${key}`,
-                durationMs: 0,
-              });
-            }
-            const blocking = (delegateDependencies[key] ?? []).find(
-              (dependency) => (activeDelegates.get(dependency) ?? 0) > 0,
-            );
-            if (blocking) {
-              return Promise.resolve({
-                runId: "",
-                agentKey: key,
-                ok: false,
-                status: "error" as const,
-                summary: "",
-                error: `Dependency violation: ${key} depends on ${blocking}; wait for ${blocking} to finish before delegating ${key} (do not run them in parallel).`,
-                durationMs: 0,
-              });
-            }
-            activeDelegates.set(key, (activeDelegates.get(key) ?? 0) + 1);
-            return Promise.resolve()
-              .then(() => input.onDelegate!(child, task))
-              .finally(() => {
-                const remaining = (activeDelegates.get(key) ?? 1) - 1;
-                if (remaining <= 0) activeDelegates.delete(key);
-                else activeDelegates.set(key, remaining);
-              });
-          }),
-        ]
-      : [...selected, ...workspaceTools];
+  const tools: ToolDefinition[] = [...selected, ...workspaceTools];
   return {
     tools,
     workspaceDir,

@@ -46,6 +46,8 @@
 | 4 | Drafting 用例编写 | `get_test_design_status` + `list_test_cases` + `get_coverage_snapshot` + `create_test_cases` / `update_test_cases` + `render_a2ui` | `natural-language-test-cases` | 待审提案包含竞品级用例；每条含通过标准、真实 action/assertion、唯一前缀、清理/Purge、合法 behaviorRefs、关系元数据；写入 `.reintest/test-cases/<caseKey>.md` |
 | 5 | Review 覆盖审计 | `get_test_design_status` + `list_test_cases` + `update_test_cases` + `render_a2ui` | `coverage-audit` | `uncoveredBehaviors=[]`、`invalidBehaviorRefs=[]`、清理 verified/blocked、用例契约自查通过 |
 
+> 注：本表为 2026-12-30 升级前的六里程碑版本；`understanding` 里程碑已插入（见 §8），现行链条为 `intake → inventory → probing → cleanup → understanding → drafting → review`。
+
 ## 4. 工具重构（增量状态，替代手写大文档）
 
 | 工具 | 职责 | 关键契约 |
@@ -77,10 +79,10 @@
 
 ## 6. 与旧实现的差异
 
-- 不再依赖单次 `save_evidence_brief` 大 JSON 和 `declare_evidence_gap`；主 Agent 使用增量状态工具，缺口由状态自动推导而不是靠模型自述。Evidence Brief 仅保留给旧专项 Agent 与兜底桥接（`synthesizeBriefFromTestDesignState`）。
+- 不再依赖单次 `save_evidence_brief` 大 JSON 和 `declare_evidence_gap`；主 Agent 使用增量状态工具，缺口由状态自动推导而不是靠模型自述。Evidence Brief 及其兜底桥接（`synthesizeBriefFromTestDesignState`）已随 2026-12-30 升级整体移除。
 - 探索数据清理从“提示词要求”升级为确定性闸门：浏览器 owned markers 自动并入验证集合，未 verify 或 verify 后新建数据都会阻止 `create_test_cases`。
 - 用例契约从提示词约定升级为工具校验：通过标准前缀、action/assertion、behaviorRefs、唯一前缀、清理 action+assertion、软删 Purge 检查；并生成逐用例 Markdown 文件。
-- 浏览器快照新增无 ARIA role 自定义可点击控件（`clickable`）暴露，解决 Lifecycle 等下拉无法操作的问题；安全守卫覆盖 orchestrator/planner/discovery。
+- 浏览器快照新增无 ARIA role 自定义可点击控件（`clickable`）暴露，解决 Lifecycle 等下拉无法操作的问题；安全守卫覆盖 orchestrator。
 - 内部 Agent system 枚举由 `test-generation` 重命名为 `generation`（迁移 `0036_agent_system_generation.sql`），所有提示词/工具/skill/文档不再使用“测试生成”表述。
 
 ## 7. 实现位置
@@ -90,10 +92,17 @@
 | 领域模型 | `backend/agent/src/test-design/types.ts` |
 | 持久化/事件 | `backend/agent/src/test-design/state.ts` |
 | 覆盖矩阵/里程碑/nextActions | `backend/agent/src/test-design/coverage.ts` |
-| 新工具/闸门/契约校验/用例文件/兜底桥接 | `backend/agent/src/test-design/tools.ts` |
+| 新工具/闸门/契约校验/用例文件 | `backend/agent/src/test-design/tools.ts` |
 | 主 Agent prompt 与默认工具 | `packages/shared/src/agent-defaults.ts`、`packages/shared/src/agent-tools.ts` |
 | Skill 绑定/目录 | `packages/shared/src/agent-skills.ts`、`backend/agent/skills/*/SKILL.md` |
 | Worker 闸门/兜底 | `backend/agent/src/worker.ts` |
 | 浏览器 clickable 快照与所有权 | `backend/agent/src/browser.ts`、`browser-tool.ts` |
 | 提案校验/文件/追踪 | `backend/agent/src/tools.ts` |
 | 离线 smoke | `backend/agent/src/smoke-test-design.ts`（`pnpm --filter @reintest/agent smoke:test-design`） |
+
+## 8. 2026-12-30 升级：理解闸门与知识黑板
+
+- 里程碑扩展为 `intake → inventory → probing → cleanup → understanding → drafting → review`。
+- `TestDesignState` 新增 `knowledge[]`（unknown / hypothesis / contradiction；open + blocking 或 open contradiction 阻塞闸门）与 `understanding`（summary + draftStrategy.mode single|parallel + 覆盖全部 core 实体的 slices）；`record_behaviors` 新增 `source/confidence`，verified 仅接受 browser 观察来源。
+- 新增工具 `record_understanding`；`get_test_design_status` 返回 `understanding` 与 open knowledge；`gateTestDesignToolCall` 在行为缺口之后增加 Understanding Gate；首次通过时 worker 写 `understanding_gate_passed` 事件并 steer 进入起草（parallel 模式提示派生只读起草子 Agent）。
+- 旧 Evidence Brief / planner 兜底 / 固定多 Agent 专家已移除；生成与修复统一走主 Agent 循环（详见 `docs/optimization/test-generation-agent-architecture-upgrade.md` 与 `codex-app-server-usage-audit-20261230.md`）。

@@ -61,7 +61,7 @@ flowchart TD
 | 失败修复 | 「让 Agent 看看」、修复状态行、新的计划变更卡与验证运行 | [重新运行与失败分析与修复](../core/web/rerun-and-failure-heal.md) |
 | 日常回归 | 侧栏「测试列表」「测试排期」；首页「测试看板」 | [测试列表](../automation/test-lists.md)、[测试排期](../automation/test-schedules.md) |
 
-> **注意**：常规测试生成采用单一主 Agent 完成探索、写用例与覆盖自查；只有失败修复（例如「让 Agent 看看」或 `/failures`）会按需使用专项子 Agent 协助。
+> **注意**：测试生成与失败修复都由单个主 Agent 完成；生成阶段主 Agent 可按需派生只读子 Agent 并行探索，失败修复也在同一循环内处理。
 
 <figure>
   <video controls preload="metadata" poster="../assets/videos/product-tour-poster.webp" src="../assets/videos/product-tour.mp4"></video>

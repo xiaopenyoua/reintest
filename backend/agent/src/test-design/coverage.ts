@@ -282,6 +282,109 @@ function requirementFor(
   return { entity: entity.name, kind, status: "missing", behaviors: [] };
 }
 
+/** Core entities an exploration slice plan has to account for. */
+export function sliceableCoreEntities(
+  state: TestDesignState,
+): TestDesignEntity[] {
+  return state.entities.filter(
+    (entity) =>
+      entity.priority === "core" && !entity.skipReason?.trim() && entity.name.trim(),
+  );
+}
+
+const entityKey = (name: string) => name.trim().toLowerCase();
+
+export interface ExplorationPlanEvaluation {
+  recorded: boolean;
+  mode?: "single" | "parallel";
+  slices: number;
+  coreEntities: number;
+  uncovered: string[];
+  duplicated: string[];
+  unknownEntities: string[];
+  crossSliceDependencies: string[];
+}
+
+/**
+ * Evaluate the claim-based exploration split: every core entity must be claimed
+ * by exactly one slice (no module probed twice, none skipped), slice entities
+ * must exist in the inventory, and cross-slice `dependsOn` edges are reported
+ * so the main agent can order probes and keep coupled entities together.
+ */
+export function evaluateExplorationPlan(
+  state: TestDesignState,
+): ExplorationPlanEvaluation {
+  const core = sliceableCoreEntities(state);
+  const coreNames = new Set(core.map((entity) => entity.name.trim()));
+  const knownNames = new Set(state.entities.map((entity) => entityKey(entity.name)));
+  const plan = state.explorationPlan;
+  if (!plan || plan.slices.length === 0) {
+    return {
+      recorded: false,
+      slices: 0,
+      coreEntities: core.length,
+      uncovered: core.map((entity) => entity.name.trim()),
+      duplicated: [],
+      unknownEntities: [],
+      crossSliceDependencies: [],
+    };
+  }
+  const claims = new Map<string, string[]>();
+  const unknownEntities: string[] = [];
+  for (const slice of plan.slices) {
+    for (const raw of slice.entities) {
+      const name = raw.trim();
+      if (!name) continue;
+      if (!knownNames.has(entityKey(name))) {
+        if (!unknownEntities.includes(name)) unknownEntities.push(name);
+        continue;
+      }
+      const owners = claims.get(entityKey(name)) ?? [];
+      owners.push(slice.id);
+      claims.set(entityKey(name), owners);
+    }
+  }
+  const uncovered = core
+    .map((entity) => entity.name.trim())
+    .filter((name) => (claims.get(entityKey(name)) ?? []).length === 0);
+  const duplicated = [...claims.entries()]
+    .filter(([, owners]) => owners.length > 1)
+    .map(([key]) => {
+      const entity = state.entities.find(
+        (candidate) => entityKey(candidate.name) === key,
+      );
+      const owners = claims.get(key) ?? [];
+      return `${entity?.name.trim() ?? key}(${owners.join("/")})`;
+    });
+  const sliceOf = new Map<string, string>();
+  for (const slice of plan.slices) {
+    for (const raw of slice.entities) {
+      sliceOf.set(entityKey(raw), slice.id);
+    }
+  }
+  const crossSliceDependencies: string[] = [];
+  for (const slice of plan.slices) {
+    for (const raw of slice.dependsOn ?? []) {
+      const target = entityKey(raw);
+      const targetSlice = sliceOf.get(target);
+      if (targetSlice && targetSlice !== slice.id) {
+        const label = `${slice.id} → ${target.trim()}（在 ${targetSlice}）`;
+        if (!crossSliceDependencies.includes(label)) crossSliceDependencies.push(label);
+      }
+    }
+  }
+  return {
+    recorded: true,
+    mode: plan.mode,
+    slices: plan.slices.length,
+    coreEntities: core.length,
+    uncovered,
+    duplicated,
+    unknownEntities,
+    crossSliceDependencies,
+  };
+}
+
 export function computeTestDesignStatus(
   state: TestDesignState,
   owned: { markers: string[]; urls: string[] },
@@ -370,6 +473,7 @@ export function computeTestDesignStatus(
           : "缺少已验证的行为证据",
       suggestedProbe: PROBE_HINTS[requirement.kind],
     }));
+  const explorationPlan = evaluateExplorationPlan(state);
 
   const recordMarkers = state.cleanup.records.map((record) => record.marker);
   const ownedMarkers = owned.markers;
@@ -415,6 +519,60 @@ export function computeTestDesignStatus(
     cleanupStatus = "pending";
   }
   const stale = state.cleanup.status === "verified" && pendingMarkerKeys.length > 0;
+
+  const openUnknowns = state.knowledge.filter(
+    (item) => item.kind === "unknown" && item.status === "open",
+  );
+  const openBlockingUnknowns = openUnknowns.filter((item) => item.blocking === true);
+  const openContradictions = state.knowledge.filter(
+    (item) => item.kind === "contradiction" && item.status === "open",
+  );
+  const openBlocking = openBlockingUnknowns.length + openContradictions.length;
+  const understandingBlockers: string[] = [];
+  if (state.entities.length === 0) understandingBlockers.push("尚未记录应用清单");
+  if (state.behaviors.length === 0) understandingBlockers.push("尚未记录任何行为证据");
+  if (gaps.length > 0) understandingBlockers.push(`还有 ${gaps.length} 个必需行为缺口`);
+  if (unmappedNavRoutes.length > 0) {
+    understandingBlockers.push(`${unmappedNavRoutes.length} 个主导航页面尚未纳入清单`);
+  }
+  if (cleanupStatus === "pending" || stale) understandingBlockers.push("清理闸门未通过");
+  if (openBlocking > 0) {
+    understandingBlockers.push(`${openBlocking} 个未解决的阻塞未知项/矛盾`);
+  }
+  const understandingSummary = state.understanding.summary?.trim() ?? "";
+  if (!understandingSummary) {
+    understandingBlockers.push("尚未记录理解总结（record_understanding.summary）");
+  }
+  const draftStrategy = state.understanding.draftStrategy;
+  const coreEntities = state.entities.filter((entity) => entity.priority === "core");
+  if (coreEntities.length > 0) {
+    if (!draftStrategy || draftStrategy.slices.length === 0) {
+      understandingBlockers.push("尚未记录起草策略（record_understanding.draftStrategy.slices）");
+    } else {
+      const sliceEntities = new Set(
+        draftStrategy.slices.flatMap((slice) => slice.entities.map((name) => name.trim())),
+      );
+      const uncoveredCore = coreEntities
+        .map((entity) => entity.name)
+        .filter((name) => !sliceEntities.has(name));
+      if (uncoveredCore.length > 0) {
+        understandingBlockers.push(`起草切片未覆盖 core 实体：${uncoveredCore.join("、")}`);
+      }
+      if (draftStrategy.slices.some((slice) => slice.entities.length === 0)) {
+        understandingBlockers.push("存在没有任何实体的起草切片");
+      }
+    }
+  }
+  const understandingStatus: "pending" | "blocked" | "passed" =
+    openBlocking > 0
+      ? "blocked"
+      : understandingBlockers.length === 0
+        ? "passed"
+        : "pending";
+  const understandingReason =
+    understandingStatus === "passed"
+      ? `理解闸门通过：${draftStrategy?.mode === "parallel" ? "按切片并行起草" : "按切片起草"}（${draftStrategy?.slices.length ?? 0} 个切片）`
+      : understandingBlockers.join("；");
 
   const behaviorIds = new Set(state.behaviors.map((behavior) => behavior.id));
   const referenced = new Set<string>();
@@ -479,6 +637,16 @@ export function computeTestDesignStatus(
               : `仍有 ${pendingMarkerKeys.length || effectiveMarkers.length} 个自建记录待验证清理`,
     },
     {
+      id: "understanding",
+      status:
+        understandingStatus === "passed"
+          ? "passed"
+          : understandingStatus === "blocked"
+            ? "blocked"
+            : "pending",
+      reason: understandingReason,
+    },
+    {
       id: "drafting",
       status: state.cases.length > 0 ? "passed" : "pending",
       reason:
@@ -514,6 +682,37 @@ export function computeTestDesignStatus(
       "先用 browser 打开入口与主要导航，读取页面/表单/Actions，再调用 record_inventory 记录 pages、core/secondary 实体、actions 与 capabilities。",
     );
   }
+  const coreForPlan = sliceableCoreEntities(state);
+  if (coreForPlan.length >= 3) {
+    if (!explorationPlan.recorded) {
+      nextActions.push(
+        `有 ${coreForPlan.length} 个 core 实体（${coreForPlan
+          .slice(0, 8)
+          .map((entity) => entity.name.trim())
+          .join("、")}）。探测量大时用认领制切分：先派 2–4 个只读子 Agent，brief 附同一份实体清单，要求各自返回 {claim, rationale, dependsOn, unknowns}；收齐认领后用 record_slice_plan 记录（工具校验 core 实体覆盖完整且不重复），再按最终切片派探测子 Agent。`,
+      );
+    } else {
+      const problems: string[] = [];
+      if (explorationPlan.uncovered.length > 0) {
+        problems.push(`未被任何切片认领：${explorationPlan.uncovered.join("、")}`);
+      }
+      if (explorationPlan.duplicated.length > 0) {
+        problems.push(`被多个切片重复认领：${explorationPlan.duplicated.join("、")}`);
+      }
+      if (explorationPlan.unknownEntities.length > 0) {
+        problems.push(`切片引用了清单外的实体：${explorationPlan.unknownEntities.join("、")}`);
+      }
+      if (problems.length > 0) {
+        nextActions.push(`探索切片计划有缺口（${problems.join("；")}），请重新调用 record_slice_plan 修正。`);
+      } else if (explorationPlan.crossSliceDependencies.length > 0) {
+        nextActions.push(
+          `切片间存在跨片依赖（${explorationPlan.crossSliceDependencies
+            .slice(0, 6)
+            .join("；")}）：先探测被依赖的切片，或把关联实体并入同一切片以免漏掉跨实体行为。`,
+        );
+      }
+    }
+  }
   if (gaps.length > 0) {
     for (const gap of gaps.slice(0, 8)) {
       nextActions.push(
@@ -543,10 +742,34 @@ export function computeTestDesignStatus(
       `清理当前标记为 blocked（${state.cleanup.notes ?? "未说明原因"}）；如找到 Purge/Lifecycle 入口请继续清理并改回 verified，否则在最终总结与用例清理说明中明确遗留。`,
     );
   }
-  if (state.cases.length === 0 && state.entities.length > 0) {
+  const openKnowledge = state.knowledge
+    .filter((item) => item.status === "open")
+    .slice(0, 8);
+  if (understandingStatus === "blocked" && openBlocking > 0) {
     nextActions.push(
-      "证据与清理闸门通过后，读取 natural-language-test-cases skill，用 create_test_cases 提交带 behaviorRefs 的用例提案。",
+      `理解闸门被阻塞：先用 record_understanding 解决未决未知/矛盾（status=resolved/confirmed/refuted 并写 resolution；确实无法解决且不影响用例设计时标 status=blocked 并说明原因，或把 blocking 设为 false）：${openKnowledge
+        .filter((item) => item.blocking === true || item.kind === "contradiction")
+        .slice(0, 5)
+        .map((item) => `${item.id}(${item.kind}): ${item.statement.slice(0, 80)}`)
+        .join("；")}。`,
     );
+  } else if (understandingStatus !== "passed" && state.entities.length > 0) {
+    nextActions.push(
+      `理解闸门尚未通过（${understandingBlockers.join("；")}）。请在证据与清理闭合后调用 record_understanding：填写 summary（功能/规则/权限/关键流程的理解结论）、记录剩余未知项/矛盾/假设（status=open 且 blocking=true 会阻塞起草），并给出 draftStrategy（mode single/parallel 与覆盖全部 core 实体的 slices）。`,
+    );
+  }
+  if (understandingStatus === "passed" && state.cases.length === 0 && state.entities.length > 0) {
+    if (draftStrategy?.mode === "parallel") {
+      nextActions.push(
+        `理解闸门已通过。按 draftStrategy.slices（${draftStrategy.slices
+          .map((slice) => `${slice.id}:${slice.entities.join("/")}${slice.assignee ? `(${slice.assignee})` : ""}`)
+          .join("；")}）派生 2–3 个只读起草子 Agent（原生子 Agent 工具）：每个子 Agent 读取当前会话 work/.reintest/test-design-state.json 与探索笔记，只用 verified behavior id，返回候选用例 JSON 数组（不调用 create_test_cases），用 wait 回收后由你合并去重并调用 create_test_cases 提交。`,
+      );
+    } else {
+      nextActions.push(
+        "理解闸门已通过：读取 natural-language-test-cases skill，按 draftStrategy.slices 起草并调用 create_test_cases 提交带 behaviorRefs 的用例提案（可分批合并）。",
+      );
+    }
   }
   if (state.cases.length > 0 && uncoveredBehaviors.length > 0) {
     nextActions.push(
@@ -568,6 +791,16 @@ export function computeTestDesignStatus(
   return {
     state,
     milestones,
+    understanding: {
+      status: understandingStatus,
+      ...(understandingSummary ? { summary: understandingSummary } : {}),
+      blockers: understandingBlockers,
+      openBlocking,
+      openContradictions: openContradictions.length,
+      openUnknowns: openUnknowns.length,
+      ...(draftStrategy ? { draftStrategy } : {}),
+      reason: understandingReason,
+    },
     requirements,
     gaps,
     cleanup: {
@@ -590,6 +823,7 @@ export function computeTestDesignStatus(
       navigationRoutes: navRoutes.map((item) => item.route),
       unmappedNavRoutes,
     },
+    explorationPlan: explorationPlan,
     nextActions,
   };
 }
@@ -597,6 +831,19 @@ export function computeTestDesignStatus(
 export function compactTestDesignStatus(status: TestDesignStatus) {
   return {
     milestones: status.milestones,
+    understanding: status.understanding,
+    knowledge: status.state.knowledge
+      .filter((item) => item.status === "open")
+      .slice(0, 12)
+      .map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        statement: item.statement.slice(0, 200),
+        status: item.status,
+        blocking: item.blocking === true,
+        ...(item.entity ? { entity: item.entity } : {}),
+        ...(item.confidence ? { confidence: item.confidence } : {}),
+      })),
     entities: status.state.entities.map((entity) => ({
       name: entity.name,
       priority: entity.priority,
@@ -611,6 +858,7 @@ export function compactTestDesignStatus(status: TestDesignStatus) {
       entities: status.state.entities.length,
       behaviors: status.state.behaviors.length,
       verifiedBehaviors: status.state.behaviors.filter((b) => b.status === "verified").length,
+      knowledge: status.state.knowledge.length,
       gaps: status.gaps.length,
       cases: status.caseCoverage.total,
     },

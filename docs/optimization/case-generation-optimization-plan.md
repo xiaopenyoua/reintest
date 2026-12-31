@@ -2,6 +2,8 @@
 
 日期：2026-12-28
 适用：Reintest 通用 Web 应用端到端测试用例生成（禁止站点专项规则）
+
+> 2026-12-30 架构升级说明：本文件的绝对耗时（84–185.6 min 等）与多 Agent 结论仅作历史记录，不再作为验收基线；新验收以竞品录屏 17 分钟时间基线、三数据集（BookStack / Invoicing / ReinPlan）五维 + 稳定性为准，见 `docs/optimization/test-generation-acceptance-plan-20261230.md`。固定多 Agent 专家与平台委派已移除，生成/修复统一走主 Agent 循环 + 按需原生只读子 Agent（见 `test-generation-agent-architecture-upgrade.md`）。
 数据来源：`docs/experiments/case-generation-optimization/results.md`、`manifest.json`、会话痕迹与 `.reintest` 工件。
 
 ## 0. 结论摘要

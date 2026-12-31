@@ -5,7 +5,6 @@ import type { ToolDefinition } from "../tool-types.js";
 import { appendAgentEvent } from "../pending.js";
 import { ensureSessionWorkspace } from "../workspace.js";
 import { sessionWorkRelative } from "../storage-paths.js";
-import { saveEvidenceBrief } from "../evidence-brief.js";
 import {
   TEST_DESIGN_BEHAVIOR_KINDS,
   TEST_DESIGN_BEHAVIOR_STATUSES,
@@ -15,14 +14,27 @@ import {
   type TestDesignBehaviorKind,
   type TestDesignBehaviorStatus,
   type TestDesignCapability,
+  type TestDesignConfidence,
   type TestDesignCleanupCheck,
   type TestDesignCleanupRecord,
+  type TestDesignDraftStrategy,
   type TestDesignEntity,
+  type TestDesignExplorationPlan,
+  type TestDesignKnowledgeItem,
+  type TestDesignKnowledgeKind,
+  type TestDesignKnowledgeStatus,
   type TestDesignPage,
+  type TestDesignSource,
+  type TestDesignSourceChannel,
   type TestDesignState,
   type TestDesignStatus,
 } from "./types.js";
-import { computeTestDesignStatus, compactTestDesignStatus } from "./coverage.js";
+import {
+  computeTestDesignStatus,
+  compactTestDesignStatus,
+  evaluateExplorationPlan,
+  sliceableCoreEntities,
+} from "./coverage.js";
 import { getBrowserNavRoutes } from "../browser-navigation.js";
 import {
   TEST_DESIGN_DIR,
@@ -298,6 +310,22 @@ export function createRecordInventoryTool(sessionId: string): ToolDefinition<typ
   };
 }
 
+const SOURCE_CHANNELS: TestDesignSourceChannel[] = [
+  "browser",
+  "repo",
+  "doc",
+  "run",
+  "user",
+  "inference",
+];
+const CONFIDENCES: TestDesignConfidence[] = ["high", "medium", "low"];
+
+const sourceSchema = Type.Object({
+  channel: Type.Union(SOURCE_CHANNELS.map((channel) => Type.Literal(channel))),
+  ref: Type.Optional(Type.String({ maxLength: 400 })),
+  observer: Type.Optional(Type.String({ maxLength: 120 })),
+});
+
 const behaviorEvidenceSchema = Type.Object({
   url: Type.Optional(Type.String({ maxLength: 1000 })),
   observed: Type.Optional(Type.String({ maxLength: 1200 })),
@@ -321,6 +349,10 @@ const behaviorsParams = Type.Object({
       claim: Type.String({ minLength: 1, maxLength: 600 }),
       expected: Type.Optional(Type.String({ maxLength: 400 })),
       evidence: Type.Optional(behaviorEvidenceSchema),
+      source: Type.Optional(sourceSchema),
+      confidence: Type.Optional(
+        Type.Union(CONFIDENCES.map((value) => Type.Literal(value))),
+      ),
       tags: Type.Optional(Type.Array(Type.String({ maxLength: 60 }), { maxItems: 12 })),
     }),
     { minItems: 1, maxItems: 8 },
@@ -389,6 +421,17 @@ export function createRecordBehaviorsTool(sessionId: string): ToolDefinition<typ
         if (status === "blocked" && !claim) {
           return validationErrorResult(`behaviors[${index}] 标记 blocked 时必须在 claim 中说明阻塞原因。`);
         }
+        const source = raw.source as TestDesignSource | undefined;
+        if (
+          status === "verified" &&
+          source?.channel &&
+          source.channel !== "browser"
+        ) {
+          return validationErrorResult(
+            `behaviors[${index}] (${entity}/${kind}) 来源为 ${source.channel}，verified 必须有真实浏览器观察证据；请改为 status:"partial" 并说明待浏览器复核，或先在浏览器验证后再记录 verified。`,
+            { error: "browser_evidence_required" },
+          );
+        }
         const requestedId = typeof raw.id === "string" ? raw.id.trim() : "";
         const existing = requestedId
           ? state.behaviors.find((item) => item.id === requestedId)
@@ -414,6 +457,11 @@ export function createRecordBehaviorsTool(sessionId: string): ToolDefinition<typ
             ? { expected: raw.expected.trim() }
             : {}),
           ...(evidence ? { evidence } : {}),
+          ...(source ? { source } : {}),
+          ...(typeof raw.confidence === "string" &&
+          (CONFIDENCES as string[]).includes(raw.confidence)
+            ? { confidence: raw.confidence as TestDesignConfidence }
+            : {}),
           ...(Array.isArray(raw.tags)
             ? { tags: raw.tags.map(String).map((v) => v.trim()).filter(Boolean) }
             : {}),
@@ -630,6 +678,415 @@ export function createGetTestDesignStatusTool(sessionId: string): ToolDefinition
   };
 }
 
+const KNOWLEDGE_KINDS: TestDesignKnowledgeKind[] = [
+  "unknown",
+  "hypothesis",
+  "contradiction",
+];
+const KNOWLEDGE_STATUSES: TestDesignKnowledgeStatus[] = [
+  "open",
+  "confirmed",
+  "refuted",
+  "resolved",
+  "blocked",
+];
+
+const understandingParams = Type.Object({
+  summary: Type.Optional(
+    Type.String({
+      maxLength: 1200,
+      description:
+        "Concise understanding summary: modules, business rules, roles, key flows, and what still needs care before drafting.",
+    }),
+  ),
+  knowledge: Type.Optional(
+    Type.Array(
+      Type.Object({
+        id: Type.Optional(Type.String({ minLength: 1, maxLength: 20 })),
+        kind: Type.Union(KNOWLEDGE_KINDS.map((kind) => Type.Literal(kind))),
+        statement: Type.String({ minLength: 1, maxLength: 400 }),
+        status: Type.Optional(
+          Type.Union(KNOWLEDGE_STATUSES.map((status) => Type.Literal(status))),
+        ),
+        blocking: Type.Optional(Type.Boolean()),
+        entity: Type.Optional(Type.String({ maxLength: 120 })),
+        confidence: Type.Optional(
+          Type.Union(CONFIDENCES.map((value) => Type.Literal(value))),
+        ),
+        source: Type.Optional(sourceSchema),
+        evidenceRefs: Type.Optional(
+          Type.Array(Type.String({ maxLength: 40 }), { maxItems: 20 }),
+        ),
+        resolution: Type.Optional(Type.String({ maxLength: 400 })),
+      }),
+      { maxItems: 12 },
+    ),
+  ),
+  draftStrategy: Type.Optional(
+    Type.Object({
+      mode: Type.Union([Type.Literal("single"), Type.Literal("parallel")]),
+      reason: Type.Optional(Type.String({ maxLength: 400 })),
+      slices: Type.Array(
+        Type.Object({
+          id: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+          entities: Type.Array(Type.String({ minLength: 1, maxLength: 120 }), {
+            minItems: 1,
+            maxItems: 12,
+          }),
+          focus: Type.Optional(Type.String({ maxLength: 200 })),
+          families: Type.Optional(
+            Type.Array(Type.String({ maxLength: 60 }), { maxItems: 20 }),
+          ),
+          assignee: Type.Optional(
+            Type.Union([Type.Literal("self"), Type.Literal("subagent")]),
+          ),
+        }),
+        { maxItems: 12 },
+      ),
+    }),
+  ),
+});
+
+const MAX_KNOWLEDGE_ITEMS = 60;
+
+export function createRecordUnderstandingTool(
+  sessionId: string,
+): ToolDefinition<typeof understandingParams> {
+  return {
+    name: "record_understanding",
+    label: "Record understanding & knowledge",
+    description:
+      "Milestone 5 (understanding gate): record the comprehension summary, open unknowns / hypotheses / contradictions (knowledge, K1...), and the drafting strategy (draftStrategy.mode single|parallel with slices covering every core entity). Open blocking unknowns and open contradictions block create_test_cases until resolved/refuted/blocked. Returns understanding gate status and nextActions.",
+    parameters: understandingParams,
+    async execute(_toolCallId, params) {
+      const state = await loadOrCreateState(sessionId);
+      const incoming =
+        (params as { knowledge?: Array<Record<string, unknown>> }).knowledge ?? [];
+      if (incoming.length > 12) {
+        return validationErrorResult("单次 record_understanding 最多 12 条 knowledge。", {
+          error: "too_many_knowledge",
+        });
+      }
+      const nextNumber =
+        state.knowledge.reduce((max, item) => {
+          const num = Number(String(item.id).replace(/^K/i, ""));
+          return Number.isFinite(num) ? Math.max(max, num) : max;
+        }, 0) + 1;
+      let assigned = nextNumber;
+      const saved: Array<{ id: string; kind: string; status: string }> = [];
+      for (const [index, raw] of incoming.entries()) {
+        const statement = String(raw.statement ?? "").trim();
+        if (!statement) {
+          return validationErrorResult(`knowledge[${index}].statement 必填。`);
+        }
+        const kind = String(raw.kind ?? "").trim() as TestDesignKnowledgeKind;
+        if (!(KNOWLEDGE_KINDS as string[]).includes(kind)) {
+          return validationErrorResult(
+            `knowledge[${index}].kind 必须是 ${KNOWLEDGE_KINDS.join("|")}。`,
+          );
+        }
+        const status = String(raw.status ?? "open").trim() as TestDesignKnowledgeStatus;
+        if (!(KNOWLEDGE_STATUSES as string[]).includes(status)) {
+          return validationErrorResult(
+            `knowledge[${index}].status 必须是 ${KNOWLEDGE_STATUSES.join("|")}。`,
+          );
+        }
+        if (status === "blocked" && !String(raw.resolution ?? "").trim()) {
+          return validationErrorResult(
+            `knowledge[${index}] 标记 blocked 时请在 resolution 中写明阻塞原因。`,
+          );
+        }
+        const requestedId = typeof raw.id === "string" ? raw.id.trim() : "";
+        const existing = requestedId
+          ? state.knowledge.find((item) => item.id === requestedId)
+          : state.knowledge.find(
+              (item) => item.kind === kind && item.statement.trim() === statement,
+            );
+        const id = existing?.id ?? (requestedId || `K${assigned++}`);
+        const record: TestDesignKnowledgeItem = {
+          id,
+          kind,
+          statement,
+          status,
+          ...(typeof raw.blocking === "boolean"
+            ? { blocking: raw.blocking }
+            : { blocking: kind === "contradiction" }),
+          ...(typeof raw.entity === "string" && raw.entity.trim()
+            ? { entity: raw.entity.trim() }
+            : {}),
+          ...(typeof raw.confidence === "string" &&
+          (CONFIDENCES as string[]).includes(raw.confidence)
+            ? { confidence: raw.confidence as TestDesignConfidence }
+            : {}),
+          ...(raw.source && typeof raw.source === "object"
+            ? { source: raw.source as TestDesignSource }
+            : {}),
+          ...(Array.isArray(raw.evidenceRefs)
+            ? { evidenceRefs: raw.evidenceRefs.map(String).filter(Boolean) }
+            : {}),
+          ...(typeof raw.resolution === "string" && raw.resolution.trim()
+            ? { resolution: raw.resolution.trim() }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        if (existing) {
+          Object.assign(existing, record);
+        } else {
+          state.knowledge.push(record);
+        }
+        saved.push({ id, kind, status });
+      }
+      if (typeof (params as { summary?: unknown }).summary === "string") {
+        const summary = String((params as { summary: string }).summary).trim();
+        if (summary) {
+          state.understanding.summary = summary.slice(0, 1200);
+        }
+      }
+      const rawStrategy = (params as { draftStrategy?: Record<string, unknown> })
+        .draftStrategy;
+      if (rawStrategy) {
+        const slicesRaw = Array.isArray(rawStrategy.slices)
+          ? (rawStrategy.slices as Array<Record<string, unknown>>)
+          : [];
+        const mode = rawStrategy.mode === "parallel" ? "parallel" : "single";
+        const slices = slicesRaw.map((slice, index) => ({
+          id:
+            typeof slice.id === "string" && slice.id.trim()
+              ? slice.id.trim()
+              : `S${index + 1}`,
+          entities: Array.isArray(slice.entities)
+            ? slice.entities.map(String).map((value) => value.trim()).filter(Boolean)
+            : [],
+          ...(typeof slice.focus === "string" && slice.focus.trim()
+            ? { focus: slice.focus.trim() }
+            : {}),
+          ...(Array.isArray(slice.families)
+            ? { families: slice.families.map(String).filter(Boolean) }
+            : {}),
+          assignee:
+            slice.assignee === "subagent" || slice.assignee === "self"
+              ? slice.assignee
+              : mode === "parallel"
+                ? ("subagent" as const)
+                : ("self" as const),
+        }));
+        const strategy: TestDesignDraftStrategy = {
+          mode,
+          slices,
+          ...(typeof rawStrategy.reason === "string" && rawStrategy.reason.trim()
+            ? { reason: rawStrategy.reason.trim() }
+            : {}),
+        };
+        state.understanding.draftStrategy = strategy;
+      }
+      state.understanding.updatedAt = new Date().toISOString();
+      // Bound the knowledge ledger: keep open items and the most recent
+      // closed items when over the cap.
+      if (state.knowledge.length > MAX_KNOWLEDGE_ITEMS) {
+        const open = state.knowledge.filter((item) => item.status === "open");
+        const closed = state.knowledge
+          .filter((item) => item.status !== "open")
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        state.knowledge = [
+          ...open,
+          ...closed,
+        ].slice(0, MAX_KNOWLEDGE_ITEMS);
+      }
+      const path = await saveTestDesignState(sessionId, state);
+      const status = computeTestDesignStatus(
+        state,
+        browserOwnedData(sessionId),
+        getBrowserNavRoutes(sessionId),
+      );
+      return okJson({
+        path,
+        saved,
+        understanding: status.understanding,
+        knowledge: state.knowledge
+          .filter((item) => item.status === "open")
+          .slice(0, 12)
+          .map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            statement: item.statement.slice(0, 200),
+            blocking: item.blocking === true,
+            ...(item.entity ? { entity: item.entity } : {}),
+          })),
+        milestones: status.milestones,
+        nextActions: status.nextActions.slice(0, 10),
+      });
+    },
+  };
+}
+
+const slicePlanParams = Type.Object({
+  mode: Type.Union([Type.Literal("single"), Type.Literal("parallel")]),
+  reason: Type.Optional(Type.String({ maxLength: 400 })),
+  slices: Type.Array(
+    Type.Object({
+      id: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+      entities: Type.Array(Type.String({ minLength: 1, maxLength: 120 }), {
+        minItems: 1,
+        maxItems: 8,
+      }),
+      rationale: Type.Optional(Type.String({ maxLength: 300 })),
+      dependsOn: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 8 }),
+      ),
+      assignee: Type.Optional(
+        Type.Union([Type.Literal("self"), Type.Literal("subagent")]),
+      ),
+    }),
+    { minItems: 1, maxItems: 8 },
+  ),
+});
+
+/**
+ * Records the merged result of the claim protocol: read-only subagents each
+ * claimed a set of core entities, and the main agent merged those claims here.
+ * The plan is validated deterministically — every core entity must be claimed
+ * exactly once and only inventory-known entities may appear — so a split that
+ * skips modules or probes one module twice is rejected instead of silently
+ * wasting the exploration budget.
+ */
+export function createRecordSlicePlanTool(
+  sessionId: string,
+): ToolDefinition<typeof slicePlanParams> {
+  return {
+    name: "record_slice_plan",
+    label: "Record exploration slice plan",
+    description:
+      "Record the merged exploration split after read-only subagents claim core entities. Every core entity must be claimed by exactly one slice and slice entities must exist in record_inventory. Returns uncovered/duplicated/unknown entities and cross-slice dependencies to fix before dispatching probing subagents.",
+    parameters: slicePlanParams,
+    async execute(_toolCallId, params) {
+      const state = await loadOrCreateState(sessionId);
+      const core = sliceableCoreEntities(state);
+      if (core.length === 0) {
+        return validationErrorResult(
+          "尚未记录 core 实体，无法切分探索任务。请先调用 record_inventory。",
+          { error: "inventory_missing" },
+        );
+      }
+      const raw = params as {
+        mode?: unknown;
+        reason?: unknown;
+        slices?: Array<Record<string, unknown>>;
+      };
+      const mode = raw.mode === "single" ? "single" : "parallel";
+      const incoming = Array.isArray(raw.slices) ? raw.slices : [];
+      if (incoming.length === 0) {
+        return validationErrorResult("slices 至少需要 1 个切片。");
+      }
+      const knownNames = new Set(
+        state.entities.map((entity) => entity.name.trim().toLowerCase()),
+      );
+      const slices: TestDesignExplorationPlan["slices"] = [];
+      let nextIndex = 1;
+      for (const [index, slice] of incoming.entries()) {
+        const entities = (Array.isArray(slice.entities) ? slice.entities : [])
+          .map((value) => String(value).trim())
+          .filter(Boolean);
+        if (entities.length === 0) {
+          return validationErrorResult(`slices[${index}].entities 不能为空。`);
+        }
+        for (const entity of entities) {
+          if (!knownNames.has(entity.toLowerCase())) {
+            return validationErrorResult(
+              `slices[${index}] 引用了清单外的实体「${entity}」。可用实体：${state.entities
+                .map((candidate) => candidate.name.trim())
+                .filter(Boolean)
+                .slice(0, 20)
+                .join("、")}。`,
+              { error: "unknown_entity", entity },
+            );
+          }
+        }
+        const requestedId =
+          typeof slice.id === "string" && slice.id.trim() ? slice.id.trim() : "";
+        slices.push({
+          id: requestedId || `E${nextIndex++}`,
+          entities,
+          ...(typeof slice.rationale === "string" && slice.rationale.trim()
+            ? { rationale: slice.rationale.trim() }
+            : {}),
+          ...(Array.isArray(slice.dependsOn)
+            ? {
+                dependsOn: slice.dependsOn
+                  .map((value) => String(value).trim())
+                  .filter(Boolean),
+              }
+            : {}),
+          assignee:
+            slice.assignee === "self" || slice.assignee === "subagent"
+              ? slice.assignee
+              : mode === "parallel"
+                ? ("subagent" as const)
+                : ("self" as const),
+        });
+      }
+      const plan: TestDesignExplorationPlan = {
+        mode,
+        slices,
+        ...(typeof raw.reason === "string" && raw.reason.trim()
+          ? { reason: raw.reason.trim() }
+          : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      const evaluation = evaluateExplorationPlan({
+        ...state,
+        explorationPlan: plan,
+      });
+      const problems: string[] = [];
+      if (evaluation.uncovered.length > 0) {
+        problems.push(
+          `以下 core 实体没有被任何切片认领：${evaluation.uncovered.join("、")}（每个 core 实体必须恰好被一个切片认领，否则会漏测）。`,
+        );
+      }
+      if (evaluation.duplicated.length > 0) {
+        problems.push(
+          `以下实体被多个切片重复认领：${evaluation.duplicated.join("、")}（重复探测会浪费预算，请只保留一个切片）。`,
+        );
+      }
+      if (problems.length > 0) {
+        return validationErrorResult(problems.join(" "), {
+          error: "invalid_slice_plan",
+          uncovered: evaluation.uncovered,
+          duplicated: evaluation.duplicated,
+          coreEntities: core.map((entity) => entity.name.trim()),
+        });
+      }
+      state.explorationPlan = plan;
+      const path = await saveTestDesignState(sessionId, state);
+      const status = computeTestDesignStatus(
+        state,
+        browserOwnedData(sessionId),
+        getBrowserNavRoutes(sessionId),
+      );
+      return okJson({
+        path,
+        plan,
+        coreEntities: core.map((entity) => entity.name.trim()),
+        crossSliceDependencies: evaluation.crossSliceDependencies,
+        nextActions: [
+          ...(evaluation.crossSliceDependencies.length > 0
+            ? [
+                `切片间存在跨片依赖（${evaluation.crossSliceDependencies
+                  .slice(0, 6)
+                  .join("；")}）：先探测被依赖的切片，或把关联实体并入同一切片，避免漏掉跨实体行为。`,
+              ]
+            : []),
+          mode === "parallel"
+            ? `按计划派生探测子 Agent：每个子 Agent 只负责自己认领的实体（${slices
+                .map((slice) => `${slice.id}:${slice.entities.join("/")}`)
+                .join("；")}），只读勘察用原生子 Agent 工具，写探测与 record_behaviors 仍由你在主线程完成。`
+            : "按单切片顺序探测，并用 record_behaviors 记录已验证行为。",
+          ...status.nextActions.slice(0, 6),
+        ],
+      });
+    },
+  };
+}
+
 /**
  * Deterministic gate consulted by the worker before test-design tools run.
  * The gate reads the state synchronously because runtime tool gates are sync.
@@ -692,7 +1149,55 @@ export function gateTestDesignToolCall(
       reason: `behavior_gaps_open：还有 ${status.gaps.length} 个必需行为缺口未验证。请用 browser 探测（安全写入自建数据并清理），再用 record_behaviors 记录 verified 或 blocked（写明阻塞原因）：\n${lines}${status.gaps.length > 10 ? `\n… 另有 ${status.gaps.length - 10} 个，见 get_test_design_status` : ""}`,
     };
   }
+  if (mustCoverGaps && status.understanding.status !== "passed") {
+    return {
+      block: true,
+      reason: `understanding_gate_${status.understanding.status}：起草前理解尚未充分：${status.understanding.blockers.join("；")}。请先调用 record_understanding 写入 summary、记录并解决阻塞的未知项/矛盾（knowledge），并给出覆盖全部 core 实体的 draftStrategy（mode single/parallel 与 slices）；再用 get_test_design_status 确认。`,
+    };
+  }
   return undefined;
+}
+
+/**
+ * Helper for the worker: when inventory contains several core entities, steer
+ * the agent to fan out read-only exploration to native subagents (business
+ * question / module split, never information-source split).
+ */
+export function testDesignParallelExplorationHint(sessionId: string):
+  | { coreEntities: number; names: string[] }
+  | undefined {
+  const state = loadTestDesignStateSync(sessionId);
+  if (!state) return undefined;
+  const core = state.entities.filter(
+    (entity) => entity.priority === "core" && !entity.skipReason?.trim(),
+  );
+  if (core.length < 3) return undefined;
+  return {
+    coreEntities: core.length,
+    names: core.slice(0, 8).map((entity) => entity.name),
+  };
+}
+
+/**
+ * Helper for the worker: has the deterministic understanding gate passed while
+ * no case proposal exists yet? Used to steer the agent into the drafting phase.
+ */
+export function testDesignDraftingHint(sessionId: string):
+  | { gatePassed: true; mode: "single" | "parallel"; slices: number }
+  | undefined {
+  const state = loadTestDesignStateSync(sessionId);
+  if (!state || state.cases.length > 0) return undefined;
+  const status = computeTestDesignStatus(
+    state,
+    browserOwnedData(sessionId),
+    getBrowserNavRoutes(sessionId),
+  );
+  if (status.understanding.status !== "passed") return undefined;
+  return {
+    gatePassed: true,
+    mode: status.understanding.draftStrategy?.mode ?? "single",
+    slices: status.understanding.draftStrategy?.slices.length ?? 0,
+  };
 }
 
 export interface SubmittedCaseTraceInput {
@@ -787,95 +1292,6 @@ export async function writeTestCaseArtifacts(
     });
   }
   return written;
-}
-
-/**
- * Compatibility bridge: build a legacy Evidence Brief from the v2 test-design
- * state so the deterministic planner fallback can still run if needed.
- */
-export async function synthesizeBriefFromTestDesignState(
-  sessionId: string,
-): Promise<{ path: string; digest: string } | null> {
-  const state = await loadTestDesignState(sessionId);
-  if (!state || state.behaviors.length === 0) return null;
-  const facts = state.behaviors.slice(0, 100).map((behavior, index) => {
-    const value =
-      behavior.evidence?.url ?? state.goal.baseUrl ?? state.entities.find((entity) =>
-        behavior.entity.toLowerCase().includes(entity.name.toLowerCase()),
-      )?.listRoute ?? "observed-in-browser";
-    const refs = behavior.evidence?.refs?.length
-      ? behavior.evidence.refs.slice(0, 3).map((ref) => ({
-          kind: "element" as const,
-          value: ref.slice(0, 200),
-          page: behavior.evidence?.url,
-        }))
-      : [{ kind: "url" as const, value: value.slice(0, 500), page: behavior.evidence?.url }];
-    return {
-      id: `F${index + 1}`,
-      grade: behavior.status === "verified" ? ("verified" as const) : ("unverified" as const),
-      claim: behavior.claim.slice(0, 400),
-      refs,
-    };
-  });
-  const legacyKind = (kind: TestDesignBehaviorKind) => {
-    if (kind === "picker_prefill" || kind === "conversion" || kind === "reversal") return "cross_entity";
-    if (kind === "unsaved_guard") return "negative";
-    if (kind === "report") return "read";
-    return kind;
-  };
-  const behaviors = state.behaviors.slice(0, 100).map((behavior, index) => ({
-    id: `B${index + 1}`,
-    area: behavior.entity,
-    kind: legacyKind(behavior.kind),
-    status:
-      behavior.status === "verified"
-        ? ("verified" as const)
-        : behavior.status === "partial"
-          ? ("partial" as const)
-          : ("missing" as const),
-    claim: behavior.claim.slice(0, 400),
-    refs: [`F${index + 1}`],
-  }));
-  const coverage = state.entities.slice(0, 30).map((entity) => {
-    const factsForEntity = state.behaviors
-      .map((behavior, index) => ({ behavior, factId: `F${index + 1}` }))
-      .filter(({ behavior }) =>
-        behavior.entity.toLowerCase().includes(entity.name.toLowerCase()) ||
-        entity.name.toLowerCase().includes(behavior.entity.toLowerCase()),
-      );
-    const verified = factsForEntity.filter(({ behavior }) => behavior.status === "verified");
-    return {
-      area: entity.name,
-      status: verified.length > 0 ? ("covered" as const) : ("partial" as const),
-      refs: (verified.length ? verified : factsForEntity).slice(0, 6).map((item) => item.factId),
-    };
-  }).filter((item) => item.refs.length > 0);
-  const prefix = state.cleanup.records[0]?.marker ?? "";
-  const result = await saveEvidenceBrief({
-    sessionId,
-    agentRunId: "test-design-fallback",
-    brief: {
-      v: 1,
-      goal: (state.goal.request || "TestDesign exploration").slice(0, 300),
-      scope: {
-        in: state.entities.filter((entity) => entity.priority === "core").map((entity) => entity.name).slice(0, 12),
-        out: state.entities.filter((entity) => entity.priority === "secondary" && entity.skipReason).map((entity) => `${entity.name}: ${entity.skipReason}`).slice(0, 10),
-      },
-      coverage,
-      facts,
-      behaviors,
-      unverified: [],
-      suggestedRelations: [],
-      suggestedData: {
-        ...(prefix ? { prefix } : {}),
-        create: [],
-        cleanup: state.cleanup.views ?? [],
-        destructive: [],
-      },
-    } as never,
-  });
-  if (!result.ok || !result.saved) return null;
-  return { path: result.saved.path, digest: result.saved.digest };
 }
 
 const PASS_CRITERION_CHECK = /^\s*(?:\*\*)?\s*通过标准[（(]What counts as a pass[）)]\s*[:：]/;
@@ -975,7 +1391,7 @@ export async function validateCaseContract(input: {
   mode: "create" | "update";
   cases: CaseContractInput[];
 }): Promise<string | null> {
-  const strict = input.agentKey === "orchestrator" || input.agentKey === "planner";
+  const strict = input.agentKey === "orchestrator";
   if (!strict) return null;
   const state = await loadTestDesignState(input.sessionId);
   const behaviorById = new Map(

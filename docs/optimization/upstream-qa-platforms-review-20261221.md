@@ -1,5 +1,9 @@
 # Reintest 底层架构评估与改进决策报告
 
+> ⚠️ **历史档案**：本文写于 2026-12-21，描述当时的旧多 Agent 架构（discovery / planner / healer / Evidence Brief 等）。这些组件已于 2026-12-30 移除，现行架构以仓库根 `AGENTS.md` §1.1/§1.2 为准。本文仅保留历史研究与决策价值，不代表现行实现。
+>
+> 特别是 §3『Reintest 现状对照』、§6『明确保留项』、§7 路线图均为升级前快照，其中要求保留的 run_specialist / Evidence Brief / planner gap gate 等组件已删除，不得作为现行 invariant 依据。
+
 > 证据口径：Reintest 当前工作树（`/Volumes/ssd/projects-work/reintest`，含未提交的 `backend/db/migrations/0032_script_validation_state.sql`，`DEFAULT_AGENTS_VERSION = 29`）；参考项目在 `/tmp/reintest-upstream/{hercules,autonoma,waterfall,qa-agent,supercheck}`。许可：Hercules/Waterfall Apache-2.0，Autonoma BUSL-1.1，Supercheck AGPL-3.0，qa-agent FSL-1.1-Apache-2.0 —— 只重实现模式，不复制代码。
 
 ---

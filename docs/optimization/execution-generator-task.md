@@ -62,7 +62,7 @@ const reusable =
    - 失败后最多追加 2 次 `repair`（模型重写脚本 + 再次验证）；
 4. **失败记录**：
    - `execution_case_results.failure_class / failure_signature / failure_error`；
-   - 代码层存在 `packages/shared/src/heal.ts` 的确定性失败分类和 Healer 路由；
+   - 代码层存在 `packages/shared/src/heal.ts` 的确定性失败分类；失败修复不再路由到独立 Healer Agent，而是走 healMode 由主 Agent 同一循环处理（先读运行证据/复现，再 `update_test_cases` 提案，必要时 `save_test_code`）；
    - 当前 `test_cases.code_validation_error` 字段没有被用作主要状态存储（数据库当前 applied cases 184 条：105 有代码、79 无代码、0 条记录 code_validation_error）。
 
 ### 2.3 当前并发模型
@@ -295,7 +295,7 @@ validation_failed    验证失败（需要进一步区分失败原因）
 | 断言不匹配 | 元素存在但文本/状态不符合预期 | 区分产品缺陷、需求变更、用例预期错误；不能直接削弱断言 |
 | 环境/基础设施 | 浏览器启动失败、登录失败、网络/服务 5xx、证书问题 | `environment_issue`，不要归为脚本重写 |
 | 数据/前置条件 | 依赖数据不存在、数据残留冲突、账号无权限 | 检查数据准备、隔离、依赖关系 |
-| 用例意图/歧义 | 脚本和自然语言描述不一致、步骤自相矛盾 | 回到 Planner/Healer 修订自然语言用例或人工确认 |
+| 用例意图/歧义 | 脚本和自然语言描述不一致、步骤自相矛盾 | 回到主 Agent 循环用 `update_test_cases` 修订自然语言用例或人工确认 |
 
 ### 6.3 如何避免“把产品缺陷误判为脚本问题”
 
@@ -309,7 +309,7 @@ validation_failed    验证失败（需要进一步区分失败原因）
   - 是否多个用例在同一功能点同时失败；
   - 失败是否与产品代码/接口返回错误一致；
 - 确定性分类优先，LLM 只做补充判断；
-- 若归类为 `product_defect` 或 `case_intent`，不进入脚本修复，而是交给用户/Healer；
+- 若归类为 `product_defect` 或 `case_intent`，不进入脚本修复，而是由主 Agent 在 heal 循环内读证据/复现后经 `update_test_cases` 提交用例修订提案，或交用户确认；
 - 记录每次验证证据，避免重复验证和重复消耗模型调用。
 
 ### 6.4 脚本验证状态如何持久化
@@ -439,6 +439,6 @@ validation_failed    验证失败（需要进一步区分失败原因）
 | 用例语义 hash | `packages/shared/src/test-case-hash.ts` |
 | 保存脚本工具 | `backend/agent/src/tools.ts` |
 | 执行链队列/Runner | `backend/agent/src/worker.ts`、`backend/runner/src/worker.ts` |
-| 失败分类与 Healer 路由 | `packages/shared/src/heal.ts`、`backend/agent/src/heal.ts` |
+| 失败分类与 heal 循环（healMode，主 Agent 同一循环处理） | `packages/shared/src/heal.ts`、`backend/agent/src/heal.ts` |
 | 计划版本/用例更新 | `backend/api/src/routes/projects.ts` |
 | 运行调度 UI | `frontend/src/components/RunDispatchView.tsx` |

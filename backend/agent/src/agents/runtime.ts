@@ -38,7 +38,10 @@ export type RuntimeEvent =
       durationMs?: number;
       result?: unknown;
       parentToolCallId?: string;
+      threadId?: string;
     }
+  | { type: "heartbeat"; threadId?: string }
+  | { type: "notice"; code: string; message: string }
   | { type: "agent_settled"; aborted: boolean };
 
 export interface RuntimeSession {
@@ -55,34 +58,6 @@ export interface RuntimeSession {
   dispose(): Promise<void>;
 }
 
-export type SubagentStatus = "completed" | "error" | "timeout" | "aborted" | "empty";
-
-export interface SubagentBriefRef {
-  briefId: string;
-  path: string;
-  digest: string;
-  chars: number;
-}
-
-export interface SubagentResult {
-  runId: string;
-  agentKey: string;
-  ok: boolean;
-  status: SubagentStatus;
-  summary: string;
-  error?: string;
-  durationMs: number;
-  /** Evidence Brief saved by this run (discovery handoff to planning). */
-  brief?: SubagentBriefRef;
-  /** True when the summary/snapshot is a budget-limited partial result. */
-  partial?: boolean;
-  budgetHit?: string;
-}
-
-export interface DelegateHandler {
-  (child: AgentSummary, task: string): Promise<SubagentResult>;
-}
-
 export interface CreateRuntimeInput {
   definition: AgentSummary;
   agents: AgentSummary[];
@@ -94,29 +69,23 @@ export interface CreateRuntimeInput {
   runtimeSessionId?: string;
   inMemory?: boolean;
   systemPromptSuffix?: string;
-  /** 0 = orchestrator, 1 = specialist; specialists cannot delegate further. */
+  /** 0 = orchestrator, 1 = specialist. */
   depth?: number;
-  /** Disable specialist delegation injection for single-agent test-generation turns. */
-  disableDelegation?: boolean;
-  /** Enable Codex native multi-agent tools (multi_agent_v1) for experiment arms. */
+  /** Enable Codex native multi-agent tools (spawn/wait/close) for on-demand read-only subagents. */
   nativeMultiAgent?: boolean;
+  /** Turn is a failure-repair (heal) request handled by the main agent. */
+  healMode?: boolean;
   /** Deterministic gate consulted before every tool call (budget / gap rules). */
   toolCallGate?: (
     toolName: string,
     input: unknown,
   ) => { block: true; reason: string; terminate?: boolean } | undefined;
-  onDelegate?: DelegateHandler;
 }
 
-export const MAX_DELEGATION_DEPTH = 1;
-
 /**
- * Enabled subagents the main agent can discover and delegate to.
- *
- * The workspace agent registry is the source of truth: any enabled
- * non-orchestrator agent is available, including agents added after the
- * orchestrator was created. The orchestrator's `subagents` refs only decide
- * display order/description hints; they are not a hardcoded role whitelist.
+ * Enabled non-orchestrator agents registered in the workspace (metadata helper
+ * used by checks and settings; runtime delegation now uses Codex native
+ * subagents instead of a platform roster).
  */
 export function resolveAvailableAgents(input: {
   definition: AgentSummary;
@@ -150,40 +119,11 @@ export function resolveAvailableAgents(input: {
   return ordered;
 }
 
-export function canDelegate(input: {
-  definition: AgentSummary;
-  agents: AgentSummary[];
-  depth?: number;
-}): boolean {
-  return (
-    (input.depth ?? 0) < MAX_DELEGATION_DEPTH &&
-    resolveAvailableAgents(input).length > 0
-  );
-}
-
-/**
- * Compile the system prompt for one turn. The roster is regenerated from the
- * currently enabled children so the prompt cannot drift from the tool schema.
- */
+/** Compile the system prompt for one turn (soul + skill reminder + context). */
 export function buildSystemPrompt(input: {
   definition: AgentSummary;
-  children: AgentSummary[];
   systemPromptSuffix?: string;
-  depth?: number;
-  nativeMultiAgent?: boolean;
 }): string {
-  const depth = input.depth ?? 0;
-  const roster =
-    depth === 0 && input.children.length
-      ? `\n\n## Available subagents\nThese subagents are discovered from the workspace registry. Use list_agents for details and run_specialist to delegate one or several tasks:\n${input.children
-          .map(
-            (child) =>
-              `- ${child.key}: ${child.description || child.name}`,
-          )
-          .join("\n")}`
-      : depth === 0 && !input.nativeMultiAgent
-        ? "\n\nNo subagents are currently enabled in this workspace. Do the work yourself with your available tools; do not claim to delegate."
-        : "";
   const skillHint = input.definition.skills?.length
     ? "\n\n## Skills\nBefore starting domain work, check <available_skills>; when the task matches a skill description, read its SKILL.md with the read tool and follow it."
     : "";
@@ -191,9 +131,7 @@ export function buildSystemPrompt(input: {
     input.definition.soul,
     skillHint,
     input.systemPromptSuffix ? `\n\n${input.systemPromptSuffix}` : "",
-    roster,
   ]
     .filter(Boolean)
     .join("");
 }
-

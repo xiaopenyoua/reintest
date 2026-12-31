@@ -16,6 +16,10 @@ Query these rather than recalling from memory:
 
 ## Audit checklist
 
+### 0. Understanding & blackboard
+- `get_test_design_status.understanding.status` must be `passed`; every core entity appears in `draftStrategy.slices`; open `blocking` unknowns and open contradictions are resolved/refuted/blocked with reasons; the summary matches the evidence (no claims without verified behaviors).
+- If drafting used subagents, verify their returned slices were merged without duplicate/subset cases and all `behaviorRefs` point to existing verified behavior ids.
+
 ### A. Evidence & coverage
 - [ ] `cleanup` is verified or explicitly blocked with reason; no pending/stale markers.
 - [ ] Every `verified` behavior in the ledger is referenced by at least one case (`uncoveredBehaviors` empty) and that case actually asserts it, not just lists the ref.

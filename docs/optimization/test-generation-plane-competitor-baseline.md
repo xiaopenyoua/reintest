@@ -1,5 +1,9 @@
 # 测试生成链路 对照竞品基线优化（TestSprite · Invoice Ninja Demo）
 
+> ⚠️ **历史档案**：本文写于 2026-12-22，描述当时的旧多 Agent 架构（discovery / planner / healer / Evidence Brief 等）。这些组件已于 2026-12-30 移除，现行架构以仓库根 `AGENTS.md` §1.1/§1.2 为准。本文仅保留历史研究与决策价值，不代表现行实现。
+>
+> §2–§5 及历轮优化记录中的 discovery/planner/coverage-reviewer/Evidence Brief 链路已移除；保留价值主要在 §1 竞品基线与录屏逆向结论（Quality Bar v4 的出处，见 AGENTS.md §5）。
+
 - 建立日期：2026-12-22
 - 背景：同一输入「帮我测试 https://react.invoicing.co/demo 这个示例项目」，竞品 TestSprite 经过 Agent 处理生成 10 条自然语言用例。本专项以此为验收基线，调整 测试生成链路（orchestrator / discovery / planner / coverage-reviewer）的通用编排、Evidence Brief 契约与提示词/skill，使任何 Web 应用在同一冷启动输入下都能产出**同等质量、数量不少于竞品**的用例。
 - 约束：不做任何针对 Invoice Ninja 或单个站点的专项提示词/Agent 特例；improvement 全部是可迁移到任意 Web 应用的通用机制（行为矩阵、安全写入验证、证据契约、覆盖审计回环）。

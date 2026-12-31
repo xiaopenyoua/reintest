@@ -109,10 +109,17 @@ export function createBrowserTool(
         const actionParts = rawAction.split(/\s+/);
         const action = actionParts[0] ?? "";
         const toolCtx = ctx && typeof ctx === "object" ? (ctx as Record<string, unknown>) : {};
+        // Native subagent threads may drive the live app on their own slice,
+        // so exploration reaches real business behaviour (creation,
+        // calculation, state transitions) instead of page shells only. Every
+        // marker they type is recorded in the session-wide ownership set, and
+        // destructive clicks stay behind the owned-marker guard in browser.ts.
+        // Role switching stays blocked: it swaps the login for the whole
+        // session, so it must be decided by the parent agent.
         const restrictReadOnly = toolCtx.restrictReadOnly === true;
-        if (restrictReadOnly && (action === "click" || action === "type")) {
+        if (restrictReadOnly && typeof raw.role === "string" && raw.role.trim()) {
           throw new Error(
-            `native subagent browser is read-only; action "${action}" is blocked`,
+            "native subagent browser cannot switch account role; ask the parent agent to do it",
           );
         }
         const ctxThreadId =
@@ -162,7 +169,7 @@ export function createBrowserTool(
               refValue,
               raw.text,
               raw.submit === true,
-              browserKey,
+              effectiveBrowserKey,
             );
             break;
           case "screenshot":

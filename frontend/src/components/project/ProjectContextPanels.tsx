@@ -415,7 +415,7 @@ export function ProjectSettingsPanel({
             <div className="settings-card-head">
               <strong>Agent 写的上下文</strong>
               <span className="muted small">
-                主 Agent 与 Discovery 写入的项目记忆，可直接编辑 Markdown。
+                主 Agent 写入已验证的项目记忆，可直接编辑 Markdown。
               </span>
             </div>
             <ProjectContextPanel projectId={projectId} />

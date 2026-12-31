@@ -2674,7 +2674,7 @@ function normalizeCreateCaseInputs(rawCases: unknown, agentKey = ""): CreateCase
   if (!Array.isArray(rawCases) || rawCases.length === 0) {
     throw new Error("cases must be a non-empty array");
   }
-  const strict = agentKey === "orchestrator" || agentKey === "planner";
+  const strict = agentKey === "orchestrator";
   return rawCases.map((rawItem, index) => {
     const raw = (rawItem ?? {}) as Record<string, unknown>;
     const keyRaw = raw.key ?? raw.caseKey;

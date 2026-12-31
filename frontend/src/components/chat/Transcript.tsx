@@ -61,8 +61,6 @@ interface ToolStepView {
   args?: string;
   detail?: string;
   durationMs?: number;
-  /** Child agent label for delegated work (absent for the orchestrator). */
-  agent?: string;
 }
 
 const TOOL_TITLES: Record<string, string> = {
@@ -88,19 +86,14 @@ const TOOL_TITLES: Record<string, string> = {
   write_project_memory: "写入项目记忆文件",
   delete_project_memory: "归档项目记忆文件",
   propose_project_memory: "提交项目记忆提案",
-  save_evidence_brief: "保存证据摘要",
-  get_evidence_brief: "读取证据摘要",
   record_inventory: "记录应用清单",
   record_behaviors: "记录行为证据",
   record_cleanup: "记录清理验证",
+  record_understanding: "记录理解",
   get_test_design_status: "读取测试设计进度",
   get_coverage_snapshot: "读取已有用例覆盖",
-  declare_evidence_gap: "声明证据缺口",
-  verify_page_facts: "核验页面事实",
   save_test_code: "保存测试脚本",
   echo: "回声测试",
-  run_specialist: "调用子 Agent",
-  list_agents: "查看子 Agent 列表",
   control_panel: "切换右侧面板",
   workspace_sync: "同步代码目录",
   read: "读取文件",
@@ -121,70 +114,9 @@ function toolTitle(name: string): string {
 }
 
 function collectToolSteps(events: SessionEvent[]): ToolStepView[] {
-  const runInfo = new Map<
-    string,
-    { name: string; depth: number }
-  >();
-  for (const event of events) {
-    if (event.type !== "agent_run_started") continue;
-    const runId = String(event.payload.runId ?? "");
-    if (!runId) continue;
-    runInfo.set(runId, {
-      name: String(
-        event.payload.agentName ?? event.payload.agentKey ?? "子 Agent",
-      ),
-      depth: Number(event.payload.depth ?? 0),
-    });
-  }
   const map = new Map<string, ToolStepView>();
   for (const event of events) {
     const payload = event.payload;
-    if (event.type === "agent_run_started") {
-      const depth = Number(payload.depth ?? 0);
-      if (depth === 0) continue;
-      const runId = String(payload.runId ?? `run-${event.seq}`);
-      const info = runInfo.get(runId);
-      map.set(`agent-${runId}`, {
-        id: `agent-${runId}`,
-        name: "agent",
-        title: `子 Agent · ${info?.name ?? String(payload.agentKey ?? "子 Agent")}`,
-        status: "running",
-        args:
-          typeof payload.task === "string"
-            ? payload.task.slice(0, 240)
-            : undefined,
-        agent: info?.name ?? String(payload.agentKey ?? "子 Agent"),
-      });
-      continue;
-    }
-    if (event.type === "agent_run_finished") {
-      const runId = String(payload.runId ?? "");
-      const info = runInfo.get(runId);
-      if (!info || info.depth === 0) continue;
-      const id = `agent-${runId}`;
-      const previous = map.get(id);
-      const status = String(payload.status ?? "");
-      const detail =
-        typeof payload.summary === "string" && payload.summary.trim()
-          ? payload.summary
-          : typeof payload.error === "string" && payload.error.trim()
-            ? payload.error
-            : previous?.detail;
-      map.set(id, {
-        id,
-        name: "agent",
-        title: previous?.title ?? `子 Agent · ${info.name}`,
-        status: status === "completed" ? "done" : "error",
-        args: previous?.args,
-        detail: detail ? detail.slice(0, 1200) : undefined,
-        durationMs:
-          typeof payload.durationMs === "number"
-            ? payload.durationMs
-            : previous?.durationMs,
-        agent: info.name,
-      });
-      continue;
-    }
     if (event.type === "skill_loaded") {
       const skill = String(payload.skill ?? "skill");
       const toolCallId = String(payload.toolCallId ?? "");
@@ -200,11 +132,6 @@ function collectToolSteps(events: SessionEvent[]): ToolStepView[] {
               : previous.detail,
         });
       } else {
-        const skillAgentRunId =
-          typeof payload.agentRunId === "string" ? payload.agentRunId : "";
-        const skillDepth = Number(
-          payload.depth ?? runInfo.get(skillAgentRunId)?.depth ?? 0,
-        );
         map.set(`skill-${event.seq}`, {
           id: `skill-${event.seq}`,
           name: "skill",
@@ -212,11 +139,6 @@ function collectToolSteps(events: SessionEvent[]): ToolStepView[] {
           status: "done",
           detail:
             typeof payload.detail === "string" ? payload.detail : undefined,
-          agent:
-            skillDepth > 0
-              ? (runInfo.get(skillAgentRunId)?.name ??
-                String(payload.agentKey ?? "子 Agent"))
-              : undefined,
         });
       }
       continue;
@@ -226,16 +148,6 @@ function collectToolSteps(events: SessionEvent[]): ToolStepView[] {
     if (isBrowserTool(name)) continue;
     const id = String(payload.toolCallId ?? `tool-${event.seq}`);
     const previous = map.get(id);
-    const agentRunId =
-      typeof payload.agentRunId === "string" ? payload.agentRunId : "";
-    const depth = Number(
-      payload.depth ?? runInfo.get(agentRunId)?.depth ?? 0,
-    );
-    const agent =
-      depth > 0
-        ? (runInfo.get(agentRunId)?.name ??
-          String(payload.agentKey ?? "子 Agent"))
-        : previous?.agent;
     const isEnd = event.type === "tool_end";
     map.set(id, {
       id,
@@ -256,7 +168,6 @@ function collectToolSteps(events: SessionEvent[]): ToolStepView[] {
         typeof payload.durationMs === "number"
           ? payload.durationMs
           : previous?.durationMs,
-      agent,
     });
   }
   return [...map.values()];
@@ -274,21 +185,18 @@ function StepRow({
   meta,
   detail,
   note,
-  agent,
 }: {
   status: string;
   title: string;
   meta?: string;
   detail?: string;
   note?: string;
-  agent?: string;
 }) {
   const body = detail?.trim();
   if (!body) {
     return (
       <div className="agent-step-row">
         <StepIcon status={status} />
-        {agent && <span className="agent-step-agent">{agent}</span>}
         <span className="agent-step-title">{title}</span>
         {meta && <span className="agent-step-url" title={meta}>{meta}</span>}
         {note && <span className="agent-step-note">{note}</span>}
@@ -299,7 +207,6 @@ function StepRow({
     <details className="agent-step-expandable">
       <summary className="agent-step-row">
         <StepIcon status={status} />
-        {agent && <span className="agent-step-agent">{agent}</span>}
         <span className="agent-step-title">{title}</span>
         {meta && <span className="agent-step-url" title={meta}>{meta}</span>}
         <ChevronDown size={12} className="agent-step-chevron" />
@@ -448,7 +355,6 @@ function AgentStepsCard({
                     meta={step.args}
                     detail={step.detail}
                     note={step.status === "error" ? "未成功，Agent 继续执行" : undefined}
-                    agent={step.agent}
                   />
                 ))}
               </div>

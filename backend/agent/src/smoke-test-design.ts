@@ -101,4 +101,134 @@ assert(
   "invalid behaviorRef must be reported",
 );
 
-console.log("[test-design] ok: milestones, coverage gaps, cleanup gate and case traceability");
+{
+  const gateState = emptyTestDesignState("smoke-gate", { request: "test items" });
+  gateState.entities.push({
+    name: "Items",
+    priority: "core",
+    hasCreate: false,
+    hasList: false,
+    capabilities: [],
+  });
+  gateState.behaviors.push({
+    id: "B1",
+    entity: "Items",
+    kind: "read",
+    status: "verified",
+    claim: "items list observed",
+    evidence: { url: "/items" },
+    recordedAt: new Date().toISOString(),
+  });
+  let gateStatus = computeTestDesignStatus(gateState, { markers: [], urls: [] });
+  assert(gateStatus.gaps.length === 0, "gate fixture should have no behavior gaps");
+  assert(
+    gateStatus.understanding.status === "pending" &&
+      gateStatus.understanding.blockers.some((item) => item.includes("summary")),
+    "understanding gate must require a comprehension summary",
+  );
+  gateState.knowledge.push({
+    id: "K1",
+    kind: "unknown",
+    statement: "unknown rule",
+    status: "open",
+    blocking: true,
+    updatedAt: new Date().toISOString(),
+  });
+  gateStatus = computeTestDesignStatus(gateState, { markers: [], urls: [] });
+  assert(
+    gateStatus.understanding.status === "blocked" &&
+      gateStatus.understanding.openBlocking === 1,
+    "open blocking unknown must block the understanding gate",
+  );
+  gateState.knowledge[0]!.status = "resolved";
+  gateState.knowledge[0]!.resolution = "verified in browser";
+  gateState.understanding.summary = "Items module has only a list view";
+  gateState.understanding.draftStrategy = {
+    mode: "parallel",
+    slices: [{ id: "S1", entities: ["Items"], assignee: "subagent" }],
+  };
+  gateStatus = computeTestDesignStatus(gateState, { markers: [], urls: [] });
+  assert(
+    gateStatus.understanding.status === "passed",
+    "understood state with resolved knowledge and slices must pass the gate",
+  );
+  gateState.understanding.draftStrategy = {
+    mode: "single",
+    slices: [{ id: "S1", entities: ["Other"], assignee: "self" }],
+  };
+  gateStatus = computeTestDesignStatus(gateState, { markers: [], urls: [] });
+  assert(
+    gateStatus.understanding.status !== "passed",
+    "draft slices must cover every core entity",
+  );
+}
+
+function explorationPlanChecks(): void {
+  const state = emptyTestDesignState("smoke-session-claim");
+  state.entities.push(
+    { name: "Clients", priority: "core", hasList: true, hasCreate: true },
+    { name: "Products", priority: "core", hasList: true, hasCreate: true },
+    { name: "Invoices", priority: "core", hasList: true, hasCreate: true },
+    { name: "Reports", priority: "secondary", skipReason: "read-only aggregate view" },
+  );
+
+  const noPlan = computeTestDesignStatus(state, { markers: [], urls: [] });
+  assert(
+    noPlan.explorationPlan.recorded === false &&
+      noPlan.explorationPlan.uncovered.length === 3,
+    "exploration plan must report all core entities uncovered when unset (secondary with skipReason excluded)",
+  );
+
+  state.explorationPlan = {
+    mode: "parallel",
+    slices: [
+      { id: "E1", entities: ["Clients", "Products"] },
+      { id: "E2", entities: ["Invoices"], dependsOn: ["Clients"] },
+    ],
+  };
+  const valid = computeTestDesignStatus(state, { markers: [], urls: [] });
+  assert(
+    valid.explorationPlan.recorded &&
+      valid.explorationPlan.uncovered.length === 0 &&
+      valid.explorationPlan.duplicated.length === 0,
+    "a mutually exclusive claim split covering every core entity must be accepted",
+  );
+  assert(
+    valid.explorationPlan.crossSliceDependencies.length === 1,
+    "cross-slice dependsOn edges must be reported",
+  );
+
+  state.explorationPlan = {
+    mode: "parallel",
+    slices: [
+      { id: "E1", entities: ["Clients"] },
+      { id: "E2", entities: ["Clients", "Products"] },
+    ],
+  };
+  const duplicated = computeTestDesignStatus(state, { markers: [], urls: [] });
+  assert(
+    duplicated.explorationPlan.duplicated.length === 1 &&
+      duplicated.explorationPlan.uncovered.includes("Invoices"),
+    "an entity claimed twice and a skipped core entity must both be reported",
+  );
+
+  state.explorationPlan = {
+    mode: "parallel",
+    slices: [
+      { id: "E1", entities: [" clients ", "Payments"] },
+      { id: "E2", entities: ["Products", "Invoices"] },
+    ],
+  };
+  const unknown = computeTestDesignStatus(state, { markers: [], urls: [] });
+  assert(
+    unknown.explorationPlan.unknownEntities.includes("Payments") &&
+      unknown.explorationPlan.unknownEntities.length === 1,
+    "slice entities outside the inventory must be reported and matched case-insensitively",
+  );
+}
+
+explorationPlanChecks();
+
+console.log(
+  "[test-design] ok: milestones, coverage gaps, cleanup gate, case traceability and claim-based slice plans",
+);

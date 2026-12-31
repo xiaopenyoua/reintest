@@ -34,6 +34,11 @@ function parseState(raw: string, sessionId: string): TestDesignState | null {
       pages: Array.isArray(parsed.pages) ? parsed.pages : [],
       entities: Array.isArray(parsed.entities) ? parsed.entities : [],
       behaviors: Array.isArray(parsed.behaviors) ? parsed.behaviors : [],
+      knowledge: Array.isArray(parsed.knowledge) ? parsed.knowledge : [],
+      understanding:
+        parsed.understanding && typeof parsed.understanding === "object"
+          ? parsed.understanding
+          : {},
       cleanup: {
         ...base.cleanup,
         ...(parsed.cleanup ?? {}),
@@ -93,9 +98,12 @@ export async function saveTestDesignState(
       pages: next.pages.length,
       entities: next.entities.length,
       behaviors: next.behaviors.length,
+      knowledge: next.knowledge.length,
       cases: next.cases.length,
     },
     coverageGaps: status.gaps.length,
+    understanding: status.understanding.status,
+    draftStrategyMode: status.understanding.draftStrategy?.mode ?? null,
     cleanup: status.cleanup.status,
     updatedAt: next.updatedAt,
   });

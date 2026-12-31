@@ -887,8 +887,8 @@ export function AgentSettingsPanel({
                     <Wrench size={13} /> 工具
                   </strong>
                   <span>
-                    选中的平台工具会注入该 Agent 的运行时。工作区有可用的子 Agent 时，
-                    <code>list_agents</code> 与 <code>run_specialist</code> 会自动启用。
+                    选中的平台工具会注入该 Agent 的运行时。子 Agent 派生不占用这份白名单：
+                    生成主 Agent 通过 Codex 原生 multi_agent 按需派生只读子 Agent。
                   </span>
                 </div>
                 <span className="agent-char-count">{draft.tools.length} 个工具</span>
@@ -961,10 +961,10 @@ export function AgentSettingsPanel({
                 <div>
                   <strong>子 Agent · 编排</strong>
                   <span>
-                    工作区中所有已启用的非主 Agent 都可被主 Agent 通过{" "}
-                    <code>list_agents</code> 发现，并由 <code>run_specialist</code>{" "}
-                    按任务选择一个或多个并行委派；这里的条目用于补充调用说明与展示顺序。
-                    当前版本执行一层委派，子 Agent 不再继续委派。
+                    这里的条目把同一系统内已启用的非主 Agent 列为子 Agent 引用，
+                    用于补充调用说明（何时调用）与展示顺序；平台已不提供自动委派工具，
+                    生成主 Agent 通过 Codex 原生 multi_agent 按需派生只读子 Agent，子 Agent 不再继续委派。
+                    内置构成：生成主 Agent 不预设子 Agent，执行主 Agent 预设 page-scout 与 code-exporter。
                   </span>
                 </div>
                 {canEdit && draft.isOrchestrator && (
@@ -979,7 +979,7 @@ export function AgentSettingsPanel({
               </div>
               {!draft.isOrchestrator && (
                 <div className="agent-inline-note">
-                  只有主 Agent 使用子 Agent 发现与委派；子 Agent 本身作为专项能力被主 Agent 按需选择。
+                  只有主 Agent 派生与编排子 Agent；子 Agent 本身作为专项能力被主 Agent 按需选择。
                 </div>
               )}
               <div className="agent-subagents">

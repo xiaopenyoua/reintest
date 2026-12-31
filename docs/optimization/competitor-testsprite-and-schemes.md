@@ -1,5 +1,9 @@
 # 竞品 TestSprite 处理方案与优化专项 001/002 的对比实验
 
+> ⚠️ **历史档案**：本文写于 2026-12-21，描述当时的旧多 Agent 架构（discovery / planner / healer / Evidence Brief 等）。这些组件已于 2026-12-30 移除，现行架构以仓库根 `AGENTS.md` §1.1/§1.2 为准。本文仅保留历史研究与决策价值，不代表现行实现。
+>
+> §5『Agent 编制』与各处『Reintest 现状』段落描述的是升级前的 11 Agent 编制，现已收敛为 orchestrator / executor / page-scout / code-exporter 4 个。
+
 - 建立日期：2026-12-21
 - 涉及模块：Discovery / Planner 提示词与 skill、计划提案与关系校验、Execution Agent 脚本生成与实跑校验、失败诊断与修复、Healer 收敛
 - 关联文档：`docs/optimization/planner-case-relationships.md`（优化专项 001）、`docs/optimization/execution-generator-task.md`（优化专项 002）

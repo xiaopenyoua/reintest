@@ -1,5 +1,9 @@
 # 测试生成 Agent Runtime：Codex App Server + A2UI（2026-12-24）
 
+> ⚠️ **历史档案**：本文写于 2026-12-24，描述当时的旧多 Agent 架构（discovery / planner / healer / Evidence Brief 等）。这些组件已于 2026-12-30 移除，现行架构以仓库根 `AGENTS.md` §1.1/§1.2 为准。本文仅保留历史研究与决策价值，不代表现行实现。
+>
+> 文中 CODEX_HOME 每会话隔离拓扑、multi_agent 关闭、token 预算数值（16384/100000）均已被 2026-12-30 改造推翻；现行事实见 `codex-app-server-usage-audit-20261230.md` 与 AGENTS.md §1.2。
+
 ## 结论与背景
 
 用户确认此前“将 Pi Agent SDK 换成 Claude Code SDK”的说法需更正：生成用例阶段的 Agent runtime 改用 **Codex App Server**。竞品录屏分析仍成立：TestSprite 生成用例阶段是单 Agent 工作循环（一个对话流、右侧 Live 浏览器 + Exploration Notes），不是固定多 Agent 流水线。Reintest 保留的测试生成单 Agent 循环不变，只替换底层执行 runtime。

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import readline from "node:readline";
 import type { AgentSummary } from "@reintest/shared";
@@ -10,8 +10,6 @@ import type { SessionLayout } from "../storage-paths.js";
 import { ensureAgentWorkspace } from "../workspace.js";
 import {
   buildSystemPrompt,
-  canDelegate,
-  resolveAvailableAgents,
   type CreateRuntimeInput,
   type RuntimeEvent,
   type RuntimeListener,
@@ -24,6 +22,7 @@ import {
 } from "./runtime-tools.js";
 import { startRuntimeMcpServer, type RuntimeMcpServer } from "./mcp-server.js";
 import { startLlmOutputProxy, type LlmOutputProxy } from "./llm-output-proxy.js";
+import { closeBrowser } from "../browser.js";
 
 const SKILLS_ROOT = fileURLToPath(new URL("../../skills/", import.meta.url));
 const CODEX_MCP_SERVER = "reintest";
@@ -125,6 +124,31 @@ function renderAgentDefinitionMarkdown(agent: AgentSummary): string {
   ].join("\n");
 }
 
+/** Write a file atomically only when content changed (safe across concurrent sessions). */
+async function writeFileIfChanged(target: string, content: Buffer | string): Promise<void> {
+  const buffer = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+  const existing = await readFile(target).catch(() => null);
+  if (existing && existing.equals(buffer)) return;
+  await mkdir(dirname(target), { recursive: true });
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await writeFile(tmp, buffer);
+  await rename(tmp, target);
+}
+
+async function syncDirIfChanged(sourceDir: string, targetDir: string): Promise<void> {
+  const entries = await readdir(sourceDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const source = join(sourceDir, entry.name);
+    const target = join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      await syncDirIfChanged(source, target);
+    } else if (entry.isFile()) {
+      const content = await readFile(source).catch(() => null);
+      if (content) await writeFileIfChanged(target, content);
+    }
+  }
+}
+
 /** Idempotently sync platform skills and current agent definitions into `.codex`. */
 async function syncProjectAgentAssets(
   layout: SessionLayout,
@@ -142,18 +166,15 @@ async function syncProjectAgentAssets(
       .then((info) => info.isFile())
       .catch(() => false);
     if (!hasSkill) continue;
-    const targetDir = join(skillsTarget, entry.name);
-    await mkdir(targetDir, { recursive: true });
-    await cp(sourceDir, targetDir, { recursive: true, force: true });
+    await syncDirIfChanged(sourceDir, join(skillsTarget, entry.name));
   }
   const agentsTarget = join(layout.workspaceDir, "agents");
   await mkdir(agentsTarget, { recursive: true });
   for (const agent of agents) {
     const safeKey = agent.key.replace(/[^A-Za-z0-9._-]/g, "_");
-    await writeFile(
+    await writeFileIfChanged(
       join(agentsTarget, `${safeKey}.md`),
       renderAgentDefinitionMarkdown(agent),
-      "utf8",
     );
   }
 }
@@ -427,17 +448,10 @@ export async function createCodexRuntimeSession(
     );
   }
 
-  const children =
-    !input.disableDelegation && canDelegate(input)
-      ? resolveAvailableAgents({ definition: input.definition, agents: input.agents })
-      : [];
   const systemPrompt = [
     buildSystemPrompt({
       definition: input.definition,
-      children,
       systemPromptSuffix: input.systemPromptSuffix,
-      depth: input.depth ?? 0,
-      nativeMultiAgent: input.nativeMultiAgent === true,
     }),
     buildSkillCatalog(input.definition.key, { projectSkills: Boolean(layout) }),
     "\n\n## Tool naming\nAll Reintest platform and workspace tools are exposed through the MCP server `reintest`. Use those MCP tools for every action; do not use shell commands or modify files outside the provided workspace tools. The short tool names used in these instructions (for example `read`, `browser`, `create_test_cases`) are the MCP tool names.",
@@ -493,6 +507,8 @@ export async function createCodexRuntimeSession(
   >();
   let activeReasoningId: string | null = null;
   let reasoningFallbackId = 0;
+  let lastHeartbeatAt = 0;
+  const subagentThreads = new Set<string>();
 
   const startReasoning = (itemId: string) => {
     if (reasoningItems.has(itemId)) return;
@@ -649,8 +665,42 @@ export async function createCodexRuntimeSession(
     method: string,
     params: Record<string, unknown>,
   ) => {
+    const notificationThreadId = params.threadId ? String(params.threadId) : "";
+    const primaryThreadId = activeTurn?.threadId ?? threadId ?? "";
+    if (notificationThreadId && primaryThreadId && notificationThreadId !== primaryThreadId) {
+      subagentThreads.add(notificationThreadId);
+    }
+    const nowHeartbeat = Date.now();
+    if (nowHeartbeat - lastHeartbeatAt >= 5_000) {
+      lastHeartbeatAt = nowHeartbeat;
+      emit({ type: "heartbeat", ...(notificationThreadId ? { threadId: notificationThreadId } : {}) });
+    }
     if (method === "thread/tokenUsage/updated") {
+      if (
+        notificationThreadId &&
+        primaryThreadId &&
+        notificationThreadId !== primaryThreadId
+      ) {
+        return;
+      }
       recordUsage(params);
+      return;
+    }
+    if (method === "configWarning") {
+      const detail =
+        errorTextFromTurnError(params.error) ||
+        String(params.message ?? params.warning ?? "configuration warning");
+      emit({ type: "notice", code: "config_warning", message: detail });
+      return;
+    }
+    if (
+      method === "thread/compacted" ||
+      method === "contextCompacted" ||
+      method === "thread/status/changed"
+    ) {
+      if (method !== "thread/status/changed") {
+        emit({ type: "notice", code: "context_compacted", message: "Codex compacted thread context" });
+      }
       return;
     }
     if (method === "mcpServer/startupStatus/updated") {
@@ -704,11 +754,15 @@ export async function createCodexRuntimeSession(
     }
     if (method === "turn/started") {
       const turn = activeTurn;
-      if (turn && (!params.threadId || String(params.threadId) === turn.threadId)) {
-        const startedTurn = (params.turn ?? {}) as Record<string, unknown>;
-        if (!turn.turnId && typeof startedTurn.id === "string") {
-          turn.turnId = startedTurn.id;
-        }
+      if (
+        !turn ||
+        (params.threadId && String(params.threadId) !== turn.threadId)
+      ) {
+        return;
+      }
+      const startedTurn = (params.turn ?? {}) as Record<string, unknown>;
+      if (!turn.turnId && typeof startedTurn.id === "string") {
+        turn.turnId = startedTurn.id;
       }
       reasoningItems.clear();
       activeReasoningId = null;
@@ -718,7 +772,9 @@ export async function createCodexRuntimeSession(
       const item = (params.item ?? {}) as Record<string, unknown>;
       const turn = activeTurn;
       const itemThreadId = params.threadId ? String(params.threadId) : "";
-      const isPrimaryThread = !turn || !itemThreadId || itemThreadId === turn.threadId;
+      const currentPrimaryThread = turn?.threadId ?? threadId ?? "";
+      const isPrimaryThread =
+        !itemThreadId || !currentPrimaryThread || itemThreadId === currentPrimaryThread;
       const itemId = String(item.id ?? "");
       const itemType = String(item.type ?? "");
       if (method === "item/started") {
@@ -982,14 +1038,12 @@ export async function createCodexRuntimeSession(
         maxOutputTokens: Number(process.env.CODEX_MAX_OUTPUT_TOKENS) || 32768,
         apiKey,
       });
-      const config = [
-        `model = ${tomlString(modelName)}`,
-        `model_provider = "reintest"`,
-        ...(process.env.CODEX_REASONING_EFFORT
-          ? [`model_reasoning_effort = ${tomlString(process.env.CODEX_REASONING_EFFORT)}`]
-          : [`model_reasoning_effort = "low"`]),
-        `model_context_window = 1000000`,
-        `model_auto_compact_token_limit = ${Number(process.env.CODEX_AUTO_COMPACT_TOKENS) || 100000}`,
+      const nativeMultiAgent = input.nativeMultiAgent === true;
+      // config.toml is shared by every session thread of the project, so it
+      // must stay static. Per-session / per-agent values (model, reasoning
+      // effort, context limits, features, loopback URLs) are passed through
+      // the thread-level config override below.
+      const staticConfig = [
         `approval_policy = "never"`,
         `sandbox_mode = "read-only"`,
         `web_search = "disabled"`,
@@ -997,12 +1051,13 @@ export async function createCodexRuntimeSession(
         `[analytics]`,
         `enabled = false`,
         `[features]`,
-        ...CODEX_FEATURE_DISABLES.filter(
-          (feature) => !(input.nativeMultiAgent === true && feature === "multi_agent"),
-        ).map((feature) => `${feature} = false`),
-        ...(input.nativeMultiAgent === true ? ["multi_agent = true"] : []),
-      ].join("\n");
-      await writeFile(join(codexHome, "config.toml"), `${config}\n`, "utf8");
+        ...CODEX_FEATURE_DISABLES.map((feature) => `${feature} = false`),
+      ].join("\n") + "\n";
+      const configPath = join(codexHome, "config.toml");
+      const existingConfig = await readFile(configPath, "utf8").catch(() => null);
+      if (existingConfig !== staticConfig) {
+        await writeFile(configPath, staticConfig, "utf8");
+      }
       const childEnv: Record<string, string> = {
         PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
         HOME: process.env.HOME ?? "",
@@ -1047,6 +1102,15 @@ export async function createCodexRuntimeSession(
       // passed as per-thread config overrides instead of being written into the
       // project-shared config.toml (which multiple sessions share concurrently).
       const threadConfig = {
+        model_reasoning_effort:
+          process.env.CODEX_REASONING_EFFORT?.trim() || "low",
+        model_context_window: 1_000_000,
+        model_auto_compact_token_limit:
+          Number(process.env.CODEX_AUTO_COMPACT_TOKENS) || 200_000,
+        features: Object.fromEntries([
+          ...CODEX_FEATURE_DISABLES.map((feature) => [feature, false]),
+          ["multi_agent", nativeMultiAgent],
+        ]),
         model_providers: {
           reintest: {
             name: "reintest",
@@ -1085,10 +1149,16 @@ export async function createCodexRuntimeSession(
           threadPath = typeof thread?.path === "string" ? thread.path : threadPath;
           return;
         } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
           console.warn(
             "[agent] codex thread resume failed, starting new thread",
-            error instanceof Error ? error.message : String(error),
+            detail,
           );
+          emit({
+            type: "notice",
+            code: "thread_resume_failed",
+            message: `Codex thread 恢复失败，已新建会话线程：${detail}`,
+          });
           threadId = null;
         }
       }
@@ -1234,6 +1304,17 @@ export async function createCodexRuntimeSession(
     dispose: async () => {
       if (disposed) return;
       disposed = true;
+      if (input.sessionId && subagentThreads.size > 0) {
+        const browserKey = input.agentRunId
+          ? `${input.sessionId}:${input.agentRunId}`
+          : input.sessionId;
+        for (const subThreadId of subagentThreads) {
+          await closeBrowser(input.sessionId, `${browserKey}:${subThreadId}`).catch(
+            () => undefined,
+          );
+        }
+        subagentThreads.clear();
+      }
       if (app) {
         await app.close().catch(() => undefined);
         app = null;

@@ -79,7 +79,7 @@
 | **测试列表**（Test List） | 工作区级的用例集合，可以跨项目挑选用例，并为每个项目固定环境；每条用例仍属于原项目。 | 侧栏「测试列表」；用例详情「加入测试列表」 | [测试列表](../automation/test-lists.md) |
 | **测试排期**（Schedule） | 按「每小时」「每天」「每周」自动运行测试列表或整个项目的排期；时区默认 `Asia/Shanghai`，可设置「连续零通过自动暂停」。 | 侧栏「测试排期」 | [测试排期](../automation/test-schedules.md) |
 | **项目记忆 / Agent 写的上下文**（Project Context / Project Memory） | 项目级知识库，保存应用结构、业务规则、测试数据、已知问题等事实，Agent 每轮对话会参考启用中的条目。状态有启用（`active`，界面不显示状态标签）、「待确认」「已拒绝」「可能过期」「已归档」，置信度有「已验证」「观察」「待验证」。 | 右侧「设置」页签的「项目记忆」；项目设置「上下文」的「Agent 写的上下文」 | [项目来源与项目记忆（项目上下文）](../project-settings/project-context.md) |
-| **Agent / Soul / 工具 / Skill / 子 Agent** | Agent 是工作区级配置，定义名称、Soul（系统提示词）、可用工具、模型、绑定 Skill 与可委派的子 Agent。常规测试生成由单个主 Agent 完成，只有失败修复请求会放开子 Agent 委派。 | 「设置 → Agent」；「Soul · Agent 定义」「子 Agent · 编排」 | [Agent 设置](../admin/agent-settings.md) |
+| **Agent / Soul / 工具 / Skill / 子 Agent** | Agent 是工作区级配置，定义名称、Soul（系统提示词）、可用工具、模型与绑定 Skill。测试生成与失败修复都由单个主 Agent 完成；生成阶段主 Agent 可按需派生只读子 Agent 并行探索（运行时临时派生的子线程，与工作区 Agent 定义无关）。 | 「设置 → Agent」；「Soul · Agent 定义」「子 Agent · 编排」 | [Agent 设置](../admin/agent-settings.md) |
 | **API 密钥**（API Key） | 以你的身份调用 Reintest REST 接口的凭证，前缀 `rnt_`，请求头 `X-API-Key`；`member` 最多 2 把自己的活跃密钥，`owner`/`admin` 管理的工作区活跃密钥最多 2 把；权限等同创建者在该工作区的角色。 | 「设置 → API 密钥」 | [API 密钥](../admin/api-keys.md) |
 | **所有项目**（All Projects） | 工作区级的项目列表页，路径 `/{workspaceId}/projects`，用于搜索、筛选并打开项目；来源页签有「全部」「Web 端」「CLI」「MCP」，其中 CLI/MCP 为预留标签。 | 侧栏「所有项目」 | [所有项目与项目页导览](../core/web/project-workspace.md) |
 | **项目页 / 项目工作区**（Project page） | 路径 `/{workspaceId}/projects/{projectId}`；左列是对话区，右列是可折叠的右侧面板（「设置」「探索」「计划」页签与打开的页面页签），进入项目后侧栏切换为项目模式。 | 从「所有项目」、最近项目或搜索打开 | [所有项目与项目页导览](../core/web/project-workspace.md) |

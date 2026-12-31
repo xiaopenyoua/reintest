@@ -1,5 +1,7 @@
 # 存储与路径契约改造验收记录（2026-12-30）
 
+> 历史记录：本次验收对应旧 `codex-home/` 布局；当前项目根已调整为 `workspaces/<workspaceId>/<projectId>/.codex`（`CODEX_HOME` 与 Agent cwd 合二为一），详见 `docs/optimization/storage-layout-redesign.md`。
+
 本次验收对象：一个项目一个 Codex Agent 根目录、项目共享 `CODEX_HOME`、项目记忆文件权威、路径语义化与清理闭环。延续 2026-12-29 验收方法：真实项目/会话 + 文件系统/DB/事件可复核证据；不使用站点专项规则。三套数据集 5× 用例生成基线沿用 `docs/optimization/acceptance-20261229/summary.md`，本次未重新跑长时生成任务，重点回归受影响的新项目创建、上下文读取、隔离、会话/项目清理与自动化测试。
 
 ## 1. 自动化检查

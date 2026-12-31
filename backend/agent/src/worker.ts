@@ -24,7 +24,6 @@ import { PENDING_RESULT_MARKER } from "@reintest/shared";
 import { db, pool } from "./db.js";
 import { env } from "./env.js";
 import { createReintestSession } from "./session.js";
-import { runSubagent } from "./agents/run.js";
 import { appendAgentEvent } from "./pending.js";
 import { loadWorkspaceAgents, pickOrchestrator } from "./agents/registry.js";
 import { createSkillReadTracker } from "./agents/skills.js";
@@ -62,7 +61,8 @@ import {
 } from "./heal.js";
 import {
   gateTestDesignToolCall,
-  synthesizeBriefFromTestDesignState,
+  testDesignDraftingHint,
+  testDesignParallelExplorationHint,
 } from "./test-design/tools.js";
 
 interface AgentRunJob {
@@ -87,64 +87,6 @@ interface HealRequestJob {
 
 const QUEUE = QUEUES.agentRun;
 const CONTROL_QUEUE = QUEUES.agentControl;
-const MULTI_AGENT_EXPERIMENT_ARM = (process.env.REINTEST_MULTI_AGENT_ARM ?? "")
-  .trim()
-  .toLowerCase();
-
-function resolveMultiAgentExperimentArm(projectName?: string | null): string {
-  const fromEnv = MULTI_AGENT_EXPERIMENT_ARM;
-  if (
-    ["explore", "draft", "both", "spd01", "qty02", "native"].includes(fromEnv)
-  ) {
-    return fromEnv;
-  }
-  const match = (projectName ?? "").match(
-    /(?:^|[^A-Za-z0-9])EXP[-_]MA[-_](EXPLORE|DRAFT|BOTH|SPD01|QTY02|NATIVE)(?:[^A-Za-z0-9]|$)/i,
-  );
-  return match?.[1]?.toLowerCase() ?? "";
-}
-
-function multiAgentExperimentActive(arm: string): boolean {
-  return ["explore", "draft", "both", "spd01", "qty02", "native"].includes(arm);
-}
-
-function nativeMultiAgentActiveArm(arm: string): boolean {
-  return arm === "native" || arm.startsWith("native-");
-}
-
-function multiAgentExperimentPrompt(arm: string): string {
-  if (!multiAgentExperimentActive(arm)) return "";
-  const native = nativeMultiAgentActiveArm(arm);
-  const explore =
-    arm === "explore" || arm === "both" || arm === "spd01";
-  const draft = arm === "draft" || arm === "both" || arm === "qty02";
-  const lines = [
-    "## Multi-agent experiment instructions (generic)",
-    "This session runs a generic orchestration experiment. Follow these steps in addition to the normal milestones:",
-  ];
-  if (native) {
-    lines.push(
-      "- Native Codex multi-agent mode: platform MCP delegation is disabled. Use Codex's built-in native subagent tools exposed in your tool list (namespace `multi_agent_v1`: `spawn_agent`, `wait`, `close_agent`, `send_input`) instead of MCP run_specialist. Spawn 2-4 native subagents with clear, disjoint task briefs; tell every subagent that it must not spawn further subagents and that it is not alone in the workspace. Please use native subagents in two stages:",
-      "  1) Parallel read-only exploration: after opening the entry page and reading primary navigation, spawn 2-4 subagents for disjoint module/route groups. Their brief must require strictly read-only browser exploration (actions open/snapshot/screenshot only; do not click Save/Delete/Create, do not call record_*/create_test_cases/update_test_cases, do not modify notes/memory), and return compact structured findings with exact URLs, titles, headings, nav labels, actions/buttons, form fields/options, validation/empty states and candidate entities/capabilities. Use wait with a sensible timeout, close agents when done, consolidate into record_inventory and notes, then perform all write probes/behavior evidence yourself.",
-      "  2) Parallel map-reduce drafting: after cleanup is verified and behavior evidence is recorded, spawn 2-3 native subagents for disjoint module/entity/behavior slices. Tell each to read the current session's `workspace/sessions/sess--<sessionId>/work/.reintest/test-design-state.json` and exploration notes via the workspace read tool (no browser), never call create_test_cases/update_test_cases, and return ONLY a JSON array of complete case objects ({key,title,category,priority,behaviorRefs,description,mutates,dependsOn,isolationScope,steps}) following the natural-language-test-cases contract using only verified behavior IDs/facts and no duplicates. Wait for completion, close agents, merge/dedupe their outputs yourself, fill gaps, call create_test_cases once for the merged batch, and run the coverage audit.",
-    );
-  }
-  if (explore) {
-    lines.push(
-      "- Parallel read-only exploration: after opening the entry page and reading primary navigation, use run_specialist with 2-4 parallel tasks of agent \"discovery\" for disjoint module/route groups. Each task must be strictly read-only: do not create, edit, delete, submit forms, or click destructive/save actions; only navigate, inspect lists/forms/detail views and observable actions, and return a compact structured report with exact URLs, page titles, headings, navigation labels, visible row actions/buttons, form fields/options, validation/empty-state text, and candidate core capabilities/entities. Group navigation routes so workers do not overlap. After results return, consolidate them into record_inventory and exploration notes, then perform all safe write probes/behavior evidence yourself.",
-    );
-  }
-  if (draft) {
-    lines.push(
-      "- Parallel map-reduce drafting: only after cleanup is verified and behaviors are recorded, use run_specialist with 2-3 parallel tasks of agent \"planner\" for disjoint module/entity/behavior slices. Instruct each planner task: do NOT call create_test_cases or update_test_cases; read get_test_design_status/list_test_cases for its slice and return ONLY a JSON array of complete case objects ({key,title,category,priority,behaviorRefs,description,mutates,dependsOn,isolationScope,steps}) following the natural-language-test-cases contract, using only verified behavior IDs and observed facts; no invented routes/labels/values and no duplicate cases. Then merge/deduplicate the returned scenarios yourself, fill any missing coverage, call create_test_cases once for the merged batch, and run the coverage audit.",
-    );
-  }
-  lines.push(
-    "- Only the main orchestrator may delegate. Subagents follow their task brief, never delegate, never modify files/state outside their brief, and return their final structured summary. If a delegated task fails, times out, or returns unusable output, record the failure and continue the normal single-agent workflow yourself.",
-  );
-  return lines.join("\n");
-}
-
 const CODEGEN_QUEUE = QUEUES.codegenRun;
 const EXECUTION_CHAIN_QUEUE = QUEUES.executionChain;
 
@@ -326,9 +268,6 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       parentRunId: null,
       depth: 0,
       task: job.text.slice(0, 1200),
-      ...(resolveMultiAgentExperimentArm(row.projectName)
-        ? { experimentArm: resolveMultiAgentExperimentArm(row.projectName) }
-        : {}),
     });
 
     const repoContext = await repoContextFor(row.projectId);
@@ -438,18 +377,20 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
           .join("\n\n") || undefined,
     };
     const baseSuffix = Object.values(baseSuffixParts).filter(Boolean).join("\n\n");
-    const experimentArm = resolveMultiAgentExperimentArm(row.projectName);
-    const multiAgentActive = multiAgentExperimentActive(experimentArm);
-    const nativeMultiAgent = nativeMultiAgentActiveArm(experimentArm);
-    const experimentPrompt =
-      !job.text.startsWith(HEAL_REQUEST_MARKER) && multiAgentActive
-        ? multiAgentExperimentPrompt(experimentArm)
-        : "";
-    const suffix = [baseSuffix, projectMemory, experimentPrompt]
+    const suffix = [baseSuffix, projectMemory]
       .filter(Boolean)
       .join("\n\n");
 
     let session: Awaited<ReturnType<typeof createReintestSession>> | null = null;
+    const runtimeSessionPatch = (): Partial<typeof agentSessions.$inferInsert> => {
+      const runtimeSessionId = session?.getRuntimeSessionId?.() ?? null;
+      const sessionFile = session?.getSessionFile?.() ?? null;
+      const runtimeSessionFile = sessionFile ? absToStorageKey(sessionFile) : null;
+      return {
+        ...(runtimeSessionId ? { runtimeSessionId } : {}),
+        ...(runtimeSessionFile ? { runtimeSessionFile } : {}),
+      };
+    };
     let unsubscribe: () => void = () => undefined;
     let flushStreamedDeltas: (() => Promise<void>) | null = null;
     let abortPoll: NodeJS.Timeout | null = null;
@@ -458,6 +399,9 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
     let stallMessage: string | null = null;
     let lastActivityAt = Date.now();
     let steerOrchestrator: ((text: string) => void) | null = null;
+    let draftingSteered = false;
+    let explorationSteered = false;
+    let nativeSubagentSeen = false;
     const orchestratorBudget = new BudgetTracker(
       resolveBudgetConfig(orchestrator.key),
       {
@@ -476,18 +420,14 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       session = await createReintestSession({
         runtimeSessionId: row.session.runtimeSessionId ?? undefined,
         systemPromptSuffix: suffix || undefined,
-        memorySuffixRefresh: row.projectId
-          ? { projectId: row.projectId, parts: baseSuffixParts }
-          : undefined,
         sessionId: job.sessionId,
         definition: orchestrator,
         agents,
         agentRunId,
-        disableDelegation: !(
-          job.text.startsWith(HEAL_REQUEST_MARKER) ||
-          (multiAgentActive && !nativeMultiAgent)
-        ),
-        nativeMultiAgent,
+        // Generation + heal turns get Codex native multi-agent tools so the
+        // main agent can spawn on-demand read-only investigation subagents.
+        nativeMultiAgent: orchestrator.system === "generation",
+        healMode: job.text.startsWith(HEAL_REQUEST_MARKER),
         toolCallGate: (toolName, toolInput) => {
           const budgetGate = orchestratorBudget.gate(toolName, toolInput);
           if (budgetGate) return budgetGate;
@@ -708,6 +648,9 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
               });
               break;
             case "tool_execution_start":
+              if (/^native_.*spawn/i.test(event.toolName)) {
+                nativeSubagentSeen = true;
+              }
               skillReadTracker.start(
                 event.toolCallId,
                 event.toolName,
@@ -746,10 +689,77 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
                   detail: "模型通过 read 读取 SKILL.md",
                 });
               }
+              if (
+                !explorationSteered &&
+                !nativeSubagentSeen &&
+                !abortRequested &&
+                !event.isError &&
+                !job.text.startsWith(HEAL_REQUEST_MARKER) &&
+                event.toolName === "record_inventory"
+              ) {
+                const hint = testDesignParallelExplorationHint(job.sessionId);
+                if (hint) {
+                  explorationSteered = true;
+                  await appendEvent(job.sessionId, "subagent_claim_request", {
+                    agentKey: orchestrator.key,
+                    agentRunId,
+                    coreEntities: hint.coreEntities,
+                    names: hint.names,
+                    protocol: "claim",
+                  });
+                  steerOrchestrator?.(
+                    `已记录 ${hint.coreEntities} 个 core 实体（${hint.names.join("、")}）。不要自己按模块直接切分探索任务，改用「认领制」两轮协议：` +
+                      `第一轮（认领）：用工具列表中的原生子 Agent 工具（如 multi_agent_v1__spawn_agent）派生 2–4 个子 Agent，每个 brief 附**同一份**实体清单（名称/优先级/路由/Actions/capabilities），要求各自返回 JSON：{claim:[实体名], rationale, dependsOn:[依赖的其它实体], unknowns, confidence}；认领轮只做只读勘察（open/snapshot/screenshot 与 read/grep/find/ls），禁止写平台状态/笔记/记忆/用例。` +
+                      `第二轮（合并与探测）：收齐认领后用 record_slice_plan 记录合并结果（工具会校验每个 core 实体恰好被一个切片认领、且不引用清单外实体），据此调整切分——Actions 里互相点名或有 cross_entity/picker/reversal 的关联实体尽量并入同一切片，跨片依赖写进 dependsOn；再按最终切片派探测子 Agent。` +
+                      `探测子 Agent **可以在自己切片内驱动真实应用做写探测**（创建/修改/状态流转/计算），只读浏览只能看到页面壳、看不到业务规则；brief 必须给它一个专属切片前缀（如 rt-<sliceId>-）用于生成测试数据，并要求它结束前清理自建记录、清理不掉时如实返回残留清单。禁止：切换账号角色（browser open 的 role）、写平台状态/笔记/记忆/用例、再派生子 Agent。` +
+                      `若多个认领者都收敛到同一条强耦合主链、而前置/独立实体无人认领，不要把它们全留给自己：按 dependsOn 把主链拆成「前置实体一片 + 主链一片」，或带着「不要认领 X」的明确排除重派一个认领者。` +
+                      `清理验证与 record_behaviors 仍由你在主线程完成（子 Agent 的写证据需你核实后才能记为 verified）。简单应用（1–2 个模块）不必派子 Agent。`,
+                  );
+                }
+              }
+              if (
+                !draftingSteered &&
+                !abortRequested &&
+                !event.isError &&
+                !job.text.startsWith(HEAL_REQUEST_MARKER) &&
+                [
+                  "record_understanding",
+                  "record_behaviors",
+                  "record_cleanup",
+                  "get_test_design_status",
+                ].includes(event.toolName)
+              ) {
+                const hint = testDesignDraftingHint(job.sessionId);
+                if (hint) {
+                  draftingSteered = true;
+                  await appendEvent(job.sessionId, "understanding_gate_passed", {
+                    agentKey: orchestrator.key,
+                    agentRunId,
+                    mode: hint.mode,
+                    slices: hint.slices,
+                  });
+                  const steerText =
+                    hint.mode === "parallel"
+                      ? `理解闸门已通过（${hint.slices} 个起草切片，mode=parallel）。请立即进入起草阶段：读取 natural-language-test-cases skill 与当前会话 work/.reintest/test-design-state.json，按 draftStrategy.slices 派生 2–3 个只读起草子 Agent（用工具列表中的原生子 Agent 工具；每个子 Agent 读取状态与笔记，只用 verified behavior id，返回候选用例 JSON 数组，不调用 create_test_cases），等待回收后由你合并去重并调用 create_test_cases 提交；不要在已闭合的探测上继续往返。`
+                      : "理解闸门已通过。请立即进入起草阶段：读取 natural-language-test-cases skill，按 draftStrategy.slices 自行起草并调用 create_test_cases 提交带 behaviorRefs 的用例（可分批合并）。";
+                  steerOrchestrator?.(steerText);
+                }
+              }
               break;
             }
             case "agent_settled":
               await appendEvent(job.sessionId, "run_settled", {});
+              break;
+            case "notice":
+              await appendEvent(job.sessionId, "agent_notice", {
+                code: event.code,
+                message: event.message,
+                agentKey: orchestrator.key,
+                agentRunId,
+              });
+              break;
+            case "heartbeat":
+              // Liveness only: lastActivityAt was already refreshed above.
               break;
           }
         } catch (error) {
@@ -759,88 +769,6 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
 
       await session.prompt(job.text);
       if (stallMessage) throw new Error(stallMessage);
-      // Deterministic safety net: a test-planning request must not end with
-      // no plan proposal when discovery already produced an Evidence Brief
-      // (for example, the orchestrator stops because later browser probes are
-      // blocked). Let the planner produce a reviewable proposal from the
-      // available evidence, with gaps explicitly marked.
-      if (!abortRequested && row.projectId && !job.text.startsWith(HEAL_REQUEST_MARKER)) {
-        try {
-          const existingPlans = await db
-            .select({ id: plans.id })
-            .from(plans)
-            .where(eq(plans.projectId, row.projectId))
-            .limit(1);
-          if (existingPlans.length === 0) {
-            const waitingForUser = await db
-              .select({ id: pendingActions.id })
-              .from(pendingActions)
-              .where(
-                and(
-                  eq(pendingActions.sessionId, job.sessionId),
-                  eq(pendingActions.status, "proposed"),
-                ),
-              )
-              .limit(1);
-            if (waitingForUser.length === 0) {
-              const [latestBrief] = await db
-                .select({ payload: sessionEvents.payload })
-                .from(sessionEvents)
-                .where(
-                  and(
-                    eq(sessionEvents.sessionId, job.sessionId),
-                    eq(sessionEvents.type, "evidence_brief"),
-                  ),
-                )
-                .orderBy(desc(sessionEvents.seq))
-                .limit(1);
-              const briefPayload = (latestBrief?.payload ?? null) as Record<string, unknown> | null;
-              let briefPath =
-                typeof briefPayload?.path === "string" ? briefPayload.path : null;
-              let briefDigest =
-                typeof briefPayload?.digest === "string" ? briefPayload.digest : "";
-              if (!briefPath) {
-                const synthesized = await synthesizeBriefFromTestDesignState(
-                  job.sessionId,
-                ).catch(() => null);
-                if (synthesized) {
-                  briefPath = synthesized.path;
-                  briefDigest = synthesized.digest;
-                }
-              }
-              const plannerDefinition = agents.find(
-                (agent) =>
-                  agent.key === "planner" &&
-                  agent.system === "generation" &&
-                  agent.enabled,
-              );
-              if (briefPath && plannerDefinition) {
-                await appendEvent(job.sessionId, "plan_fallback_started", {
-                  reason: "no_plan_proposal_after_discovery",
-                  briefPath,
-                });
-                await runSubagent({
-                  sessionId: job.sessionId,
-                  workspaceId: row.session.workspaceId,
-                  agents,
-                  definition: plannerDefinition,
-                  task: `用户目标：${job.text.startsWith(PENDING_RESULT_MARKER) ? "根据本会话最初的用户请求起草测试用例" : job.text}
-
-上一次运行结束时没有提交任何待审用例提案。请立即基于最新 Evidence Brief（path: ${briefPath}${briefDigest ? `，digest: ${briefDigest}` : ""}）以及会话测试设计状态用 create_test_cases 提交一套待审阅的自然语言用例提案（可分批）。若当前会话已存在 ${layout.workRel}/.reintest/test-design-state.json（相对项目 .codex 根目录），先调用 get_test_design_status 获取行为编号并让每条用例携带 behaviorRefs；每条 description 必须以「通过标准（What counts as a pass）：」开头，steps 同时包含 action 与 assertion，写入类用例使用 \${TIMESTAMP} 前缀并含清理 action 与清理后 assertion。如果部分行为仍为 partial/missing，请基于已 verified 的事实与 coverage 设计可判定用例，并在总结中明确列出未验证缺口，不要再次委派 discovery，也不要留空结束。`,
-                  systemPromptSuffix: suffix || undefined,
-                  memorySuffixRefresh: row.projectId
-                    ? { projectId: row.projectId, parts: baseSuffixParts }
-                    : undefined,
-                  parentRunId: agentRunId,
-                  depth: 1,
-                });
-              }
-            }
-          }
-        } catch (error) {
-          console.error("[agent] deterministic plan fallback failed", error);
-        }
-      }
       await flushStreamedDeltas?.();
       const runtimeSessionId = session.getRuntimeSessionId();
       const sessionFile = session.getSessionFile();
@@ -930,7 +858,12 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       if (stallMessage) {
         await db
           .update(agentSessions)
-          .set({ status: "error", stopReason: stallMessage, updatedAt: new Date() })
+          .set({
+            status: "error",
+            stopReason: stallMessage,
+            updatedAt: new Date(),
+            ...runtimeSessionPatch(),
+          })
           .where(eq(agentSessions.id, job.sessionId));
         await appendEvent(job.sessionId, "agent_run_finished", {
           runId: agentRunId,
@@ -954,7 +887,12 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       if (abortRequested) {
         await db
           .update(agentSessions)
-          .set({ status: "idle", stopReason: "aborted", updatedAt: new Date() })
+          .set({
+            status: "idle",
+            stopReason: "aborted",
+            updatedAt: new Date(),
+            ...runtimeSessionPatch(),
+          })
           .where(eq(agentSessions.id, job.sessionId));
         await appendEvent(job.sessionId, "agent_run_finished", {
           runId: agentRunId,
@@ -1522,7 +1460,11 @@ createWorker<{ sessionId: string; action: string }>(
         try {
           const [settled] = await db
             .update(agentSessions)
-            .set({ status: "idle", stopReason: "aborted", updatedAt: new Date() })
+            .set({
+              status: "idle",
+              stopReason: "aborted",
+              updatedAt: new Date(),
+            })
             .where(
               and(
                 eq(agentSessions.id, job.data.sessionId),

@@ -1,5 +1,9 @@
 # 优化专项 003：项目记忆（Project Context）建模与注入
 
+> ⚠️ **历史档案**：本文写于 2026-12-17，描述当时的旧多 Agent 架构（discovery / planner / healer / Evidence Brief 等）。这些组件已于 2026-12-30 移除，现行架构以仓库根 `AGENTS.md` §1.1/§1.2 为准。本文仅保留历史研究与决策价值，不代表现行实现。
+>
+> §2『当前实现事实』整节基于已删除的旧工具（write_project_context / propose_context_entry）与旧角色模型，不再代表现行实现；现行记忆工具为 list/read/write/delete/propose_project_memory，注入方式为摘要索引。
+
 - **状态**：待研究 / 持续补充
 - **建立日期**：2026-12-17
 - **关联专项**：

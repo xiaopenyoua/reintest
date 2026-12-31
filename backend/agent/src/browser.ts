@@ -146,6 +146,8 @@ async function loadPersistedOwnership(sessionId: string): Promise<{
   }
 }
 
+let ownershipTmpSeq = 0;
+
 async function persistOwnership(
   sessionId: string,
   ownership: { ownedMarkers: Set<string>; createdUrls: Set<string> },
@@ -155,7 +157,11 @@ async function persistOwnership(
     const dir = join(sessionWorkspaceDir(sessionId), ".reintest");
     await mkdir(dir, { recursive: true });
     const file = join(dir, "browser-ownership.json");
-    const tmp = `${file}.tmp`;
+    // The main thread and native subagent threads persist ownership
+    // concurrently. A single shared .tmp path lets two writers truncate and
+    // interleave into one file before either renames, producing corrupt JSON
+    // that falls back to an empty ownership set.
+    const tmp = `${file}.${process.pid}.${(ownershipTmpSeq += 1)}.tmp`;
     await writeFile(
       tmp,
       JSON.stringify(
@@ -1004,7 +1010,7 @@ async function assertOwnedDestructiveAction(
 ): Promise<void> {
   if (
     session.agentKey &&
-    !["discovery", "orchestrator", "planner"].includes(session.agentKey)
+    !["orchestrator"].includes(session.agentKey)
   ) {
     return;
   }

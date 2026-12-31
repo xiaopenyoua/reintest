@@ -50,23 +50,6 @@ export function summarizeToolResult(result: unknown): string {
 
 export function summarizeToolArgs(toolName: string, args: unknown): string {
   if (args === null || args === undefined) return "";
-  if (toolName === "run_specialist" && typeof args === "object") {
-    const value = args as Record<string, unknown>;
-    if (Array.isArray(value.tasks)) {
-      return redactSecrets(
-        value.tasks
-          .slice(0, 4)
-          .map((item) => {
-            const task = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-            return `${String(task.agent ?? "subagent")}: ${String(task.task ?? "").slice(0, 120)}`;
-          })
-          .join(" | "),
-      );
-    }
-    return redactSecrets(
-      `${String(value.agent ?? value.role ?? "subagent")}: ${String(value.task ?? "").slice(0, 240)}`,
-    );
-  }
   if (typeof args === "string") {
     return /^(browser|read_web_page|browser_|gitea_|get_repo_summary|read|grep|find|ls|bash|workspace_sync)/.test(toolName)
       ? redactSecrets(args.slice(0, 300))

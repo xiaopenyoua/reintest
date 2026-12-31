@@ -1,12 +1,15 @@
 # 优化专项 005：测试数据生命周期与隔离
 
+> ⚠️ **历史档案**：本文写于 2026-12-17，描述当时的旧多 Agent 架构（discovery / planner / healer / Evidence Brief 等）。这些组件已于 2026-12-30 移除，现行架构以仓库根 `AGENTS.md` §1.1/§1.2 为准。本文仅保留历史研究与决策价值，不代表现行实现。
+>
+> §2 中对 web-app-exploration SKILL.md 前缀要求的断言及 Discovery/Planner/Generator 角色模型已过期；现行用例契约要求 `${TIMESTAMP}` 唯一前缀（见 AGENTS.md §1.1）。
+
 - **状态**：待研究 / 持续补充
 - **建立日期**：2026-12-17
 - **关联专项**：
   - `docs/optimization/planner-case-relationships.md`
   - `docs/optimization/execution-generator-task.md`
   - `docs/optimization/project-memory.md`
-  - `docs/optimization/exploration-to-planner.md`
 - **涉及模块**：Discovery 探索、Planner 用例设计、Generator 脚本生成、脚本实跑验证、Runner 正式执行、项目记忆、调度关系
 
 ## 1. 专项研究目标
