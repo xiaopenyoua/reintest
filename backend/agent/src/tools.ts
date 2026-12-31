@@ -1417,7 +1417,7 @@ async function loadActiveCases(projectId: string) {
     .limit(1);
   if (!plan) return { plan: null, version: null, cases: [] as Array<typeof testCases.$inferSelect> };
   // Prefer the latest non-archived version (applied or pending proposal) so
-  // planners/healers/auditors see cases already proposed in this session, even
+  // authoring/repair/audit turns see cases already proposed in this session, even
   // before the first plan has been applied (activeVersion is still null then).
   const [version] = await db
     .select()
@@ -1876,7 +1876,7 @@ async function submitCaseProposal(input: {
       .limit(1);
     const version = (latest?.version ?? 0) + 1;
 
-    // Merge with the latest pending proposal (001): a Planner may submit
+    // Merge with the latest pending proposal: a drafting turn may submit
     // several create_test_cases calls in one session; later calls must build
     // on the earlier proposal instead of silently replacing its cases.
     // Proposals are session-scoped: merge only with the applied baseline or
@@ -2045,7 +2045,7 @@ async function submitCaseProposal(input: {
           type: step.type,
           description: step.description,
         }));
-        if (input.agentKey === "healer") {
+        if (input.agentKey === "repair") {
           const oldAssertions = oldSteps.filter(
             (step) => step.type === "assertion",
           ).length;
@@ -3147,9 +3147,9 @@ export function createSaveTestCodeTool(
           isError: true,
         } as never;
       }
-      const isHealer = agentKey === "healer";
+      const isRepair = agentKey === "repair";
       let targetVersion = active;
-      if (isHealer) {
+      if (isRepair) {
         const [proposed] = await db
           .select()
           .from(planVersions)
@@ -3200,7 +3200,7 @@ export function createSaveTestCodeTool(
         .orderBy(testCaseSteps.stepIndex);
       let originalAssertions = 0;
       let originalCode: string | null = null;
-      if (isHealer) {
+      if (isRepair) {
         const [originalCase] = await db
           .select()
           .from(testCases)
@@ -3321,7 +3321,7 @@ export function createSaveTestCodeTool(
           isError: true,
         } as never;
       }
-      if (isHealer) {
+      if (isRepair) {
         if (assertionCount < originalAssertions) {
           return {
             content: [

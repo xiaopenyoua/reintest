@@ -32,5 +32,5 @@ TestSprite 测试用例确实有顶层 pass criterion 字段，UI 文案为 **�
 - 缺少清晰的顶层 pass criterion，导致用例描述更像计划说明而不是判定标准。
 - 通用优化方向（待确认/实施）：
   - 用例描述固定包含独立的“通过标准 / What counts as a pass”段落，只写最终可观察结果（状态、精确金额、列表/详情/跨页面结果、清理结果），不复述步骤；
-  - Planner 与 Coverage Reviewer 检查每条用例的 pass criterion 是否具体可判定、是否与 assert 步骤一致；
+  - 主 Agent 与覆盖审计检查每条用例的 pass criterion 是否具体可判定、是否与 assert 步骤一致；
   - Runtime 判定期以此作为总体验收条件，step assertions 作为证据。

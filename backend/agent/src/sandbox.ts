@@ -197,7 +197,7 @@ function quoteForShell(value: string): string {
 }
 
 /**
- * Pi bash tool backend: commands run inside the session's own container with
+ * Bash tool sandbox backend: commands run inside the session's own container with
  * only this session's workspace mounted. No host shell, no host environment,
  * no other session's files.
  */

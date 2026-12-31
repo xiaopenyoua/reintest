@@ -5,14 +5,13 @@ import type { AgentToolInfo } from "./agent-types.js";
  *
  * Two kinds live here:
  * - platform tools implemented by Reintest (browser, plan, environment, ...);
- * - workspace tools supplied by the Pi runtime: the session working copy is
- *   inspected with Pi's own read/grep/find/ls and bash runs inside the
- *   per-session sandbox. They are listed so agent definitions can select them
- *   and the settings UI can render them.
+ * - workspace tools supplied by the runtime: the session working copy is
+ *   inspected with read/grep/find/ls and bash runs inside the per-session
+ *   sandbox. They are listed so agent definitions can select them and the
+ *   settings UI can render them.
  *
- * `list_agents` and `run_specialist` are intentionally absent: platform-level
- * delegation was removed; the generation orchestrator spawns on-demand
- * read-only subagents through Codex native multi_agent instead.
+ * Platform-level delegation is intentionally absent: the generation
+ * orchestrator spawns on-demand subagents through Codex native multi_agent.
  */
 export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
   {
@@ -283,7 +282,7 @@ export const AGENT_TOOL_CATALOG: AgentToolInfo[] = [
 
 export const AGENT_TOOL_NAMES = AGENT_TOOL_CATALOG.map((tool) => tool.name);
 
-/** Tools built by the Pi runtime itself against the session workspace. */
+/** Tools built by the runtime itself against the session workspace. */
 export const RUNTIME_TOOL_NAMES = new Set(["read", "grep", "find", "ls", "bash"]);
 
 /** Everything that operates on the session workspace, including the sync tool. */

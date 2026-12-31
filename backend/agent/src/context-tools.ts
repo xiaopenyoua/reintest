@@ -373,7 +373,7 @@ function createMemoryWriter(input: {
   };
 }
 
-/** Orchestrator and discovery curate active project memory files. */
+/** The orchestrator curates active project memory files. */
 export function createWriteProjectMemoryTool(
   sessionId: string,
   agentKey: string,
@@ -390,7 +390,7 @@ export function createWriteProjectMemoryTool(
   });
 }
 
-/** The healer may only propose, so a wrong repair never silently becomes memory. */
+/** The repair loop may only propose, so a wrong repair never silently becomes memory. */
 export function createProposeProjectMemoryTool(
   sessionId: string,
   agentKey: string,

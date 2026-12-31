@@ -454,10 +454,10 @@ export async function prepareHeal(
     retried: false,
   });
 
-  // The Healer round limit is scoped to ONE request: a single run-page click
+  // The repair round limit is scoped to ONE request: a single run-page click
   // batch or a single chat turn (budgetKey). A new click or a new user message
   // gets a fresh budget, so opening a new session / asking again is never
-  // permanently blocked by history. Within the same request only real Healer
+  // permanently blocked by history. Within the same request only real repair
   // rounds (classification='script_issue') count; Generator regenerations do
   // not consume this budget.
   const budgetKey = input.budgetKey?.trim() || null;
@@ -484,7 +484,7 @@ export async function prepareHeal(
     )
     .reduce((max, row) => Math.max(max, row.round ?? 0), 0);
 
-  if (classification.target === "healer" && attempted >= HEAL_MAX_ROUNDS) {
+  if (classification.target === "repair" && attempted >= HEAL_MAX_ROUNDS) {
     const reason = `本次请求中该用例已尝试修复 ${attempted} 轮，达到上限 ${HEAL_MAX_ROUNDS}，可人工介入或重新发起修复。`;
     if (input.healRow) {
       await db
@@ -656,7 +656,7 @@ export async function prepareHeal(
     }
   }
 
-  if (classification.target !== "healer") {
+  if (classification.target !== "repair") {
     await db
       .update(healRuns)
       .set({ status: "skipped", updatedAt: new Date() })
@@ -716,10 +716,10 @@ export async function prepareHeal(
 type HealRow = typeof healRuns.$inferSelect;
 
 /**
- * Find the plan revision the healer proposed during this heal round that
+ * Find the plan revision the main agent proposed during this heal round that
  * actually changes the target case's natural-language definition.
  */
-async function findHealerProposedVersion(row: HealRow): Promise<
+async function findRepairProposedVersion(row: HealRow): Promise<
   | {
       versionId: string;
       version: number;
@@ -785,12 +785,12 @@ async function findHealerProposedVersion(row: HealRow): Promise<
 }
 
 /**
- * A healer that proposed an NL revision waits for the user's approval instead
+ * A repair turn that proposed an NL revision waits for the user's approval instead
  * of auto-applying the plan. The chat renders the proposal card; applying it
  * starts the verification run.
  */
 async function holdHealForApproval(row: HealRow): Promise<boolean> {
-  const proposed = await findHealerProposedVersion(row);
+  const proposed = await findRepairProposedVersion(row);
   if (!proposed) return false;
   await db
     .update(healRuns)

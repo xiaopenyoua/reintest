@@ -35,7 +35,7 @@ function jsonRpcError(
 }
 
 /**
- * Expose the current runtime's Pi ToolDefinitions over MCP Streamable HTTP so
+ * Expose the current runtime's ToolDefinitions over MCP Streamable HTTP so
  * the Codex app-server can call them as ordinary MCP tools. The server lives
  * inside the agent worker, so browser sessions, pending actions and event logs
  * share one process with the runtime.

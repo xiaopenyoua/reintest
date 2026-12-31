@@ -533,7 +533,7 @@ def classify_failure(status, signature, stderr):
             return "test_fragility"
         # A value mismatch can be a product bug, a stale expectation, or a
         # wrong assertion target. The deterministic runner cannot tell these
-        # apart, so route it to test_fragility (healer + page evidence) instead
+        # apart, so route it to test_fragility (repair loop + page evidence) instead
         # of confidently marking a product defect and skipping repair.
         if "actual value" in text or "expected to" in text:
             return "test_fragility"
@@ -619,7 +619,7 @@ def _inject_viewport(code, run_settings):
 
 
 def _inject_locale(code):
-    """Use the same browser locale as discovery/verification unless the script chose one."""
+    """Use the same browser locale as exploration/verification unless the script chose one."""
     if "locale=" in code:
         return code
     match = re.search(

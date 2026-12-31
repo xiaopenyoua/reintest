@@ -42,7 +42,7 @@ export async function loadActivePlanCoverage(
     return { planVersionId: "", version: 0, total: 0, cases: [] };
   }
   // Coverage includes the latest pending proposal as well as the applied
-  // version so a second planner/update pass sees cases already proposed in the
+  // version so a later drafting/update pass sees cases already proposed in the
   // same session and does not duplicate them.
   const [active] = await db
     .select()
@@ -140,7 +140,7 @@ async function scanRepoHistory(workspaceDir: string): Promise<string[]> {
   return found;
 }
 
-/** Coverage snapshot used by the Planner's `get_coverage_snapshot` tool. */
+/** Coverage snapshot used by the `get_coverage_snapshot` tool. */
 export async function buildCoverageSnapshot(input: {
   projectId: string;
   sessionId?: string;

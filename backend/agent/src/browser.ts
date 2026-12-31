@@ -83,7 +83,7 @@ interface BrowserSession {
   /**
    * Unique test-data values typed into the UI during this run. Destructive
    * actions are only allowed on a page that displays one of these markers, so
-   * discovery can clean up its own prefixed records but never delete or
+   * the agent can clean up its own prefixed records but never delete or
    * archive pre-existing site data.
    */
   ownedMarkers: Set<string>;
@@ -975,7 +975,7 @@ function resolvePendingCreatedUrl(session: BrowserSession, currentUrl?: string):
 
 /**
  * Remember values that look like unique test data created in this run. Only
- * these markers allow destructive clicks on discovery-owned records.
+ * these markers allow destructive clicks on agent-created records.
  */
 const NON_IDENTITY_FIELD_PATTERN =
   /\b(filter|search|query|sort|order|page|per[_-]?page|phone|fax|zip|postal|city|state|country|address|street|price|cost|amount|quantity|qty|discount|tax|date|time|note|notes|comment|description|url|website)\b|电话|地址|城市|邮编|价格|金额|数量|折扣|税|日期|备注|描述|筛选|搜索/i;

@@ -2,7 +2,7 @@
 
 ## 1. 时间基线：17 分钟
 
-“17 分钟”来自竞品录屏逐帧逆向（`docs/optimization/test-generation-plane-competitor-baseline.md:124`：录屏 `录屏2026-12-23-生成用例.mov` 约 17 分钟，产出 11 条用例）。仓库此前**没有**任何 17 分钟阈值定义；历史单 Agent 耗时（84–185.6 min、90–159.5 min、94m26s、122.7 min）均属不可接受耗时，**全部废弃，不作为基线**。
+“17 分钟”来自竞品录屏逐帧逆向（录屏 `录屏2026-12-23-生成用例.mov` 约 17 分钟，产出 11 条用例）。仓库此前**没有**任何 17 分钟阈值定义；历史单 Agent 耗时（84–185.6 min、90–159.5 min、94m26s、122.7 min）均属不可接受耗时，**全部废弃，不作为基线**。
 
 - 主口径：T0 = 会话收到用户消息（`session_events.user_message.created_at`）→ T1 = 最终 `plan_proposal` 就绪（被 apply 的 plan 版本对应提案事件/`plan_versions.created_at`，分批提交取最后一批；同时记录首批时间）。**目标：中位 ≤ 17 分钟，且 ≥ M/N 轮 ≤ 17 分钟（见稳定性）**。
 - 次口径：`user_message` → plan applied（不含执行）；执行与 heal 另行计时。
@@ -56,19 +56,14 @@
 
 - 新增 `scripts/acceptance/run_generation_acceptance.py`：plan-only 生成验收（全新 workspace/project/session、通用提示词、自动处理卡片、服务端事件计时、状态/契约/清理采样；输出 JSON）。当前先覆盖单角色，多角色（ReinPlan admin/member）与 5 维完整评分待扩展。
 - `scripts/acceptance/run_acceptance.py`：服务端事件计时（主/次口径）、默认串行、去掉 45s idle nudge（或记录并判失败）、`--repeat N`、多环境多角色凭据（ReinPlan admin/member）、完整事件统计（tool/browser_step/token usage/skill_loaded/plan_proposal/test_case_file/configHash/understanding_gate_passed/run_finished/max silence）、每轮契约/状态/重复/清理复核、heal 分阶段与断言削弱检测、标准化 `run.json`。
-- `scripts/acceptance/render_report.py`：去掉旧基线工作区与旧脚本指标，改为五维 + 稳定性 + M/N + 方差 + 红线 + 17min + A+/A/B/Fail + 防作弊 + 遗留缺口。
 - `scripts/experiments/collect_case_generation_metrics.py`：工作区路径已过时（旧 `workspace_root/session_id/.reintest`），应改为 `workspaces/<wid>/<pid>/.codex/workspace/sessions/sess--<sid>/work/.reintest`；补角色/kind/重复/断言率/清理完整性。
 - `scripts/acceptance/heal_workspace.py`：去掉 `experimentId` 隐式依赖。
 
-## 8. 需要同步的过期文档
+## 8. 文档同步
 
-- `docs/optimization/storage-layout-redesign.md`（仍写 `codex-home/` 与 `sessions/` 直接挂在项目下；实际为项目根 = `CODEX_HOME` = `.codex`，会话在 `.codex/workspace/sessions/sess--<sid>/`）。
-- `docs/optimization/acceptance-20261230-storage/summary.md`（记录的是旧 `codex-home` 布局，需标历史或更新）。
-- `AGENTS.md` §1.2（存储布局已由另一会话更新；生成侧多 Agent 描述需同步本次清理）。
-- `docs/optimization/case-generation-optimization-plan.md`（旧耗时基线/多 Agent 结论适用性需标注）。
-- `docs/optimization/test-generation-v2-milestones.md`（补 Understanding Gate/黑板/新里程碑）。
-- `docs/optimization/test-generation-agent-architecture-upgrade.md`（补实施状态与最终架构）。
-- 用户文档 `packages/docs/web-portal/` 中“11 个内置 Agent”等旧描述需更新为当前 4 个（orchestrator / executor / page-scout / code-exporter）。
+- 历史设计与旧验收档案已于 2026-12-31 清理；现行架构与契约以 `AGENTS.md` §1.1/§1.2 为准。
+- 里程碑（Understanding Gate / 知识黑板）见 `docs/optimization/test-generation-v2-milestones.md`；运行期 Runtime Browser Agent 见 `docs/optimization/runtime-agent-execution-refactor.md`；认领制切分见 `docs/optimization/subagent-slicing-claim-protocol-20261231.md`。
+- 用户文档 `packages/docs/web-portal/admin/agent-settings.md` 已按当前 4 个内置 Agent（orchestrator / executor / page-scout / code-exporter）描述。
 
 ## 9. 运行方式（plan-only 生成验收）
 

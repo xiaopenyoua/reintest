@@ -1,10 +1,10 @@
 /**
  * Deterministic pre-classification for a failed case.
  *
- * The preparation layer runs before any healer session is created. Only
- * `script_issue` reaches the healer; everything else is routed to a cheaper or
- * more appropriate owner so we do not spend a model session on a network error
- * or a syntax typo.
+ * The preparation layer runs before any repair session is created. Only
+ * `script_issue` reaches the main-agent repair loop; everything else is routed
+ * to a cheaper or more appropriate owner so we do not spend a model session on
+ * a network error or a syntax typo.
  */
 
 export type HealClassification =
@@ -16,7 +16,7 @@ export type HealClassification =
   | "product_defect"
   | "case_intent";
 
-export type HealTarget = "healer" | "generator" | "environment" | "user";
+export type HealTarget = "repair" | "generator" | "environment" | "user";
 
 export interface HealClassificationInput {
   failureClass?: string | null;
@@ -75,7 +75,7 @@ export function classifyFailedCase(
     .join("\n");
 
   // Verification diagnostics (script-verify harness) carry a deterministic
-  // failure family. Route assertion mismatches to the Healer (it can inspect
+  // failure family. Route assertion mismatches to the repair loop (it can inspect
   // the page and revise the case expectation/script), and environment failures
   // to the environment owner, instead of blindly regenerating the script.
   let diagnosticsKind: string | null = null;
@@ -97,9 +97,9 @@ export function classifyFailedCase(
   if (diagnosticsKind === "assertion") {
     return {
       classification: "script_issue",
-      target: "healer",
+      target: "repair",
       reason:
-        "脚本已生成但实跑校验在断言步骤失败（预期与页面实际不一致）；交给 Healer 结合页面证据核对用例预期与脚本，而不是盲目重生成。",
+        "脚本已生成但实跑校验在断言步骤失败（预期与页面实际不一致）；交给主 Agent 修复循环结合页面证据核对用例预期与脚本，而不是盲目重生成。",
     };
   }
   if (
@@ -108,7 +108,7 @@ export function classifyFailedCase(
     return {
       classification: "environment_issue",
       target: "environment",
-      reason: "失败指向环境/登录/网络问题，先检查环境或测试账号，不进入 Healer。",
+      reason: "失败指向环境/登录/网络问题，先检查环境或测试账号，不进入修复循环。",
     };
   }
   if (
@@ -120,57 +120,57 @@ export function classifyFailedCase(
     return {
       classification: "generation_error",
       target: "generator",
-      reason: "脚本还没有成功生成或未通过生成期校验，应回 Generator 重新生成，不进入 Healer。",
+      reason: "脚本还没有成功生成或未通过生成期校验，应重新生成脚本，不进入修复循环。",
     };
   }
   if (input.failureClass === "script_error" && !/运行时|runtime/i.test(text)) {
     return {
       classification: "generation_error",
       target: "generator",
-      reason: "脚本在生成/验证阶段被判定为脚本错误，回到 Generator 按失败证据重新生成。",
+      reason: "脚本在生成/验证阶段被判定为脚本错误，按失败证据重新生成脚本。",
     };
   }
   if (input.scriptMode && SYNTAX.some((re) => re.test(text))) {
     return {
       classification: "syntax_error",
       target: "generator",
-      reason: "脚本存在语法/导入错误，应回 Generator 重新生成，不进入 Healer。",
+      reason: "脚本存在语法/导入错误，应重新生成脚本，不进入修复循环。",
     };
   }
   if (input.retried && /Timeout \d+ms exceeded|waiting for scheduled navigations/i.test(text)) {
     return {
       classification: "likely_flaky",
       target: "user",
-      reason: "首次失败在重试后仍超时，判定为疑似 flaky；建议重跑确认，不进入 Healer。",
+      reason: "首次失败在重试后仍超时，判定为疑似 flaky；建议重跑确认，不进入修复循环。",
     };
   }
   if (INTENT.some((re) => re.test(text))) {
     return {
       classification: "case_intent",
       target: "user",
-      reason: "失败指向用例意图/需求变化，需要用户确认后由 Planner 修改计划。",
+      reason: "失败指向用例意图/需求变化，需要用户确认后由主 Agent 修改用例。",
     };
   }
   if (input.failureClass === "product_defect") {
     return {
       classification: "product_defect",
       target: "user",
-      reason: "运行器已判定为产品缺陷；保留失败并生成缺陷报告，不进入 Healer 改用例。",
+      reason: "运行器已判定为产品缺陷；保留失败并生成缺陷报告，不进入修复循环改用例。",
     };
   }
   if (input.failureClass === "test_fragility") {
     return {
       classification: "script_issue",
-      target: "healer",
-      reason: "运行器判定为用例/定位器漂移（test_fragility），进入 Healer 修订自然语言用例。",
+      target: "repair",
+      reason: "运行器判定为用例/定位器漂移（test_fragility），进入主 Agent 修复循环修订自然语言用例。",
     };
   }
   return {
     classification: "script_issue",
-    target: "healer",
-    reason: "未命中环境/语法/flaky 规则，进入 Healer 做根因判定。",
+    target: "repair",
+    reason: "未命中环境/语法/flaky 规则，进入主 Agent 修复循环做根因判定。",
   };
 }
 
-/** Hard cap on healer rounds per project + case. */
+/** Hard cap on repair rounds per project + case. */
 export const HEAL_MAX_ROUNDS = 2;

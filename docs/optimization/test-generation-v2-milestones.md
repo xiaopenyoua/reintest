@@ -79,7 +79,7 @@
 
 ## 6. 与旧实现的差异
 
-- 不再依赖单次 `save_evidence_brief` 大 JSON 和 `declare_evidence_gap`；主 Agent 使用增量状态工具，缺口由状态自动推导而不是靠模型自述。Evidence Brief 及其兜底桥接（`synthesizeBriefFromTestDesignState`）已随 2026-12-30 升级整体移除。
+- 探索证据由增量状态工具维护，缺口由状态自动推导而不是靠模型自述。
 - 探索数据清理从“提示词要求”升级为确定性闸门：浏览器 owned markers 自动并入验证集合，未 verify 或 verify 后新建数据都会阻止 `create_test_cases`。
 - 用例契约从提示词约定升级为工具校验：通过标准前缀、action/assertion、behaviorRefs、唯一前缀、清理 action+assertion、软删 Purge 检查；并生成逐用例 Markdown 文件。
 - 浏览器快照新增无 ARIA role 自定义可点击控件（`clickable`）暴露，解决 Lifecycle 等下拉无法操作的问题；安全守卫覆盖 orchestrator。
@@ -105,4 +105,4 @@
 - 里程碑扩展为 `intake → inventory → probing → cleanup → understanding → drafting → review`。
 - `TestDesignState` 新增 `knowledge[]`（unknown / hypothesis / contradiction；open + blocking 或 open contradiction 阻塞闸门）与 `understanding`（summary + draftStrategy.mode single|parallel + 覆盖全部 core 实体的 slices）；`record_behaviors` 新增 `source/confidence`，verified 仅接受 browser 观察来源。
 - 新增工具 `record_understanding`；`get_test_design_status` 返回 `understanding` 与 open knowledge；`gateTestDesignToolCall` 在行为缺口之后增加 Understanding Gate；首次通过时 worker 写 `understanding_gate_passed` 事件并 steer 进入起草（parallel 模式提示派生只读起草子 Agent）。
-- 旧 Evidence Brief / planner 兜底 / 固定多 Agent 专家已移除；生成与修复统一走主 Agent 循环（详见 `docs/optimization/test-generation-agent-architecture-upgrade.md` 与 `codex-app-server-usage-audit-20261230.md`）。
+- 生成与修复统一走主 Agent 循环（详见 `docs/optimization/codex-app-server-usage-audit-20261230.md`）。

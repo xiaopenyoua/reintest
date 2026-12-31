@@ -166,20 +166,6 @@ export async function evalRoutes(app: FastifyInstance): Promise<void> {
     const flaky = ((flakyResult as unknown as { rows?: Row[] }).rows?.[0] ??
       {}) as Row;
 
-    const discoveryResult = await db.execute(sql`
-      select
-        count(*) filter (where se.payload->>'status' = 'timeout')::int as timeouts,
-        count(*)::int as finished
-      from session_events se
-      join agent_sessions s on s.id = se.session_id
-      join projects p on p.id = s.project_id
-      where se.type = 'agent_run_finished'
-        and se.payload->>'agentKey' = 'discovery'
-        and p.workspace_id = ${workspaceId}
-    `);
-    const discovery = ((discoveryResult as unknown as { rows?: Row[] }).rows?.[0] ??
-      {}) as Row;
-
     const totalCases = num(summary.case_result_count);
     const passedCases = num(summary.passed_cases);
     const failedCases = num(summary.failed_cases);
@@ -297,15 +283,6 @@ export async function evalRoutes(app: FastifyInstance): Promise<void> {
         caveats: [],
       },
       {
-        id: "M4_requery_rate",
-        value: eventTypes["brief.gap_check"] ?? 0,
-        numerator: eventTypes["brief.emitted"] ?? 0,
-        denominator: num(dispatch.total),
-        computability: "partial",
-        source: "eval_events(brief.emitted/brief.gap_check)",
-        caveats: ["gap_check counts planner gap protocol events"],
-      },
-      {
         id: "M5_duplicate_case_rate",
         value: (eventTypes["plan.proposed"] ?? 0) > 0 ? 0 : null,
         numerator: eventTypes["plan.proposed"] ?? 0,
@@ -313,15 +290,6 @@ export async function evalRoutes(app: FastifyInstance): Promise<void> {
         computability: "partial",
         source: "eval_events(plan.proposed overlapWarningCount)",
         caveats: ["see plan.proposed payload for warning counts"],
-      },
-      {
-        id: "M6_discovery_timeout_rate",
-        value: safeRatio(num(discovery.timeouts), num(discovery.finished)),
-        numerator: num(discovery.timeouts),
-        denominator: num(discovery.finished),
-        computability: "full",
-        source: "session_events(agent_run_finished, discovery)",
-        caveats: [],
       },
       {
         id: "X1_experiment_attribution",

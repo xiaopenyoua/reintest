@@ -339,13 +339,6 @@ def collect_project_metrics(project_id: str, execution_id: str | None, planning:
         )
         or 0
     )
-    metrics["briefs"] = int(
-        sql_one(
-            "select count(*) from session_events se join agent_sessions s on s.id=se.session_id "
-            f"where s.project_id={esc(project_id)} and se.type='evidence_brief'"
-        )
-        or 0
-    )
     agent_runs = sql(
         "select se.payload->>'agentKey', se.payload->>'status', count(*) from session_events se "
         "join agent_sessions s on s.id=se.session_id "
@@ -590,15 +583,14 @@ def summarize(results: list[dict], out_dir: Path, workspace_name: str) -> None:
     total_cases = total_passed = total_failed = 0
     total_codegen = 0
     first_ok = final_ok = 0
-    total_briefs = 0
     total_heal = total_healed = 0
     lines = [
         f"# 全量验收结果 — {workspace_name}",
         "",
         f"- 生成时间：{datetime.now().isoformat(timespec='seconds')}",
         "",
-        "| 项目 | 用例 | 通过 | 失败 | 规划秒 | 执行秒 | 首验通过 | 脚本就绪 | 有效校验 | Brief | 修复成功/总数 |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| 项目 | 用例 | 通过 | 失败 | 规划秒 | 执行秒 | 首验通过 | 脚本就绪 | 有效校验 | 修复成功/总数 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in results:
         cases = r.get("metrics", {}).get("activeCases", r.get("plan", {}).get("cases", 0)) or 0
@@ -613,8 +605,6 @@ def summarize(results: list[dict], out_dir: Path, workspace_name: str) -> None:
         total_codegen += gen
         first_ok += cg.get("firstVerifyOk", 0)
         final_ok += cg.get("finalOk", 0)
-        briefs = r.get("metrics", {}).get("briefs", 0) if r.get("metrics") else 0
-        total_briefs += briefs
         heal = r.get("metrics", {}).get("heal", {}) if r.get("metrics") else {}
         heal_runs = len(heal.get("healRuns", []))
         healed = heal.get("healedCount", 0)
@@ -624,7 +614,7 @@ def summarize(results: list[dict], out_dir: Path, workspace_name: str) -> None:
         lines.append(
             f"| {r.get('id')} | {cases} | {passed} | {failed} | {r.get('planningSeconds', '-')} | "
             f"{r.get('executionSeconds', '-')} | {cg.get('firstVerifyOk', '-')}/{gen} | "
-            f"{cg.get('finalOk', '-')}/{gen} | {validated} | {briefs} | "
+            f"{cg.get('finalOk', '-')}/{gen} | {validated} | "
             f"{healed}/{heal_runs}{'' if r.get('ok') else ' (ERR)'} |"
         )
     lines += [
@@ -634,7 +624,6 @@ def summarize(results: list[dict], out_dir: Path, workspace_name: str) -> None:
         f"- 项目数：{len(results)}（成功完成：{sum(1 for r in results if r.get('ok'))}）",
         f"- 用例总数：{total_cases}；通过 {total_passed} / 失败 {total_failed}；通过率 {(total_passed / total_cases * 100) if total_cases else 0:.1f}%",
         f"- 脚本首验通过：{first_ok}/{total_codegen}；脚本最终就绪：{final_ok}/{total_codegen}（{(final_ok / total_codegen * 100) if total_codegen else 0:.1f}%）",
-        f"- Evidence Brief 数：{total_briefs}",
         f"- 修复成功：{total_healed}/{total_heal}",
     ]
     (out_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -652,7 +641,6 @@ def summarize(results: list[dict], out_dir: Path, workspace_name: str) -> None:
                     "firstVerifyOk": first_ok,
                     "finalOk": final_ok,
                     "codegen": total_codegen,
-                    "briefs": total_briefs,
                     "healRuns": total_heal,
                     "healed": total_healed,
                 },

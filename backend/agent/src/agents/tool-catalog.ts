@@ -49,9 +49,9 @@ export function createPlatformTools(
   options: { healMode?: boolean } = {},
 ): Map<string, ToolDefinition> {
   // Heal turns are handled by the main orchestrator loop; the update-case and
-  // save-script tools keep the stricter repair-mode guards (assertion strength,
-  // proposal attachment) that were previously keyed on the specialist role.
-  const repairKey = options.healMode ? "healer" : agentKey;
+  // save-script tools receive the stricter repair-mode guards (assertion
+  // strength, proposal attachment) via the "repair" sentinel key.
+  const repairKey = options.healMode ? "repair" : agentKey;
   const tools: ToolDefinition[] = [
     echoTool,
     createCreateProjectTool(sessionId),

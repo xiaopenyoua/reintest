@@ -793,7 +793,7 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
         durationMs: Date.now() - agentRunStartedAt,
       });
       // The healing session's run is over; a completed run may now enter the
-      // verification loop by applying the plan the healer proposed.
+      // verification loop by applying the plan the repair turn proposed.
       await finalizeHealRunsForSession(job.sessionId, "completed", null, jobHealRunIds(job));
       const waiting = await db
         .select()

@@ -42,7 +42,7 @@
 | 执行（执行平面） | `page-scout` | Page Scout · 页面摸排 | 用真实浏览器逐步走查页面，输出页面摸排报告 | 否 |
 | 执行（执行平面） | `code-exporter` | Code Exporter · 代码导出 | 把动作轨迹导出为只读 Playwright Python 代码 | 否 |
 
-> **注意**：旧版固定多 Agent 专家（discovery / planner / healer / requirements-analyst / coverage-reviewer / diagnostician / data-designer）与 Evidence Brief 委派链已移除。生成与修复由主 Agent 在单一循环内完成；需要并行时使用 Codex 原生只读子 Agent（由平台按会话启用，不依赖下文的「子 Agent · 编排」配置）。界面中保留的自定义 Agent 定义仍可编辑与启停，但不再接入平台委派调用。
+> **注意**：测试生成与修复由主 Agent 在单一循环内完成；需要并行时使用 Codex 原生子 Agent（由平台按会话启用，不依赖下文的「子 Agent · 编排」配置）。界面中保留的自定义 Agent 定义仍可编辑与启停，但不接入平台委派调用。
 
 ## 自定义 Agent 是什么、何时生效
 

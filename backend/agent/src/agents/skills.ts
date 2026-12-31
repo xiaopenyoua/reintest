@@ -16,11 +16,11 @@ export interface AgentSkillText {
 }
 
 /**
- * Skill paths handed to Pi's DefaultResourceLoader.additionalSkillPaths.
+ * Skill directories bound to one agent.
  *
- * Pi only advertises each skill's name/description/location in the system
- * prompt; the full SKILL.md is read on demand by the agent through `read`.
- * This helper returns the explicit skill directories bound to one agent.
+ * The runtime only advertises each skill's name/description/location in the
+ * system prompt; the full SKILL.md is read on demand by the agent through
+ * `read`. This helper returns the explicit skill directories bound to one agent.
  */
 export function skillPathsForAgentKey(agentKey: string): string[] {
   return skillsForAgentKey(agentKey)
@@ -74,7 +74,7 @@ export function createSkillReadTracker(agentKey: string) {
 
 /**
  * Validation helper: load full skill text for checks/tests. Runtime loading is
- * handled by Pi's lazy skill catalog (skillPathsForAgentKey).
+ * handled by the lazy skill catalog (skillPathsForAgentKey).
  */
 export function loadSkillText(key: string): string | null {
   if (cache.has(key)) return cache.get(key) ?? null;

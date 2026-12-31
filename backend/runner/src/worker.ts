@@ -976,7 +976,7 @@ async function handleJob(
     phaseStartedAt: new Date().toISOString(),
   });
 
-  // A case can be the verification run of a healer repair. Close the heal row
+  // A case can be the verification run of a repair turn. Close the heal row
   // here so the original run page shows the real outcome of the fix.
   const [healRow] = await db
     .select()

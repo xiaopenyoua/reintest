@@ -3,9 +3,8 @@ import type { AgentSummary } from "@reintest/shared";
 export type RuntimeListener = (event: RuntimeEvent) => void;
 
 /**
- * Normalized session event. Pi already emits these shapes; the Claude adapter
- * synthesizes them from SDK messages so the worker and the live dispatch
- * panel can treat both runtimes identically.
+ * Normalized session event emitted by the Codex App Server runtime; the worker
+ * and the live dispatch panel consume these shapes.
  */
 export type RuntimeEvent =
   | { type: "message_end"; message: unknown }
@@ -51,9 +50,9 @@ export interface RuntimeSession {
   /** Queue a steering message while the agent is running (optional). */
   steer?(text: string): Promise<void> | void;
   getLastAssistantText(): string;
-  /** Runtime-native session id: Pi session id or Claude SDK session_id. */
+  /** Runtime-native session id: Codex thread id. */
   getRuntimeSessionId(): string | null;
-  /** Pi only: session file used to resume. */
+  /** Codex session file used to resume. */
   getSessionFile(): string | null;
   dispose(): Promise<void>;
 }

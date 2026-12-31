@@ -700,7 +700,7 @@ export async function executionRoutes(app: FastifyInstance): Promise<void> {
       }
       if (createdHealRuns.length) {
         // One run-level click is one batch: one chat message and (when the
-        // healer is needed) one agent turn covering all failed cases.
+        // repair is needed) one agent turn covering all failed cases.
         await sendHealRequest({
           healRunId: createdHealRuns[0]!.id,
           healRunIds: createdHealRuns.map((row) => row.id),

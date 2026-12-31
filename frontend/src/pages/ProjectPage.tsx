@@ -1690,7 +1690,7 @@ export function ProjectPage({
   // Every run entry point goes through here when a project has more than one
   // environment, so the environment is an explicit choice rather than an
   // invisible default. The same selection is written to the agent session so
-  // discovery/planner/generator see the URL, variables and test account.
+  // the main agent sees the URL, variables and test account.
   const requestRunEnvironment = useCallback(
     (title: string): Promise<string | null> => {
       const id = applyEnvironmentId || environments[0]?.id || "";

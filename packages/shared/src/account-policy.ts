@@ -3,8 +3,8 @@
  * (optimization 005 / scheme A).
  *
  * Reintest environments configure at most one username/password pair. These
- * pure helpers keep prompts, the pending-answer API, planner/healer case
- * proposals and frontend inputs on the same rules.
+ * pure helpers keep prompts, the pending-answer API, case proposals and
+ * frontend inputs on the same rules.
  */
 
 export type AccountCapability = "none" | "single_form_account";
@@ -254,7 +254,7 @@ export function guardQuestionFreeText(field: SecretFieldInput): SecretGuardResul
 }
 
 /* -------------------------------------------------------------------------- */
-/* Planner / Healer single-account case boundary validator                    */
+/* Single-account case boundary validator                                      */
 /* -------------------------------------------------------------------------- */
 
 export interface AccountBoundaryInput {

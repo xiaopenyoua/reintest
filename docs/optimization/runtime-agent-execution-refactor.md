@@ -32,7 +32,7 @@ POST /v1/projects/:projectId/test-cases/run
 ### 1. Dispatch 改为 runtime agent 默认
 
 - `backend/api/src/run-dispatch.ts`
-  - `DispatchPolicy` 新增 `executionMode: "script" | "agent"`，默认 `agent`（`REINTEST_EXECUTION_MODE=script` 可回退旧链路）。
+  - `DispatchPolicy` 新增 `executionMode: "script" | "agent"`，默认 `agent`（`REINTEST_EXECUTION_MODE=script` 时走脚本兼容回退）。
   - agent 模式跳过 `reuse_only` 脚本存在性检查，不创建 `codegen.run`，直接构造 `execution.chain`（`executionMode: "agent"`、`code: null`、携带 `caseTitle/caseGoal/steps`）。
   - `stats.dispatch.executionMode` 写入执行统计。
 
@@ -69,13 +69,13 @@ POST /v1/projects/:projectId/test-cases/run
 运行测试底层不再由脚本生成链驱动后，Agent 定义也同步调整为运行时模型：
 
 - `packages/shared/src/agent-defaults.ts`（`DEFAULT_AGENTS_VERSION = 37`）：
-  - Execution 系统默认 roster 为 `executor`（Execution · 运行时执行，Runtime Browser Agent 主 Agent）、`page-scout`（页面摸排）、`code-exporter`（运行后只读 Code 导出）；移除默认 `generator` / `script-fixer`，仅在 `REINTEST_EXECUTION_MODE=script` 时作为内置回退使用。
+  - Execution 系统默认 roster 为 `executor`（Execution · 运行时执行，Runtime Browser Agent 主 Agent）、`page-scout`（页面摸排）、`code-exporter`（运行后只读 Code 导出）；script 回退模式（`REINTEST_EXECUTION_MODE=script`）仍使用内置的脚本生成 / 修复回退定义。
   - `executor` 的 soul 改为 observe → decide → act → verify 的运行时决策协议（JSON 动作、定位自愈、断言与失败分析），工具集移除 `save_test_code`。
   - 新增 `code-exporter` 只读工具集与中文 soul；新增 `runtime-browser-execution` skill 绑定到 `executor`。
 - `backend/runner/src/worker.ts`：
   - 运行时任务从工作区 `agents` 表读取 `executor` 的 soul/model（`loadRuntimeExecutor`），以 `runtimeAgentSoul` 与 `RUNTIME_AGENT_MODEL` 传入 `run_agent_case.py`；未配置时回退内置默认定义。
-- 工作区 `ensureWorkspaceAgents` 会将未定制的内置 Agent 滚动到 v37，并删除默认 roster 中已移除的旧内置 `generator` / `script-fixer` 行（用户定制行保留）。
-- 验收时确认 Agent 设置页展示 11 个定义：8 个 test-generation + `executor` / `page-scout` / `code-exporter`；`executor` 详情显示运行时 Agent 中文 soul 与 17 个只读工具。
+- 工作区 `ensureWorkspaceAgents` 会滚动未定制的内置 Agent 定义，并删除默认 roster 中不再使用的内置行（用户定制行保留）。
+- 验收时确认 Agent 设置页展示 4 个内置定义：`orchestrator` + `executor` / `page-scout` / `code-exporter`；`executor` 详情显示运行时 Agent 中文 soul 与只读工具集。
 - 重启后单用例冒烟（the-internet，复用既有自然语言用例）通过，记录 2 条 action touch 与 runtime grounding，确认新 runner 与 Agent 定义加载链路正常。
 
 ## 验收方式

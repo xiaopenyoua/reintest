@@ -223,10 +223,10 @@
 | 设计点 | 竞品模型 | Reintest 当前实现 |
 |---|---|---|
 | 主执行路径 | 自然语言计划步骤 → 运行时 browser agent；Code 只是本次运行记录/审计导出 | 默认 `executionMode=agent`，Runtime Browser Agent 逐步骤 observe→decide→act→verify；Code 页目前按生成脚本或运行时 trace 只读展示，旧 script 模式回退保留 |
-| Code 定位 | 只读本次运行记录 | 前端 Code 页只读展示（`<pre>`），runtime trace 明确标注“只读审计”；但旧 script 模式仍可由 healer 保存脚本提案作为回退真源，需在文档/开关上显式区分 |
+| Code 定位 | 只读本次运行记录 | 前端 Code 页只读展示（`<pre>`），runtime trace 明确标注“只读审计”；但 script 回退模式仍可由主 Agent 保存脚本提案作为回退真源，需在文档/开关上显式区分 |
 | Plan Step | 区分 `action` / `assertion`，单独维护 pass criterion | `test_case_steps.type` 已有 `action/assertion`，断言由运行时 `run_assertion` 判定；尚无独立结构化 `passCriterion` 字段 |
 | 执行策略开关 | “总是使用计划步骤” vs “回放上次记录步骤”显式策略 | 目前只有全局 `REINTEST_EXECUTION_MODE=agent/script`，没有逐用例/运行级的 replay strategy 开关 |
-| Auto-Heal | 步骤级复用已成功步骤，仅失效步骤重决策；不覆盖保存的测试定义 | 当前每轮完整重跑所有步骤；healer 以提案修订自然语言用例/脚本，需用户确认；尚无步骤级检查点复用 |
+| Auto-Heal | 步骤级复用已成功步骤，仅失效步骤重决策；不覆盖保存的测试定义 | 当前每轮完整重跑所有步骤；主 Agent 修复循环以提案修订自然语言用例/脚本，需用户确认；尚无步骤级检查点复用 |
 
 与竞品对齐 Playwright → browser-use：最初 Runner 运行期引擎为自研 Playwright observe/decide/act 循环（旧 Playwright 引擎），Browser Use 1.0 以 raw CDP REPL + Agent 循环为核心。现已按 15.1 节完成 Browser Use 1.0.12 Agent 框架集成：运行期由 Browser Use Agent 逐步骤决策，原平台证据链（touch/grounding/录屏/元素框选）通过 workspace helper 与 after-cell CDP hook 适配保留。
 

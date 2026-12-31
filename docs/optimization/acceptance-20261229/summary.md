@@ -22,4 +22,4 @@
 
 - Invoicing 应用无 Purge 入口导致 cleanup 如实 blocked（非伪造清理）。
 - ReinPlan 仍有 2 条 blocked（全局未保存守卫实现不存在、估算整体系删除 UI 不存在）与 1 条 partial（估算类型切换映射），未作为 behaviorRefs；发布模块按要求未测。
-- 多 Agent 实验已按用户要求暂停；此前结论见 `docs/optimization/case-generation-optimization-plan.md` §10–11。
+- 历史验收口径已更新为 `docs/optimization/test-generation-acceptance-plan-20261230.md`（17 分钟时间基线、三数据集、五维 + 稳定性）。

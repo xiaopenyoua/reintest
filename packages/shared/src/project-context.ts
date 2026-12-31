@@ -3,9 +3,9 @@
  *
  * A project-scoped knowledge base the agents read every turn. It is not chat
  * history: entries are curated facts about the application under test, written
- * by the orchestrator/discovery agents or by a human, and editable in project
- * settings. Generator and healer can read it; the healer may only submit
- * `proposed` entries so a bad repair never becomes durable memory on its own.
+ * by the main agent or by a human, and editable in project settings. The main
+ * agent reads it and in repair turns may only submit `proposed` entries so a
+ * bad repair never becomes durable memory on its own.
  */
 
 export const PROJECT_CONTEXT_CATEGORIES = [
@@ -44,7 +44,7 @@ export const PROJECT_CONTEXT_CATEGORY_HINTS: Record<
   business_rules: "业务规则、边界条件、不允许的操作。",
   test_data: "可复用的测试数据、命名前缀、清理方式。",
   known_issues: "已知缺陷、不稳定流程、临时绕行。",
-  repair_lessons: "失败根因与有效修复方式（Healer 提案，人工确认）。",
+  repair_lessons: "失败根因与有效修复方式（主 Agent 修复提案，人工确认）。",
   conventions: "用例书写、断言强度、语言与标签约定。",
   sources: "上传的产品文档、关联的代码仓库等输入来源。",
 };

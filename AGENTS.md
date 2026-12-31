@@ -4,7 +4,7 @@
 
 ## 1.1 测试生成 / 修复单主 Agent 循环（2026-12-30 架构升级，对齐 TestSprite）
 
-- 目标产物是竞品级的端到端自然语言测试用例提案：每条用例自包含前置、执行真实业务事务、断言精确金额/状态/跨实体结果并彻底清理数据。生成与修复统一由**单一主 Agent（orchestrator）+ MCP 工具 + skill** 循环完成；旧固定多 Agent（discovery / planner / healer / requirements-analyst / coverage-reviewer / diagnostician / data-designer）及其 Evidence Brief 链、planner 兜底、平台委派（list_agents/run_specialist）已移除。heal 请求也在同一循环内处理：先读运行证据/必要时复现，再 `update_test_cases`（必要时 `save_test_code`）提交提案；`heal_runs` 的轮次预算/锁/验证状态机保留。
+- 目标产物是竞品级的端到端自然语言测试用例提案：每条用例自包含前置、执行真实业务事务、断言精确金额/状态/跨实体结果并彻底清理数据。生成与修复统一由**单一主 Agent（orchestrator）+ MCP 工具 + skill** 循环完成。heal 请求也在同一循环内处理：先读运行证据/必要时复现，再 `update_test_cases`（必要时 `save_test_code`）提交提案；`heal_runs` 的轮次预算/锁/验证状态机保留。
 - 按需原生子 Agent：只在项目大、多个独立模块/调查值得并行，或已通过理解闸门需按切片起草时，使用 Codex 原生多 Agent 工具（工具列表中的 `multi_agent_v1__*`，如 spawn_agent / wait_agent / send_input / close_agent）派 2–3 个子 Agent；按业务问题/模块/流程分工，不按 web/code/docs 信息源分工。探索类子 Agent **可在自己切片内驱动真实应用做写探测**（只读浏览只能看到页面壳，看不到校验/计算/状态流转/跨实体同步），但必须使用 brief 分配的专属数据前缀、结束前清理自建记录并如实返回残留；仍禁止状态/用例/笔记/记忆/环境写入、切换账号角色、提问或再派生子 Agent，只返回结构化观察/候选用例 JSON，由主 Agent 核实、合并与写入。起草类子 Agent 仍为只读。
 - **认领制切分（core 实体 ≥3 时的探索分工）**：主 Agent 不自行按模块切分探索任务。`record_inventory` 后 worker 写 `subagent_claim_request` 事件并 steer 两轮协议：① 认领轮——派 2–4 个子 Agent（认领轮本身只读），brief 附同一份实体清单，各自返回 `{claim, rationale, dependsOn, unknowns, confidence}`；② 合并——主 Agent 调用 `record_slice_plan` 记录合并结果，工具确定性校验「每个 core 实体恰好被一个切片认领」且「不引用清单外实体」，不通过即返回未认领/重复认领清单；③ 探测轮——按最终切片派探测子 Agent，每个 brief 带专属数据前缀并要求清理自建数据。关联实体（Actions 互相点名或带 `cross_entity`/`picker`/`reversal`/`conversion`）并入同一切片，残余跨片依赖写 `dependsOn` 并先探测被依赖切片。若多个认领者收敛到同一条强耦合主链而前置/独立实体无人认领，按 `dependsOn` 拆链或带明确排除重派，不要把剩余实体全留给自己。清理验证与 `record_behaviors` 仍在主线程。设计取舍与 swarm 评估见 `docs/optimization/subagent-slicing-claim-protocol-20261231.md`。
 - 里程碑与确定性状态：`intake → inventory → probing → cleanup → understanding → drafting → review`。状态持久化在会话工作区 `work/.reintest/test-design-state.json`，通过 5 个增量工具维护：
@@ -24,7 +24,7 @@
 
 ## 1.2 Agent Runtime：Codex App Server（2026-12-24 迁移）
 
-- 默认且唯一的 Agent runtime 为 **Codex App Server**（`codex app-server --listen stdio://`，JSON-RPC/stdio）；实现位于 `backend/agent/src/agents/codex-runtime.ts`，工作区文件工具由本地 `workspace-file-tools.ts` 实现。旧会话运行时与相关配置已完全移除。
+- 默认且唯一的 Agent runtime 为 **Codex App Server**（`codex app-server --listen stdio://`，JSON-RPC/stdio）；实现位于 `backend/agent/src/agents/codex-runtime.ts`，工作区文件工具由本地 `workspace-file-tools.ts` 实现。
 - Codex CLI 解析顺序：`REINTEST_CODEX_BIN` / `CODEX_BIN` / `~/.codex/plugins/.plugin-appserver/codex-cli/bin/codex` / PATH 中的 `codex`。**一个项目一个 Codex Agent 根目录**：`data/workspaces/<workspaceId>/<projectId>/.codex/`（同时是项目共享的 `CODEX_HOME` 与 Agent 工作区根；每个会话对应其中一个 Codex thread），保留 Codex 原生结构（`config.toml`、`sessions/`、`state_*.sqlite`、`skills/.system/`、`tmp/` 等），平台上下文放在同一 `.codex` 下：`AGENTS.md`、`inputs/project-docs/`、`inputs/repo/`、`memory/`、`skills/<skill-key>/SKILL.md`、`agents/<agent-key>.md`、`workspace/sessions/sess--<sessionId>/{temp-docs,work,outputs}/`、`runs/`；创建项目阶段上传先缓存在 `data/tmp/<workspaceId>/uploadtmp--...`，`.codex` 初始化后移动到 `.codex/inputs/project-docs/`，已初始化项目上传直接落 `.codex`。Codex 会强制重建 `skills/.system`，Reintest 初始化后删除其中默认 Skill，仅保留 `.codex-system-skills.marker` 阻止重装。方案/用例提案按会话隔离：`plan_versions.strategy.sessionId` 记录提案归属，`GET /plan?sessionId=`、`create_test_cases` 合并/归档与前端应用状态都按当前会话过滤，避免同项目并发会话串扰。`config.toml` 只写静态配置（`approval_policy=never`、`sandbox_mode=read-only`、关闭 shell/unified_exec/browser/computer-use/plugins/apps 等），每轮动态的 loopback LLM/MCP 端口通过 `thread/start|resume` 的 `config` 覆盖传入，避免并发会话写坏共享 config.toml；`project_doc_max_bytes=0` 避免误读上层仓库 AGENTS.md，路径契约由 worker 注入 `baseInstructions` 并写入项目根 `AGENTS.md`。项目文档/临时文档/记忆/会话状态路径均为相对 `storageKey`，DB/事件不存绝对路径；`memory/projectmem--<status>--<category>--<slug>--<id>.md` 是 Agent 读取的项目记忆权威文件，DB `project_context` 为 UI 镜像；会话删除只删 `.codex/workspace/sessions/sess--<id>` 并通过 `thread/delete` 删除对应 Codex 线程，项目删除整体移除 `data/workspaces/<workspaceId>/<projectId>`。
 - 平台工具与工作区工具（`browser`、`read/grep/find/ls`、`record_inventory/behaviors/cleanup/understanding/slice_plan/get_test_design_status`、`create_test_cases/update_test_cases`、`save_test_code`、`AskUserQuestion`、`render_a2ui` 等）通过进程内 **MCP Streamable HTTP**（`backend/agent/src/agents/mcp-server.ts` + `runtime-tools.ts`）暴露给 Codex；会话事件映射 Codex 通知为 RuntimeEvent（`tool_start/tool_end/message_end/notice/heartbeat/agent_settled`）。原生子 Agent 线程由 Codex `multi_agent` 管理；其 MCP 调用按 `_meta.threadId` 与主线程隔离：只读 deny-list（状态/用例/笔记/记忆/环境/保存脚本）、独立 browserKey、不计入主线程预算、子线程跳过主线程 tool gate。
 - 每线程配置覆盖：`config.toml` 只写静态配置（原子、内容不变不写）；`model_reasoning_effort`、`model_context_window`、`model_auto_compact_token_limit`、`features`（含 `multi_agent`）、loopback LLM/MCP 地址全部通过 `thread/start|resume` 的 `config` 覆盖传入（已用真实 app-server 验证 per-thread `features.multi_agent=true` 生效）。项目共享 `skills/` 与 `agents/*.md` 按内容比对后原子写，避免并发覆盖。
@@ -56,7 +56,7 @@
 - **先裸跑**：新能力/新场景先用朴素最小提示词与默认工具跑基线，记录失败现象与根因，不预先堆叠规则。
 - **第二次才沉淀为 Skill**：同一个错误在独立新项目中**第二次出现**后，才把该通用规则/检查项写入对应 Skill；每次沉淀记录错误 ID、出现次数、触发条件与证据。仅出现一次的问题先修复或继续观察。
 - **优先改底层逻辑**：能从确定性代码/守卫/契约/工具校验/状态机从根源避免的问题，优先改底层逻辑，不依赖提示词约束；只有无法确定性解决时再写 Skill/提示。
-- **实验对比**：Agent/Skill/编排改动按实验计划（`docs/optimization/case-generation-optimization-plan.md`；实验原始输出为本地未入库产物）用全新项目、相同数据集原始提示词做单因素对比，以客观指标（数量、覆盖、契约、清理、耗时、token/工具调用、静默等）决定；仅主观偏好（业务优先级权重、文案风格、可接受折中等）由人决定。
+- **实验对比**：Agent/Skill/编排改动按 `docs/optimization/test-generation-acceptance-plan-20261230.md` 用全新项目、相同数据集原始提示词做单因素对比，以客观指标（数量、覆盖、契约、清理、耗时、token/工具调用、静默等）决定；实验原始输出为本地未入库产物；仅主观偏好（业务优先级权重、文案风格、可接受折中等）由人决定。
 - **保持通用**：不得为某个测试数据写站点专项规则或临时修改 Agent 设定换取通过。
 
 ### 2.3 工具权限原则
@@ -85,7 +85,7 @@
 | 项目/环境/凭据/交互/面板写工具 | ✓ | — | — | — |
 | 测试设计状态 / 知识黑板 | ✓ | — | — | — |
 | 创建/修改用例提案 | ✓ | — | — | — |
-| 保存脚本（heal / 旧 script 模式） | ✓（heal） | — | — | — |
+| 保存脚本（heal / script 回退模式） | ✓（heal） | — | — | — |
 | 浏览器 | ✓ | ✓ | ✓ | — |
 | 工作区代码读取 | ✓ | ✓ | ✓ | ✓ |
 | 原生子 Agent（运行时原生 multi_agent，探索类可写探测） | ✓ | — | — | — |
@@ -102,7 +102,7 @@
   pnpm check:agents
   pnpm test
   ```
-- 需要真实行为验证时，使用 `browser-skill` 打开 Reintest UI，检查对话步骤轨迹与 Agent 运行状态、计划确认卡、代码生成/执行结果与修复状态；至少覆盖：明确 URL 探索不强制固定提问、自定义专项 Agent 动态发现、并行 `tasks`、计划 apply、脚本生成/执行、失败分类与修复路由。
+- 需要真实行为验证时，使用 `browser-skill` 打开 Reintest UI，检查对话步骤轨迹与 Agent 运行状态、计划确认卡、用例提案与覆盖审计、代码生成/执行结果与修复状态。
 
 ### 2.5 测试与稳定性约定
 - 原生子 Agent 单次任务 brief 要限定范围（业务问题/模块/文件/期望 JSON 输出），避免开放式勘察；子 Agent 失败或超时视为该切片未覆盖，由主 Agent 自行补查或如实记录 blocked。平台状态写入由 MCP deny-list 强制，破坏性操作由 browser 的会话级 owned-marker 守卫强制（该守卫对子 Agent 同样生效，因为 ownership 集合按会话共享）。
@@ -112,8 +112,8 @@
   - `save_test_code` 必须通过锚点/结构/locator 校验与 live 验证；
   - `BASE_URL` 必须保留环境配置原值（含子路径/尾斜杠），脚本统一使用 `page_url()` 拼接；grounding / verify / Runner 使用统一 `PAGE_LOCALE`（默认 `zh-CN`）；
   - Runner 对 Playwright click/fill/select/press/check/upload/assert/goto 注入动作级取证（elementMeta.actionType/locator/label/box/viewport/stepIndex/stepDescription + 动作截图），供运行页元素框选和步骤回放使用；
-  - 失败修复（heal 轮次，由主 Agent 处理）必须先 `update_test_cases` 再 `save_test_code`（脚本修订挂在提案版本上），且不得削弱断言、不得改变用例测试目标；heal 轮次使用 repair 模式保留原 healer 的断言数量与提案附件校验；
-  - 失败分类在准备层确定性完成，不要为了省事把所有失败都交给 LLM Healer；
+  - 失败修复（heal 轮次，由主 Agent 处理）必须先 `update_test_cases` 再 `save_test_code`（脚本修订挂在提案版本上），且不得削弱断言、不得改变用例测试目标；`healMode` 修复模式保留断言数量与提案附件校验；
+  - 失败分类在准备层确定性完成，不要为了省事把所有失败都交给主 Agent 修复；
   - 修改修复流程时保留 `heal_runs` 的预算、锁与验证状态机。
 
 ## 3. 代码定位速查
