@@ -40,6 +40,34 @@ function jsonRpcError(
  * inside the agent worker, so browser sessions, pending actions and event logs
  * share one process with the runtime.
  */
+/**
+ * Hard ceiling for one MCP tool call. Tool implementations are supposed to
+ * bound their own awaits, but a stuck browser call must not freeze the whole
+ * session: past this budget the model gets an error result and the turn can
+ * continue. Aborting the controller here would suppress the response (the
+ * handler skips aborted calls), so the call is left to settle on its own.
+ */
+/**
+ * Hard ceiling for tools that drive the live browser. Their awaits are
+ * supposed to be bounded, but a stuck browser call must not freeze the whole
+ * session: past this budget the model gets an error result and the turn can
+ * continue. Aborting the controller here would suppress the response (the
+ * handler skips aborted calls), so the call is left to settle on its own.
+ *
+ * Only `browser` is capped on purpose: `native_wait` legitimately blocks while
+ * subagents work, and the user-facing tools (request_secret / AskUserQuestion
+ * / render_a2ui) return immediately after posting a card — the wait for the
+ * user happens after the turn ends and is never timed out.
+ */
+const TOOL_CALL_TIMEOUTS_MS: Record<string, number> = {
+  browser: (() => {
+    const raw = Number(
+      process.env.AGENT_BROWSER_TOOL_TIMEOUT_MS ?? process.env.AGENT_TOOL_TIMEOUT_MS,
+    );
+    return Number.isFinite(raw) && raw > 0 ? raw : 300_000;
+  })(),
+};
+
 const NATIVE_SUBAGENT_DENY_TOOLS = new Set([
   "record_inventory",
   "record_behaviors",
@@ -239,6 +267,7 @@ export async function startRuntimeMcpServer(
         const controller = new AbortController();
         if (callKey) activeCalls.set(callKey, controller);
         let result: RuntimeToolResult;
+        let toolTimer: NodeJS.Timeout | undefined;
         try {
           const execution = executeRuntimeTool(definition, toolArgs, {
             workspaceDir: toolSet.workspaceDir,
@@ -275,7 +304,33 @@ export async function startRuntimeMcpServer(
               { once: true },
             );
           });
-          result = await Promise.race([execution, cancelled]);
+          const toolTimeoutMs = TOOL_CALL_TIMEOUTS_MS[toolName];
+          const timedOut = new Promise<RuntimeToolResult>((resolve) => {
+            if (!toolTimeoutMs) return; // uncapped: races only against abort
+            toolTimer = setTimeout(() => {
+              console.error(
+                `[agent] tool call timed out after ${toolTimeoutMs}ms: ${toolName} (session ${toolSet.sessionId})`,
+              );
+              resolve({
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({
+                      ok: false,
+                      error: "tool_timeout",
+                      tool: toolName,
+                      timeoutMs: toolTimeoutMs,
+                      message:
+                        "The tool call did not return in time; it was skipped. Re-check the current page state before retrying, or narrow the step.",
+                    }),
+                  },
+                ],
+                isError: true,
+              });
+            }, toolTimeoutMs);
+            toolTimer.unref?.();
+          });
+          result = await Promise.race([execution, cancelled, timedOut]);
           execution.catch(() => undefined);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -293,6 +348,7 @@ export async function startRuntimeMcpServer(
             isError: true,
           };
         } finally {
+          if (toolTimer) clearTimeout(toolTimer);
           if (callKey) activeCalls.delete(callKey);
         }
         if (controller.signal.aborted) {

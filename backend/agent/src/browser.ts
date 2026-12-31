@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
@@ -14,7 +14,7 @@ import { appendAgentEvent } from "./pending.js";
 import { db } from "./db.js";
 import { decryptSecret } from "./crypto.js";
 import { env } from "./env.js";
-import { connectBrowserUse } from "./browser-use.js";
+import { browserUseGroupSize, connectBrowserUse } from "./browser-use.js";
 import { ensureSessionWorkspace, sessionWorkspaceDir } from "./workspace.js";
 import { resolveSessionLayout } from "./storage-paths.js";
 import { recordBrowserNavRoutes } from "./browser-navigation.js";
@@ -101,6 +101,46 @@ interface BrowserSession {
 }
 
 const sessions = new Map<string, BrowserSession>();
+
+/**
+ * All browserKeys of one chat session (the main thread plus its native
+ * subagent threads) share a single browser-use bridge process and Chromium;
+ * each key owns a tab. These maps track the shared login context and which
+ * key publishes the live preview frame for the session.
+ */
+interface SharedBrowserGroup {
+  roleKey: string;
+  roleName: string | null;
+  authenticated: boolean;
+}
+const sharedBrowserGroups = new Map<string, SharedBrowserGroup>();
+const sharedBrowserAuth = new Map<
+  string,
+  Promise<{ ok: boolean; role: string | null }>
+>();
+const liveOwner = new Map<string, string>();
+
+function clearSharedGroupIfIdle(sessionId: string): void {
+  for (const entry of sessions.values()) {
+    if (entry.sessionId === sessionId) return;
+  }
+  sharedBrowserGroups.delete(sessionId);
+  sharedBrowserAuth.delete(sessionId);
+  liveOwner.delete(sessionId);
+}
+
+/** The UI polls live.jpg while a user is watching; without a recent read the
+ * live capture loop stays idle instead of fighting the real tool calls for
+ * the single bridge REPL. */
+async function liveViewerActive(sessionId: string): Promise<boolean> {
+  try {
+    const dir = await sessionExplorationDir(sessionId);
+    const info = await stat(join(dir, ".live-watch"));
+    return Date.now() - info.mtimeMs < 15_000;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Ownership markers are scoped to the whole chat session, not to one agent
@@ -309,6 +349,23 @@ const SNAPSHOT_SCRIPT = `(() => {
       .filter(Boolean)
       .slice(0, 8),
     textPreview: clean(document.body && document.body.innerText).slice(0, 10000),
+    navRoutes: (() => {
+      const routes = new Map();
+      const anchors = document.querySelectorAll(
+        "nav a[href], [role='navigation'] a[href], aside a[href], header a[href], [role='menubar'] a[href]"
+      );
+      for (const anchor of anchors) {
+        try {
+          const url = new URL(anchor.href, location.href);
+          if (url.origin !== location.origin) continue;
+          const route = url.pathname.replace(/\\/+$/, "") || "/";
+          if (routes.has(route)) continue;
+          const text = clean(anchor.innerText || anchor.getAttribute("aria-label") || anchor.getAttribute("title") || "").slice(0, 80);
+          routes.set(route, { route, ...(text ? { title: text } : {}) });
+        } catch (error) {}
+      }
+      return [...routes.values()];
+    })(),
   };
 })()`;
 
@@ -581,9 +638,13 @@ function startBrowserUseLive(sessionId: string, session: BrowserSession): void {
   if (session.liveScreencastStarted) return;
   session.liveScreencastStarted = true;
   void sessionExplorationDir(sessionId);
+  const liveGate = process.env.REINTEST_LIVE_VIEWER_GATE !== "0";
   const tick = async () => {
     if (!sessions.has(session.key)) return;
-    if (!session.liveFrameWriting) {
+    if (
+      !session.liveFrameWriting &&
+      (!liveGate || (await liveViewerActive(sessionId)))
+    ) {
       session.liveFrameWriting = true;
       try {
         const shot = await session.connection.send<{ data?: string }>(
@@ -626,12 +687,23 @@ async function getSession(
   }
   const configuredTransport =
     process.env.REINTEST_EXPLORATION_BROWSER ?? "browser-use";
+  const roleKey = role?.trim() ? normalizeRoleKey(role) : "";
+  const groupState = sharedBrowserGroups.get(sessionId);
+  // Keys of the same session share one Chromium unless they ask for another
+  // account role: switching role must not overwrite the other keys' cookies.
+  // REINTEST_BROWSER_SHARED=0 disables sharing (one Chromium per key).
+  const shareGroup =
+    process.env.REINTEST_BROWSER_SHARED === "0" ||
+    (roleKey && groupState?.roleKey && groupState.roleKey !== roleKey)
+      ? key
+      : sessionId;
+  const shared = shareGroup === sessionId;
   let connection: CdpLike | null = null;
   let target: CdpTarget | null = null;
   let bridgeMode = false;
   if (configuredTransport !== "cdp") {
     try {
-      connection = await connectBrowserUse();
+      connection = await connectBrowserUse(shareGroup, key);
       target = {
         contextId: "browser-use",
         targetId: "browser-use",
@@ -662,15 +734,52 @@ async function getSession(
   }
   const activeConnection = connection;
   const activeTarget = target;
-  const authResult = await authenticateContext(
-    sessionId,
-    activeConnection,
-    activeTarget,
-    role,
-  ).catch((error) => {
-    if (role?.trim()) throw error;
-    return { ok: false, role: null };
-  });
+  if (shared && bridgeMode && browserUseGroupSize(sessionId) <= 1) {
+    // A freshly spawned Chromium has no cookies yet: drop any login state
+    // cached from a previous browser of this session.
+    sharedBrowserGroups.delete(sessionId);
+    sharedBrowserAuth.delete(sessionId);
+  }
+  let authResult: { ok: boolean; role: string | null };
+  if (shared) {
+    // One login for the whole shared Chromium: later keys of the session
+    // reuse its cookies/role instead of re-submitting the login form.
+    let pendingAuth = sharedBrowserAuth.get(sessionId);
+    if (!pendingAuth) {
+      pendingAuth = authenticateContext(
+        sessionId,
+        activeConnection,
+        activeTarget,
+        role,
+      )
+        .catch((error) => {
+          if (role?.trim()) throw error;
+          return { ok: false, role: null };
+        })
+        .then((result) => {
+          if (!sharedBrowserGroups.has(sessionId)) {
+            sharedBrowserGroups.set(sessionId, {
+              roleKey: normalizeRoleKey(result.role ?? "") || roleKey,
+              roleName: result.role ?? null,
+              authenticated: result.ok,
+            });
+          }
+          return result;
+        });
+      sharedBrowserAuth.set(sessionId, pendingAuth);
+    }
+    authResult = await pendingAuth;
+  } else {
+    authResult = await authenticateContext(
+      sessionId,
+      activeConnection,
+      activeTarget,
+      role,
+    ).catch((error) => {
+      if (role?.trim()) throw error;
+      return { ok: false, role: null };
+    });
+  }
   const authenticated = authResult.ok;
   const timer = setTimeout(() => undefined, IDLE_MS);
   timer.unref();
@@ -694,10 +803,14 @@ async function getSession(
     createdUrls: ownership.createdUrls,
   };
   sessions.set(key, created);
-  if (bridgeMode) {
-    startBrowserUseLive(sessionId, created);
-  } else {
-    startLiveScreencast(sessionId, created);
+  const ownsLive = !liveOwner.has(sessionId);
+  if (ownsLive) {
+    liveOwner.set(sessionId, key);
+    if (bridgeMode) {
+      startBrowserUseLive(sessionId, created);
+    } else {
+      startLiveScreencast(sessionId, created);
+    }
   }
   scheduleIdleClose(sessionId, key);
   return created;
@@ -720,40 +833,47 @@ async function capture(sessionId: string, session: BrowserSession): Promise<stri
 }
 
 async function snapshot(session: BrowserSession): Promise<PageSnapshot> {
-  const page = await evaluate<PageSnapshot>(
-    session.connection,
-    session.target,
-    SNAPSHOT_SCRIPT,
-  );
-  const navRoutes = await evaluate<Array<{ route: string; title?: string }>>(
-    session.connection,
-    session.target,
-    `(() => {
-      const routes = new Map();
-      const anchors = document.querySelectorAll(
-        "nav a[href], [role='navigation'] a[href], aside a[href], header a[href], [role='menubar'] a[href]"
-      );
-      for (const anchor of anchors) {
-        try {
-          const url = new URL(anchor.href, location.href);
-          if (url.origin !== location.origin) continue;
-          const route = url.pathname.replace(/\/+$/, "") || "/";
-          if (routes.has(route)) continue;
-          const text = (anchor.innerText || anchor.getAttribute("aria-label") || anchor.getAttribute("title") || "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 80);
-          routes.set(route, { route, ...(text ? { title: text } : {}) });
-        } catch {}
-      }
-      return [...routes.values()];
-    })()`,
-  ).catch(() => []);
+  const page = await evaluate<
+    PageSnapshot & { navRoutes?: Array<{ route: string; title?: string }> }
+  >(session.connection, session.target, SNAPSHOT_SCRIPT);
+  const { navRoutes: mergedNavRoutes, ...rest } = page ?? {};
+  // REINTEST_SNAPSHOT_MERGE=0 restores the separate nav-route evaluate (A/B).
+  const navRoutes =
+    process.env.REINTEST_SNAPSHOT_MERGE === "0"
+      ? await evaluate<Array<{ route: string; title?: string }>>(
+          session.connection,
+          session.target,
+          NAV_ROUTES_SCRIPT,
+        ).catch(() => [])
+      : mergedNavRoutes;
   if (navRoutes?.length) {
-    void recordBrowserNavRoutes(session.sessionId, navRoutes).catch(() => undefined);
+    void recordBrowserNavRoutes(session.sessionId, navRoutes).catch(
+      () => undefined,
+    );
   }
-  return page;
+  return rest as PageSnapshot;
 }
+
+const NAV_ROUTES_SCRIPT = `(() => {
+  const routes = new Map();
+  const anchors = document.querySelectorAll(
+    "nav a[href], [role='navigation'] a[href], aside a[href], header a[href], [role='menubar'] a[href]"
+  );
+  for (const anchor of anchors) {
+    try {
+      const url = new URL(anchor.href, location.href);
+      if (url.origin !== location.origin) continue;
+      const route = url.pathname.replace(/\\/+$/, "") || "/";
+      if (routes.has(route)) continue;
+      const text = (anchor.innerText || anchor.getAttribute("aria-label") || anchor.getAttribute("title") || "")
+        .replace(/\\s+/g, " ")
+        .trim()
+        .slice(0, 80);
+      routes.set(route, { route, ...(text ? { title: text } : {}) });
+    } catch {}
+  }
+  return [...routes.values()];
+})()`;
 
 /**
  * SPA pages can finish the load event before the client app renders anything.
@@ -1538,6 +1658,8 @@ async function closeBrowserEntry(key: string): Promise<void> {
   sessions.delete(key);
   clearTimeout(session.timer);
   if (session.liveTimer) clearTimeout(session.liveTimer);
+  if (liveOwner.get(session.sessionId) === key) liveOwner.delete(session.sessionId);
+  clearSharedGroupIfIdle(session.sessionId);
   if (session.bridgeMode) {
     session.connection.close();
     return;

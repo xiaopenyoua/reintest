@@ -14,6 +14,10 @@
 | 会话 | `d64840de-dc9c-463d-817e-2a29c5859f3e` |
 | 冷启动 | 全新 workspace/project/environment/session；concurrency=1；未改模型/技能/工具白名单之外的任何参数 |
 
+> **提示词更正（2026-12-31）**：r1（`invoicing-claim-r1`）、r2（`invoicing-writeprobe-r2`）以及 2026-12-30 的基线用的是长提示词——里面写了覆盖清单、清理要求和文档链接。这等于把评分标准提前告诉被测 Agent，属于作弊，这几轮结果**不能作为能力基线**。从 r3（`invoicing-stallfix-r3`）起，提示词统一为真实用户随口说的一句：
+> `帮我测试 https://react.invoicing.co/demo 这个项目，站点可免登录访问`
+> 数据集条目可固定自己的 `prompt` 字段，否则由 `generic_prompt()` 生成同样简短的一句话。规则已写入 AGENTS.md §5.1。
+
 ## 对照基线（2026-12-30，`acceptance-20261230/`）
 
 同数据集、同通用提示词、同一架构（认领制之前）：
@@ -73,3 +77,38 @@
 ### 下一步
 
 用「子 Agent 可写探测」的配置（`DEFAULT_AGENTS_VERSION=75`）在同数据集重跑，对比：缺口消化速率、清理残留率、认领轮是否仍收敛。
+---
+
+## r3 / r4：短提示词下的真实基线（2026-12-31 下午）
+
+提示词改为真实用户一句话（见文首「提示词更正」）：`帮我测试 https://react.invoicing.co/demo 这个项目，站点可免登录访问`。此前 r1/r2/12-30 的轮次作废，不作基线。
+
+| 指标 | r3（`invoicing-stallfix-r3`） | r4（`invoicing-parallel-probe-r4`） | 验收门槛 |
+|---|---|---|---|
+| 结束 | 25min 超时 | 25min 超时 | ≤17min |
+| core / 实体 | 6 / 11 | 6 / 10 | — |
+| verified 行为 | 34 | 57（+1 blocked +1 partial） | ≥66（1.2×55） |
+| 缺口剩余 | 13 | **0**（probing 通过） | 0 |
+| 清理 | pending（19 marker） | pending（26 marker） | verified / 如实 blocked |
+| 用例 | 0 | 0 | ≥55 |
+| 浏览器调用 | 318 | 424 | — |
+| 最大静默 | 29.8s（stall 复现消失） | — | — |
+
+### r3 的瓶颈：探测子 Agent 串行
+
+03:25:26 spawn 第 1 个探测子 Agent → 03:32:14 才 close 并 spawn 第 2 个（等到 03:42:56）。两个切片本可并行，却串行占掉 17 分钟，主线程全程 `native_wait`。→ 已在 steer/soul/skill 中明确「每个切片**同时**派生探测子 Agent；主线程不空等，同时负责一个切片或记录行为」（v77）。
+
+### r4 的瓶颈：切片负载不均 + 时间不够
+
+并行探测生效（03:53:36–03:53:51 三连 spawn），缺口在 24.4 分钟清零，但时间已被耗尽，清理/理解/起草都没开始。行为分布：
+
+| 切片 | 指派 | 实体 | 行为数 |
+|---|---|---|---|
+| S1-prereq | self（主线程） | Clients, Products | 16 |
+| S2-billing | subagent | Invoices, Payments, Quotes | **23** |
+| S3-expenses | subagent | Expenses | 7 |
+| S4-secondary | subagent | Recurring Invoices, Tasks, Reports, Settings | 13 |
+
+时间线：00:00 会话开始 → 03:30 `record_inventory` → 05:37 `record_slice_plan` → 06:30 三探测 spawn → **24:22 缺口清零** → 25:00 超时。
+
+→ 下一步：切片均衡（每个切片 ≤2 个 core 实体，3–6 个切片同时探测），让关键路径从 23 条行为降到 ~12 条。

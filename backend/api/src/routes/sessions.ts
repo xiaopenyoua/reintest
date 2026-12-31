@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { createReadStream } from "node:fs";
-import { rm, stat } from "node:fs/promises";
+import { rm, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { Type } from "typebox";
 import { and, asc, eq, gt, isNull, notLike, or, sql } from "drizzle-orm";
@@ -670,11 +670,18 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       }
       const scope = await sessionScopeFor(db, sessionId);
       if (!scope) return reply.code(404).send({ error: "not_found" });
-      const filePath = join(
+      const explorationDir = join(
         apiSessionOutputsDir(scope.workspaceId, scope.projectId, sessionId),
         "exploration",
-        fileName,
       );
+      const filePath = join(explorationDir, fileName);
+      if (fileName.startsWith("live")) {
+        // Marks that a UI is watching the live preview; the agent's capture
+        // loop stays idle while this marker is stale.
+        void writeFile(join(explorationDir, ".live-watch"), String(Date.now())).catch(
+          () => undefined,
+        );
+      }
       let found = false;
       try {
         const info = await stat(filePath);

@@ -45,6 +45,7 @@
       "category": "invoicing",
       "access": "public",
       "url": "https://react.invoicing.co/demo",
+      "prompt": "帮我测试 https://react.invoicing.co/demo 这个项目，站点可免登录访问",
       "login": {
         "required": false,
         "loginUrl": null,

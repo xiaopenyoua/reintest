@@ -42,23 +42,18 @@ def load_dataset(project_id: str) -> dict:
 
 
 def generic_prompt(dataset: dict) -> str:
+    # The prompt must read like what a real user types: the URL and, at most,
+    # whether login is needed. Anything more (coverage checklist, cleanup
+    # instructions, doc links, repo paths) leaks the evaluation criteria and
+    # turns the run into a coached demo rather than a measurement.
+    pinned = (dataset.get("prompt") or "").strip()
+    if pinned:
+        return pinned
     url = dataset["url"]
     login = dataset.get("login") or {}
-    parts = [
-        f"帮我测试 {url} 这个项目：探索站点的功能模块并规划完整的端到端自然语言测试用例。",
-        "覆盖主要业务模块与核心流程、计算/状态流转/跨实体/校验与负向/搜索筛选/权限角色（若配置了角色）/持久化等，用例相互独立、自包含创建与清理。",
-    ]
     if login.get("required"):
-        parts.append("测试账号已配置在环境中，请使用已配置账号登录，不要注册新账号或修改已有站点数据。")
-    else:
-        parts.append("站点可免登录访问；如需创建数据请使用本次唯一前缀并在用例中清理。")
-    docs = dataset.get("docs") or []
-    if docs:
-        parts.append("可参考文档：" + "、".join(docs[:3]) + "。")
-    repo = dataset.get("repo")
-    if repo:
-        parts.append(f"已关联代码仓库：{repo}。")
-    return "".join(parts)
+        return f"帮我测试 {url} 这个项目，需要登录后测试"
+    return f"帮我测试 {url} 这个项目，站点可免登录访问"
 
 
 def find_session_state(session_id: str) -> dict:

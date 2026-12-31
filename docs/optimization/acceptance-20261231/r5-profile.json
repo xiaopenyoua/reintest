@@ -1,0 +1,219 @@
+{
+ "tool_duration_s": {
+  "browser": {
+   "n": 459,
+   "mean": 2.13,
+   "p50": 1.37,
+   "p95": 5.58,
+   "max": 12.27,
+   "sum": 975.4
+  },
+  "native_wait": {
+   "n": 6,
+   "mean": 48.18,
+   "p50": 58.64,
+   "p95": 98.57,
+   "max": 98.57,
+   "sum": 289.1
+  },
+  "create_test_cases": {
+   "n": 16,
+   "mean": 0.11,
+   "p50": 0.11,
+   "p95": 0.26,
+   "max": 0.26,
+   "sum": 1.8
+  },
+  "record_behaviors": {
+   "n": 25,
+   "mean": 0.02,
+   "p50": 0.01,
+   "p95": 0.06,
+   "max": 0.21,
+   "sum": 0.6
+  },
+  "native_spawnAgent": {
+   "n": 6,
+   "mean": 0.04,
+   "p50": 0.04,
+   "p95": 0.05,
+   "max": 0.05,
+   "sum": 0.2
+  },
+  "record_cleanup": {
+   "n": 3,
+   "mean": 0.02,
+   "p50": 0.02,
+   "p95": 0.02,
+   "max": 0.02,
+   "sum": 0.1
+  },
+  "native_closeAgent": {
+   "n": 6,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.02,
+   "max": 0.02,
+   "sum": 0.0
+  },
+  "read": {
+   "n": 7,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.02,
+   "max": 0.02,
+   "sum": 0.0
+  },
+  "write_exploration_notes": {
+   "n": 3,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.02,
+   "max": 0.02,
+   "sum": 0.0
+  },
+  "get_test_design_status": {
+   "n": 4,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.03,
+   "max": 0.03,
+   "sum": 0.0
+  },
+  "grep": {
+   "n": 5,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  },
+  "record_understanding": {
+   "n": 2,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  },
+  "render_a2ui": {
+   "n": 1,
+   "mean": 0.02,
+   "p50": 0.02,
+   "p95": 0.02,
+   "max": 0.02,
+   "sum": 0.0
+  },
+  "ls": {
+   "n": 4,
+   "mean": 0.0,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  },
+  "get_environment_info": {
+   "n": 1,
+   "mean": 0.02,
+   "p50": 0.02,
+   "p95": 0.02,
+   "max": 0.02,
+   "sum": 0.0
+  },
+  "record_slice_plan": {
+   "n": 1,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  },
+  "read_exploration_notes": {
+   "n": 2,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  },
+  "list_test_cases": {
+   "n": 1,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  },
+  "record_inventory": {
+   "n": 1,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  },
+  "list_project_memory": {
+   "n": 1,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  },
+  "get_project_info": {
+   "n": 1,
+   "mean": 0.01,
+   "p50": 0.01,
+   "p95": 0.01,
+   "max": 0.01,
+   "sum": 0.0
+  }
+ },
+ "think_gap_s": {
+  "n": 400,
+  "mean": 2.07,
+  "p50": 0.79,
+  "p95": 6.8,
+  "max": 92.08,
+  "sum": 826.0
+ },
+ "timeline": {
+  "elapsed_wall_s": 1489.9,
+  "understanding_gate_s": 1222.3,
+  "event_elapsed_s": 1404.3,
+  "max_gap_s": 77.6,
+  "tool_counts": {
+   "get_project_info": 1,
+   "get_environment_info": 1,
+   "list_project_memory": 1,
+   "read": 7,
+   "get_test_design_status": 4,
+   "read_exploration_notes": 2,
+   "write_exploration_notes": 3,
+   "browser": 459,
+   "record_inventory": 1,
+   "native_spawnAgent": 6,
+   "ls": 4,
+   "native_wait": 6,
+   "record_slice_plan": 1,
+   "native_closeAgent": 6,
+   "grep": 5,
+   "record_behaviors": 25,
+   "record_cleanup": 3,
+   "record_understanding": 2,
+   "create_test_cases": 16,
+   "list_test_cases": 1,
+   "render_a2ui": 1
+  },
+  "phase_marks_utc": {
+   "inventory": "04:16:41",
+   "slice_plan": "04:19:23",
+   "probe_spawn": "04:20:03",
+   "cleanup": "04:34:50",
+   "understanding": "04:35:13",
+   "first_create_case": "04:36:50",
+   "last_create_case": "04:38:18"
+  },
+  "session_start_utc": "04:13:50"
+ }
+}

@@ -1,0 +1,168 @@
+[
+  {
+    "id": "invoicing-react-demo",
+    "tag": "-r1",
+    "workspaceId": "4b7063c7-e867-4806-a96c-97927cc44e81",
+    "ok": true,
+    "projectId": "975cdac4-05d7-4fb7-936d-cc97baa2236f",
+    "environmentId": "bd9027d2-3e4b-4af8-a673-2772ba264ccd",
+    "sessionId": "9de8ddc9-1dd5-46e5-8cbe-8f9d3331c483",
+    "prompt": "帮我测试 https://react.invoicing.co/demo 这个项目，站点可免登录访问",
+    "wait": {
+      "idle": true,
+      "has_proposal": true
+    },
+    "events": {
+      "event_types": {
+        "user_message": 1,
+        "run_started": 1,
+        "agent_run_started": 1,
+        "agent_activity": 1294,
+        "message_delta": 19,
+        "message": 2,
+        "tool_start": 555,
+        "tool_end": 555,
+        "skill_loaded": 6,
+        "exploration_notes": 3,
+        "panel_state": 121,
+        "browser_step": 932,
+        "browser_page": 458,
+        "test_design_state": 43,
+        "subagent_claim_request": 1,
+        "understanding_gate_passed": 1,
+        "test_case_file": 15,
+        "plan_proposal": 15,
+        "a2ui": 1,
+        "run_settled": 1,
+        "agent_run_finished": 1,
+        "run_finished": 1
+      },
+      "tool_counts": {
+        "get_project_info": 1,
+        "get_environment_info": 1,
+        "list_project_memory": 1,
+        "read": 7,
+        "get_test_design_status": 4,
+        "read_exploration_notes": 2,
+        "write_exploration_notes": 3,
+        "browser": 459,
+        "record_inventory": 1,
+        "native_spawnAgent": 6,
+        "ls": 4,
+        "native_wait": 6,
+        "record_slice_plan": 1,
+        "native_closeAgent": 6,
+        "grep": 5,
+        "record_behaviors": 25,
+        "record_cleanup": 3,
+        "record_understanding": 2,
+        "create_test_cases": 16,
+        "list_test_cases": 1,
+        "render_a2ui": 1
+      },
+      "max_gap_seconds": 77.6,
+      "user_message_at": "2026-12-31 04:14:53.961843+00:00",
+      "understanding_gate_at": "2026-12-31 04:35:16.250415+00:00",
+      "understanding_gate_seconds": 1222.3,
+      "plan_versions": [
+        {
+          "version": 1,
+          "created_at": "2026-12-31 04:37:02.166892+00",
+          "cases": 1
+        },
+        {
+          "version": 2,
+          "created_at": "2026-12-31 04:37:06.979228+00",
+          "cases": 2
+        },
+        {
+          "version": 3,
+          "created_at": "2026-12-31 04:37:11.311171+00",
+          "cases": 3
+        },
+        {
+          "version": 4,
+          "created_at": "2026-12-31 04:37:13.772167+00",
+          "cases": 4
+        },
+        {
+          "version": 5,
+          "created_at": "2026-12-31 04:37:17.819622+00",
+          "cases": 5
+        },
+        {
+          "version": 6,
+          "created_at": "2026-12-31 04:37:22.024468+00",
+          "cases": 6
+        },
+        {
+          "version": 7,
+          "created_at": "2026-12-31 04:37:30.509689+00",
+          "cases": 7
+        },
+        {
+          "version": 8,
+          "created_at": "2026-12-31 04:37:37.946196+00",
+          "cases": 8
+        },
+        {
+          "version": 9,
+          "created_at": "2026-12-31 04:37:44.489412+00",
+          "cases": 9
+        },
+        {
+          "version": 10,
+          "created_at": "2026-12-31 04:37:48.282618+00",
+          "cases": 10
+        },
+        {
+          "version": 11,
+          "created_at": "2026-12-31 04:37:54.653432+00",
+          "cases": 11
+        },
+        {
+          "version": 12,
+          "created_at": "2026-12-31 04:37:58.776301+00",
+          "cases": 12
+        },
+        {
+          "version": 13,
+          "created_at": "2026-12-31 04:38:06.883097+00",
+          "cases": 13
+        },
+        {
+          "version": 14,
+          "created_at": "2026-12-31 04:38:12.602546+00",
+          "cases": 14
+        },
+        {
+          "version": 15,
+          "created_at": "2026-12-31 04:38:18.2887+00",
+          "cases": 15
+        }
+      ],
+      "final_cases": 15,
+      "elapsed_seconds": 1404.3
+    },
+    "state": {
+      "entities": 10,
+      "behaviors": 53,
+      "behavior_status": {
+        "verified": 48,
+        "partial": 1,
+        "blocked": 4
+      },
+      "gaps_pending": 1,
+      "knowledge": 3,
+      "open_blocking": 0,
+      "understanding_summary": true,
+      "draft_strategy": "single",
+      "cleanup": "blocked",
+      "cases": 15,
+      "md_files": 15,
+      "state_path": "/Volumes/ssd/projects-work/reintest/backend/agent/data/workspaces/4b7063c7-e867-4806-a96c-97927cc44e81/975cdac4-05d7-4fb7-936d-cc97baa2236f/.codex/workspace/sessions/sess--9de8ddc9-1dd5-46e5-8cbe-8f9d3331c483/work/.reintest/test-design-state.json"
+    },
+    "elapsed_wall_seconds": 1489.9,
+    "passed_17min": false
+  }
+]

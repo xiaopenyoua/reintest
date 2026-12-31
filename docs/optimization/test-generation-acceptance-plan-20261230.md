@@ -15,7 +15,7 @@
 |---|---|---|---|
 | BookStack | 内网、登录、CRUD/版本/权限、有文档+源码仓、本地 MySQL 可独立复核清理 | admin（数据集账号） | ≥55 条（5×11），cleanup verified，质量 v4 ≥80（目标 A+ ≥90） |
 | Invoicing（react.invoicing.co/demo） | 公网、免登录、金额计算/折扣/税/部分支付/状态流转/跨实体 | 单默认角色 | ≥55 条，cleanup 因无 Purge 如实 blocked（须有说明与独立复核） |
-| ReinPlan | 内网、登录、无公开 docs、PRD+仓库、多角色权限 | admin + member 两角色（凭据由用户提供，只走安全凭据/环境变量，不写文档/事件/仓库）；范围：估算/收集/工作流模块，不测发布 | ≥55 条，admin/member 均有证据与用例，含 ≥1 条权限差异场景，cleanup verified |
+| Practice Software Testing（Toolshop，替代 ReinPlan——ReinPlan 暂时无法访问） | 公网、登录、有 docs+源码仓、admin/customer 多角色 | 数据集 admin 账号（只走安全凭据/环境变量，不写文档/事件/仓库）；范围：登录/搜索/购物车/结算/管理员后台 | ≥55 条，admin/customer 均有证据与用例，含 ≥1 条权限差异场景，cleanup verified |
 
 - 22 项目全集仅作回归 smoke，不纳入 17min/稳定性统计；建议另选 1 个未调优 held-out 站点做泛化抽检。
 - 历史 R8 结果（`acceptance-20261229/summary.md`）只可沿用“质量形态/契约”参考，不能沿用其“首轮少量 + 同项目续跑”方式，也不沿用其耗时。
@@ -26,8 +26,8 @@
 |---|---|
 | 提量 | 三套均 ≥55 条且 ≥5×；无近似重复/拆碎（工具校验 + 审计）；每个 core 实体 ≥2 个独立场景；完整 E2E 事务；`test_cases` 行数 = `test_design_state.cases` = `.reintest/test-cases/*.md` = 提案版本用例数（三方一致） |
 | 提质 | Quality Bar v4 ≥80（目标 ≥90）；零红线；契约 100%（通过标准前缀、action+assertion、写用例 `${TIMESTAMP}`、清理 action+assertion、无硬编码 origin、无占位词）；`uncoveredBehaviors=[]`、`invalidBehaviorRefs=[]`；cleanup verified 或如实 blocked + 说明；独立 DB 复核无残留 |
-| 提深度 | core 实体 verified 行为数 ≥4 且总量不低于上轮参照（BookStack 86 / Invoicing 88 / ReinPlan 66 个量级）；18 类 kind 中 verified ≥8 类且按能力覆盖 calculation/state_transition/cross_entity/conversion/reversal/negative/validation/persistence/picker_prefill/unsaved_guard/report；verified 行为/用例 ≥1.2；精确数值/状态/跨页断言占比 ≥90%；含不变量/状态反转/部分金额等深度场景；已知缺陷标注 |
-| 提广度 | `unmappedNavRoutes=[]`；core 实体全部映射用例；secondary 有读行为或 skipReason；模块/路由覆盖 ≥ 上轮；ReinPlan admin+member 两角色均有凭据、行为证据与用例 role 分布，含权限差异场景；blocked/partial 如实说明 |
+| 提深度 | core 实体 verified 行为数 ≥4 且总量不低于上轮参照（BookStack 86 / Invoicing 88 / Practice Software Testing 66 个量级）；18 类 kind 中 verified ≥8 类且按能力覆盖 calculation/state_transition/cross_entity/conversion/reversal/negative/validation/persistence/picker_prefill/unsaved_guard/report；verified 行为/用例 ≥1.2；精确数值/状态/跨页断言占比 ≥90%；含不变量/状态反转/部分金额等深度场景；已知缺陷标注 |
+| 提广度 | `unmappedNavRoutes=[]`；core 实体全部映射用例；secondary 有读行为或 skipReason；模块/路由覆盖 ≥ 上轮；Practice Software Testing admin/customer 均有凭据、行为证据与用例 role 分布，含权限差异场景；blocked/partial 如实说明 |
 | 提速 | 见 §1（中位 ≤17min、≥M/N 轮达标、吞吐 ≥194 cases/h）；同时记录工具/浏览器步骤数、token/cacheRead、最大静默；任何提速不得使质量/清理退化 |
 
 ## 4. 稳定性（不可偶然达标）
@@ -36,7 +36,7 @@
 - 单轮达标 = 五维同时满足且零红线。数据集通过 = ≥M/N 轮同时达标（建议 2/3 或 4/5）且任一轮零红线；任一轮数量 <44 或质量 <70 判不达标。
 - 时间：中位 ≤17min，P90 ≤20min，max−min ≤ 中位 30%（或 CV ≤25%）；质量轮间差 ≤10 分。
 - 重试：仅基础设施故障（API 5xx/网络/DB/Redis/浏览器进程崩溃/worker 未起）可重试并单列，不计入 N；Agent 超时、无提案 idle、闸门卡死、契约红线、清理残留、凭据泄露一律计失败且禁止重试。
-- 清理独立复核：平台侧 `browser-ownership.json` + `record_cleanup` 时间线 + 状态无 stale/pending；BookStack 用 DB 轮前/轮后行数 diff、marker 查询、外键/子表孤儿、无标题草稿页检查（历史曾残留）；Invoicing 按 marker 做 UI/API 复核并记录无 Purge blocked 限制；ReinPlan 两角色分别复核。
+- 清理独立复核：平台侧 `browser-ownership.json` + `record_cleanup` 时间线 + 状态无 stale/pending；BookStack 用 DB 轮前/轮后行数 diff、marker 查询、外键/子表孤儿、无标题草稿页检查（历史曾残留）；Invoicing 按 marker 做 UI/API 复核并记录无 Purge blocked 限制；Practice Software Testing 按 marker 做 UI/API 复核（无本地 DB）。
 - 非确定性：确定性评分脚本 + 固定版本语义审计；阈值/脚本随验收存档可复算；M/N 联合 + 全轮零红线 + 方差上限。
 
 ## 5. 修复（heal）专项验收
@@ -54,8 +54,8 @@
 
 ## 7. 现有脚本需要补齐的能力
 
-- 新增 `scripts/acceptance/run_generation_acceptance.py`：plan-only 生成验收（全新 workspace/project/session、通用提示词、自动处理卡片、服务端事件计时、状态/契约/清理采样；输出 JSON）。当前先覆盖单角色，多角色（ReinPlan admin/member）与 5 维完整评分待扩展。
-- `scripts/acceptance/run_acceptance.py`：服务端事件计时（主/次口径）、默认串行、去掉 45s idle nudge（或记录并判失败）、`--repeat N`、多环境多角色凭据（ReinPlan admin/member）、完整事件统计（tool/browser_step/token usage/skill_loaded/plan_proposal/test_case_file/configHash/understanding_gate_passed/run_finished/max silence）、每轮契约/状态/重复/清理复核、heal 分阶段与断言削弱检测、标准化 `run.json`。
+- 新增 `scripts/acceptance/run_generation_acceptance.py`：plan-only 生成验收（全新 workspace/project/session、通用提示词、自动处理卡片、服务端事件计时、状态/契约/清理采样；输出 JSON）。当前先覆盖单角色（数据集首条凭据），多角色与 5 维完整评分待扩展。
+- `scripts/acceptance/run_acceptance.py`：服务端事件计时（主/次口径）、默认串行、去掉 45s idle nudge（或记录并判失败）、`--repeat N`、多环境多角色凭据、完整事件统计（tool/browser_step/token usage/skill_loaded/plan_proposal/test_case_file/configHash/understanding_gate_passed/run_finished/max silence）、每轮契约/状态/重复/清理复核、heal 分阶段与断言削弱检测、标准化 `run.json`。
 - `scripts/experiments/collect_case_generation_metrics.py`：工作区路径已过时（旧 `workspace_root/session_id/.reintest`），应改为 `workspaces/<wid>/<pid>/.codex/workspace/sessions/sess--<sid>/work/.reintest`；补角色/kind/重复/断言率/清理完整性。
 - `scripts/acceptance/heal_workspace.py`：去掉 `experimentId` 隐式依赖。
 
@@ -78,4 +78,4 @@ python3 scripts/acceptance/run_generation_acceptance.py --projects bookstack --r
 
 脚本会创建全新 workspace/project/session、发送通用提示词（不含站点专项 testFocus）、自动应答 pending 卡片、读取服务端事件时间戳计算 T0→plan 提案耗时、采样状态文件与工具分布；超时会调用 `/v1/sessions/:id/abort`。
 
-ReinPlan 验收前置（脚本暂未自动化）：通过 UI/API 上传 `prd-estimate-module.md`、`prd-workflow-module.md`，关联仓库 `dtp-test/team-collaboration-copy`，在环境中声明 `admin`/`member` 角色并分别用安全凭据卡片录入账号；验收提示词使用用户原始范围（估算/收集/工作流，不测发布），并验证两角色行为证据与权限差异用例。
+第三数据集原为 ReinPlan，因暂时无法访问改为 Practice Software Testing（`https://practicesoftwaretesting.com/`，公网、需登录、admin/customer 多角色、有 docs 与源码仓）。验收使用其 admin 账号（只走安全凭据/环境变量），公开提示词为 `帮我测试 https://practicesoftwaretesting.com/ 这个项目，需要登录后测试`；验证 admin 行为证据与权限差异用例。

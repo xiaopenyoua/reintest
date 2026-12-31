@@ -34,6 +34,37 @@ from browser_use.repl import Repl  # noqa: E402
 MARKER = "__REINTEST_BU_RESULT__"
 
 
+def install_extra_chrome_args() -> None:
+    """Append REINTEST_BU_CHROME_ARGS to browser-use's Chromium flags.
+
+    browser-use 1.0 no longer accepts a custom `args` list; injecting the
+    extra flags keeps a shared session Chromium (many tabs) inside a tighter
+    memory budget on small machines.
+    """
+    extra = os.environ.get("REINTEST_BU_CHROME_ARGS", "").strip()
+    if not extra:
+        return
+    try:
+        import shlex
+        from browser_use.browser import local as bu_local  # type: ignore
+
+        original = bu_local.chrome_args
+        extra_args = shlex.split(extra)
+
+        def chrome_args_with_extra(*args: Any, **kwargs: Any) -> list[str]:
+            base = list(original(*args, **kwargs))
+            if base and base[-1] == "about:blank":
+                return [*base[:-1], *extra_args, base[-1]]
+            return [*base, *extra_args]
+
+        bu_local.chrome_args = chrome_args_with_extra  # type: ignore[assignment]
+    except Exception as exc:  # pragma: no cover - best effort
+        print(f"[bridge] chrome args override skipped: {exc}", file=sys.stderr)
+
+
+install_extra_chrome_args()
+
+
 def emit(payload: dict[str, Any]) -> None:
     try:
         _event_stream.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
@@ -113,6 +144,33 @@ async def main() -> None:
     protocol = asyncio.StreamReaderProtocol(reader)
     await loop.connect_read_pipe(lambda: protocol, sys.stdin)
 
+    # Every browserKey of a session shares this one Chromium: each key owns a
+    # tab, and the tab is made current before a command runs. That turns a
+    # run's "one Chromium + Python worker + harness daemon per agent thread"
+    # into one stack for the whole session.
+    tabs: dict[str, str] = {}
+    active_tab: str | None = None
+    TAB_COMMANDS = ("evaluate", "cdp", "click", "type", "press", "scroll", "screenshot")
+
+    async def ensure_tab(tab_key: str, req_timeout: float, slot: str) -> str:
+        tab_id = tabs.get(tab_key)
+        if tab_id:
+            return tab_id
+        value = await run_cell(
+            repl,
+            "_res = new_tab('about:blank')",
+            max(req_timeout, 20.0),
+            results_dir / f"tab-{slot}.json",
+        )
+        if isinstance(value, dict):
+            tab_id = str(value.get("targetId") or value.get("target_id") or value.get("id") or "") or None
+        elif isinstance(value, str):
+            tab_id = value
+        if not tab_id:
+            raise RuntimeError(f"new_tab returned no target id: {value!r}")
+        tabs[tab_key] = tab_id
+        return tab_id
+
     try:
         while True:
             raw = await reader.readline()
@@ -129,14 +187,21 @@ async def main() -> None:
             req_id = request.get("id")
             cmd = str(request.get("cmd") or "")
             timeout = float(request.get("timeoutMs") or 60_000) / 1000.0
+            browser_key = str(request.get("bkey") or "")
+            prefix = ""
             try:
+                if cmd in TAB_COMMANDS:
+                    tab_id = await ensure_tab(browser_key, timeout, str(req_id))
+                    if tab_id != active_tab:
+                        prefix = f"switch_tab({json.dumps(tab_id)})\n"
+                        active_tab = tab_id
                 if cmd == "evaluate":
                     expr = str(request.get("expr") or "")
                     code = (
                         f"_expr = _b64.b64decode({json.dumps(b64(expr))}).decode('utf-8')\n"
                         "_res = js(_expr)"
                     )
-                    value = await run_cell(repl, code, timeout, results_dir / f"r{req_id}.json")
+                    value = await run_cell(repl, prefix + code, timeout, results_dir / f"r{req_id}.json")
                     emit({"id": req_id, "ok": True, "result": {"value": value}})
                 elif cmd == "cdp":
                     method = str(request.get("method") or "")
@@ -146,7 +211,7 @@ async def main() -> None:
                         f"_params = _json.loads(_b64.b64decode({json.dumps(b64(json.dumps(params)))}).decode('utf-8'))\n"
                         "_res = cdp(_method, **_params)"
                     )
-                    value = await run_cell(repl, code, timeout, results_dir / f"r{req_id}.json")
+                    value = await run_cell(repl, prefix + code, timeout, results_dir / f"r{req_id}.json")
                     emit({"id": req_id, "ok": True, "result": {"value": value}})
                 elif cmd == "click":
                     x = float(request.get("x") or 0)
@@ -156,7 +221,7 @@ async def main() -> None:
                     code = (
                         f"_res = click_at_xy({x}, {y}, button={json.dumps(button)}, clicks={clicks})"
                     )
-                    value = await run_cell(repl, code, timeout, results_dir / f"r{req_id}.json")
+                    value = await run_cell(repl, prefix + code, timeout, results_dir / f"r{req_id}.json")
                     emit({"id": req_id, "ok": True, "result": {"value": value}})
                 elif cmd == "type":
                     text = str(request.get("text") or "")
@@ -164,15 +229,15 @@ async def main() -> None:
                         f"_text = _b64.b64decode({json.dumps(b64(text))}).decode('utf-8')\n"
                         "_res = type_text(_text)"
                     )
-                    value = await run_cell(repl, code, timeout, results_dir / f"r{req_id}.json")
+                    value = await run_cell(repl, prefix + code, timeout, results_dir / f"r{req_id}.json")
                     emit({"id": req_id, "ok": True, "result": {"value": value}})
                 elif cmd == "press":
-                    key = str(request.get("key") or "")
+                    key_name = str(request.get("key") or "")
                     code = (
-                        f"_key = _b64.b64decode({json.dumps(b64(key))}).decode('utf-8')\n"
+                        f"_key = _b64.b64decode({json.dumps(b64(key_name))}).decode('utf-8')\n"
                         "_res = press_key(_key)"
                     )
-                    value = await run_cell(repl, code, timeout, results_dir / f"r{req_id}.json")
+                    value = await run_cell(repl, prefix + code, timeout, results_dir / f"r{req_id}.json")
                     emit({"id": req_id, "ok": True, "result": {"value": value}})
                 elif cmd == "scroll":
                     x = float(request.get("x") or 0)
@@ -181,7 +246,7 @@ async def main() -> None:
                     code = (
                         f"_res = scroll({x}, {y}, dy={dy})"
                     )
-                    value = await run_cell(repl, code, timeout, results_dir / f"r{req_id}.json")
+                    value = await run_cell(repl, prefix + code, timeout, results_dir / f"r{req_id}.json")
                     emit({"id": req_id, "ok": True, "result": {"value": value}})
                 elif cmd == "screenshot":
                     quality = int(request.get("quality") or 72)
@@ -189,8 +254,23 @@ async def main() -> None:
                         f"_shot = cdp('Page.captureScreenshot', format='jpeg', quality={quality}, fromSurface=True, captureBeyondViewport=False)\n"
                         "_res = {'data': _shot.get('data', '') if isinstance(_shot, dict) else ''}"
                     )
-                    value = await run_cell(repl, code, timeout, results_dir / f"r{req_id}.json")
+                    value = await run_cell(repl, prefix + code, timeout, results_dir / f"r{req_id}.json")
                     emit({"id": req_id, "ok": True, "result": {"value": value}})
+                elif cmd == "close_tab":
+                    tab_id = tabs.pop(browser_key, None)
+                    if tab_id:
+                        try:
+                            await run_cell(
+                                repl,
+                                f"_res = cdp('Target.closeTarget', targetId={json.dumps(tab_id)})",
+                                10.0,
+                                results_dir / f"ct-{req_id}.json",
+                            )
+                        except Exception:
+                            pass
+                        if active_tab == tab_id:
+                            active_tab = None
+                    emit({"id": req_id, "ok": True, "result": {"closed": True}})
                 elif cmd == "ping":
                     emit({"id": req_id, "ok": True, "result": {"pong": True}})
                 elif cmd == "close":

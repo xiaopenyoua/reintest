@@ -710,7 +710,9 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
                   steerOrchestrator?.(
                     `已记录 ${hint.coreEntities} 个 core 实体（${hint.names.join("、")}）。不要自己按模块直接切分探索任务，改用「认领制」两轮协议：` +
                       `第一轮（认领）：用工具列表中的原生子 Agent 工具（如 multi_agent_v1__spawn_agent）派生 2–4 个子 Agent，每个 brief 附**同一份**实体清单（名称/优先级/路由/Actions/capabilities），要求各自返回 JSON：{claim:[实体名], rationale, dependsOn:[依赖的其它实体], unknowns, confidence}；认领轮只做只读勘察（open/snapshot/screenshot 与 read/grep/find/ls），禁止写平台状态/笔记/记忆/用例。` +
-                      `第二轮（合并与探测）：收齐认领后用 record_slice_plan 记录合并结果（工具会校验每个 core 实体恰好被一个切片认领、且不引用清单外实体），据此调整切分——Actions 里互相点名或有 cross_entity/picker/reversal 的关联实体尽量并入同一切片，跨片依赖写进 dependsOn；再按最终切片派探测子 Agent。` +
+                      `第二轮（合并与探测）：收齐认领后用 record_slice_plan 记录合并结果（工具会校验每个 core 实体恰好被一个切片认领、且不引用清单外实体），据此调整切分——Actions 里互相点名或有 cross_entity/picker/reversal 的关联实体尽量并入同一切片，跨片依赖写进 dependsOn；然后为**每个切片同时**派生一个探测子 Agent（并行，一次性全部派出，不要等一个跑完再派下一个），用 native_wait 等它们全部返回。` +
+                      `切片要均衡：每个切片尽量 1–2 个 core 实体（最多 3 个），总切片数 3–6 个；不要出现一个切片扛 3 个以上 core 实体的长尾——它就是关键路径、决定总耗时。若某切片实体过多，按 dependsOn 拆成两个切片分别派子 Agent。` +
+                      `探测子 Agent 跑动期间主线程不要空等：自己同时负责一个切片（或补齐前置/写笔记/记录已核实的行为），别把几十分钟全花在 native_wait 上。` +
                       `探测子 Agent **可以在自己切片内驱动真实应用做写探测**（创建/修改/状态流转/计算），只读浏览只能看到页面壳、看不到业务规则；brief 必须给它一个专属切片前缀（如 rt-<sliceId>-）用于生成测试数据，并要求它结束前清理自建记录、清理不掉时如实返回残留清单。禁止：切换账号角色（browser open 的 role）、写平台状态/笔记/记忆/用例、再派生子 Agent。` +
                       `若多个认领者都收敛到同一条强耦合主链、而前置/独立实体无人认领，不要把它们全留给自己：按 dependsOn 把主链拆成「前置实体一片 + 主链一片」，或带着「不要认领 X」的明确排除重派一个认领者。` +
                       `清理验证与 record_behaviors 仍由你在主线程完成（子 Agent 的写证据需你核实后才能记为 verified）。简单应用（1–2 个模块）不必派子 Agent。`,
@@ -930,6 +932,12 @@ async function handleAgentRun(job: AgentRunJob): Promise<void> {
       runningSessions.delete(job.sessionId);
       unsubscribe();
       if (session) await session.dispose();
+      if (abortRequested || stallMessage) {
+        // A stopped/timed-out run has no follow-up turn that reuses the page:
+        // release the session's Chromium now instead of keeping it alive for
+        // the 30-minute idle timeout while other sessions need the memory.
+        await closeBrowser(job.sessionId).catch(() => undefined);
+      }
       // The user may have deleted the session while it was running. The
       // cleanup control job cannot safely touch another replica's workspace,
       // so the owning replica removes its own resources here.

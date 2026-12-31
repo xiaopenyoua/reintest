@@ -1,0 +1,72 @@
+[
+  {
+    "id": "invoicing-react-demo",
+    "tag": "-r1",
+    "workspaceId": "b98dedd9-7b3a-4c70-ad31-2f447c40223d",
+    "ok": false,
+    "projectId": "36490bfe-3413-4df8-a4f3-02c3a1dc6ad0",
+    "environmentId": "c727f4f3-8de3-4653-8433-c567127b6e5c",
+    "sessionId": "173621da-9801-4e08-8511-dccdd99ba4ca",
+    "prompt": "帮我测试 https://react.invoicing.co/demo 这个项目：探索站点的功能模块并规划完整的端到端自然语言测试用例。覆盖主要业务模块与核心流程、计算/状态流转/跨实体/校验与负向/搜索筛选/权限角色（若配置了角色）/持久化等，用例相互独立、自包含创建与清理。站点可免登录访问；如需创建数据请使用本次唯一前缀并在用例中清理。可参考文档：https://docs.invoicing.co/。",
+    "wait": {
+      "timeout": true
+    },
+    "events": {
+      "event_types": {
+        "user_message": 1,
+        "run_started": 2,
+        "agent_run_started": 2,
+        "agent_activity": 253,
+        "message_delta": 7,
+        "message": 6,
+        "tool_start": 457,
+        "tool_end": 455,
+        "skill_loaded": 3,
+        "panel_state": 94,
+        "browser_step": 875,
+        "browser_page": 430,
+        "exploration_notes": 2,
+        "test_design_state": 2,
+        "subagent_claim_request": 1,
+        "run_settled": 1
+      },
+      "tool_counts": {
+        "get_project_info": 1,
+        "get_environment_info": 1,
+        "read": 3,
+        "get_test_design_status": 3,
+        "read_exploration_notes": 1,
+        "control_panel": 1,
+        "browser": 430,
+        "write_exploration_notes": 2,
+        "record_inventory": 1,
+        "native_spawnAgent": 6,
+        "native_wait": 5,
+        "record_slice_plan": 1
+      },
+      "max_gap_seconds": 571.1,
+      "user_message_at": "2026-12-31 02:29:50.590726+00:00",
+      "understanding_gate_at": null,
+      "understanding_gate_seconds": null,
+      "plan_versions": [],
+      "final_cases": 0,
+      "elapsed_seconds": null
+    },
+    "state": {
+      "entities": 10,
+      "behaviors": 0,
+      "behavior_status": {},
+      "gaps_pending": 0,
+      "knowledge": 0,
+      "open_blocking": 0,
+      "understanding_summary": false,
+      "draft_strategy": null,
+      "cleanup": "pending",
+      "cases": 0,
+      "md_files": 0,
+      "state_path": "/Volumes/ssd/projects-work/reintest/backend/agent/data/workspaces/b98dedd9-7b3a-4c70-ad31-2f447c40223d/36490bfe-3413-4df8-a4f3-02c3a1dc6ad0/.codex/workspace/sessions/sess--173621da-9801-4e08-8511-dccdd99ba4ca/work/.reintest/test-design-state.json"
+    },
+    "elapsed_wall_seconds": 1503.4,
+    "passed_17min": false
+  }
+]

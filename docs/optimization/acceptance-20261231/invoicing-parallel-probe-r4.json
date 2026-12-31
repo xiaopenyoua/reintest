@@ -1,0 +1,78 @@
+[
+  {
+    "id": "invoicing-react-demo",
+    "tag": "-r1",
+    "workspaceId": "ec53c7b0-eabe-450b-a155-3c2cf9d34077",
+    "ok": false,
+    "projectId": "cfa31867-b593-4853-982f-de6213c5dcfe",
+    "environmentId": "c85af4ca-c7da-4831-bb42-4d606c9f5858",
+    "sessionId": "920faec0-5240-46c4-a555-73e368449e4e",
+    "prompt": "帮我测试 https://react.invoicing.co/demo 这个项目，站点可免登录访问",
+    "wait": {
+      "timeout": true
+    },
+    "events": {
+      "event_types": {
+        "user_message": 1,
+        "run_started": 1,
+        "agent_run_started": 1,
+        "agent_activity": 1116,
+        "message_delta": 109,
+        "message": 90,
+        "tool_start": 465,
+        "tool_end": 465,
+        "skill_loaded": 3,
+        "panel_state": 99,
+        "exploration_notes": 2,
+        "browser_step": 862,
+        "browser_page": 423,
+        "test_design_state": 14,
+        "subagent_claim_request": 1
+      },
+      "tool_counts": {
+        "get_project_info": 1,
+        "get_environment_info": 1,
+        "read": 4,
+        "get_test_design_status": 2,
+        "read_exploration_notes": 1,
+        "control_panel": 1,
+        "write_exploration_notes": 2,
+        "browser": 424,
+        "get_repo_info": 1,
+        "record_inventory": 1,
+        "native_spawnAgent": 6,
+        "ls": 1,
+        "native_wait": 5,
+        "record_slice_plan": 1,
+        "record_behaviors": 14
+      },
+      "max_gap_seconds": 140.9,
+      "user_message_at": "2026-12-31 03:47:21.684549+00:00",
+      "understanding_gate_at": null,
+      "understanding_gate_seconds": null,
+      "plan_versions": [],
+      "final_cases": 0,
+      "elapsed_seconds": null
+    },
+    "state": {
+      "entities": 10,
+      "behaviors": 59,
+      "behavior_status": {
+        "verified": 57,
+        "blocked": 1,
+        "partial": 1
+      },
+      "gaps_pending": 1,
+      "knowledge": 0,
+      "open_blocking": 0,
+      "understanding_summary": false,
+      "draft_strategy": null,
+      "cleanup": "pending",
+      "cases": 0,
+      "md_files": 0,
+      "state_path": "/Volumes/ssd/projects-work/reintest/backend/agent/data/workspaces/ec53c7b0-eabe-450b-a155-3c2cf9d34077/cfa31867-b593-4853-982f-de6213c5dcfe/.codex/workspace/sessions/sess--920faec0-5240-46c4-a555-73e368449e4e/work/.reintest/test-design-state.json"
+    },
+    "elapsed_wall_seconds": 1505.7,
+    "passed_17min": false
+  }
+]

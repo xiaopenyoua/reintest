@@ -168,6 +168,36 @@ export async function insertPendingAction(
 const appendChains = new Map<string, Promise<void>>();
 
 /**
+ * One event write must never wedge the per-session chain: every later event
+ * for that session (main thread and subagents alike) queues behind it, so a
+ * stuck transaction would silence the whole session.
+ */
+const APPEND_TIMEOUT_MS = (() => {
+  const raw = Number(process.env.AGENT_EVENT_APPEND_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 30_000;
+})();
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      console.error(`[agent] event append timed out after ${ms}ms: ${label}`);
+      reject(new Error(`event append timed out after ${ms}ms: ${label}`));
+    }, ms);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
  * Serialize event appends per session. Seq allocation is transactional, but
  * the runtime emits listeners synchronously and ignores returned promises;
  * chaining keeps child/tool events in emission order without a second queue.
@@ -179,7 +209,13 @@ export function appendAgentEvent(
   actor = "agent",
 ): Promise<number> {
   const previous = appendChains.get(sessionId) ?? Promise.resolve();
-  const task = previous.then(() => appendAgentEventNow(sessionId, type, payload, actor));
+  const task = previous.then(() =>
+    withTimeout(
+      appendAgentEventNow(sessionId, type, payload, actor),
+      APPEND_TIMEOUT_MS,
+      type,
+    ),
+  );
   const settled = task.then(
     () => undefined,
     () => undefined,

@@ -20,7 +20,7 @@
 - 导航清单覆盖守卫：`browser` 快照自动记录主导航到会话 `work/.reintest/browser-navigation.json`；`get_test_design_status` 返回 `inventory.unmappedNavRoutes`，未映射到 inventory 实体的主导航路由会阻止 `create_test_cases` 并提示补全实体或 skipReason。
 - A2UI：AskUserQuestion 自动生成 Basic Catalog A2UI 表单；`render_a2ui` 支持探索摘要、范围选择、计划审阅/进度卡片；用户按钮动作以 `[A2UI action]` 消息返回。只发送声明式 JSON。
 - 多角色/多账号：项目支持多个环境（每个角色一个环境，名称注明角色）。`update_environment(makeCurrent:true)` 切换当前环境时会关闭该会话浏览器，下次 `browser open` 使用当前环境的加密凭据自动登录；`request_secret` 支持 `environmentId`/`environmentName` 精确绑定目标角色环境，按角色分别录入安全卡片；多角色任务必须分别为各环境收集凭据、分别探测并记录角色行为证据与权限差异用例，只有确实拿不到某角色凭据时才 blocked。
-- 真实浏览器：`browser` 默认由 Browser Use 1.0 驱动（`browser-use.ts` + `scripts/browser_use_bridge.py`）；`browser.ts` 保持 snapshot/ref/安全守卫/截图语义，实时帧写入 `<session outputs>/exploration/live.jpg`。快照额外暴露无 ARIA role 的自定义可点击控件（`clickable`）；安全守卫对 orchestrator 生效，破坏/修改操作只允许针对本会话唯一前缀自建记录；owned markers/URLs 持久化在会话 `work/.reintest/browser-ownership.json`；浏览器默认空闲关闭时间为 30 分钟（`BROWSER_IDLE_MS` 可调）。
+- 真实浏览器：`browser` 默认由 Browser Use 1.0 驱动（`browser-use.ts` + `scripts/browser_use_bridge.py`）；同一会话的主线程与原生子 Agent 线程共享一个 bridge 进程与一个 Chromium（每个 browserKey 一个 tab，登录态共享；显式切换不同角色时用独立 Chromium），Chromium 默认带 `--renderer-process-limit=1 --process-per-site`（`REINTEST_BU_CHROME_ARGS` 可覆盖）；`browser.ts` 保持 snapshot/ref/安全守卫/截图语义，实时帧写入 `<session outputs>/exploration/live.jpg`，仅在 UI 正在查看（API 刷新 `exploration/.live-watch` 15s 内）且由会话首个 browserKey 采集。快照额外暴露无 ARIA role 的自定义可点击控件（`clickable`）；安全守卫对 orchestrator 生效，破坏/修改操作只允许针对本会话唯一前缀自建记录；owned markers/URLs 持久化在会话 `work/.reintest/browser-ownership.json`；浏览器默认空闲关闭时间为 30 分钟（`BROWSER_IDLE_MS` 可调）。
 
 ## 1.2 Agent Runtime：Codex App Server（2026-12-24 迁移）
 
@@ -146,7 +146,7 @@
 任何“帮我测试某 Web 应用/某几个功能模块”的生成结果，都按以下标准验收；验收只使用真实项目会话记录与 `pnpm`/数据库可复核证据，不以口头总结或单次演示作为通过依据。标准必须保持**应用无关**，禁止为某个具体站点写专用规则或临时调参。
 
 ### 5.1 验收方法（可复核）
-1. 在同一工作区创建一个**全新项目 + 全新会话**，输入用户原始通用提示词；通过真实浏览器 UI（`browser-skill`）观察并操作确认卡片，不篡改 Agent 提示词、skill、工具白名单或模型参数。
+1. 在同一工作区创建一个**全新项目 + 全新会话**，输入用户原始通用提示词；通过真实浏览器 UI（`browser-skill`）观察并操作确认卡片，不篡改 Agent 提示词、skill、工具白名单或模型参数。**提示词必须像真实用户随口说的一句话**：只给 URL，最多补一句是否需要登录（如「帮我测试 <url> 这个项目，站点可免登录访问」）。禁止在提示词里塞覆盖清单（计算/状态流转/跨实体/校验与负向/搜索筛选/权限角色/持久化）、清理要求、文档链接或仓库路径——那等于把评分标准提前告诉被测 Agent，属于作弊，该轮结果作废。
 2. 校验证据源：`.reintest/test-design-state.json`（inventory/behaviors/cleanup/cases）、`plan_versions` 与 `test_cases` 中应用版本的真实行数、`.reintest/test-cases/*.md` 文件数、`session_events` 中的工具/清理记录；报告任何一项不一致即视为未通过。
 3. 记录基线：对同一应用/同一原始提示词，统计竞品（参考 TestSprite 生成用例录屏/现有基线文档）生成的用例数、覆盖模块与断言深度；示例基线：Invoice Ninja Demo 为 11 条用例。默认数量门槛为 $\ge 5\times N_{comp}$（全部/全量测试）；若任务限定模块，则以同范围竞品基线乘 5，且每个目标模块都必须有足够独立用例；若用户指定更高倍数 $K$，按 $\max(5, K)\times N_{comp}$ 执行。所有测试数据均需达到 5×，且质量与功能覆盖度不得低于竞品。
 4. 生成验收记录（应用、提示词、竞品基线、行为数、用例数、清理状态、红线、各项得分、总分、结论、遗留缺口），建议写入 `docs/optimization/acceptance-<YYYYMMDD>/`。

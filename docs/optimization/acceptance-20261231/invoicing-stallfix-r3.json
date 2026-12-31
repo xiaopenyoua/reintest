@@ -1,0 +1,73 @@
+[
+  {
+    "id": "invoicing-react-demo",
+    "tag": "-r1",
+    "workspaceId": "1c39af9b-2148-42d6-a8c5-a4fa2229d443",
+    "ok": false,
+    "projectId": "6dcab74a-5c10-4458-8526-4649495c7ded",
+    "environmentId": "deea7796-8c0a-450d-a5aa-99ee92b3fdbf",
+    "sessionId": "6f8c5192-2faa-4f9f-8111-38d54708d46d",
+    "prompt": "帮我测试 https://react.invoicing.co/demo 这个项目，站点可免登录访问",
+    "wait": {
+      "timeout": true
+    },
+    "events": {
+      "event_types": {
+        "user_message": 1,
+        "run_started": 1,
+        "agent_run_started": 1,
+        "agent_activity": 305,
+        "tool_start": 351,
+        "tool_end": 350,
+        "skill_loaded": 4,
+        "panel_state": 98,
+        "browser_step": 649,
+        "browser_page": 316,
+        "exploration_notes": 3,
+        "test_design_state": 8,
+        "subagent_claim_request": 1
+      },
+      "tool_counts": {
+        "get_project_info": 1,
+        "get_environment_info": 1,
+        "get_test_design_status": 1,
+        "read_exploration_notes": 1,
+        "read": 4,
+        "browser": 318,
+        "write_exploration_notes": 3,
+        "record_inventory": 2,
+        "native_spawnAgent": 5,
+        "native_wait": 5,
+        "record_slice_plan": 1,
+        "native_closeAgent": 2,
+        "record_behaviors": 6
+      },
+      "max_gap_seconds": 89.5,
+      "user_message_at": "2026-12-31 03:19:52.294196+00:00",
+      "understanding_gate_at": null,
+      "understanding_gate_seconds": null,
+      "plan_versions": [],
+      "final_cases": 0,
+      "elapsed_seconds": null
+    },
+    "state": {
+      "entities": 11,
+      "behaviors": 35,
+      "behavior_status": {
+        "verified": 34,
+        "partial": 1
+      },
+      "gaps_pending": 1,
+      "knowledge": 0,
+      "open_blocking": 0,
+      "understanding_summary": false,
+      "draft_strategy": null,
+      "cleanup": "pending",
+      "cases": 0,
+      "md_files": 0,
+      "state_path": "/Volumes/ssd/projects-work/reintest/backend/agent/data/workspaces/1c39af9b-2148-42d6-a8c5-a4fa2229d443/6dcab74a-5c10-4458-8526-4649495c7ded/.codex/workspace/sessions/sess--6f8c5192-2faa-4f9f-8111-38d54708d46d/work/.reintest/test-design-state.json"
+    },
+    "elapsed_wall_seconds": 1501.2,
+    "passed_17min": false
+  }
+]
